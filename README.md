@@ -3,8 +3,8 @@
 Claude Code と Codex 向けの、特定のプロジェクトに依存しない汎用スキル集。\
 導入すると、Claude Code に普段どおり頼むだけで、次のように作業が進む。
 
-- 設計と差分を、GPT-6.2 Astra と Fable 5.2 がレビューする。
-- コードの検索・実装と、テスト・lint などの確認を、Haiku 5.5 が受け持つ。
+- 設計を GPT-6.2 Astra と Fable 5.2 が、差分を GPT-6.2 Sol と Opus 5.5（リスクの大きい変更は Astra と Fable）がレビューする。
+- コードの検索・実装・文書の編集と、テスト・lint などの確認を、Haiku 5.5 が受け持つ。
 - Claude が結果を自然な日本語で報告する。
 
 作業ごとに、次のエージェントのスキルを使う。
@@ -21,9 +21,9 @@ Claude は作業の一部を次のサブエージェントや Codex CLI に任�
 
 | 任せる先 | 任せること | スキル |
 | --- | --- | --- |
-| Haiku 5.5 | コードの検索、実装と、テスト・lint・CI ログなどの確認 | haiku-explore・haiku-implementation・haiku-check |
-| GPT-6.2 Astra（Codex CLI）と Fable 5.2 | 設計と差分のレビュー | plan-cross-review・implementation-cross-review |
-| GPT-6.2 Sol（Codex CLI）と Opus 5.5 | 差分が既存の設計に沿っているかの確認 | architecture-alignment-cross-review |
+| Haiku 5.5 | コードの検索、実装・文書の編集と、テスト・lint・CI ログなどの確認 | haiku-explore・haiku-implementation・haiku-check |
+| GPT-6.2 Astra（Codex CLI）と Fable 5.2 | 設計のレビューと、リスクの大きい差分のレビュー | plan-cross-review・implementation-cross-review |
+| GPT-6.2 Sol（Codex CLI）と Opus 5.5 | 差分のレビューと、差分が既存の設計に沿っているかの確認 | implementation-cross-review・architecture-alignment-cross-review |
 
 Claude Code は Opus 5.5 の推論レベル high で動かすことを推奨する。
 
@@ -116,11 +116,11 @@ flowchart LR
 | [session-status-emoji](.claude/skills/session-status-emoji/SKILL.md) | セッション名に作業の段階の絵文字を付ける | デスクトップアプリの全セッション |
 | [haiku-explore](.claude/skills/haiku-explore/SKILL.md) | コードの広い検索を Haiku 5.5 に任せ、結論と場所だけを受け取る | 場所の見当がつかない検索 |
 | [plan-cross-review](.claude/skills/plan-cross-review/SKILL.md) | 設計を Astra と Fable にレビューさせる | 設計・実装計画を示す前 |
-| [haiku-implementation](.claude/skills/haiku-implementation/SKILL.md) | 実装を Haiku 5.5 に任せ、手分けして進める | 指示書に書けて確かめられる実装 |
+| [haiku-implementation](.claude/skills/haiku-implementation/SKILL.md) | 実装と文書の編集を Haiku 5.5 に任せ、手分けして進める | 指示書に書けて確かめられる実装・文書の編集 |
 | [haiku-check](.claude/skills/haiku-check/SKILL.md) | テスト・lint・CI ログの確認を Haiku 5.5 に任せる | 長い出力を読まないと結論が出ない確認 |
 | [architecture-alignment-cross-review](.claude/skills/architecture-alignment-cross-review/SKILL.md) | 差分が既存の設計に沿っているかを Sol と Opus に確かめさせて直す | 構造を選ぶ実装のテストの後 |
 | [ui-behavior-check](.claude/skills/ui-behavior-check/SKILL.md) | 開発サーバーを起動し、画面を操作して動作を確かめる | Web の画面に出る変更の後 |
-| [implementation-cross-review](.claude/skills/implementation-cross-review/SKILL.md) | 差分を Astra と Fable にレビューさせて直す | 完了報告・コミット・PR の前 |
+| [implementation-cross-review](.claude/skills/implementation-cross-review/SKILL.md) | 差分を Sol と Opus（リスクの大きい変更は Astra と Fable）にレビューさせて直す | 完了報告・コミット・PR の前 |
 | [japanese-report](.claude/skills/japanese-report/SKILL.md) | 報告を自然な日本語で書く | 結果を報告する前、英語の指示のあと |
 
 ### リファクタリング用スキル

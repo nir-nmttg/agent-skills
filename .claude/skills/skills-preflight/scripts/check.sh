@@ -72,7 +72,7 @@ check_cmd() {
 }
 
 # Claude の担当（Fable か Opus）だけなら Codex なしで動くので、クロスレビューは Codex の担当の分だけ Codex を使う
-codex_users="implementation-cross-review（Astra）・plan-cross-review（Astra）・architecture-alignment-cross-review（Sol）・codebase-cleanup-workflow（Astra）"
+codex_users="implementation-cross-review（Sol・Astra）・plan-cross-review（Astra）・architecture-alignment-cross-review（Sol）・codebase-cleanup-workflow（Sol・Astra）"
 
 check_cmd git "ほぼすべて" "\`xcode-select --install\`（または \`brew install git\`）" git git --version
 check_cmd jq "haiku-implementation, クロスレビューの Codex の担当" "\`brew install jq\`" jq jq --version
@@ -209,7 +209,9 @@ for skill in "$skills_dir"/*/; do
     blocked+=("${name}（${lack[*]}）")
   elif [[ $name == architecture-alignment-cross-review ]] && ! codex_ready; then
     ready+=("${name}（Opus のみ）")
-  elif [[ $name == *-cross-review || $name == codebase-cleanup-workflow ]] && ! codex_ready; then
+  elif [[ $name == implementation-cross-review || $name == codebase-cleanup-workflow ]] && ! codex_ready; then
+    ready+=("${name}（Opus か Fable のみ）")
+  elif [[ $name == *-cross-review ]] && ! codex_ready; then
     ready+=("${name}（Fable のみ）")
   else
     ready+=("$name")
