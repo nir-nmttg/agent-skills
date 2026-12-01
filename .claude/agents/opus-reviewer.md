@@ -1,6 +1,6 @@
 ---
 name: opus-reviewer
-description: plan-cross-review・implementation-cross-review（代わり）と architecture-alignment-cross-review から呼ぶ専用。読み取り専用でレビューする
+description: implementation-cross-review・architecture-alignment-cross-review と plan-cross-review（代わり）から呼ぶ専用。読み取り専用でレビューする
 model: claude-opus-5-5
 effort: high
 tools: Read, Grep, Glob

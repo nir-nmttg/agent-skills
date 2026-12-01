@@ -4,11 +4,11 @@
 
 ## 代わりの担当
 
-担当が結果を返さなければ、原因を問わず、同じ側の軽い担当で 1 回だけ動かす（Astra → Sol、Fable → Opus）。1 体だけで動かすレビュー（文書だけの変更・確認のレビュー）で Sol が結果を返さなければ、Opus で 1 回だけ動かす。
+担当が結果を返さなければ、原因を問わず、同じ側のもう一方の担当で 1 回だけ動かす（基本の組なら Sol → Astra・Opus → Fable、上位の組なら Astra → Sol・Fable → Opus）。確認のレビューで GPT のモデルが結果を返さなければ、代わりは動かさず（GPT のモデルを替えないため）、followup.md のとおり「直した部分は未確認」と報告する。Opus の代わりに Fable を動かすときも、SKILL.md の手順 4. の利用枠の確認で Fable の枠が足りなければ、代わりは動かさず、成功した分で判断する。
 
 代わりの動かし方:
 
-- Sol は同じ実行フォルダに `--model gpt-6.2-sol` を加えて `run_in_background: true` で、Opus は Agent ツールの指定を SKILL.md の手順 4. と同じにして `opus-reviewer` で動かす。Codex のやり直しは前のログを上書きするので、先に失敗の理由（エラーの要点）を控える。失敗の理由は SKILL.md の手順 5. で `decisions.md` の実行状態に書き、報告では代わりの担当の名前で書く。
+- Codex の担当は同じ実行フォルダに `--model` をもう一方のモデル（`gpt-6.2-astra` か `gpt-6.2-sol`）にして `run_in_background: true` で、Claude の担当は Agent ツールの指定を SKILL.md の手順 4. と同じにして `fable-reviewer` か `opus-reviewer` で動かす。Codex のやり直しは前のログを上書きするので、先に失敗の理由（エラーの要点）を控える。失敗の理由は SKILL.md の手順 5. で `decisions.md` の実行状態に書き、報告では代わりの担当の名前で書く。
 
 ## 利用枠を確かめられないとき
 
