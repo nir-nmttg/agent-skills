@@ -26,9 +26,15 @@ if [[ -n $prev ]]; then
   for f in requirements.md design.md; do
     [[ -s $prev/$f ]] || { echo "エラー: 前回の $prev/$f がありません" >&2; exit 1; }
   done
-  # 再レビューは 1 回までなので、確認のレビューの続きも、同じ 1 回目からの 2 つ目も作らない
-  [[ ! -e $prev/previous.txt ]] || { echo "エラー: 再レビューは 1 回までです（前回は確認のレビューです）。残る指摘はユーザーに伝えてください" >&2; exit 1; }
-  [[ ! -s $prev/followup.txt ]] || { echo "エラー: 再レビューは 1 回までです（確認のレビューを作成済み: $(cat "$prev/followup.txt")）。作ったフォルダを使うか、残る指摘をユーザーに伝えてください" >&2; exit 1; }
+  # 同じ回からの 2 つ目の確認のレビューは作らない
+  [[ ! -s $prev/followup.txt ]] || { echo "エラー: この回の確認のレビューは作成済みです: $(cat "$prev/followup.txt")。まだレビューしていなければそのフォルダで続け、レビュー済みなら、そのフォルダを --followup に指定してください" >&2; exit 1; }
+  # 再レビューは 3 回まで。previous.txt をたどって、前回までの確認のレビューの数を数える
+  done_count=0 p=$prev
+  while [[ -e $p/previous.txt ]]; do
+    done_count=$((done_count + 1))
+    ((done_count < 3)) || { echo "エラー: 再レビューは 3 回までです（前回が 3 回目の確認のレビューです）。残る指摘はユーザーに伝えてください" >&2; exit 1; }
+    p=$(cat "$p/previous.txt")
+  done
 fi
 
 # ~/.claude/skills のシンボリックリンク経由で呼ばれても、リンク先のリポジトリに保存する
@@ -43,6 +49,7 @@ if [[ -n $prev ]]; then
   cp "$prev/requirements.md" "$prev/design.md" "$dir/"
   echo "$prev" >"$dir/previous.txt"
   echo "$dir" >"$prev/followup.txt"
+  echo "再レビュー: --followup でつないだ $((done_count + 1)) 回目（ゼロからの回は含まない。合わせて 3 回まで）"
   echo "要件（前回から写した）: $dir/requirements.md"
   echo "設計書（前回から写した。Read してから、直した節を Edit する）: $dir/design.md"
   echo "修正の一覧: $dir/fixes.md"
