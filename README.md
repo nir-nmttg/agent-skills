@@ -13,7 +13,7 @@ Claude Code と Codex 向けの、特定のプロジェクトに依存しない�
 | --- | --- | --- |
 | [開発](#自動で使われるスキル) | 設計・実装・確認・レビュー・報告 | — |
 | [整備（リファクタリング）](#リファクタリング用スキル) | 振る舞いを変えずにコード・テスト・文書を整える | — |
-| [GitHub の対応・Web の調査など](#指定して使うスキル) | Issue / PR の一覧と自動対応、Web の調査、このスキル集の更新 | — |
+| [GitHub の確認・Web の調査など](#指定して使うスキル) | Issue / PR の一覧、Web の調査、このスキル集の更新 | — |
 | [依存の更新](#codex-用スキル一覧) | — | ランタイムと依存を更新する |
 | [開発以外](#開発以外のスキル) | — | ファイルを内容から改名する |
 
@@ -55,8 +55,8 @@ Claude Code は Opus 5.5 の推論レベル high で動かすことを推奨す�
 
    | 前提 | 使うスキル |
    | --- | --- |
-   | `perl` | plan-cross-review・haiku-implementation・architecture-alignment-cross-review・implementation-cross-review・codebase-cleanup-workflow・gh-issue-autofix |
-   | `jq` | haiku-implementation・gh-issue-autofix、クロスレビューの Codex の担当（architecture-alignment-cross-review の Sol を含む） |
+   | `perl` | plan-cross-review・haiku-implementation・architecture-alignment-cross-review・implementation-cross-review・codebase-cleanup-workflow |
+   | `jq` | haiku-implementation、クロスレビューの Codex の担当（architecture-alignment-cross-review の Sol を含む） |
    | `codex` のログイン | クロスレビューの Codex の担当（architecture-alignment-cross-review の Sol を含む） |
    | メインが auto モード | haiku-implementation、codebase-cleanup-workflow（ないときは Haiku に実装を任せない） |
 
@@ -67,11 +67,10 @@ Claude Code は Opus 5.5 の推論レベル high で動かすことを推奨す�
 
    | 前提 | 使うスキル |
    | --- | --- |
-   | `gh` のログイン | gh-todo・gh-issue-autofix、haiku-check で CI のログを見るとき |
+   | `gh` のログイン | gh-todo、haiku-check で CI のログを見るとき |
    | Claude デスクトップアプリ | session-status-emoji |
    | 組み込みブラウザか Claude in Chrome | browser-readonly-research |
-   | 組み込みブラウザ | ui-behavior-check・gh-issue-autofix（ないときは動作確認を未検証にする） |
-   | 権限の確認が出ない権限モード（auto モードなど） | gh-issue-autofix（無人で動かすとき） |
+   | 組み込みブラウザ | ui-behavior-check（ないときは動作確認を未検証にする） |
    | Python 3.9 以降 | Codex の minor-version-upgrade・rename-files-by-content |
    | 対象が git リポジトリで、未コミットの変更がない | codebase-cleanup-workflow |
 
@@ -140,13 +139,12 @@ flowchart LR
 
 ### 指定して使うスキル
 
-次の作業の提案、GitHub の Issue / PR の対応、Web での調査、このスキル集の更新など、必要なときに呼ぶ。
+次の作業の提案、GitHub の Issue / PR の一覧、Web での調査、このスキル集の更新など、必要なときに呼ぶ。
 
 | スキル | できること |
 | --- | --- |
 | [whats-next](.claude/skills/whats-next/SKILL.md) | 進捗と次のアクションを 1 つ示し、承認後に進める |
 | [gh-todo](.claude/skills/gh-todo/SKILL.md) | レビュー依頼・メンション・自分の Issue / PR を一覧にする |
-| [gh-issue-autofix](.claude/skills/gh-issue-autofix/SKILL.md) | `agent:autofix` ラベルの Issue を 1 件、質問せずに対応し、同じラベルのドラフト PR にする |
 | [browser-readonly-research](.claude/skills/browser-readonly-research/SKILL.md) | Web ページを読むだけで調べてまとめる |
 | [skills-update](.claude/skills/skills-update/SKILL.md) | このスキル集を最新に取り込み、Claude Code・Codex へリンクし直して、使えるスキルを確かめる |
 
@@ -170,7 +168,7 @@ Codex 用は `$スキル名` で指定したときだけ使う。
 
 | リポジトリ | 内容 |
 | --- | --- |
-| [security-audit-workflow](https://github.com/nir-nmttg/security-audit-workflow) | Cloudflare の security-audit で監査し、結果を GitHub の Issue にまとめて調べ直す、Claude Code・Codex 向けのスキル集（`agent:autofix` が付いた修正 Issue は gh-issue-autofix で対応できる） |
+| [security-audit-workflow](https://github.com/nir-nmttg/security-audit-workflow) | Cloudflare の security-audit で監査し、結果を GitHub の Issue にまとめて調べ直す、Claude Code・Codex 向けのスキル集 |
 | [README.md を長期記憶にする AGENTS.md](https://gist.github.com/nir-nmttg/84d8e13fa9904cbfe56d05b1a7e90970) | 各ディレクトリの README.md を、設計判断・注意点・責務境界を蓄える長期記憶として、AI に作業前に読ませ、作業後に更新させる AGENTS.md の例 |
 
 ## スキルの追加・変更
