@@ -64,7 +64,7 @@ Codex が指示・採否・反映を受け持つ。
    | `codex` のログイン | クロスレビューの Codex の担当、plan-review・architecture-alignment-review・implementation-review |
    | Git と Python 3.9 以降 | luna-implementation・luna-check と Codex のレビュー 3 本 |
    | GPT-6 Luna を選べる Codex のサブエージェント | luna-explore・luna-implementation・luna-check |
-   | メインが auto モード | haiku-implementation、codebase-cleanup-workflow（ないときは Haiku に実装を任せない） |
+   | メインが auto モードと確認できる | haiku-implementation、codebase-cleanup-workflow で実装を Haiku に委任するとき |
 
    ほかの前提は、次のスキルや場面でだけ要る（自動で使われるスキルの分も含む）。
 
@@ -124,7 +124,7 @@ flowchart LR
 | [haiku-explore](.claude/skills/haiku-explore/SKILL.md) | コードの広い検索を Haiku 5.5 に任せ、結論と場所だけを受け取る | 場所の見当がつかない検索 |
 | [plan-cross-review](.claude/skills/plan-cross-review/SKILL.md) | 設計を Astra と Fable にレビューさせる | 設計・実装計画を示す前 |
 | [haiku-implementation](.claude/skills/haiku-implementation/SKILL.md) | 実装と文書の編集を Haiku 5.5 に任せ、手分けして進める | 指示書に書けて確かめられる実装・文書の編集 |
-| [haiku-check](.claude/skills/haiku-check/SKILL.md) | テスト・lint・CI ログの確認を Haiku 5.5 に任せる | 長い出力を読まないと結論が出ない確認 |
+| [haiku-check](.claude/skills/haiku-check/SKILL.md) | テスト・lint・CI ログの確認を Haiku 5.5 に任せる | 長い出力の確認や失敗の切り分け |
 | [architecture-alignment-cross-review](.claude/skills/architecture-alignment-cross-review/SKILL.md) | 差分が既存の設計に沿っているかを Sol と Opus に確かめさせて直す | 構造を選ぶ実装のテストの後 |
 | [ui-behavior-check](.claude/skills/ui-behavior-check/SKILL.md) | 開発サーバーを起動し、画面を操作して動作を確かめる | Web の画面に出る変更の後 |
 | [implementation-cross-review](.claude/skills/implementation-cross-review/SKILL.md) | 差分を Sol と Opus（リスクの大きい変更は Astra と Fable）にレビューさせて直す | 完了報告・コミット・PR の前 |
