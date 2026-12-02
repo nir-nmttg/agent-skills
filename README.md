@@ -13,7 +13,7 @@ Claude Code と Codex 向けの、特定のプロジェクトに依存しない�
 | --- | --- | --- |
 | 開発 | [設計・実装・確認・レビュー・報告](#自動で使われるスキル) | [設計・実装・確認・レビュー・報告](#codex-用スキル一覧) |
 | 整備（リファクタリング） | [コード・テスト・文書を整える](#リファクタリング用スキル) | [コード・テスト・文書を整える](#codex-用スキル一覧) |
-| [GitHub の確認・Web の調査など](#指定して使うスキル) | Issue / PR の一覧、Web の調査、このスキル集の更新 | — |
+| [GitHub の確認・スキル集の更新](#指定して使うスキル) | Issue / PR の一覧、このスキル集の更新 | — |
 | [開発以外](#開発以外のスキル) | — | ファイルを内容から改名する |
 
 Claude は作業の一部を次のサブエージェントや Codex CLI に任せ、指示・採否・反映を受け持つ。
@@ -75,7 +75,6 @@ Codex が指示・採否・反映を受け持つ。
    | --- | --- |
    | `gh` のログイン | gh-todo、haiku-check・luna-check で CI のログを見るとき |
    | Claude Code・Codex の各デスクトップアプリ | session-status-emoji |
-   | 組み込みブラウザか Claude in Chrome | browser-readonly-research |
    | 組み込みブラウザ | ui-behavior-check（ないときは動作確認を未検証にする） |
    | Python 3.9 以降 | rename-files-by-content、Codex の codebase-cleanup-workflow |
    | macOS または Linux（WSL を含む） | luna-implementation の worktree 補助スクリプト、Codex の codebase-cleanup-workflow |
@@ -146,13 +145,12 @@ flowchart LR
 
 ### 指定して使うスキル
 
-次の作業の提案、GitHub の Issue / PR の一覧、Web での調査、このスキル集の更新など、必要なときに呼ぶ。
+次の作業の提案、GitHub の Issue / PR の一覧、このスキル集の更新など、必要なときに呼ぶ。
 
 | スキル | できること |
 | --- | --- |
 | [whats-next](.claude/skills/whats-next/SKILL.md) | 進捗と次のアクションを 1 つ示し、承認後に進める |
 | [gh-todo](.claude/skills/gh-todo/SKILL.md) | レビュー依頼・メンション・自分の Issue / PR を一覧にする |
-| [browser-readonly-research](.claude/skills/browser-readonly-research/SKILL.md) | Web ページを読むだけで調べてまとめる |
 | [skills-update](.claude/skills/skills-update/SKILL.md) | このスキル集を最新に取り込み、Claude Code・Codex へリンクし直して、使えるスキルを確かめる |
 
 ## Codex 用スキル一覧
