@@ -12,7 +12,7 @@ Claude Code と Codex 向けの、特定のプロジェクトに依存しない�
 | 作業 | Claude Code | Codex |
 | --- | --- | --- |
 | 開発 | [設計・実装・確認・レビュー・報告](#自動で使われるスキル) | [設計・実装・確認・レビュー・報告](#codex-用スキル一覧) |
-| [整備（リファクタリング）](#リファクタリング用スキル) | 振る舞いを変えずにコード・テスト・文書を整える | — |
+| 整備（リファクタリング） | [コード・テスト・文書を整える](#リファクタリング用スキル) | [コード・テスト・文書を整える](#codex-用スキル一覧) |
 | [GitHub の確認・Web の調査など](#指定して使うスキル) | Issue / PR の一覧、Web の調査、このスキル集の更新 | — |
 | [開発以外](#開発以外のスキル) | — | ファイルを内容から改名する |
 
@@ -77,8 +77,8 @@ Codex が指示・採否・反映を受け持つ。
    | Claude Code・Codex の各デスクトップアプリ | session-status-emoji |
    | 組み込みブラウザか Claude in Chrome | browser-readonly-research |
    | 組み込みブラウザ | ui-behavior-check（ないときは動作確認を未検証にする） |
-   | Python 3.9 以降 | rename-files-by-content |
-   | macOS または Linux（WSL を含む） | luna-implementation の worktree 補助スクリプト |
+   | Python 3.9 以降 | rename-files-by-content、Codex の codebase-cleanup-workflow |
+   | macOS または Linux（WSL を含む） | luna-implementation の worktree 補助スクリプト、Codex の codebase-cleanup-workflow |
    | 対象が git リポジトリで、未コミットの変更がない | codebase-cleanup-workflow |
 
    </details>
@@ -158,7 +158,7 @@ flowchart LR
 ## Codex 用スキル一覧
 
 「使う場面」の条件に当てはまるスキルは、依頼がなくても自動で使う。\
-使いたいスキルを指定する場合は `$スキル名` と書く。
+使う場面が「—」のスキルは、`$スキル名` で指定して使う。
 
 | スキル | できること | 使う場面 |
 | --- | --- | --- |
@@ -171,6 +171,13 @@ flowchart LR
 | [ui-behavior-check](.agents/skills/ui-behavior-check/SKILL.md) | 開発環境の画面を操作して表示と挙動を確かめる | Web の画面に出る変更の後 |
 | [implementation-review](.agents/skills/implementation-review/SKILL.md) | 差分を Sol と Terra、高リスクな変更は Astra と Sol にレビューさせる | 動作や説明の意味が変わる変更の完了前 |
 | [japanese-report](.agents/skills/japanese-report/SKILL.md) | 前提・変更前後・確認結果を文章・表・図で伝える | 報告・進捗・質問、英語の指示のあと |
+| [codebase-cleanup-workflow](.agents/skills/codebase-cleanup-workflow/SKILL.md) | 6 種類のリファクタリングを順に適用し、検証とコミットを工程ごとに記録する | — |
+| [architecture-alignment-refactor](.agents/skills/architecture-alignment-refactor/SKILL.md) | 既存の設計方針から外れた責務や依存関係を直す | — |
+| [overengineering-refactor](.agents/skills/overengineering-refactor/SKILL.md) | 契約を保ちながら過剰な抽象化や未使用コードを取り除く | — |
+| [code-structure-refactor](.agents/skills/code-structure-refactor/SKILL.md) | 分割と共通化で責務の混在や重複を整理する | — |
+| [test-suite-refactor](.agents/skills/test-suite-refactor/SKILL.md) | 同じ不具合を検出できるようテストの重複を整理する | — |
+| [code-order-refactor](.agents/skills/code-order-refactor/SKILL.md) | 順序に依存する挙動を保って宣言を並べ替える | — |
+| [docs-align-with-code](.agents/skills/docs-align-with-code/SKILL.md) | 利用・開発・運用文書を現在の実装に合わせる | — |
 
 ## 開発以外のスキル
 
