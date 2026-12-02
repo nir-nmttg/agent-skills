@@ -46,13 +46,13 @@ bash "${CLAUDE_SKILL_DIR}/scripts/review.sh" --model <gpt-6.2-sol|gpt-6.2-astra>
 
 ## 判断する
 
-要件との食い違いと指摘が起きる条件を対象コードで確かめ、`${CLAUDE_SKILL_DIR}/references/judgment.md` に沿って採否を決める。上位の組を使った理由を `decisions.md` に残す。
+要件との食い違いと指摘が起きる条件を対象コードで確かめ、スキルの実体を基準に `${CLAUDE_SKILL_DIR}/../../../references/review-judgment.md` を読んで採否を決める。上位の組を使った理由を `decisions.md` に残す。採用した指摘の確認に必要なテストを足し、それ以外のテスト不足は `decisions.md` に記録して報告では件数にまとめる。
 
 この会話の実装の続きなら採用した指摘を修正し、影響範囲を確認する。レビューだけの依頼、他者の変更、設計やユーザーの決定を変える指摘は修正案として示す。
 
 ## 再レビュー
 
-共通手順の条件に当たる場合に `${CLAUDE_SKILL_DIR}/references/followup.md` を読む。同じ変更に 1 回まで。初回に結果を返した GPT モデル 1 体を使う。GPT が結果を返さなければ最初の組の GPT モデル、担当を一人に指定されていればその担当を使う。
+要否・範囲・上限はスキルの実体を基準に `${CLAUDE_SKILL_DIR}/../../../references/review-followup.md` を読む。再レビューするときは `${CLAUDE_SKILL_DIR}/references/followup.md` に従う。初回に結果を返した GPT モデル 1 体を使う。GPT が結果を返さなければ最初の組の GPT モデル、担当を一人に指定されていればその担当を使う。
 
 ```bash
 bash "${CLAUDE_SKILL_DIR}/scripts/new-run.sh" --followup <初回の実行フォルダ> <slug>-r2

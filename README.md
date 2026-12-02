@@ -128,7 +128,7 @@ flowchart LR
 | [architecture-alignment-cross-review](.claude/skills/architecture-alignment-cross-review/SKILL.md) | 差分が既存の設計に沿っているかを Sol と Opus に確かめさせて直す | 構造を選ぶ実装のテストの後 |
 | [ui-behavior-check](.claude/skills/ui-behavior-check/SKILL.md) | 開発サーバーを起動し、画面を操作して動作を確かめる | Web の画面に出る変更の後 |
 | [implementation-cross-review](.claude/skills/implementation-cross-review/SKILL.md) | 差分を Sol と Opus（リスクの大きい変更は Astra と Fable）にレビューさせて直す | 完了報告・コミット・PR の前 |
-| [japanese-report](.claude/skills/japanese-report/SKILL.md) | 報告を自然な日本語で書く | 結果を報告する前、英語の指示のあと |
+| [japanese-report](.claude/skills/japanese-report/SKILL.md) | 前提・変更前後・確認結果を文章・表・図で伝える | 報告・進捗・質問、英語の指示のあと |
 
 ### リファクタリング用スキル
 
@@ -170,7 +170,7 @@ flowchart LR
 | [architecture-alignment-review](.agents/skills/architecture-alignment-review/SKILL.md) | 既存設計に沿う変更か Sol と Terra に確認させる | 構造上の判断を含む変更のテスト後 |
 | [ui-behavior-check](.agents/skills/ui-behavior-check/SKILL.md) | 開発環境の画面を操作して表示と挙動を確かめる | Web の画面に出る変更の後 |
 | [implementation-review](.agents/skills/implementation-review/SKILL.md) | 差分を Sol と Terra、高リスクな変更は Astra と Sol にレビューさせる | 動作や説明の意味が変わる変更の完了前 |
-| [japanese-report](.agents/skills/japanese-report/SKILL.md) | 報告や質問を自然な日本語に整える | 途中経過・完了報告・質問を書くとき |
+| [japanese-report](.agents/skills/japanese-report/SKILL.md) | 前提・変更前後・確認結果を文章・表・図で伝える | 報告・進捗・質問、英語の指示のあと |
 
 ## 開発以外のスキル
 
