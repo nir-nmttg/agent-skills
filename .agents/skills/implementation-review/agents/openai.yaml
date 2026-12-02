@@ -1,0 +1,6 @@
+interface:
+  short_description: "[--base <ref> | --commit <sha> | --uncommitted] [--effort <値>]"
+  default_prompt: "$implementation-review を使って、この差分の不具合や回帰をレビューしてください。"
+
+policy:
+  allow_implicit_invocation: true

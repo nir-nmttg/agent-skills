@@ -1,0 +1,6 @@
+interface:
+  short_description: "[--only astra|sol] [--effort <level>] [--cd <dir>] [設計書]"
+  default_prompt: "$plan-review を使って、この設計案を提示する前にレビューしてください。"
+
+policy:
+  allow_implicit_invocation: true

@@ -1,8 +1,8 @@
 #!/usr/bin/env bash
-# Claude Code / Codex のスキル（Claude Code はサブエージェントの定義も）を、それぞれのユーザー用ディレクトリへリンクする。
+# Claude Code / Codex のスキルとサブエージェントの定義を、それぞれのユーザー用ディレクトリへリンクする。
 #
 # 使い方: scripts/link-skills.sh [--all | --claude | --codex]
-#   - 省略時は両方。Claude: ~/.claude/skills と ~/.claude/agents、Codex: ~/.agents/skills
+#   - 省略時は両方。Claude: ~/.claude/skills と ~/.claude/agents、Codex: ~/.agents/skills と ~/.codex/agents
 #   - 未リンクのスキル・エージェントはリンクを作る（このリポジトリを指すリンクは張り直す）
 #   - 同名で切れたリンクは、別の場所を指していても張り直す（リポジトリを移したとき）
 #   - 同名の別ファイル・ディレクトリや、別の場所への切れていないリンクがあれば、触らずに警告する
@@ -22,7 +22,7 @@ case "${1:---all}" in
   --codex) target=codex ;;
   -h|--help)
     echo "使い方: scripts/link-skills.sh [--all | --claude | --codex]"
-    echo "省略時は両方。Claude → ~/.claude/skills・~/.claude/agents、Codex → ~/.agents/skills"
+    echo "省略時は両方。Claude → ~/.claude/skills・~/.claude/agents、Codex → ~/.agents/skills・~/.codex/agents"
     exit 0 ;;
   *) echo "不明な引数: $1" >&2; exit 2 ;;
 esac
@@ -55,11 +55,11 @@ tracked() {
   grep -qxF -- "$1" <<<"$tracked_files"
 }
 
-# link_entries <src_dir> <dest_dir> <label> <skills | agents>
-# skills は SKILL.md のあるフォルダを、agents は <名前>.md のファイルを、同じ名前でリンクする
+# link_entries <src_dir> <dest_dir> <label> <skills | md | toml>
+# skills は SKILL.md のあるフォルダを、md / toml は同じ拡張子のファイルをリンクする
 link_entries() {
   local src_dir=$1 dest_dir=$2 label=$3 kind=$4
-  local entry name dest current link rel what
+  local entry name dest current link rel what retarget
 
   echo "[$label] $dest_dir"
   mkdir -p "$dest_dir"
@@ -68,13 +68,14 @@ link_entries() {
     if [[ $kind == skills ]]; then
       [[ -f "$entry/SKILL.md" ]] || continue
     else
-      [[ -f "$entry" && "$entry" == *.md ]] || continue
+      [[ -f "$entry" && "$entry" == *."$kind" ]] || continue
     fi
     name=$(basename "$entry")
     dest="$dest_dir/$name"
+    retarget=false
 
     rel=${entry#"$repo_root"/}
-    [[ $kind == agents ]] || rel=$rel/SKILL.md
+    [[ $kind != skills ]] || rel=$rel/SKILL.md
     if ! tracked "$rel"; then
       if [[ -L "$dest" && "$dest" -ef "$entry" ]]; then
         what=ディレクトリ
@@ -97,7 +98,7 @@ link_entries() {
         echo "relinked ${name}（リンク切れ: ${current}）"
         continue
       fi
-      if [[ "$current" != "$src_dir"/* ]]; then
+      if [[ $kind == toml || "$current" != "$src_dir"/* ]]; then
         echo "skip $name: 別の場所へのリンクがあります（${current}）" >&2
         continue
       fi
@@ -108,12 +109,21 @@ link_entries() {
         echo "skip $name: git で追跡していない ${rel%/SKILL.md} を指すリンクがあります（張り替えるなら、そのリンクを消してから再実行）" >&2
         continue
       fi
+      retarget=true
     elif [[ -e "$dest" ]]; then
       echo "skip $name: 同名のファイルかディレクトリがあります（${dest}）" >&2
       continue
     fi
 
-    ln -sfn "$entry" "$dest"
+    if $retarget; then
+      ln -sfn "$entry" "$dest"
+    elif ! ln -s "$entry" "$dest_dir/"; then
+      if [[ -e "$dest" || -L "$dest" ]]; then
+        echo "skip $name: 同名のファイルかリンクが作られました（${dest}）" >&2
+        continue
+      fi
+      return 1
+    fi
     echo "added   $name"
   done
 
@@ -128,8 +138,9 @@ link_entries() {
 
 if [[ "$target" == all || "$target" == claude ]]; then
   link_entries "$repo_root/.claude/skills" "${CLAUDE_CONFIG_DIR:-$HOME/.claude}/skills" "Claude Code" skills
-  link_entries "$repo_root/.claude/agents" "${CLAUDE_CONFIG_DIR:-$HOME/.claude}/agents" "Claude Code（エージェント）" agents
+  link_entries "$repo_root/.claude/agents" "${CLAUDE_CONFIG_DIR:-$HOME/.claude}/agents" "Claude Code（エージェント）" md
 fi
 if [[ "$target" == all || "$target" == codex ]]; then
   link_entries "$repo_root/.agents/skills" "$HOME/.agents/skills" "Codex" skills
+  link_entries "$repo_root/.codex/agents" "${CODEX_HOME:-$HOME/.codex}/agents" "Codex（エージェント）" toml
 fi
