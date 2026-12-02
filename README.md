@@ -11,10 +11,9 @@ Claude Code と Codex 向けの、特定のプロジェクトに依存しない�
 
 | 作業 | Claude Code | Codex |
 | --- | --- | --- |
-| [開発](#自動で使われるスキル) | 設計・実装・確認・レビュー・報告 | — |
+| 開発 | [設計・実装・確認・レビュー・報告](#自動で使われるスキル) | [設計・実装・確認・レビュー・報告](#codex-用スキル一覧) |
 | [整備（リファクタリング）](#リファクタリング用スキル) | 振る舞いを変えずにコード・テスト・文書を整える | — |
 | [GitHub の確認・Web の調査など](#指定して使うスキル) | Issue / PR の一覧、Web の調査、このスキル集の更新 | — |
-| [依存の更新](#codex-用スキル一覧) | — | ランタイムと依存を更新する |
 | [開発以外](#開発以外のスキル) | — | ファイルを内容から改名する |
 
 Claude は作業の一部を次のサブエージェントや Codex CLI に任せ、指示・採否・反映を受け持つ。
@@ -27,6 +26,10 @@ Claude は作業の一部を次のサブエージェントや Codex CLI に任�
 
 Claude Code は Opus 5.5 の推論レベル high で動かすことを推奨する。
 
+Codex では、探索・実装・確認を GPT-6 Luna（max）に任せる。\
+設計と高リスクな差分は Astra と Sol、通常の差分と既存設計への適合は Sol と Terra が、ルートと同じ推論レベルでレビューする。\
+Codex が指示・採否・反映を受け持つ。
+
 ## はじめに
 
 1. メインの checkout の直下でリンクする。
@@ -35,7 +38,7 @@ Claude Code は Opus 5.5 の推論レベル high で動かすことを推奨す�
    scripts/link-skills.sh
    ```
 
-   Claude Code 用は `~/.claude/skills/`・`~/.claude/agents/`、Codex 用は `~/.agents/skills/` にリンクされる。\
+   Claude Code 用は `~/.claude/skills/`・`~/.claude/agents/`、Codex 用は `~/.agents/skills/`・`~/.codex/agents/` にリンクされる。\
    スキルの追加・改名・削除のあとも再実行し、反映されなければ新しいセッションを始めるか Codex を再起動する。\
    導入したあとは、Claude Code から skills-update を呼べば、取り込み・リンク・確認を 1 回で済ませられる。
 
@@ -44,6 +47,7 @@ Claude Code は Opus 5.5 の推論レベル high で動かすことを推奨す�
 
    - git worktree からは実行できない。
    - `CLAUDE_CONFIG_DIR` があれば、Claude Code 用はその配下にリンクする。
+   - `CODEX_HOME` があれば、Codex のサブエージェントはその配下にリンクする。
    - `--claude` / `--codex` で片方だけにできる。
    - 既存の同名ファイルや、別の場所への有効なリンクは上書きしない。
    - git で追跡していないスキル・エージェントは新しくリンクしない（すでにあるリンクは残して知らせる）。
@@ -51,13 +55,15 @@ Claude Code は Opus 5.5 の推論レベル high で動かすことを推奨す�
    </details>
 
 2. skills-preflight（[Claude Code](.claude/skills/skills-preflight/SKILL.md)・[Codex](.agents/skills/skills-preflight/SKILL.md)）で、必要なコマンド・ログイン・リンクを確かめる（Claude Code では足りないコマンドとリンクを了承を得てから入れる）。\
-   自動で使われるクロスレビューと、Haiku への実装の委任には、次の前提が要る（細かい条件は各 SKILL.md にある）。
+   自動で使われるレビューと、Haiku・Luna への実装の委任には、次の前提が要る（細かい条件は各 SKILL.md にある）。
 
    | 前提 | 使うスキル |
    | --- | --- |
    | `perl` | plan-cross-review・haiku-implementation・architecture-alignment-cross-review・implementation-cross-review・codebase-cleanup-workflow |
    | `jq` | haiku-implementation、クロスレビューの Codex の担当（architecture-alignment-cross-review の Sol を含む） |
-   | `codex` のログイン | クロスレビューの Codex の担当（architecture-alignment-cross-review の Sol を含む） |
+   | `codex` のログイン | クロスレビューの Codex の担当、plan-review・architecture-alignment-review・implementation-review |
+   | Git と Python 3.9 以降 | luna-implementation・luna-check と Codex のレビュー 3 本 |
+   | GPT-6 Luna を選べる Codex のサブエージェント | luna-explore・luna-implementation・luna-check |
    | メインが auto モード | haiku-implementation、codebase-cleanup-workflow（ないときは Haiku に実装を任せない） |
 
    ほかの前提は、次のスキルや場面でだけ要る（自動で使われるスキルの分も含む）。
@@ -67,11 +73,12 @@ Claude Code は Opus 5.5 の推論レベル high で動かすことを推奨す�
 
    | 前提 | 使うスキル |
    | --- | --- |
-   | `gh` のログイン | gh-todo、haiku-check で CI のログを見るとき |
-   | Claude デスクトップアプリ | session-status-emoji |
+   | `gh` のログイン | gh-todo、haiku-check・luna-check で CI のログを見るとき |
+   | Claude Code・Codex の各デスクトップアプリ | session-status-emoji |
    | 組み込みブラウザか Claude in Chrome | browser-readonly-research |
    | 組み込みブラウザ | ui-behavior-check（ないときは動作確認を未検証にする） |
-   | Python 3.9 以降 | Codex の minor-version-upgrade・rename-files-by-content |
+   | Python 3.9 以降 | rename-files-by-content |
+   | macOS または Linux（WSL を含む） | luna-implementation の worktree 補助スクリプト |
    | 対象が git リポジトリで、未コミットの変更がない | codebase-cleanup-workflow |
 
    </details>
@@ -150,11 +157,20 @@ flowchart LR
 
 ## Codex 用スキル一覧
 
-すべて `$スキル名` で指定したときだけ使う。
+「使う場面」の条件に当てはまるスキルは、依頼がなくても自動で使う。\
+使いたいスキルを指定する場合は `$スキル名` と書く。
 
-| スキル | できること |
-| --- | --- |
-| [minor-version-upgrade](.agents/skills/minor-version-upgrade/SKILL.md) | ランタイムと依存を、互換性を保つ範囲で更新する |
+| スキル | できること | 使う場面 |
+| --- | --- | --- |
+| [session-status-emoji](.agents/skills/session-status-emoji/SKILL.md) | チャット名に作業段階の絵文字を付ける | デスクトップアプリでの開始・段階変更・終了時 |
+| [luna-explore](.agents/skills/luna-explore/SKILL.md) | 広い検索を Luna に任せ、結論と根拠の場所を受け取る | 場所の見当がつかないコードの調査 |
+| [plan-review](.agents/skills/plan-review/SKILL.md) | 設計案を Astra と Sol にレビューさせる | 設計や実装計画の提示・実装前 |
+| [luna-implementation](.agents/skills/luna-implementation/SKILL.md) | 実装・文書の編集を Luna に任せ、確認した差分を反映する | 要件と確認方法が明確な編集 |
+| [luna-check](.agents/skills/luna-check/SKILL.md) | テスト・lint・CI ログの確認を Luna に任せる | 長い出力の確認・失敗の切り分け |
+| [architecture-alignment-review](.agents/skills/architecture-alignment-review/SKILL.md) | 既存設計に沿う変更か Sol と Terra に確認させる | 構造上の判断を含む変更のテスト後 |
+| [ui-behavior-check](.agents/skills/ui-behavior-check/SKILL.md) | 開発環境の画面を操作して表示と挙動を確かめる | Web の画面に出る変更の後 |
+| [implementation-review](.agents/skills/implementation-review/SKILL.md) | 差分を Sol と Terra、高リスクな変更は Astra と Sol にレビューさせる | 完了報告・コミット・PR の前 |
+| [japanese-report](.agents/skills/japanese-report/SKILL.md) | 報告や質問を自然な日本語に整える | 途中経過・完了報告・質問を書くとき |
 
 ## 開発以外のスキル
 

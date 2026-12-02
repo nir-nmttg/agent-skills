@@ -1,0 +1,6 @@
+interface:
+  short_description: "[書き直す範囲] 報告や質問を自然な日本語に整える"
+  default_prompt: "$japanese-report を使って、直前の報告を自然な日本語で書き直してください。"
+
+policy:
+  allow_implicit_invocation: true

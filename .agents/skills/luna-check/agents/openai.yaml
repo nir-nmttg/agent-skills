@@ -1,0 +1,6 @@
+interface:
+  short_description: "[--cd <dir>] [確認内容] Luna にテストや CI ログ確認を任せる"
+  default_prompt: "$luna-check を使って、関連するテストを実行し失敗があれば切り分けてください。"
+
+policy:
+  allow_implicit_invocation: true
