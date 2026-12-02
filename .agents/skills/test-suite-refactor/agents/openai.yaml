@@ -1,0 +1,6 @@
+interface:
+  short_description: "[対象のパス・範囲] 不具合の検出力を保ってテストを整理する"
+  default_prompt: "$test-suite-refactor を使って、検出力を保ちながら重複するテストを整理してください。"
+
+policy:
+  allow_implicit_invocation: false
