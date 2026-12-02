@@ -169,7 +169,7 @@ flowchart LR
 | [luna-check](.agents/skills/luna-check/SKILL.md) | テスト・lint・CI ログの確認を Luna に任せる | 長い出力の確認・失敗の切り分け |
 | [architecture-alignment-review](.agents/skills/architecture-alignment-review/SKILL.md) | 既存設計に沿う変更か Sol と Terra に確認させる | 構造上の判断を含む変更のテスト後 |
 | [ui-behavior-check](.agents/skills/ui-behavior-check/SKILL.md) | 開発環境の画面を操作して表示と挙動を確かめる | Web の画面に出る変更の後 |
-| [implementation-review](.agents/skills/implementation-review/SKILL.md) | 差分を Sol と Terra、高リスクな変更は Astra と Sol にレビューさせる | 完了報告・コミット・PR の前 |
+| [implementation-review](.agents/skills/implementation-review/SKILL.md) | 差分を Sol と Terra、高リスクな変更は Astra と Sol にレビューさせる | 動作や説明の意味が変わる変更の完了前 |
 | [japanese-report](.agents/skills/japanese-report/SKILL.md) | 報告や質問を自然な日本語に整える | 途中経過・完了報告・質問を書くとき |
 
 ## 開発以外のスキル
