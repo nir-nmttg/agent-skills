@@ -42,11 +42,11 @@ bash "${CLAUDE_SKILL_DIR}/scripts/review.sh" --model <gpt-6.2-astra|gpt-6.2-sol>
 
 ## 判断する
 
-要件ごとの判定が食い違えば、該当する R 番号を設計とコードで確かめる。重要度と採否は `${CLAUDE_SKILL_DIR}/../implementation-cross-review/references/judgment.md` に従う。提示前の自分の案なら採用した指摘を反映して提示する。レビューだけの依頼では原文を保ち、変更案を返す。
+要件ごとの判定が食い違えば、該当する R 番号を設計とコードで確かめる。重要度と採否はスキルの実体を基準に `${CLAUDE_SKILL_DIR}/../../../references/review-judgment.md` を読む。提示前の自分の案なら採用した指摘を反映して提示する。レビューだけの依頼では原文を保ち、変更案を返す。
 
 ## 再レビュー
 
-最初の再レビューは共通手順の条件で判断し、2 回目以降は直前の再レビューで重要度「高」を採用して直したかで判断する。同じ設計で最大 3 回。再レビューするときは `${CLAUDE_SKILL_DIR}/references/followup.md` を読む。確認の担当は Astra 1 体（指定があればその担当）。
+要否・範囲・上限はスキルの実体を基準に `${CLAUDE_SKILL_DIR}/../../../references/review-followup.md` を読む。再レビューするときは `${CLAUDE_SKILL_DIR}/references/followup.md` に従う。確認の担当は Astra 1 体（指定があればその担当）。
 
 ```bash
 bash "${CLAUDE_SKILL_DIR}/scripts/new-run.sh" --followup <直前の実行フォルダ> <slug>-r<回>
