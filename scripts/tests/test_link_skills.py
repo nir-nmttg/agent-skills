@@ -1,0 +1,395 @@
+#!/usr/bin/env python3
+"""配布 target 単位の link-skills.sh の契約を一時 checkout で確認する。"""
+from __future__ import annotations
+
+import os
+from pathlib import Path
+import shutil
+import subprocess
+import sys
+import tempfile
+import unittest
+from typing import Optional
+
+REPO_ROOT = Path(__file__).resolve().parents[2]
+
+
+class ProductLinkTests(unittest.TestCase):
+    def setUp(self) -> None:
+        self.temp = tempfile.TemporaryDirectory(prefix="product-links-")
+        self.base = Path(self.temp.name)
+        self.root = self.base / "repo"
+        self.home = self.base / "home"
+        self.claude_config = self.base / "claude-config"
+        self.codex_home = self.base / "codex-home"
+        self.root.mkdir()
+        self.home.mkdir()
+
+        scripts = self.root / "scripts"
+        scripts.mkdir()
+        for name in ("link-skills.sh", "dist-common.sh", "update-skills.sh"):
+            shutil.copy2(REPO_ROOT / "scripts" / name, scripts / name)
+        (self.root / ".agent-skills-root").write_text("root marker\n", encoding="utf-8")
+        (self.root / "dist").mkdir()
+        self.write(
+            "dist/targets.tsv",
+            "claude-code\tclaude\tCLAUDE_CONFIG_DIR\t.claude\tskills\tCLAUDE_CONFIG_DIR\t.claude\tagents\n"
+            "codex\tcodex\t-\t.agents\tskills\tCODEX_HOME\t.codex\tagents\n",
+        )
+
+        self.skill("claude-code", "japanese-report")
+        self.skill("claude-code", "delegate-exploration")
+        self.skill("claude-code", "whats-next")
+        self.agent("claude-code", "haiku-explorer.md")
+        self.agent("claude-code", "fable-reviewer.md")
+        self.file_list(
+            "claude-code",
+            [
+                "skills/japanese-report/SKILL.md",
+                "skills/delegate-exploration/SKILL.md",
+                "skills/whats-next/SKILL.md",
+                "agents/haiku-explorer.md",
+                "agents/fable-reviewer.md",
+            ],
+        )
+        self.skill("codex", "gh-todo")
+        self.skill("codex", "whats-next")
+        self.agent("codex", "luna-explorer.toml")
+        self.file_list(
+            "codex",
+            [
+                "skills/gh-todo/SKILL.md",
+                "skills/whats-next/SKILL.md",
+                "agents/luna-explorer.toml",
+            ],
+        )
+
+        self.git("init", "-q")
+        self.git("config", "user.name", "Product link tests")
+        self.git("config", "user.email", "product-link-tests@example.test")
+        self.git("add", "-A")
+        self.git("commit", "-qm", "fixture")
+
+    def tearDown(self) -> None:
+        self.temp.cleanup()
+
+    def write(self, relative: str, content: str) -> Path:
+        path = self.root / relative
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(content, encoding="utf-8")
+        return path
+
+    def skill(self, target: str, name: str) -> None:
+        self.write(f"dist/{target}/skills/{name}/SKILL.md", f"{name}\n")
+
+    def agent(self, target: str, name: str) -> None:
+        self.write(f"dist/{target}/agents/{name}", f"{name}\n")
+
+    def file_list(self, target: str, files: list[str]) -> None:
+        self.write(f"dist/{target}/files.txt", "\n".join(files) + "\n")
+
+    def git(self, *args: str) -> None:
+        subprocess.run(
+            ["git", "-C", str(self.root), *args],
+            check=True,
+            capture_output=True,
+            text=True,
+        )
+
+    def env(self, overrides: Optional[dict[str, str]] = None) -> dict[str, str]:
+        result = os.environ.copy()
+        result.update(
+            {
+                "HOME": str(self.home),
+                "CLAUDE_CONFIG_DIR": str(self.claude_config),
+                "CODEX_HOME": str(self.codex_home),
+            }
+        )
+        if overrides:
+            result.update(overrides)
+        return result
+
+    def run_linker(
+        self,
+        mode: str,
+        root: Optional[Path] = None,
+        overrides: Optional[dict[str, str]] = None,
+    ) -> subprocess.CompletedProcess[str]:
+        checkout = root or self.root
+        return subprocess.run(
+            ["bash", str(checkout / "scripts/link-skills.sh"), mode],
+            check=False,
+            capture_output=True,
+            text=True,
+            errors="replace",
+            env=self.env(overrides),
+        )
+
+    def link_is(self, path: Path, target: Path) -> None:
+        self.assertTrue(path.is_symlink(), f"expected symlink: {path}")
+        self.assertEqual(os.readlink(path), str(target.resolve()))
+
+    def make_fail_commands(self) -> tuple[Path, str]:
+        bindir = self.base / "fail-bin"
+        bindir.mkdir()
+        for command in ("mkdir", "ln", "rm"):
+            wrapper = bindir / command
+            wrapper.write_text(
+                "#!/bin/sh\n"
+                f"if [ \"${{FAIL_TOOL:-}}\" = \"{command}\" ]; then exit 37; fi\n"
+                f"exec /bin/{command} \"$@\"\n",
+                encoding="utf-8",
+            )
+            wrapper.chmod(0o755)
+        return bindir, str(bindir) + os.pathsep + os.environ["PATH"]
+
+    def test_all_links_each_selected_product_from_file_manifest(self) -> None:
+        result = self.run_linker("--all")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.link_is(self.claude_config / "skills/japanese-report", self.root / "dist/claude-code/skills/japanese-report")
+        self.link_is(self.claude_config / "skills/delegate-exploration", self.root / "dist/claude-code/skills/delegate-exploration")
+        self.link_is(self.claude_config / "agents/haiku-explorer.md", self.root / "dist/claude-code/agents/haiku-explorer.md")
+        self.link_is(self.home / ".agents/skills/gh-todo", self.root / "dist/codex/skills/gh-todo")
+        self.link_is(self.codex_home / "agents/luna-explorer.toml", self.root / "dist/codex/agents/luna-explorer.toml")
+
+    def test_registered_alias_only_relinks_that_product(self) -> None:
+        targets = self.root / "dist/targets.tsv"
+        targets.write_text(
+            targets.read_text(encoding="utf-8").replace("codex\tcodex\t-", "codex\tcodex-local\t-"),
+            encoding="utf-8",
+        )
+        self.git("add", "dist/targets.tsv")
+        self.git("commit", "-qm", "register custom alias")
+
+        claude_skills = self.claude_config / "skills"
+        codex_skills = self.home / ".agents/skills"
+        claude_skills.mkdir(parents=True)
+        codex_skills.mkdir(parents=True)
+        old_claude = (self.root / "claude/skills/japanese-report").resolve()
+        os.symlink(old_claude, claude_skills / "japanese-report")
+        os.symlink((self.root / "codex/skills/gh-todo").resolve(), codex_skills / "gh-todo")
+
+        result = self.run_linker("--codex-local")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.link_is(codex_skills / "gh-todo", self.root / "dist/codex/skills/gh-todo")
+        self.link_is(claude_skills / "japanese-report", old_claude)
+
+    def test_known_legacy_links_migrate_and_personal_links_survive(self) -> None:
+        claude_skills = self.claude_config / "skills"
+        claude_agents = self.claude_config / "agents"
+        claude_skills.mkdir(parents=True)
+        claude_agents.mkdir(parents=True)
+        os.symlink((self.root / "claude/skills/japanese-report").resolve(), claude_skills / "japanese-report")
+        os.symlink((self.root / ".claude/skills/haiku-explore").resolve(), claude_skills / "delegate-exploration")
+        os.symlink((self.root / ".claude/skills/haiku-explore").resolve(), claude_skills / "haiku-explore")
+        os.symlink((self.root / ".claude/agents/haiku-explorer.md").resolve(), claude_agents / "haiku-explorer.md")
+
+        personal_skill = self.write("claude/skills/personal-note/SKILL.md", "private\n")
+        personal_agent = self.write("claude/agents/personal-reviewer.md", "private\n")
+        os.symlink(personal_skill.resolve(), claude_skills / "personal-note")
+        os.symlink(personal_agent.resolve(), claude_agents / "personal-reviewer.md")
+        outside_file = self.base / "outside.txt"
+        outside_file.write_text("outside\n", encoding="utf-8")
+        os.symlink(outside_file, claude_skills / "external-live")
+        os.symlink("/no/such/external/skill", claude_skills / "external-broken")
+        (claude_skills / "whats-next").write_text("keep regular file", encoding="utf-8")
+
+        result = self.run_linker("--claude")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.link_is(claude_skills / "japanese-report", self.root / "dist/claude-code/skills/japanese-report")
+        self.link_is(claude_skills / "delegate-exploration", self.root / "dist/claude-code/skills/delegate-exploration")
+        self.assertFalse((claude_skills / "haiku-explore").is_symlink())
+        self.link_is(claude_agents / "haiku-explorer.md", self.root / "dist/claude-code/agents/haiku-explorer.md")
+        self.link_is(claude_skills / "personal-note", personal_skill)
+        self.link_is(claude_agents / "personal-reviewer.md", personal_agent)
+        self.assertEqual(os.readlink(claude_skills / "external-live"), str(outside_file))
+        self.assertEqual(os.readlink(claude_skills / "external-broken"), "/no/such/external/skill")
+        self.assertEqual((claude_skills / "whats-next").read_text(encoding="utf-8"), "keep regular file")
+
+    def test_known_old_alias_is_preserved_if_new_name_is_occupied(self) -> None:
+        skills = self.claude_config / "skills"
+        skills.mkdir(parents=True)
+        os.symlink((self.root / "claude/skills/haiku-explore").resolve(), skills / "haiku-explore")
+        (skills / "delegate-exploration").write_text("keep file", encoding="utf-8")
+
+        result = self.run_linker("--claude")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertTrue((skills / "haiku-explore").is_symlink())
+        self.assertEqual((skills / "delegate-exploration").read_text(encoding="utf-8"), "keep file")
+
+    def test_all_preflights_every_product_but_single_product_does_not(self) -> None:
+        codex_agent = self.root / "dist/codex/agents/luna-explorer.toml"
+        codex_agent.unlink()
+        claude_skills = self.claude_config / "skills"
+        codex_skills = self.home / ".agents/skills"
+        claude_skills.mkdir(parents=True)
+        codex_skills.mkdir(parents=True)
+        old_claude = (self.root / "claude/skills/japanese-report").resolve()
+        old_codex = (self.root / "codex/skills/gh-todo").resolve()
+        os.symlink(old_claude, claude_skills / "japanese-report")
+        os.symlink(old_codex, codex_skills / "gh-todo")
+
+        all_result = self.run_linker("--all")
+        self.assertNotEqual(all_result.returncode, 0)
+        self.link_is(claude_skills / "japanese-report", old_claude)
+        self.link_is(codex_skills / "gh-todo", old_codex)
+
+        claude_result = self.run_linker("--claude")
+        self.assertEqual(claude_result.returncode, 0, claude_result.stderr)
+        self.link_is(claude_skills / "japanese-report", self.root / "dist/claude-code/skills/japanese-report")
+        self.link_is(codex_skills / "gh-todo", old_codex)
+
+    def test_manifest_must_match_staged_package_files(self) -> None:
+        skills = self.claude_config / "skills"
+        skills.mkdir(parents=True)
+        old_link = (self.root / "claude/skills/japanese-report").resolve()
+        os.symlink(old_link, skills / "japanese-report")
+
+        self.write("dist/claude-code/files.txt", "")
+        self.git("add", "dist/claude-code/files.txt")
+        self.git("commit", "-qm", "empty manifest")
+        empty = self.run_linker("--claude")
+        self.assertNotEqual(empty.returncode, 0)
+        self.link_is(skills / "japanese-report", old_link)
+
+        untracked = self.write("dist/claude-code/skills/whats-next/assets/untracked.md", "not staged\n")
+        self.file_list("claude-code", [
+            "skills/japanese-report/SKILL.md",
+            "skills/delegate-exploration/SKILL.md",
+            "skills/whats-next/SKILL.md",
+            "skills/whats-next/assets/untracked.md",
+            "agents/haiku-explorer.md",
+            "agents/fable-reviewer.md",
+        ])
+        self.git("add", "dist/claude-code/files.txt")
+        self.git("commit", "-qm", "manifest lists unstaged file")
+        unstaged = self.run_linker("--claude")
+        self.assertNotEqual(unstaged.returncode, 0)
+        self.assertIn("untracked.md", unstaged.stderr)
+        self.link_is(skills / "japanese-report", old_link)
+
+    def test_missing_tracked_file_stops_before_linking_even_with_stale_archive_list(self) -> None:
+        skills = self.claude_config / "skills"
+        skills.mkdir(parents=True)
+        old_link = (self.root / "claude/skills/japanese-report").resolve()
+        os.symlink(old_link, skills / "japanese-report")
+        self.write("dist/claude-code/skills/japanese-report/references/local.md", "tracked but unlisted\n")
+        self.git("add", "dist/claude-code/skills/japanese-report/references/local.md")
+        self.git("commit", "-qm", "add unlisted tracked file")
+
+        (self.root / "dist/claude-code/skills/japanese-report/references/local.md").unlink()
+        result = self.run_linker("--claude")
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("local.md", result.stderr)
+        self.link_is(skills / "japanese-report", old_link)
+
+    def test_unlisted_local_addition_is_kept_out_of_public_links(self) -> None:
+        skills = self.claude_config / "skills"
+        skills.mkdir(parents=True)
+        old_link = (self.root / "claude/skills/japanese-report").resolve()
+        os.symlink(old_link, skills / "japanese-report")
+        self.write("dist/claude-code/skills/japanese-report/local-note.md", "local addition\n")
+
+        result = self.run_linker("--claude")
+        self.assertNotEqual(result.returncode, 0)
+        self.link_is(skills / "japanese-report", old_link)
+        self.assertTrue((self.root / "dist/claude-code/skills/japanese-report/local-note.md").is_file())
+
+    def test_one_skill_sparse_checkout_fails_until_product_directory_is_added(self) -> None:
+        skills = self.claude_config / "skills"
+        skills.mkdir(parents=True)
+        old_link = (self.root / "claude/skills/japanese-report").resolve()
+        os.symlink(old_link, skills / "japanese-report")
+        self.git("sparse-checkout", "init", "--cone")
+        self.git("sparse-checkout", "set", "scripts", "dist/claude-code/skills/japanese-report")
+
+        all_result = self.run_linker("--all")
+        self.assertNotEqual(all_result.returncode, 0)
+        self.link_is(skills / "japanese-report", old_link)
+
+        one_skill = self.run_linker("--claude")
+        self.assertNotEqual(one_skill.returncode, 0)
+        self.link_is(skills / "japanese-report", old_link)
+
+        self.git("sparse-checkout", "add", "dist/claude-code", "scripts")
+        complete = self.run_linker("--claude")
+        self.assertEqual(complete.returncode, 0, complete.stderr)
+        self.link_is(skills / "japanese-report", self.root / "dist/claude-code/skills/japanese-report")
+        self.assertFalse((self.root / "dist/codex/skills").exists())
+
+    def test_link_failure_reports_error_and_same_command_can_finish(self) -> None:
+        bin_dir = self.base / "fail-bin"
+        bin_dir.mkdir()
+        ln = bin_dir / "ln"
+        ln.write_text("#!/bin/sh\n[ \"${FAIL_LINK:-}\" != 1 ] || exit 41\nexec /bin/ln \"$@\"\n", encoding="utf-8")
+        ln.chmod(0o755)
+        path = str(bin_dir) + os.pathsep + os.environ["PATH"]
+
+        failed = self.run_linker("--claude", overrides={"PATH": path, "FAIL_LINK": "1"})
+        self.assertNotEqual(failed.returncode, 0)
+        self.assertNotIn("added   japanese-report", failed.stdout)
+        self.assertFalse((self.claude_config / "skills/japanese-report").is_symlink())
+
+        retried = self.run_linker("--claude")
+        self.assertEqual(retried.returncode, 0, retried.stderr)
+        self.link_is(self.claude_config / "skills/japanese-report", self.root / "dist/claude-code/skills/japanese-report")
+
+    def test_noncone_migration_includes_root_files_and_only_the_selected_product(self):
+        self.git("sparse-checkout", "set", "--no-cone", "/scripts/", "/codex/skills/")
+        self.assertFalse((self.root / ".agent-skills-root").exists())
+        self.assertNotEqual(self.run_linker("--codex").returncode, 0)
+        self.git("sparse-checkout", "add", "/.agent-skills-root", "/.gitignore", "/scripts/",
+                 "/dist/targets.tsv", "/dist/codex/")
+        result = self.run_linker("--codex")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.link_is(self.home / ".agents/skills/gh-todo", self.root / "dist/codex/skills/gh-todo")
+        self.assertFalse((self.root / "dist/claude-code/skills").exists())
+
+    def test_linker_rejects_symlinked_management_library(self):
+        lib = self.root / "scripts/dist-common.sh"
+        other = self.base / "other.sh"
+        lib.rename(other)
+        lib.symlink_to(other)
+        result = self.run_linker("--all")
+        self.assertNotEqual(result.returncode, 0)
+        self.assertFalse((self.claude_config / "skills").exists())
+        self.assertFalse((self.home / ".agents/skills").exists())
+
+    def test_worktree_checkout_is_refused(self) -> None:
+        old_link = (self.root / "claude/skills/japanese-report").resolve()
+        skills = self.claude_config / "skills"
+        skills.mkdir(parents=True)
+        os.symlink(old_link, skills / "japanese-report")
+        worktree = self.base / "worktree"
+        self.git("worktree", "add", "-qb", "test-worktree", str(worktree))
+
+        result = self.run_linker("--claude", root=worktree)
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("worktree", result.stderr)
+        self.link_is(skills / "japanese-report", old_link)
+
+    def test_updater_and_linker_share_the_checkout_lock(self) -> None:
+        if shutil.which("flock"):
+            lock = ["flock", "-n"]
+        elif shutil.which("lockf"):
+            lock = ["lockf", "-k", "-t", "0"]
+        else:
+            self.skipTest("OS のロックコマンドを使えない環境")
+        marker = str(self.root / ".agent-skills-root")
+        hold = "import sys; print('ready', flush=True); sys.stdin.read(1)"
+        with subprocess.Popen([*lock, marker, sys.executable, "-c", hold], stdin=subprocess.PIPE,
+                              stdout=subprocess.PIPE, text=True) as holder:
+            try:
+                self.assertEqual(holder.stdout.readline().strip(), "ready")
+                self.assertNotEqual(self.run_linker("--codex").returncode, 0)
+                update = subprocess.run(["bash", "scripts/update-skills.sh", "--codex"], cwd=self.root,
+                                        env=self.env(), capture_output=True, text=True)
+                self.assertNotEqual(update.returncode, 0)
+                self.assertFalse((self.home / ".agents/skills").exists())
+            finally:
+                holder.stdin.close()
+        self.assertEqual(self.run_linker("--codex").returncode, 0)
+
+
+if __name__ == "__main__":
+    unittest.main()

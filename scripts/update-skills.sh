@@ -6,13 +6,26 @@
 #   - 取り込みは git fetch origin <既定ブランチ> のあと merge --ff-only --no-autostash。
 #     未コミットの変更が衝突する・履歴が分かれているときは、作業ツリーを変えずに取り込みを飛ばす
 #   - git worktree の中から呼ばれたら、同じリポジトリのメイン checkout に引き継ぐ
-#   - 不正な引数を除き、結果は Markdown で返して終了コードは 0
+#   - 結果は Markdown で返す。リンク失敗は非ゼロ、不正な引数は 2
 set -uo pipefail
 
 mode=${1:---all}
-if (( $# > 1 )) || [[ "$mode" != --all && "$mode" != --claude && "$mode" != --codex ]]; then
-  echo "使い方: update-skills.sh [--all | --claude | --codex]" >&2
+script_root=$(cd -P "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)
+if (( $# > 1 )) || [[ ! $mode =~ ^--[a-z0-9]+(-[a-z0-9]+)*$ ]]; then
+  echo "使い方: update-skills.sh [--all | --登録した製品の別名]" >&2
   exit 2
+fi
+lib="$script_root/scripts/dist-common.sh"
+if [[ ! -f $lib || ! -r $lib || -L $lib ]] ||
+  { [[ -e $script_root/.git ]] && ! git -C "$script_root" ls-files --error-unmatch -- scripts/dist-common.sh >/dev/null 2>&1; }; then
+  echo "管理用の実ファイルを確認してください: $lib" >&2
+  exit 1
+fi
+source "$lib" || exit 1
+selected_id=
+if [[ $mode != --all ]]; then
+  dist_find_target "$script_root/dist/targets.tsv" "${mode#--}" || { echo "登録されていない製品です: $mode" >&2; exit 2; }
+  selected_id=$DIST_ID
 fi
 
 # 取り込みで自分自身が書き換わっても、読み込み済みの main を最後まで実行する
@@ -50,6 +63,8 @@ main() {
     run_checks "$repo_root"
     return
   fi
+
+  dist_lock_checkout "$repo_root" "$repo_root/scripts/update-skills.sh" "$mode" || return 1
 
   local default_branch remote_head branch can_link=false offline_links=false expected_link_head=""
   configure_git_connection "$repo_root"
@@ -92,7 +107,7 @@ main() {
   echo "## リンク"
   echo
   if $can_link && { [[ "$mode" == --all ]] || checkout_ready "$repo_root" "$default_branch" "$expected_link_head"; }; then
-    link "$repo_root"
+    link "$repo_root" || return 1
   else
     echo "飛ばしました（上の「更新」を参照）。"
   fi
@@ -214,18 +229,22 @@ update_once() {
 
 # link <repo_root>
 link() {
-  local repo_root=$1 script out status changes
+  local repo_root=$1 script out status changes current_mode=--all
+  if [[ -n $selected_id ]]; then
+    dist_find_target_id "$repo_root/dist/targets.tsv" "$selected_id" || { echo "更新後の配布先がありません: $selected_id" >&2; return 1; }
+    current_mode=--$DIST_ALIAS
+  fi
   script="$repo_root/scripts/link-skills.sh"
   if [[ ! -f $script ]]; then
     echo "\`scripts/link-skills.sh\` が見つからないので、リンクしていません。"
-    return
+    return 1
   fi
-  out=$(bash "$script" "$mode" </dev/null 2>&1)
+  out=$(bash "$script" "$current_mode" </dev/null 2>&1)
   status=$?
   if ((status != 0)); then
     echo "リンクに失敗しました（終了コード ${status}）。"
     code_block "$out"
-    return
+    return "$status"
   fi
   changes=$(grep -E '^(added|relinked|removed|skip) ' <<<"$out")
   if [[ -z $changes ]]; then
@@ -245,19 +264,26 @@ run_checks() {
   local repo_root=$1
   echo "## 確認結果"
   echo
-  if [[ "$mode" != --codex ]]; then
-    echo "### Claude Code"
-    echo
-    run_check "$repo_root/claude/skills/skills-preflight/scripts/check.sh"
-    echo
+  if [[ ! -r $repo_root/dist/targets.tsv ]]; then
+    echo 'dist/targets.tsv が読めません。配布物を展開してから確認してください。'
+    return
   fi
-  if [[ "$mode" != --claude ]]; then
-    echo "### Codex（定義とリンクの状態）"
-    echo
-    echo "スキルごとの利用可否は、Codex から \`\$skills-preflight\` で確かめてください。"
-    echo
-    run_check "$repo_root/codex/check-skills.sh"
-  fi
+  dist_init_git "$repo_root"
+  dist_targets "$repo_root/dist/targets.tsv" check_target
+}
+check_target() {
+  local id=$1 alias=$2 label checker
+  [[ -z $selected_id || $id == "$selected_id" ]] || return 0
+  case $id in
+    claude-code) label="Claude Code" ;;
+    codex) label="Codex" ;;
+    *) label=$id ;;
+  esac
+  echo "### $label"
+  echo
+  checker=$(dist_preflight_script "$repo_root" "$id") || return 0
+  run_check "$checker"
+  echo
 }
 
 # run_check <check.sh>
@@ -281,4 +307,4 @@ code_block() {
   echo '```'
 }
 
-main; exit 0
+main

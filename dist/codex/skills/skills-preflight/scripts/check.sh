@@ -1,0 +1,39 @@
+#!/usr/bin/env bash
+# Codex の配布物とユーザー用リンクを確認し、結果を Markdown にまとめる。
+set -euo pipefail
+if (( $# )); then echo '使い方: bash codex/check-skills.sh' >&2; exit 2; fi
+script_dir=$(cd -P "$(dirname "${BASH_SOURCE[0]}")" && pwd)
+source "$script_dir/repo-root.sh"
+source "$script_dir/dist-common.sh"
+dist_init_git "$repo_root"
+
+printf '**Codex 配布スキルの基本確認**\n\n'
+if ! dist_find_target_id "$repo_root/dist/targets.tsv" codex; then
+  echo 'Codex の登録情報がありません。'
+  exit 0
+fi
+if ! entries=$(dist_package_ready "$repo_root" "$DIST_ID"); then
+  echo '配布物が不足しています。上記の診断を確認してください。'
+  exit 0
+fi
+skills_link=$(dist_destination "$DIST_SKILLS_ENV" "$DIST_SKILLS_DEFAULT" "$DIST_SKILLS_SUBDIR")
+agents_link=$(dist_destination "$DIST_AGENTS_ENV" "$DIST_AGENTS_DEFAULT" "$DIST_AGENTS_SUBDIR")
+printf '対象: `dist/%s/skills`\n\n' "$DIST_ID"
+printf '| コマンド | 確認結果 |\n| --- | --- |\n| Bash | %s |\n' "$BASH_VERSION"
+printf '| Git | %s |\n\n' "$(command -v git || echo '未導入')"
+printf '| 種類 | 名前 | 配布定義 | ユーザー用リンク |\n| --- | --- | --- | --- |\n'
+while IFS=$'\t' read -r id kind name; do
+  source="$repo_root/dist/$id/$kind/$name"
+  if [[ $kind == skills ]]; then
+    dest="$skills_link/$name"; definition='SKILL.md'
+    [[ ! -f $source/agents/openai.yaml ]] || definition+='・openai.yaml'
+  else
+    dest="$agents_link/$name"; definition='agent'
+  fi
+  if [[ -L $dest && $dest -ef $source ]]; then link='✅ リンク済み'
+  elif [[ -L $dest ]] && dist_is_legacy_link "$repo_root" "$id" "$kind" "$name" "$(readlink "$dest")"; then link="旧リンク（--$DIST_ALIAS で張り替え）"
+  elif [[ -L $dest || -e $dest ]]; then link='⚠️ 同名の項目を確認'
+  else link='未リンク'; fi
+  printf '| %s | %s | %s | %s |\n' "$kind" "$name" "$definition" "$link"
+done <<< "$entries"
+printf '\nリンクを反映する場合はメイン checkout で `scripts/link-skills.sh --%s` を実行してください。\n' "$DIST_ALIAS"

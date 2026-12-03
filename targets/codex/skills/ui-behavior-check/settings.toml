@@ -1,0 +1,3 @@
+description = "Web アプリの表示や挙動が変わるときに、Codex のブラウザで実際に操作して期待した結果を確かめる。"
+short_description = "[確認する操作や画面のパス] ブラウザで変更を確かめる"
+default_prompt = "$ui-behavior-check を使って、変更した画面の操作と表示をブラウザで確かめてください。"

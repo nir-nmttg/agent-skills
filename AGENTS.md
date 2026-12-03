@@ -4,23 +4,26 @@ Claude Code・Codex 向けの汎用スキルを管理する。特定プロジェ
 
 ## 配置と呼び出し設定
 
-| 対象 | 配置 | 明示指定専用の設定 | 呼び出し例 |
-| --- | --- | --- | --- |
-| Claude Code | `claude/skills/<skill-name>/SKILL.md` | frontmatter の `disable-model-invocation: true` | `/skill-name` |
-| Codex | `codex/skills/<skill-name>/SKILL.md` | `agents/openai.yaml` の `policy.allow_implicit_invocation: false` | `$skill-name` |
-| Claude Code のサブエージェント | `claude/agents/<agent-name>.md` | なし（スキルから Agent ツールで呼ぶ専用） | `subagent_type: agent-name` |
-| Codex のサブエージェント | `codex/agents/<agent-name>.toml` | なし（スキルから呼ぶ専用） | `luna-explorer` などの定義名 |
+| 内容 | 手で編集する場所 | 配布先 |
+| --- | --- | --- |
+| スキルの目的・判断・通常手順 | `skills/<名前>/definition.md` | 両製品の `SKILL.md` |
+| 一つのスキルで使う資料・処理 | `skills/<名前>/{references,scripts,assets}/` | 当該スキルの同名ディレクトリ |
+| 製品別の表示・ツール・実行章 | `targets/<製品>/skills/<名前>/{settings.toml,execution.md}` | 製品の本文・frontmatter・UI 設定 |
+| サブエージェント | `targets/claude-code/agents/*.md`・`targets/codex/agents/*.toml` | `dist/<製品>/agents/` |
 
-- 表の配置は編集する定義の場所。両環境には、メイン checkout から `scripts/link-skills.sh` でユーザー用ディレクトリにリンクして読み込ませる。
+- `definition.md` の先頭を `+++` で囲み、TOML で `name`、`description`、`invocation`（`auto` / `manual`）を書く。共通原稿にはそのスキルに共通の判断を一度だけ書く。製品別の実行章を使う場合だけ `{{execution}}` を独立した行に一つ置く。
+- 複数スキルで共有するルートの資料は `references = ["資料名.md"]`、同じ製品で必要な別スキルは `requires = ["スキル名"]` で宣言する。製品ごとの追加依存は `settings.toml` に書き、必要なサブエージェントは `agents` に定義のファイル名を列挙する。共用スクリプトは `shared_scripts`（リポジトリ直下の `scripts/`）または `target_scripts`（製品の `scripts/`）にファイル名を列挙する。製品内の複数スキルで使う資料は `targets/<製品>/references/` に置き、`target_references` に列挙する。生成時に依存を検査して必要な資材だけを同梱し、CI で配布物を再生成して照合する。導入時は選択した製品一式の展開を確認し、スキル間の依存は再解決しない。
+- 登録済み製品は `targets/<製品>/target.toml` の配置・配布形式を使う。対象を絞る場合は `include_skills` にスキル名を列挙し、必須依存を含める。メイン checkout の `dist/<製品>/{skills,agents}/` をユーザーのディレクトリにリンクする。
+- Claude Code は `/スキル名`、Codex は `$スキル名` で呼ぶ。`manual` から Claude Code の `disable-model-invocation: true` と Codex の `policy.allow_implicit_invocation: false` を生成する。
 - 名前は kebab-case にし、フォルダ名と frontmatter の `name` を一致させる。
 - 本文・description・ユーザーへの報告は日本語で簡潔にする。識別子・コマンドなどは原文を保つ。
 - 既存の呼び出し方針を維持する。新規スキルは通常の自動選択を基本とし、ユーザーが指定した場合は明示指定専用にする。
-- Codex の frontmatter は `name`・`description` を基本とし、UI 表示・呼び出し設定は `agents/openai.yaml` に書く。Claude 専用の設定・変数を持ち込まない。
+- Codex の frontmatter は `name`・`description` を基本とし、UI 表示は `settings.toml` に書き、呼び出し区分と合わせて `agents/openai.yaml` に生成する。Claude 専用の設定・変数を持ち込まない。
 - Codex の `agents/openai.yaml` には `interface.short_description`（何をするかの短い説明）と `interface.default_prompt`（`$skill-name` を含む依頼文の例）を必ず設定し、`interface.display_name` は設定しない。`short_description` は `$` の候補に表示されるので、引数を取るスキルは先頭に引数の形（例 `[--profile quick|standard|deep]`）を書く。
 
 ## 別のモデルに任せるとき
 
-- Claude スキルで別の Claude に作業を任せるときは、`claude/agents/` に定義したサブエージェントを Agent ツールで呼ぶ。`claude -p` で別のセッションを起動しない。リポジトリのフォルダのセッションでしかできない作業（worktree への移動、PR の Auto-fix）を任せるときだけは、デスクトップアプリのツール（`mcp__ccd_session__start_session`）でそのフォルダのセッションを起動してよい。
+- Claude スキルで別の Claude に作業を任せるときは、`targets/claude-code/agents/` に定義したサブエージェントを Agent ツールで呼ぶ。`claude -p` で別のセッションを起動しない。リポジトリのフォルダのセッションでしかできない作業（worktree への移動、PR の Auto-fix）を任せるときだけは、デスクトップアプリのツール（`mcp__ccd_session__start_session`）でそのフォルダのセッションを起動してよい。
 - Codex CLI（`codex exec`）は、別のモデルの目が欲しいレビューにだけ使う。`codex exec` を使うスキルには `-c model_context_window=1000000 -c model_auto_compact_token_limit=900000` を付け、1M コンテキストで動かす。
 - サブエージェントの定義は、ファイル名と定義の `name` を一致させ、`model` にはフルのモデル ID（例: `claude-haiku-5-5`、`gpt-6-luna`）を使う。利用するツールは役割に必要なものに絞り、description に呼び出し元のスキルを書く。
 - Claude Code のスキルから呼ぶときは `subagent_type` を必ず指定し、`model` 引数は渡さない（別名しか受け付けず、親と同じ系統なら親のモデルになって固定が外れる）。推論レベルを親に合わせるときだけ `effort` 引数を渡す。
@@ -36,17 +39,17 @@ Claude Code・Codex 向けの汎用スキルを管理する。特定プロジェ
 - サブエージェントは 120 文字以内で、呼び出し元のスキルと、何をするかを書く（Agent ツールの一覧として毎回読み込まれる）。
 - 手順・選択肢・オプション・細かい発動条件は本文へ置く。確認してから使うスキルは、その条件と確認方法も本文に書く。
 - SKILL.md には、目的（何を見つける・何を守るか）、使う・使わない条件、通常の流れを置く。まれにしか通らない分岐（失敗したときの代わり、再レビュー、細かな安全条件）は `references/` に置き、本文から読ませる（Claude 用は `${CLAUDE_SKILL_DIR}/references/...`、Codex 用はスキルからの相対パス）。`${CLAUDE_SKILL_DIR}` を含むコマンドと、毎回の判断に使う規則は本文に残す。
-- Claude Code と Codex で揃える判断基準はリポジトリ直下の `references/` に置き、各スキルの実体からの相対パスで参照する。起動手順と権限の扱いは各エージェント側に置き、相手側のスキル・サブエージェントの定義を参照しない。
+- 複数スキルの判断基準はリポジトリ直下の `references/` に置き、生成されたスキルでは自身の `references/` を参照する。起動手順と権限の扱いは各エージェント側に置き、相手側のスキル・サブエージェントの定義を参照しない。
 - 安全の条件を references に置くときは、本文に安全側の既定（読まなかったとき・満たさないときにどちらへ倒すか）を書く。
 - 実行の記録は、あとで効果を確かめるのに要る最小限（判断の表と実行状態）にし、モデルに全文を書き写させない。
 
 ## スクリプトと実行結果
 
 - 繰り返し使う定型処理は各スキルの `scripts/` にまとめる。短い指示だけで完結するスキルに不要なスクリプトや補助ファイルを増やさない。
-- Claude Code と Codex で共用する処理はリポジトリ直下の `scripts/` に置き、各環境のスキルから呼び出す。
+- 両製品で使う同じスキルの処理は `skills/<名前>/scripts/` に、複数スキルで使う処理はルートの `scripts/` に置く。
 - Claude 用のスクリプトは `${CLAUDE_SKILL_DIR}/scripts/...` で参照し、実行に必要なコマンドだけを `allowed-tools` に指定する。Codex 用はスキルからの相対パスで参照する。
 - レポートなどの実行結果を保存する場合は、このリポジトリの `artifacts/<skill-name>/`（gitignore 済み）へ置く。対象プロジェクトを編集するスキルは依頼された対象へ変更する。
-- 保存先を求めるスクリプトは自身のパスから `cd -P` でリポジトリを特定し、ユーザー用ディレクトリのシンボリックリンク経由でも同じ場所を使う。
+- 保存先を求めるスクリプトは自身の物理パスを基準に `.agent-skills-root` を探し、ユーザー用ディレクトリのシンボリックリンク経由でも同じ場所を使う。
 
 ## 変更時の確認
 
@@ -57,6 +60,6 @@ Claude Code・Codex 向けの汎用スキルを管理する。特定プロジェ
   - 「自動で使われるスキル」は両環境を一つの表にまとめ、作業の流れ（セッション開始 → 探索 → 設計 → 実装 → 確認 → レビュー → 報告）の順に並べる。各行の「エージェント」欄に Claude Code・Codex それぞれの SKILL.md へリンクする。
   - 表には、できること（1 文）と、自動で使われるスキルだけ短い使う場面を書く。スキルは名前だけを書き（`/` や `$` を付けるとパスや変数に見えるため、呼び出し方は表の前の文で示す）、使い方の例は載せず、細かい条件・オプションは SKILL.md に任せる。新しい前提は「はじめに」の前提の表（自動で使われるクロスレビューと Haiku への実装の委任に要るものと、ほかのスキルや場面でだけ要るもの（折りたたみ）の 2 つ）のどちらかに足す。
 - README.md の表の外の文章は「。」ごとに改行し、表示でも改行されるよう、段落の途中の行末に `\` を付ける（リストの続きの行は字下げを揃える）。
-- `scripts/check-descriptions.sh` と `git diff --check` を実行する。スクリプトを変えた場合は構文と変更した動作も確認する。
-- 追加・改名・削除後のリンク更新は `scripts/link-skills.sh` で両方、`--claude` / `--codex` で片方を実行する。サブエージェントの定義も `~/.claude/agents/` または `~/.codex/agents/` にリンクする（`CLAUDE_CONFIG_DIR` / `CODEX_HOME` があればその配下）。通常の本文修正はリンク先にも反映される。
+- 全体を展開した checkout で Python 3.11 以降の `python3 scripts/build-skills.py --write` を実行し、生成物も含めて `--check`、`scripts/check-descriptions.sh`、`git diff --check` を実行する。スクリプトを変えた場合は構文と変更した動作も確認する。
+- 追加・改名・削除後のリンク更新は `scripts/link-skills.sh` で両方、`--claude` / `--codex` で片方を実行する。サブエージェントの定義も `~/.claude/agents/` または `~/.codex/agents/` にリンクする（`CLAUDE_CONFIG_DIR` / `CODEX_HOME` があればその配下）。原稿の変更は `--write` で配布物を更新するとリンク先にも反映される。
 - リンクコマンドの、別の場所の同名ファイル・有効なリンクを上書きしない動作と、worktree からの実行を断る動作を維持する。

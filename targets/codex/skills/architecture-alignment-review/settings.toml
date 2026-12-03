@@ -1,0 +1,5 @@
+description = "差分の配置・責務・依存の向き・共通処理が既存設計に沿っているか Sol と Terra に独立して確認させる。構造上の判断を含む変更のテスト後に使う。"
+short_description = "[--base <ref> | --commit <sha> | --uncommitted] 既存設計への適合を確認する"
+default_prompt = "$architecture-alignment-review を使って、この差分が既存の設計に沿うか確認してください。"
+target_scripts = ["review.py", "git_state.py"]
+target_references = ["run.md", "followup.md"]

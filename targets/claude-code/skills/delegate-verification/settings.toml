@@ -1,0 +1,5 @@
+description = "テスト・lint・ビルド・CI の長い出力や失敗の切り分けを Haiku 5.5 に任せ、成否・場所・原因の見立てを受け取る。確認の実行や結果の調査で使う。"
+argument-hint = "[--cd <リポジトリ>] [実行するコマンドや範囲]"
+allowed-tools = "Bash(bash *delegate-verification/scripts/changes.sh*), Read, Grep, Glob"
+shared_scripts = ["repo-root.sh"]
+agents = ["haiku-checker.md"]

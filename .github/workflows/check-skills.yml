@@ -1,0 +1,24 @@
+name: Check skills
+on:
+  pull_request:
+  push:
+    branches: [main]
+permissions:
+  contents: read
+jobs:
+  distributions:
+    strategy:
+      matrix:
+        os: [ubuntu-latest, macos-latest]
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 2
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.13'
+      - run: python3 scripts/build-skills.py --check
+      - run: scripts/check-descriptions.sh
+      - run: python3 -B -m unittest discover -s scripts/tests -v
+      - run: git diff --check HEAD^ HEAD

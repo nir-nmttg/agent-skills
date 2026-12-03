@@ -1,0 +1,2 @@
+short_description = "[対象のパス・範囲] 既存の設計方針と実装のずれを直す"
+default_prompt = "$architecture-alignment-refactor を使って、既存の振る舞いを保ちながら設計上のずれを直してください。"

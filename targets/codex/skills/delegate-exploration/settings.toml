@@ -1,0 +1,4 @@
+description = "コードの定義・呼び出し元・既存パターン・影響範囲の広い検索を GPT-6 Luna（max）に任せ、結論と根拠の場所を受け取る。場所の見当がつかない調査に使う。"
+short_description = "[--cd <dir>] <調査内容> Luna に広いコード検索を任せる"
+default_prompt = "$delegate-exploration を使って、この処理の定義と呼び出し元を調べてください。"
+agents = ["luna-explorer.toml"]

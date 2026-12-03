@@ -1,0 +1,13 @@
+id = "claude-code"
+alias = "claude"
+format = "claude-code"
+
+[skills]
+env = "CLAUDE_CONFIG_DIR"
+default = ".claude"
+subdir = "skills"
+
+[agents]
+env = "CLAUDE_CONFIG_DIR"
+default = ".claude"
+subdir = "agents"

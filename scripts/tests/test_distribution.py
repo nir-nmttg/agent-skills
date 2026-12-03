@@ -1,0 +1,238 @@
+"""配布物の再現性、公開入口、リンク経由の実行場所を確認する。"""
+import json
+import os
+from pathlib import Path
+import re
+import shutil
+import subprocess
+import sys
+from tempfile import TemporaryDirectory
+import tomllib
+import unittest
+
+ROOT = Path(__file__).resolve().parents[2]
+
+
+def run(*args, cwd=None, check=True, env=None):
+    result = subprocess.run([str(arg) for arg in args], cwd=cwd, capture_output=True, text=True, env=env)
+    if check and result.returncode:
+        raise AssertionError(f"{args}: {result.stdout}\n{result.stderr}")
+    return result
+
+
+class Distribution(unittest.TestCase):
+    def setUp(self):
+        self.temp = TemporaryDirectory(prefix="agent-skills-test-")
+        self.addCleanup(self.temp.cleanup)
+        self.workspace = Path(self.temp.name).resolve()
+        self.repo = self.workspace / "skill sources"
+        for directory in ("skills", "targets", "scripts", "references"):
+            shutil.copytree(ROOT / directory, self.repo / directory)
+        shutil.copy2(ROOT / ".agent-skills-root", self.repo)
+        self.build("--write")
+        self.dist = self.repo / "dist"
+
+    def build(self, *args, check=True):
+        return run(sys.executable, "-B", self.repo / "scripts/build-skills.py", *args, check=check)
+
+    def test_common_and_native_edits(self):
+        self.build("--check")
+        name = "code-order-refactor"
+        source = self.repo / "skills" / name / "definition.md"
+        source.write_text(source.read_text() + "\n共通の確認項目。\n")
+        differences = self.build("--check", check=False)
+        self.assertNotEqual(differences.returncode, 0)
+        self.assertIn(f"dist/claude-code/skills/{name}/SKILL.md", differences.stdout)
+        self.assertIn(f"dist/codex/skills/{name}/SKILL.md", differences.stdout)
+        self.build("--write", "--target", "codex")
+        self.build("--check", "--target", "codex")
+        self.assertNotEqual(self.build("--check", check=False).returncode, 0)
+        self.build("--write")
+        native = self.repo / "targets/codex/skills" / name / "settings.toml"
+        native.write_text(native.read_text().replace("short_description = \"", "short_description = \"確認用 "))
+        diff = self.build("--check", check=False)
+        self.assertNotEqual(diff.returncode, 0)
+        self.assertIn(f"dist/codex/skills/{name}/agents/openai.yaml", diff.stdout)
+        self.assertNotIn("dist/claude-code/", diff.stdout)
+        self.build("--write")
+        asset = self.repo / "skills" / name / "assets/removed.md"
+        asset.parent.mkdir(parents=True)
+        asset.write_text("旧資材")
+        self.build("--write")
+        stale = self.dist / "codex/skills" / name / "assets/removed.md"
+        self.assertTrue(stale.exists())
+        asset.unlink()
+        self.assertNotEqual(self.build("--check", check=False).returncode, 0)
+        self.build("--write")
+        self.assertFalse(stale.exists())
+        self.build("--check")
+        personal = stale.parent.parent / "personal.md"
+        personal.write_text("個人メモ")
+        self.assertNotEqual(self.build("--write", check=False).returncode, 0)
+        self.assertEqual(personal.read_text(), "個人メモ")
+
+    def test_new_output_does_not_overwrite_a_personal_file(self):
+        path = Path("skills/code-order-refactor/assets/example.md")
+        personal = self.dist / "codex" / path
+        personal.parent.mkdir(parents=True)
+        personal.write_text("利用者のファイル")
+        source = self.repo / path
+        source.parent.mkdir(parents=True)
+        source.write_text("新しく配布する資材")
+        self.assertNotEqual(self.build("--write", check=False).returncode, 0)
+        self.assertEqual(personal.read_text(), "利用者のファイル")
+        self.assertFalse((self.dist / "claude-code" / path).exists())
+
+    def test_interrupted_publish_can_be_rerun(self):
+        definition = self.repo / "skills/code-order-refactor/definition.md"
+        definition.write_text(definition.read_text() + "\n共通の変更。\n")
+        interrupt = (
+            "import os, runpy, sys\n"
+            "os.replace = lambda *args: os._exit(19)\n"
+            "sys.argv = ['scripts/build-skills.py', '--write']\n"
+            "runpy.run_path(sys.argv[0], run_name='__main__')\n"
+        )
+        killed = run(sys.executable, "-B", "-c", interrupt, cwd=self.repo, check=False)
+        self.assertEqual(killed.returncode, 19)
+        self.build("--write")
+        self.build("--check")
+
+    def test_unresolved_input_leaves_dist_untouched(self):
+        before = (self.dist / "codex/files.txt").read_bytes()
+        source = self.repo / "references/refactoring.md"
+        source.unlink()
+        self.assertNotEqual(self.build("--write", check=False).returncode, 0)
+        self.assertEqual((self.dist / "codex/files.txt").read_bytes(), before)
+
+    def test_plan_review_packages_the_runner_for_each_client(self):
+        for target in ("claude-code", "codex"):
+            profile = self.repo / "targets" / target / "target.toml"
+            profile.write_text('include_skills = ["plan-review"]\n' + profile.read_text())
+        self.build("--write")
+        for target in ("claude-code", "codex"):
+            skills = self.dist / target / "skills"
+            self.assertEqual([entry.name for entry in skills.iterdir()], ["plan-review"])
+            package = skills / "plan-review"
+            if target == "codex":
+                source = self.workspace / "design.md"
+                source.write_text("要件と設計の確認")
+                result = run(sys.executable, "-I", "-S", "-B", package / "scripts/review.py",
+                             "prepare", "plan-review", source, "--cd", self.workspace)
+                self.assertTrue((Path(result.stdout.strip()) / "prompt.md").is_file())
+            else:
+                run("bash", package / "scripts/new-run.sh", "smoke", cwd=self.workspace)
+                folder, = (self.repo / "artifacts/plan-review/claude").iterdir()
+                (folder / "requirements.md").write_text("R1: 配布する")
+                (folder / "design.md").write_text("単体で準備する")
+                run("bash", package / "scripts/prepare.sh", "--cd", self.workspace, folder)
+                self.assertTrue((folder / "prompt.md").is_file())
+
+    def test_published_catalog(self):
+        readme = (ROOT / "README.md").read_text()
+        listed = {}
+        for line in readme.splitlines():
+            if line.startswith("### "):
+                category = line
+            if not line.startswith("|"):
+                continue
+            for target, name in re.findall(r"\]\(dist/([a-z0-9-]+)/skills/([a-z0-9-]+)/SKILL\.md\)", line):
+                key = (target, name)
+                self.assertNotIn(key, listed)
+                self.assertIn(f"| {name} |", line)
+                listed[key] = category == "### 自動で使われるスキル"
+        found = {}
+        for skill in self.dist.glob("*/skills/*/SKILL.md"):
+            name, target = skill.parent.name, skill.parents[2].name
+            metadata = tomllib.loads((self.repo / "skills" / name / "definition.md").read_text().split("+++\n", 2)[1])
+            manual = metadata["invocation"] == "manual"
+            found[target, name] = not manual
+            if target == "claude-code":
+                self.assertEqual("disable-model-invocation: true" in skill.read_text().split("---\n", 2)[1], manual)
+            if target == "codex":
+                config = (skill.parent / "agents/openai.yaml").read_text()
+                self.assertIn("$" + name, config)
+                self.assertEqual("policy:\n  allow_implicit_invocation: false" in config, manual)
+        self.assertEqual(listed, found)
+        for agent in (self.dist / "codex/agents").glob("*.toml"):
+            config = tomllib.loads(agent.read_text())
+            self.assertEqual(config["name"], agent.stem)
+            self.assertRegex(config["model"], r"^gpt-[a-z0-9.-]+$")
+            self.assertEqual(config["model_reasoning_effort"], "max")
+
+    def test_rename_preview_from_public_links(self):
+        target = self.workspace / "テスト 資料"
+        target.mkdir()
+        original = target / "original.txt"
+        original.write_text("2025年1月2日 請求書")
+        for client in ("codex", "claude-code"):
+            with self.subTest(client=client):
+                link = self.workspace / client / "rename-files-by-content"
+                link.parent.mkdir()
+                link.symlink_to(self.dist / client / "skills/rename-files-by-content")
+                scripts = link / "scripts"
+                if client == "claude-code":
+                    shell = ["bash", scripts / "run.sh"]
+                    new_run, rename = [*shell, "new-run"], shell
+                else:
+                    new_run = ["bash", scripts / "new-rename-files-run.sh"]
+                    rename = [sys.executable, scripts / "rename-files-by-content.py"]
+                folder = Path(run(*new_run, cwd=target).stdout.strip())
+                self.assertEqual(folder.parent, self.repo / "artifacts/rename-files-by-content")
+                plan = json.loads(run(*rename, "inventory", target, cwd=target).stdout)
+                self.assertEqual([entry["source"] for entry in plan["files"]], ["original.txt"])
+                plan["files"][0].update(target="2025-01-02_請求書.txt", reason="本文の日付と件名")
+                plan_file = folder / "plan.json"
+                plan_file.write_text(json.dumps(plan))
+                preview = run(*rename, "apply", plan_file, cwd=target)
+                (folder / "preview.jsonl").write_text(preview.stdout)
+                self.assertIn("2025-01-02_", preview.stdout)
+                self.assertEqual(list(target.iterdir()), [original])
+        self.build("--check")
+
+    def test_gh_todo_uses_the_shared_script_and_reports_auth_failure(self):
+        program = self.workspace / "gh"
+        program.write_text('#!/bin/sh\nif [ "$1" = auth ]; then exit "$AUTH_STATUS"; fi\nprintf "%s\\n" "$@"\n')
+        program.chmod(0o755)
+        env = {**os.environ, "PATH": str(self.workspace) + os.pathsep + os.environ["PATH"]}
+        for target, script in (("claude-code", "todo.sh"), ("codex", "github-todo.sh")):
+            with self.subTest(target=target):
+                entry = self.dist / target / "skills/gh-todo/scripts" / script
+                query = run("bash", entry, "repo:example/test", env={**env, "AUTH_STATUS": "0"})
+                self.assertIn("repo:example/test", query.stdout)
+                failed = run("bash", entry, env={**env, "AUTH_STATUS": "1"}, check=False)
+                self.assertNotEqual(failed.returncode, 0)
+                self.assertIn("未ログイン", failed.stderr)
+
+    def test_cleanup_step_five_from_public_link(self):
+        project = self.workspace / "project"
+        project.mkdir()
+        run("git", "init", "-q", cwd=project)
+        run("git", "-c", "user.name=test", "-c", "user.email=test@example.invalid",
+            "-c", "commit.gpgSign=false", "commit", "-q", "--allow-empty", "-m", "initial", cwd=project)
+        link = self.workspace / "codebase-cleanup-workflow"
+        link.symlink_to(self.dist / "codex/skills/codebase-cleanup-workflow")
+        output = run(sys.executable, "-I", "-S", "-B", link / "scripts/workflow.py",
+                     "start", "--steps", "5", "smoke", cwd=project)
+        runs = list((self.repo / "artifacts/codebase-cleanup-workflow/codex").glob("*/progress.json"))
+        self.assertEqual(len(runs), 1, output.stdout)
+        self.assertEqual(json.loads(runs[0].read_text())["steps"]["5"]["name"], "code-order-refactor")
+        step = link.resolve().parent / "code-order-refactor"
+        self.assertTrue((step / "SKILL.md").is_file())
+        self.assertTrue((step / "references/refactoring.md").is_file())
+        command = [sys.executable, "-I", "-S", "-B", link / "scripts/workflow.py"]
+        folder = runs[0].parent
+        checks = {"unit": {"status": "passed"}}
+        check_file = folder / "checks.json"
+        check_file.write_text(json.dumps(checks))
+        run(*command, "baseline", folder, check_file, cwd=project)
+        run(*command, "begin", folder, "5", cwd=project)
+        run(*command, "candidate", folder, cwd=project)
+        tree = json.loads(runs[0].read_text())["steps"]["5"]["candidate"]["tree"]
+        check_file.write_text(json.dumps({"tree": tree, "checks": checks}))
+        run(*command, "ready", folder, check_file, "--note", "変更不要", cwd=project)
+        self.assertEqual(json.loads(runs[0].read_text())["steps"]["5"]["status"], "変更不要")
+        self.build("--check")
+
+
+if __name__ == "__main__":
+    unittest.main()
