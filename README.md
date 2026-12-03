@@ -15,16 +15,19 @@ flowchart TB
     accTitle: Claude Code と Codex でできること
     accDescr {
         agent-skills は Claude Code と Codex に対応する。
-        開発では探索・設計から実装、テスト・レビュー、日本語での報告へ進む。
+        開発では条件に応じてスキルが自動で使われ、探索・設計から実装、テスト・レビュー、日本語での報告へ進む。
         既存コードの整備、GitHub などの作業整理、書類の改名はスキル名を指定して行う。
     }
     Claude["Claude Code"] --> Skills["agent-skills"]
     Codex["Codex"] --> Skills
 
-    Skills -->|条件に応じて自動| Dev["開発を進める<br/>探索からレビューまで<br/>日本語で報告"]
-    Skills -->|指定して使う| Refactor["既存コードを整える<br/>個別作業・6 工程一括"]
-    Skills -->|指定して使う| Tasks["作業を管理する<br/>次の一手・GitHub の担当<br/>スキル集の更新"]
-    Skills -->|指定して使う| Files["書類を整理する<br/>内容から日付と名前で改名"]
+    Skills --> Auto["条件に応じて自動"]
+    Skills --> Manual["指定して使う"]
+
+    Auto --> Dev["開発を進める<br/>探索からレビューまで<br/>日本語で報告"]
+    Manual --> Refactor["既存コードを整える<br/>個別作業・6 工程一括"]
+    Manual --> Tasks["作業を管理する<br/>次の一手・GitHub の担当<br/>スキル集の更新"]
+    Manual --> Files["書類を整理する<br/>内容から日付と名前で改名"]
 ```
 
 | 開発での役割 | Claude Code | Codex |
