@@ -1,6 +1,6 @@
 ---
 name: architecture-alignment-cross-review
-description: Claude の実装（git の差分）が対象プロジェクトの既存の設計（置き場所・責務・依存の向き・共通の仕組み）に沿っているかを GPT-6.2 Sol と Opus 5.5 に確かめさせて直す。「既存の設計に沿っているか見て」などの依頼で使う。依頼がなくても、構造を選ぶ実装はテストの後・implementation-cross-review の前に使う。
+description: 配置・責務・依存の向きが既存の設計に沿うか、Sol と Opus が独立して確認する。構造上の判断を含む変更のテスト後に使う。
 argument-hint: "[--base <ref> | --commit <sha> | --uncommitted] [補足]"
 allowed-tools: Bash(bash *architecture-alignment-cross-review/scripts/new-run.sh*), Bash(bash *architecture-alignment-cross-review/scripts/prepare.sh*), Bash(bash *architecture-alignment-cross-review/scripts/review.sh*), Read, Grep, Glob, Write(//**/artifacts/architecture-alignment-cross-review/**), Edit(//**/artifacts/architecture-alignment-cross-review/**)
 ---

@@ -1,6 +1,6 @@
 ---
 name: plan-cross-review
-description: Claude が考えた設計（会話中の案や設計書）を Codex CLI の GPT-6.2 Astra と Fable 5.2 に同じ依頼でレビューさせる。「この設計を Codex にレビューしてもらって」「Fable で設計をレビューして」などの依頼で使う。依頼がなくても、作り方の判断を含む設計や実装計画は、提示や実装の前に使い、迷ったら使う（除外は本文）。
+description: 設計案や実装計画を Astra と Fable が独立してレビューする。作り方に判断が要る案を提示・実装する前に使う。
 argument-hint: "[--only astra|sol|fable|opus] [--cd <dir>] [設計書のパス] [補足]"
 allowed-tools: Bash(bash *plan-cross-review/scripts/new-run.sh*), Bash(bash *plan-cross-review/scripts/prepare.sh*), Bash(bash *plan-cross-review/scripts/review.sh*), mcp__ccd_session_mgmt__get_usage, Read, Grep, Glob, Write(//**/artifacts/plan-cross-review/**), Edit(//**/artifacts/plan-cross-review/**)
 ---

@@ -27,7 +27,7 @@ $main_checkout || link_note="（git worktree からは実行できないので�
 # git で追跡しているファイルの一覧。link-skills.sh は追跡していないスキル・エージェントを新しくリンクしないので、
 # リンクの確認から外す（不足として数えると、直せない不足になる）。git で判定できないときは、すべて追跡しているとみなす
 tracked_files="" check_tracked=false
-if [[ -e $repo_root/.git ]] && has git && tracked_files=$(git -C "$repo_root" ls-files 2>/dev/null); then
+if [[ -e $repo_root/.git ]] && has git && tracked_files=$(git -C "$repo_root" ls-files -- .claude/skills .claude/agents 2>/dev/null); then
   check_tracked=true
 fi
 # tracked <絶対パス>
@@ -79,6 +79,12 @@ check_cmd jq "haiku-implementation, クロスレビューの Codex の担当" "\
 check_cmd codex "$codex_users" "\`brew install --cask codex\` のあと \`codex login\`" cask:codex codex --version
 check_cmd perl "haiku-implementation, plan-cross-review, architecture-alignment-cross-review, implementation-cross-review, codebase-cleanup-workflow" "\`brew install perl\`（macOS には標準で入っている）" perl perl -e 'print "perl $^V\n"'
 check_cmd gh "gh-todo" "\`brew install gh\` のあと \`gh auth login\`" gh gh --version
+
+if has python3 && ! python3 -I -S -c 'import sys; sys.exit(sys.version_info < (3, 9))' >/dev/null 2>&1; then
+  add python3 ng '`python3`' "3.9 以降が必要です" "rename-files-by-content" "Python 3.9 以降の python3 を PATH に通してください"
+else
+  check_cmd python3 "rename-files-by-content" "\`brew install python\`" python python3 --version
+fi
 
 # インストール方法は Homebrew 前提なので、足りないコマンドがあって Homebrew も無ければ先に入れてもらう
 need_brew=false
@@ -148,14 +154,14 @@ if ((${#unlinked[@]} == 0)); then
   add links ok "\`~/.claude/skills\` へのリンク（任意）" "すべてリンク済み" "他のフォルダで使うとき"
 else
   add links warn "\`~/.claude/skills\` へのリンク（任意）" "未リンク: ${unlinked[*]}" "他のフォルダで使うとき" \
-    "（他のフォルダでも使うなら）\`$repo_root/scripts/link-skills.sh\`"
+    "（他のフォルダでも使うなら）\`$repo_root/scripts/link-skills.sh --claude\`"
 fi
 
 # --- git で追跡していないスキル（新しくリンクされず、すでにあるリンクは残る） --------
 
 if $check_tracked; then
   untracked=()
-  for entry in "$repo_root"/.claude/skills/*/SKILL.md "$repo_root"/.agents/skills/*/SKILL.md "$repo_root"/.claude/agents/*.md; do
+  for entry in "$skills_dir"/*/SKILL.md "$agents_src"/*.md; do
     [[ -f $entry ]] || continue
     tracked "$entry" && continue
     rel=${entry#"$repo_root"/}
@@ -165,7 +171,7 @@ if $check_tracked; then
     add untracked ok "git で追跡していないスキル" "なし" "リンク・クロスレビュー"
   else
     add untracked warn "git で追跡していないスキル" "${untracked[*]}" "リンク・クロスレビュー" \
-      "link-skills.sh は新しくリンクしない（すでにあるリンクは残る）。意図したものでなければ、\`git status\` で中身を確かめてから、そのディレクトリ（エージェントは .md ファイル）を消し、 \`$repo_root/scripts/link-skills.sh\`${link_note} を実行すると、切れたリンクとして片付く"
+      "新規リンクは追跡済みの定義が対象。\`git status\` で対象を確認し、意図した定義を追跡した後に \`$repo_root/scripts/link-skills.sh --claude\`${link_note} で反映する"
   fi
 fi
 
@@ -181,6 +187,8 @@ skill_needs() {
     haiku-explore) echo "agents-link" ;;
     codebase-cleanup-workflow) echo "git perl agents-link" ;;
     gh-todo) echo "gh gh-login" ;;
+    rename-files-by-content) echo "python3" ;;
+    skills-update) echo "git" ;;
     *) echo "" ;;
   esac
 }
@@ -221,7 +229,7 @@ done
 # --- 出力 ---------------------------------------------------------------------
 
 if ((${#missing[@]} == 0)); then
-  echo "**すべてそろっています。** このリポジトリのスキルはすべて使えます。"
+  echo "**確認したコマンド・ログイン・必須リンクはそろっています。**"
 else
   echo "**足りないものが ${#missing[@]} 件あります。** 下の「対処方法」を実行してください。"
 fi
@@ -230,8 +238,8 @@ echo "| | 項目 | 状態 | 使うスキル |"
 echo "| --- | --- | --- | --- |"
 printf '%s\n' "${rows[@]}"
 echo
-echo "- 使える: ${ready[*]:-なし}"
-((${#blocked[@]} == 0)) || echo "- 使えない: ${blocked[*]}"
+echo "- 確認した前提を満たす: ${ready[*]:-なし}"
+((${#blocked[@]} == 0)) || echo "- 不足あり: ${blocked[*]}"
 if ((${#fixes[@]} > 0)); then
   echo
   echo "## 対処方法"

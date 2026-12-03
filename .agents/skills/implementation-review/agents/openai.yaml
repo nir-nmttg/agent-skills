@@ -1,5 +1,5 @@
 interface:
-  short_description: "[--base <ref> | --commit <sha> | --uncommitted] [--effort <値>]"
+  short_description: "[--base <ref> | --commit <sha> | --uncommitted] 実装の差分をレビューする"
   default_prompt: "$implementation-review を使って、この差分の不具合や回帰をレビューしてください。"
 
 policy:

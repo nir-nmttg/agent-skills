@@ -34,7 +34,7 @@ if git_dir=$(git -C "$repo_root" rev-parse --path-format=absolute --git-dir 2>/d
   common_dir=$(git -C "$repo_root" rev-parse --path-format=absolute --git-common-dir 2>/dev/null) &&
   [[ "$git_dir" != "$common_dir" ]]; then
   echo "git worktree の中なのでリンクしません。メインの checkout で実行し直してください:" >&2
-  echo "  $(dirname "$common_dir")/scripts/link-skills.sh" >&2
+  printf '  bash %q --%s\n' "$(dirname "$common_dir")/scripts/link-skills.sh" "$target" >&2
   exit 1
 fi
 # git で追跡しているファイルの一覧（リポジトリのルートからの相対パス）。ほかのツールが作った取り込んでいないコピーを、
@@ -130,7 +130,14 @@ link_entries() {
   # このリポジトリから消えたスキル・エージェントを指す、切れたリンクを片付ける
   for link in "$dest_dir"/*; do
     [[ -L "$link" && ! -e "$link" ]] || continue
-    [[ "$(readlink "$link")" == "$src_dir"/* ]] || continue
+    current=$(readlink "$link")
+    [[ "$current" == "$src_dir"/* ]] || continue
+    # sparse checkout で展開していない追跡済みの定義は、削除された定義に含めない。
+    rel=${current#"$repo_root"/}
+    [[ $kind != skills ]] || rel=$rel/SKILL.md
+    if $check_tracked && tracked "$rel" && [[ "$(git -C "$repo_root" config --bool core.sparseCheckout)" == true ]]; then
+      continue
+    fi
     rm "$link"
     echo "removed $(basename "$link")（リンク切れ）"
   done

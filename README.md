@@ -43,6 +43,11 @@ scripts/link-skills.sh
 Claude Code は `/スキル名`、Codex は `$スキル名` で呼ぶ。\
 導入後は Claude Code で `/skills-preflight`、Codex で `$skills-preflight` を実行する。 [Claude Code](.claude/skills/skills-preflight/SKILL.md) · [Codex](.agents/skills/skills-preflight/SKILL.md)
 
+`skills-update` は共有の checkout を更新し、呼び出した環境のリンクを整えて導入状態を確認する。\
+すでに両環境が同じ checkout をリンクしていれば、本文の変更は両方に反映される。\
+両環境のリンク作成・整理と導入確認をまとめて行うには `bash scripts/update-skills.sh --all` を使う。\
+両環境を更新する旧版の `/skills-update` から移行する場合は、変更のないメイン checkout の既定ブランチを先に `origin` の現行版まで fast-forward してから、新しい入口を使う。
+
 <details>
 <summary>リンク先と使う機能ごとの前提</summary>
 
@@ -74,6 +79,7 @@ Claude Code は `/スキル名`、Codex は `$スキル名` で呼ぶ。\
 | Python 3.9 以降 | rename-files-by-content、Codex の codebase-cleanup-workflow |
 | macOS・Linux（WSL を含む） | luna-implementation の worktree 補助、Codex の codebase-cleanup-workflow |
 | 未コミットの変更がない Git 作業ツリー | codebase-cleanup-workflow |
+| `git sparse-checkout check-rules` | 一部のディレクトリだけを展開したスキル集での単独更新 |
 
 </details>
 
@@ -116,7 +122,7 @@ Claude Code は `/スキル名`、Codex は `$スキル名` で呼ぶ。\
 | --- | --- |
 | [whats-next](.claude/skills/whats-next/SKILL.md) | 進捗から次の作業を一つ提案する |
 | [gh-todo](.claude/skills/gh-todo/SKILL.md) | 自分が対応する GitHub の Issue・PR・メンションを一覧にする |
-| [skills-update](.claude/skills/skills-update/SKILL.md) | スキル集を更新し、両環境のリンクと事前確認を行う |
+| [skills-update](.claude/skills/skills-update/SKILL.md) | スキル集を更新し、Claude Code 用のリンクと事前確認を行う |
 
 </details>
 
