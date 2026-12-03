@@ -223,7 +223,7 @@ run_checks() {
   echo
   echo "スキルごとの利用可否は、Codex から \`\$skills-preflight\` で確かめてください。"
   echo
-  run_check "$repo_root/.agents/skills/skills-preflight/scripts/check.sh"
+  run_check "$repo_root/scripts/check-codex-skills.sh"
 }
 
 # run_check <check.sh>
