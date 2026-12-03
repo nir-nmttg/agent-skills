@@ -85,12 +85,12 @@ Claude Code は `/スキル名`、Codex は `$スキル名` で呼ぶ。\
 
 ## スキルを探す
 
+Claude Code は `/スキル名`、Codex は `$スキル名` で呼ぶ。
+
+### 自動で使われるスキル
+
 <details>
 <summary>Claude Code 用</summary>
-
-### Claude Code 用スキル一覧
-
-#### 自動で使われるスキル
 
 | スキル | できること | 使う場面 |
 | --- | --- | --- |
@@ -104,34 +104,10 @@ Claude Code は `/スキル名`、Codex は `$スキル名` で呼ぶ。\
 | [implementation-cross-review](.claude/skills/implementation-cross-review/SKILL.md) | 差分を Sol と Opus、高リスクなら Astra と Fable にレビューさせる | 完了報告・コミット・PR の前 |
 | [japanese-report](.claude/skills/japanese-report/SKILL.md) | 前提・変更前後・確認結果を文章・表・図で伝える | 報告・進捗・質問を書くとき |
 
-#### リファクタリング用スキル
-
-| 工程 | スキル | できること |
-| --- | --- | --- |
-| 1〜6 | [codebase-cleanup-workflow](.claude/skills/codebase-cleanup-workflow/SKILL.md) | 6 工程を順に実施し、検証・レビュー・コミットを記録する |
-| 1 | [architecture-alignment-refactor](.claude/skills/architecture-alignment-refactor/SKILL.md) | 既存の設計方針から外れた責務や依存を直す |
-| 2 | [overengineering-refactor](.claude/skills/overengineering-refactor/SKILL.md) | 過剰な抽象化や未使用コードを取り除く |
-| 3 | [code-structure-refactor](.claude/skills/code-structure-refactor/SKILL.md) | 責務の混在や重複を整理する |
-| 4 | [test-suite-refactor](.claude/skills/test-suite-refactor/SKILL.md) | 検出力を保ちながらテストを整理する |
-| 5 | [code-order-refactor](.claude/skills/code-order-refactor/SKILL.md) | 挙動を保ちながら宣言を並べ替える |
-| 6 | [docs-align-with-code](.claude/skills/docs-align-with-code/SKILL.md) | 文書を現在の実装に合わせる |
-
-#### 指定して使うスキル
-
-| スキル | できること |
-| --- | --- |
-| [whats-next](.claude/skills/whats-next/SKILL.md) | 進捗から次の作業を一つ提案する |
-| [gh-todo](.claude/skills/gh-todo/SKILL.md) | 自分が対応する GitHub の Issue・PR・メンションを一覧にする |
-| [skills-update](.claude/skills/skills-update/SKILL.md) | スキル集を更新し、Claude Code 用のリンクと事前確認を行う |
-
 </details>
 
 <details>
 <summary>Codex 用</summary>
-
-### Codex 用スキル一覧
-
-#### 自動で使われるスキル
 
 | スキル | できること | 使う場面 |
 | --- | --- | --- |
@@ -145,27 +121,28 @@ Claude Code は `/スキル名`、Codex は `$スキル名` で呼ぶ。\
 | [implementation-review](.agents/skills/implementation-review/SKILL.md) | 差分を Sol と Terra、高リスクなら Astra と Sol にレビューさせる | 動作や説明の意味が変わる変更の完了前 |
 | [japanese-report](.agents/skills/japanese-report/SKILL.md) | 前提・変更前後・確認結果を文章・表・図で伝える | 報告・進捗・質問を書くとき |
 
-#### リファクタリング用スキル
-
-| 工程 | スキル | できること |
-| --- | --- | --- |
-| 1〜6 | [codebase-cleanup-workflow](.agents/skills/codebase-cleanup-workflow/SKILL.md) | 6 工程を順に実施し、検証・レビュー・コミットを記録する |
-| 1 | [architecture-alignment-refactor](.agents/skills/architecture-alignment-refactor/SKILL.md) | 既存の設計方針から外れた責務や依存を直す |
-| 2 | [overengineering-refactor](.agents/skills/overengineering-refactor/SKILL.md) | 過剰な抽象化や未使用コードを取り除く |
-| 3 | [code-structure-refactor](.agents/skills/code-structure-refactor/SKILL.md) | 責務の混在や重複を整理する |
-| 4 | [test-suite-refactor](.agents/skills/test-suite-refactor/SKILL.md) | 検出力を保ちながらテストを整理する |
-| 5 | [code-order-refactor](.agents/skills/code-order-refactor/SKILL.md) | 挙動を保ちながら宣言を並べ替える |
-| 6 | [docs-align-with-code](.agents/skills/docs-align-with-code/SKILL.md) | 文書を現在の実装に合わせる |
-
-#### 指定して使うスキル
-
-| スキル | できること |
-| --- | --- |
-| [whats-next](.agents/skills/whats-next/SKILL.md) | 進捗から次の作業を一つ提案する |
-| [gh-todo](.agents/skills/gh-todo/SKILL.md) | 自分が対応する GitHub の Issue・PR・メンションを一覧にする |
-| [skills-update](.agents/skills/skills-update/SKILL.md) | スキル集を更新し、Codex 用リンクと事前確認を行う |
-
 </details>
+
+### リファクタリング用スキル
+
+| 工程 | スキル | エージェント | できること |
+| --- | --- | --- | --- |
+| 1〜6 | codebase-cleanup-workflow | [Claude Code](.claude/skills/codebase-cleanup-workflow/SKILL.md)・[Codex](.agents/skills/codebase-cleanup-workflow/SKILL.md) | 6 工程を順に実施し、検証・レビュー・コミットを記録する |
+| 1 | architecture-alignment-refactor | [Claude Code](.claude/skills/architecture-alignment-refactor/SKILL.md)・[Codex](.agents/skills/architecture-alignment-refactor/SKILL.md) | 既存の設計方針から外れた責務や依存を直す |
+| 2 | overengineering-refactor | [Claude Code](.claude/skills/overengineering-refactor/SKILL.md)・[Codex](.agents/skills/overengineering-refactor/SKILL.md) | 過剰な抽象化や未使用コードを取り除く |
+| 3 | code-structure-refactor | [Claude Code](.claude/skills/code-structure-refactor/SKILL.md)・[Codex](.agents/skills/code-structure-refactor/SKILL.md) | 責務の混在や重複を整理する |
+| 4 | test-suite-refactor | [Claude Code](.claude/skills/test-suite-refactor/SKILL.md)・[Codex](.agents/skills/test-suite-refactor/SKILL.md) | 検出力を保ちながらテストを整理する |
+| 5 | code-order-refactor | [Claude Code](.claude/skills/code-order-refactor/SKILL.md)・[Codex](.agents/skills/code-order-refactor/SKILL.md) | 挙動を保ちながら宣言を並べ替える |
+| 6 | docs-align-with-code | [Claude Code](.claude/skills/docs-align-with-code/SKILL.md)・[Codex](.agents/skills/docs-align-with-code/SKILL.md) | 文書を現在の実装に合わせる |
+
+### 指定して使うスキル
+
+| スキル | エージェント | できること |
+| --- | --- | --- |
+| skills-preflight | [Claude Code](.claude/skills/skills-preflight/SKILL.md)・[Codex](.agents/skills/skills-preflight/SKILL.md) | コマンド・認証・リンクなど、スキルを使う前提を確認する |
+| skills-update | [Claude Code](.claude/skills/skills-update/SKILL.md)・[Codex](.agents/skills/skills-update/SKILL.md) | スキル集を更新し、呼び出した環境のリンクを整えて導入状態を確認する |
+| whats-next | [Claude Code](.claude/skills/whats-next/SKILL.md)・[Codex](.agents/skills/whats-next/SKILL.md) | 進捗から次の作業を一つ提案する |
+| gh-todo | [Claude Code](.claude/skills/gh-todo/SKILL.md)・[Codex](.agents/skills/gh-todo/SKILL.md) | 自分が対応する GitHub の Issue・PR・メンションを一覧にする |
 
 <details>
 <summary>開発以外のスキル</summary>
