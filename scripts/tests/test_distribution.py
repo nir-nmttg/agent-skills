@@ -139,7 +139,7 @@ class Distribution(unittest.TestCase):
                 key = (target, name)
                 self.assertNotIn(key, listed)
                 self.assertIn(f"| {name} |", line)
-                listed[key] = category == "### 自動で使われるスキル"
+                listed[key] = category == "### パッシブスキル"
         found = {}
         for skill in self.dist.glob("*/skills/*/SKILL.md"):
             name, target = skill.parent.name, skill.parents[2].name
