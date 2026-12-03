@@ -12,7 +12,7 @@ flowchart TB
     Both -->|条件に応じて自動| Dev["開発を進める<br/>設計・実装・確認・レビュー・報告"]
     Both -->|指定して使う| Refactor["既存コードを整える<br/>個別作業・6 工程の一括整備"]
 
-    Claude -->|指定して使う| GitHub["Issue・PR の確認<br/>次の作業の提案・スキル集の更新"]
+    Both -->|指定して使う| GitHub["GitHub と作業状況の確認<br/>次の作業の提案・スキル集の更新"]
     Codex -->|指定して使う| Files["ファイルを改名<br/>内容から日付と名前を付ける"]
 ```
 
@@ -55,7 +55,7 @@ Claude Code は `/スキル名`、Codex は `$スキル名` で呼ぶ。\
 
 | 前提 | 使う場面 |
 | --- | --- |
-| `gh` のログイン | gh-todo、CI のログ確認 |
+| `gh` のログイン | gh-todo、whats-next の PR 確認、CI のログ確認 |
 | デスクトップアプリ | session-status-emoji |
 | 組み込みブラウザ | ui-behavior-check |
 | Python 3.9 以降 | rename-files-by-content、Codex の codebase-cleanup-workflow |
@@ -132,6 +132,9 @@ Claude Code は `/スキル名`、Codex は `$スキル名` で呼ぶ。\
 | [test-suite-refactor](.agents/skills/test-suite-refactor/SKILL.md) | 検出力を保ちながらテストを整理する | — |
 | [code-order-refactor](.agents/skills/code-order-refactor/SKILL.md) | 挙動を保ちながら宣言を並べ替える | — |
 | [docs-align-with-code](.agents/skills/docs-align-with-code/SKILL.md) | 文書を現在の実装に合わせる | — |
+| [gh-todo](.agents/skills/gh-todo/SKILL.md) | 自分が対応する GitHub の Issue・PR・メンションを一覧にする | — |
+| [whats-next](.agents/skills/whats-next/SKILL.md) | チャットと作業状況から次の行動を一つ提案する | — |
+| [skills-update](.agents/skills/skills-update/SKILL.md) | スキル集を更新し、Codex 用リンクと事前確認を行う | — |
 
 </details>
 
