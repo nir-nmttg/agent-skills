@@ -42,7 +42,7 @@ args=(
   exec
   --ignore-user-config # 個人設定の MCP サーバーやプラグインを読み込まない
   --sandbox read-only
-  --cd "$source" # --commit のときは展開した当時のソースで動かす
+  --cd "$run_dir/home" # 対象コードの絶対パスは prompt.md の <scope> にある
   --skip-git-repo-check
   --model "$model"
   -c "model_reasoning_effort=\"$effort\""
@@ -52,6 +52,10 @@ args=(
   -c model_auto_compact_token_limit=900000
   # プロジェクトの指示は prompt.md で渡す。--commit のソースはスキル集の下にあるので、自動で読むとスキル集の AGENTS.md が混ざる
   -c project_doc_max_bytes=0
+  # レビュー先にあるスキルやサブエージェントの設定を依頼に持ち込まない。
+  -c skills.include_instructions=false
+  -c skills.bundled.enabled=false
+  -c agents.enabled=false
   --json
 )
 
@@ -59,12 +63,13 @@ started=$SECONDS
 echo "Codex でレビュー中: model=$model effort=$effort 範囲=$scope" >&2
 rm -f "$run_dir/review.md"
 status=0
-# 個人のスキル（~/.agents/skills）をレビュアーに見せないよう、HOME を空のフォルダにして起動する。
+# 個人や対象リポジトリのスキルをレビューの指示として読み込まない作業場所を使う。
 # 認証とセッションの記録（codex resume）は、元の CODEX_HOME を使う
 codex_home=${CODEX_HOME:-$HOME/.codex}
 mkdir -p "$run_dir/home"
-# 実行フォルダはスキル集のリポジトリの下にあるので、展開したソースで git が親のリポジトリを見つけないようにする
-HOME="$run_dir/home" CODEX_HOME="$codex_home" GIT_CEILING_DIRECTORIES=$run_dir codex "${args[@]}" --output-last-message "$run_dir/review.md" - <"$run_dir/prompt.md" \
+# 要件や差分の中のスキル名が CLI への呼び出し指定にならないよう、最初の依頼は固定する。
+HOME="$run_dir/home" CODEX_HOME="$codex_home" GIT_CEILING_DIRECTORIES=$run_dir codex "${args[@]}" --output-last-message "$run_dir/review.md" \
+  '../prompt.md を読み、そこにある対象と手順に従ってレビューしてください。' </dev/null \
   >"$run_dir/events.jsonl" 2>"$run_dir/codex.log" || status=$?
 
 if ((status != 0)) || [[ ! -s $run_dir/review.md ]]; then

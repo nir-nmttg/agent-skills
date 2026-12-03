@@ -1,8 +1,7 @@
 #!/usr/bin/env bash
-# agent-skills を origin の既定ブランチまで fast-forward し、Claude Code・Codex へリンクし直して、
-# skills-preflight の確認結果を Markdown で出力する。
+# agent-skills を origin の既定ブランチまで fast-forward し、指定した環境のリンクと確認結果を表示する。
 #
-# 使い方: update-skills.sh [--all | --codex]
+# 使い方: update-skills.sh [--all | --claude | --codex]（省略時は両方）
 #   - メインの checkout が既定ブランチにいるときだけ、取り込みとリンクを行う
 #   - 取り込みは git fetch origin <既定ブランチ> のあと merge --ff-only --no-autostash。
 #     未コミットの変更が衝突する・履歴が分かれているときは、作業ツリーを変えずに取り込みを飛ばす
@@ -11,8 +10,8 @@
 set -uo pipefail
 
 mode=${1:---all}
-if (( $# > 1 )) || [[ "$mode" != --all && "$mode" != --codex ]]; then
-  echo "使い方: update-skills.sh [--all | --codex]" >&2
+if (( $# > 1 )) || [[ "$mode" != --all && "$mode" != --claude && "$mode" != --codex ]]; then
+  echo "使い方: update-skills.sh [--all | --claude | --codex]" >&2
   exit 2
 fi
 
@@ -52,25 +51,26 @@ main() {
     return
   fi
 
-  local default_branch remote_head branch can_link=false expected_link_head=""
+  local default_branch remote_head branch can_link=false offline_links=false expected_link_head=""
   configure_git_connection "$repo_root"
   branch=$(git -C "$repo_root" symbolic-ref --short -q HEAD 2>/dev/null)
 
   echo "## 更新"
   echo
   (( $# == 0 )) || echo "git worktree から呼ばれたので、メインの checkout（${repo_root}）で実行しました。"
-  if [[ "$mode" == --codex ]]; then
-    # ローカルの origin/HEAD が古くても、現在の既定ブランチを取り違えない。
-    if remote_head=$(git -C "$repo_root" ls-remote --symref origin HEAD </dev/null 2>&1); then
-      default_branch=$(awk -F '\t' '$2=="HEAD" && $1 ~ /^ref: refs\/heads\// {sub(/^ref: refs\/heads\//, "", $1); print $1}' <<<"$remote_head")
-    else
-      default_branch=""
-      code_block "$remote_head"
-    fi
+  if remote_head=$(git -C "$repo_root" ls-remote --symref origin HEAD </dev/null 2>&1); then
+    default_branch=$(awk -F '\t' '$2=="HEAD" && $1 ~ /^ref: refs\/heads\// {sub(/^ref: refs\/heads\//, "", $1); print $1}' <<<"$remote_head")
   else
+    default_branch=""
+    code_block "$remote_head"
+  fi
+  if [[ -z "$default_branch" && "$mode" == --all ]]; then
+    # 従来の一括保守では、取得できない場合も手元の既定ブランチからリンクだけを行う。
     default_branch=$(git -C "$repo_root" symbolic-ref --short -q refs/remotes/origin/HEAD 2>/dev/null)
     default_branch=${default_branch#origin/}
     default_branch=${default_branch:-main}
+    offline_links=true
+    echo "origin の既定ブランチを確認できないため、取り込みを見送り、手元の $default_branch にいる場合だけ両環境のリンクを更新します。"
   fi
   if [[ -z "$default_branch" ]] || ! git check-ref-format "refs/heads/$default_branch"; then
     echo "origin の既定ブランチを確認できないため、取り込みとリンクを見送ります。"
@@ -79,7 +79,7 @@ main() {
     echo "メインの checkout（${repo_root}）が ${branch:-detached HEAD} にあり、${default_branch} ではないので、取り込みもリンクもしていません。"
     echo "$default_branch に戻してから実行し直してください。"
   else
-    if update "$repo_root" "$default_branch" || [[ "$mode" == --all ]]; then
+    if $offline_links || update "$repo_root" "$default_branch" || [[ "$mode" == --all ]]; then
       if [[ "$(git -C "$repo_root" symbolic-ref --short -q HEAD 2>/dev/null)" == "$default_branch" ]]; then
         can_link=true
       else
@@ -91,7 +91,7 @@ main() {
 
   echo "## リンク"
   echo
-  if $can_link && { [[ "$mode" == --all ]] || codex_checkout_ready "$repo_root" "$default_branch" "$expected_link_head"; }; then
+  if $can_link && { [[ "$mode" == --all ]] || checkout_ready "$repo_root" "$default_branch" "$expected_link_head"; }; then
     link "$repo_root"
   else
     echo "飛ばしました（上の「更新」を参照）。"
@@ -111,11 +111,31 @@ configure_git_connection() {
   export GIT_SSH_COMMAND="${ssh_command:-ssh} -o BatchMode=yes -o ConnectTimeout=10"
 }
 
-# 既定ブランチと HEAD が変わっておらず、未コミットの定義もないと確認する。
-codex_checkout_ready() {
-  local repo_root=$1 branch=$2 head=$3 index_flags changes
+# 手動で変更検出を外したパスと、sparse checkout が展開していないパスを区別する。
+index_flags_ready() {
+  local repo_root=$1 entry path included_bytes
+  local skipped=()
+  while IFS= read -r -d '' entry; do
+    case "$entry" in
+      [a-z]' '*) return 1 ;;
+      'S '*)
+        path=${entry:2}
+        [[ ! -e "$repo_root/$path" && ! -L "$repo_root/$path" ]] || return 1
+        skipped+=("$path") ;;
+    esac
+  done
+  (( ${#skipped[@]} )) || return 0
+  [[ "$(git -C "$repo_root" config --bool core.sparseCheckout)" == true ]] || return 1
+  included_bytes=$(printf '%s\0' "${skipped[@]}" | git -C "$repo_root" sparse-checkout check-rules -z | wc -c) || return 1
+  (( included_bytes == 0 ))
+}
+
+# 取り込み前には、別の更新で同じ取得先まで進んでいる場合も受け入れる。リンク直前は取得した SHA だけを認める。
+checkout_ready() {
+  local repo_root=$1 branch=$2 head=$3 alternate_head=${4:-$3} current_head changes
+  current_head=$(git -C "$repo_root" rev-parse --verify HEAD 2>/dev/null) || return 1
   if [[ "$(git -C "$repo_root" symbolic-ref --short -q HEAD 2>/dev/null)" != "$branch" ||
-    "$(git -C "$repo_root" rev-parse --verify HEAD 2>/dev/null)" != "$head" ]]; then
+    ( "$current_head" != "$head" && "$current_head" != "$alternate_head" ) ]]; then
     echo "既定ブランチまたは HEAD が変わったため、操作を見送ります。"
     return 1
   fi
@@ -127,26 +147,37 @@ codex_checkout_ready() {
     echo "未コミットの変更があるため、取り込み・リンクを進めません。"
     return 1
   fi
-  if ! index_flags=$(git -C "$repo_root" ls-files -v); then
-    echo "追跡ファイルを確認できないため、操作を見送ります。"
-    return 1
-  fi
-  if grep -Eq '^([a-z]|S) ' <<<"$index_flags"; then
-    echo "assume-unchanged または skip-worktree の追跡ファイルがあるため、操作を見送ります。"
+  # 展開済みファイルの skip-worktree を Git が読み取り時に補正する前の値を調べる。
+  if ! git -C "$repo_root" -c sparse.expectFilesOutsideOfPatterns=true ls-files -v -z | index_flags_ready "$repo_root"; then
+    echo "追跡ファイルの変更を確認できません。assume-unchanged、skip-worktree、sparse checkout の設定を確認してください。"
     return 1
   fi
 }
 
-# update <repo_root> <既定ブランチ>
+# 他方の更新と Git のロックが競合した場合だけ、単独更新のチェックから一度やり直す。
 update() {
+  local git_error=""
+  update_once "$@" && return 0
+  if [[ "$mode" != --all && ( "$git_error" == *"cannot lock ref "* || "$git_error" == *".lock"*": File exists"* ) ]]; then
+    echo "別の Git 操作と競合したため、状態を確認し直して一度だけ再試行します。"
+    sleep 1
+    git_error=""
+    update_once "$@" && return 0
+  fi
+  code_block "$git_error"
+  return 1
+}
+
+# update_once <repo_root> <既定ブランチ>
+update_once() {
   local repo_root=$1 default_branch=$2 out before after count target
   before=$(git -C "$repo_root" rev-parse --verify HEAD) || return 1
-  if [[ "$mode" == --codex ]] && ! codex_checkout_ready "$repo_root" "$default_branch" "$before"; then
+  if [[ "$mode" != --all ]] && ! checkout_ready "$repo_root" "$default_branch" "$before"; then
     return 1
   fi
-  if ! out=$(git -C "$repo_root" fetch --quiet origin "+refs/heads/$default_branch:refs/remotes/origin/$default_branch" </dev/null 2>&1); then
-    echo "origin から取得できなかったため、手元の $default_branch を保ちました。"
-    code_block "$out"
+  if ! out=$(LC_ALL=C git -C "$repo_root" fetch --quiet origin "+refs/heads/$default_branch:refs/remotes/origin/$default_branch" </dev/null 2>&1); then
+    echo "origin から取得できませんでした。"
+    git_error=$out
     return 1
   fi
 
@@ -155,17 +186,17 @@ update() {
     return 1
   fi
   target=$(git -C "$repo_root" rev-parse --verify "refs/remotes/origin/$default_branch") || return 1
-  if [[ "$mode" == --codex ]] && ! git -C "$repo_root" merge-base --is-ancestor "$before" "$target"; then
+  if [[ "$mode" != --all ]] && ! git -C "$repo_root" merge-base --is-ancestor "$before" "$target"; then
     echo "手元の $default_branch から origin/$default_branch に fast-forward できないため、取り込みとリンクを見送ります。"
     return 1
   fi
 
-  if [[ "$mode" == --codex ]] && ! codex_checkout_ready "$repo_root" "$default_branch" "$before"; then
+  if [[ "$mode" != --all ]] && ! checkout_ready "$repo_root" "$default_branch" "$before" "$target"; then
     return 1
   fi
-  if ! out=$(git -C "$repo_root" merge --ff-only --no-autostash "$target" </dev/null 2>&1); then
-    echo "origin/$default_branch を取り込めなかったため、手元の $default_branch を保ちました。"
-    code_block "$out"
+  if ! out=$(LC_ALL=C git -C "$repo_root" merge --ff-only --no-autostash "$target" </dev/null 2>&1); then
+    echo "origin/$default_branch を取り込めませんでした。"
+    git_error=$out
     return 1
   fi
   after=$(git -C "$repo_root" rev-parse --verify HEAD) || return 1
@@ -204,7 +235,8 @@ link() {
   # どちら向けの変更かわかるよう、[Claude Code] などの見出し行も残す
   code_block "$(grep -E '^(\[|(added|relinked|removed|skip) )' <<<"$out")"
   if grep -q '^added ' <<<"$changes"; then
-    echo "新しく入ったスキル・サブエージェントは、新しいセッション（Codex は再起動）から使えることがあります。"
+    echo "追加したスキル・サブエージェントが表示されない場合は、新しいセッションで確認してください。"
+    [[ "$mode" == --claude ]] || echo "Codex では再起動が必要な場合があります。"
   fi
 }
 
@@ -213,17 +245,19 @@ run_checks() {
   local repo_root=$1
   echo "## 確認結果"
   echo
-  if [[ "$mode" == --all ]]; then
+  if [[ "$mode" != --codex ]]; then
     echo "### Claude Code"
     echo
     run_check "$repo_root/.claude/skills/skills-preflight/scripts/check.sh"
     echo
   fi
-  echo "### Codex（定義とリンクの状態）"
-  echo
-  echo "スキルごとの利用可否は、Codex から \`\$skills-preflight\` で確かめてください。"
-  echo
-  run_check "$repo_root/scripts/check-codex-skills.sh"
+  if [[ "$mode" != --claude ]]; then
+    echo "### Codex（定義とリンクの状態）"
+    echo
+    echo "スキルごとの利用可否は、Codex から \`\$skills-preflight\` で確かめてください。"
+    echo
+    run_check "$repo_root/scripts/check-codex-skills.sh"
+  fi
 }
 
 # run_check <check.sh>

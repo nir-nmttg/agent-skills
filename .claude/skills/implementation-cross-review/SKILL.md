@@ -1,6 +1,6 @@
 ---
 name: implementation-cross-review
-description: Claude の実装（git の差分）を GPT-6.2 Sol と Opus 5.5（状態・保存・外部送信・戻せない操作に触れる変更は Astra と Fable）にレビューさせて直す。「実装をレビューして」「Fable でレビューして」などの依頼で使う。依頼がなくても、動作が変わりうる変更と文書の変更は、完了報告・コミット・PR の前に使い、迷ったら使う（除外は本文）。
+description: 動作や説明の意味が変わる差分を、完了報告・コミット・PR の前に Sol と Opus がレビューする。高リスクの変更は Astra と Fable が担当する。
 argument-hint: "[--only astra|sol|fable|opus] [--base <ref> | --commit <sha> | --uncommitted] [補足]"
 allowed-tools: Bash(bash *implementation-cross-review/scripts/new-run.sh*), Bash(bash *implementation-cross-review/scripts/prepare.sh*), Bash(bash *implementation-cross-review/scripts/review.sh*), mcp__ccd_session_mgmt__get_usage, Read, Grep, Glob, Write(//**/artifacts/implementation-cross-review/**), Edit(//**/artifacts/implementation-cross-review/**)
 ---
@@ -12,7 +12,7 @@ Claude の推論レベル: ${CLAUDE_EFFORT}
 
 ## 自分の判断で使うとき
 
-動作・テスト・スキル指示・文書の意味が変わる差分で、不具合や要件とのずれを見つけられる場合に使う。Haiku に書かせた変更は統合後にレビューする。意味を変えない修正、依存の版だけを変える変更、Git 以外の対象、ユーザーが省くよう頼んだ場合は自動起動を省く。
+動作・テスト・スキル指示・文書の意味が変わる差分で、不具合や要件とのずれを見つけられる場合に使う。Haiku に書かせた変更は統合後にレビューする。差分に判断材料がない場合、意味を変えない修正、Git 以外の対象、ユーザーが省くよう頼んだ場合は自動起動を省く。
 
 実装作業の一環では関連するテスト・型チェック・lint の後に行う。担当は haiku-check の基準で決める。確認ができなければ理由を報告してレビューを進める。設計適合や画面確認も必要なら先に行う。テストの結果はレビュアーに渡さない。
 

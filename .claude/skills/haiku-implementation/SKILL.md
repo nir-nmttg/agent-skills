@@ -1,6 +1,6 @@
 ---
 name: haiku-implementation
-description: 実装や文書の編集を Haiku 5.5（推論レベル max）のサブエージェントに任せ、手分けできる部分は同時に動かして、Claude は分割・指示・レビュー・反映に集中する。「実装を Haiku に任せて」「Haiku に並列で実装させて」などの依頼で使う。依頼がなくても、指示書に書けて確かめられる実装や文書の編集に取りかかるときは任せ、迷ったら任せる（詳しい基準は本文）。
+description: 要件・担当範囲・確認方法が決まった実装や文書編集を、auto モードで Haiku 5.5 に任せる。独立した変更は worktree ごとに並行して進める。
 argument-hint: "[--cd <リポジトリ>] <実装してほしいこと>"
 allowed-tools: Bash(bash *haiku-implementation/scripts/new-run.sh*), Bash(bash *haiku-implementation/scripts/prepare.sh*), Bash(bash *haiku-implementation/scripts/diff.sh*), Bash(bash *haiku-implementation/scripts/apply.sh*), Read, Grep, Glob, Write(//**/artifacts/haiku-implementation/**), Edit(//**/artifacts/haiku-implementation/**)
 ---

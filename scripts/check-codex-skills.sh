@@ -15,7 +15,7 @@ link_dir="$HOME/.agents/skills"
 # git で追跡しているファイルの一覧。link-skills.sh は追跡していないスキルを新しくリンクしない。
 # git で判定できないときは、すべて追跡しているとみなす（set -e で止まらないよう、if の中で判定する）
 check_tracked=false tracked_files="" untracked_found=false
-if [[ -e $repo_root/.git ]] && command -v git >/dev/null 2>&1 && tracked_files=$(git -C "$repo_root" ls-files 2>/dev/null); then
+if [[ -e $repo_root/.git ]] && command -v git >/dev/null 2>&1 && tracked_files=$(git -C "$repo_root" ls-files -- .agents/skills 2>/dev/null); then
   check_tracked=true
 fi
 
@@ -49,7 +49,7 @@ for skill in "$skills_dir"/*/; do
   count=$((count + 1))
   definition='❌ SKILL.md がないか読み取れません'
   [[ ! -f $skill/SKILL.md || ! -r $skill/SKILL.md ]] || definition='✅ SKILL.md を参照可能'
-  config='未配置（既定の呼び出し設定）'
+  config='❌ openai.yaml がありません'
   if [[ -e $skill/agents/openai.yaml || -L $skill/agents/openai.yaml ]]; then
     config='❌ openai.yaml を読み取れません'
     [[ ! -f $skill/agents/openai.yaml || ! -r $skill/agents/openai.yaml ]] || config='参照可能（内容は別途確認）'
@@ -68,7 +68,7 @@ for skill in "$skills_dir"/*/; do
   fi
   if $check_tracked && ! grep -qxF -- ".agents/skills/$name/SKILL.md" <<<"$tracked_files"; then
     untracked_found=true
-    definition="$definition（⚠️ git で追跡していません）"
+    definition="${definition}（⚠️ git で追跡していません）"
     link="${link}（追跡していないので link-skills.sh は新しくリンクしない）"
   fi
   printf '| %s | %s | %s | %s |\n' "$(cell "$name")" "$definition" "$config" "$link"
@@ -79,6 +79,6 @@ fi
 printf '\n定義・設定の内容、スキル固有の依存関係、対象プロジェクトの検証環境は別途確認が必要です。\n'
 printf 'リンクを反映する場合: `%s/scripts/link-skills.sh --codex`（worktree ではメインの checkout から実行）\n' "$(cell "$repo_root")"
 if $untracked_found; then
-  printf 'git で追跡していないスキルは、link-skills.sh が新しくリンクしません（すでにあるリンクは残ります）。意図したものでなければ、git status で中身を確かめてからそのディレクトリを消し、link-skills.sh を実行すると、切れたリンクとして片付きます。\n'
+  printf '新規リンクは追跡済みの定義が対象です。git status で対象を確認し、意図した定義を追跡した後に scripts/link-skills.sh --codex で反映できます。\n'
 fi
 exit 0

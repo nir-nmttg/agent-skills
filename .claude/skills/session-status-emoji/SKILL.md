@@ -1,6 +1,6 @@
 ---
 name: session-status-emoji
-description: セッション名の先頭に作業の段階を表す絵文字（初期値 ✨、🛠️ 実装中など）を付けて更新し、並行セッションの状態をサイドバーでわかるようにする。「セッション名に状態の絵文字を付けて」などの依頼で使う。依頼がなくても、デスクトップアプリではすべてのセッションの最初のターンから使い、段階が変わるたびとターンの終わりに更新する。
+description: Claude Code デスクトップのセッション名に作業段階の絵文字を付ける。初回・段階変更・ターン終了時に使う。
 allowed-tools: mcp__ccd_session_mgmt__get_session, mcp__ccd_session_mgmt__set_session_title
 ---
 
