@@ -1,23 +1,36 @@
 # agent-skills
 
-Claude Code と Codex で開発・リファクタリングを進めるための汎用スキル集。
+Claude Code と Codex で使える汎用スキル集。
 
 ## できること
 
 ```mermaid
+---
+config:
+  flowchart:
+    nodeSpacing: 24
+    padding: 14
+---
 flowchart TB
-    Claude["Claude Code"] --> Both["両方でできること"]
-    Codex["Codex"] --> Both
+    accTitle: Claude Code と Codex でできること
+    accDescr {
+        agent-skills は Claude Code と Codex に対応する。
+        開発では探索・設計から実装、テスト・レビュー、日本語での報告へ進む。
+        既存コードの整備、GitHub などの作業整理、書類の改名はスキル名を指定して行う。
+    }
+    Claude["Claude Code"] --> Skills["agent-skills"]
+    Codex["Codex"] --> Skills
 
-    Both -->|条件に応じて自動| Dev["開発を進める<br/>設計・実装・確認・レビュー・報告"]
-    Both -->|指定して使う| Refactor["既存コードを整える<br/>個別作業・6 工程の一括整備"]
-
-    Both -->|指定して使う| GitHub["GitHub と作業状況の確認<br/>次の作業の提案・スキル集の更新"]
-    Codex -->|指定して使う| Files["ファイルを改名<br/>内容から日付と名前を付ける"]
+    Skills -->|条件に応じて自動| Dev["開発を進める<br/>探索からレビューまで<br/>日本語で報告"]
+    Skills -->|指定して使う| Refactor["既存コードを整える<br/>個別作業・6 工程一括"]
+    Skills -->|指定して使う| Tasks["作業を管理する<br/>次の一手・GitHub の担当<br/>スキル集の更新"]
+    Skills -->|指定して使う| Files["書類を整理する<br/>内容から日付と名前で改名"]
 ```
 
-- **Claude Code** は Haiku に探索・実装・確認を任せ、Claude と Codex でクロスレビューする。
-- **Codex** は Luna に探索・実装・確認を任せ、Codex のモデル同士でレビューする。
+| 開発での役割 | Claude Code | Codex |
+| --- | --- | --- |
+| コード探索・編集・ログ確認を委任 | Haiku（推論レベル `max`） | Luna（推論レベル `max`） |
+| 設計・実装を独立レビュー | Claude と Codex の組み合わせ | Codex のモデル同士で完結 |
 
 ## はじめに
 
@@ -103,7 +116,7 @@ Claude Code は `/スキル名`、Codex は `$スキル名` で呼ぶ。\
 | --- | --- |
 | [whats-next](.claude/skills/whats-next/SKILL.md) | 進捗から次の作業を一つ提案する |
 | [gh-todo](.claude/skills/gh-todo/SKILL.md) | 自分が対応する GitHub の Issue・PR・メンションを一覧にする |
-| [skills-update](.claude/skills/skills-update/SKILL.md) | スキル集の更新・リンク・確認をまとめて行う |
+| [skills-update](.claude/skills/skills-update/SKILL.md) | スキル集を更新し、両環境のリンクと事前確認を行う |
 
 </details>
 
@@ -112,7 +125,7 @@ Claude Code は `/スキル名`、Codex は `$スキル名` で呼ぶ。\
 
 ### Codex 用スキル一覧
 
-使う場面が「—」のスキルは、`$スキル名` で指定して使う。
+#### 自動で使われるスキル
 
 | スキル | できること | 使う場面 |
 | --- | --- | --- |
@@ -125,16 +138,26 @@ Claude Code は `/スキル名`、Codex は `$スキル名` で呼ぶ。\
 | [ui-behavior-check](.agents/skills/ui-behavior-check/SKILL.md) | ブラウザで画面の挙動を確かめる | Web の画面や操作が変わるとき |
 | [implementation-review](.agents/skills/implementation-review/SKILL.md) | 差分を Sol と Terra、高リスクなら Astra と Sol にレビューさせる | 動作や説明の意味が変わる変更の完了前 |
 | [japanese-report](.agents/skills/japanese-report/SKILL.md) | 前提・変更前後・確認結果を文章・表・図で伝える | 報告・進捗・質問を書くとき |
-| [codebase-cleanup-workflow](.agents/skills/codebase-cleanup-workflow/SKILL.md) | 6 工程を順に実施し、検証・レビュー・コミットを記録する | — |
-| [architecture-alignment-refactor](.agents/skills/architecture-alignment-refactor/SKILL.md) | 既存の設計方針から外れた責務や依存を直す | — |
-| [overengineering-refactor](.agents/skills/overengineering-refactor/SKILL.md) | 過剰な抽象化や未使用コードを取り除く | — |
-| [code-structure-refactor](.agents/skills/code-structure-refactor/SKILL.md) | 責務の混在や重複を整理する | — |
-| [test-suite-refactor](.agents/skills/test-suite-refactor/SKILL.md) | 検出力を保ちながらテストを整理する | — |
-| [code-order-refactor](.agents/skills/code-order-refactor/SKILL.md) | 挙動を保ちながら宣言を並べ替える | — |
-| [docs-align-with-code](.agents/skills/docs-align-with-code/SKILL.md) | 文書を現在の実装に合わせる | — |
-| [gh-todo](.agents/skills/gh-todo/SKILL.md) | 自分が対応する GitHub の Issue・PR・メンションを一覧にする | — |
-| [whats-next](.agents/skills/whats-next/SKILL.md) | チャットと作業状況から次の行動を一つ提案する | — |
-| [skills-update](.agents/skills/skills-update/SKILL.md) | スキル集を更新し、Codex 用リンクと事前確認を行う | — |
+
+#### リファクタリング用スキル
+
+| 工程 | スキル | できること |
+| --- | --- | --- |
+| 1〜6 | [codebase-cleanup-workflow](.agents/skills/codebase-cleanup-workflow/SKILL.md) | 6 工程を順に実施し、検証・レビュー・コミットを記録する |
+| 1 | [architecture-alignment-refactor](.agents/skills/architecture-alignment-refactor/SKILL.md) | 既存の設計方針から外れた責務や依存を直す |
+| 2 | [overengineering-refactor](.agents/skills/overengineering-refactor/SKILL.md) | 過剰な抽象化や未使用コードを取り除く |
+| 3 | [code-structure-refactor](.agents/skills/code-structure-refactor/SKILL.md) | 責務の混在や重複を整理する |
+| 4 | [test-suite-refactor](.agents/skills/test-suite-refactor/SKILL.md) | 検出力を保ちながらテストを整理する |
+| 5 | [code-order-refactor](.agents/skills/code-order-refactor/SKILL.md) | 挙動を保ちながら宣言を並べ替える |
+| 6 | [docs-align-with-code](.agents/skills/docs-align-with-code/SKILL.md) | 文書を現在の実装に合わせる |
+
+#### 指定して使うスキル
+
+| スキル | できること |
+| --- | --- |
+| [whats-next](.agents/skills/whats-next/SKILL.md) | 進捗から次の作業を一つ提案する |
+| [gh-todo](.agents/skills/gh-todo/SKILL.md) | 自分が対応する GitHub の Issue・PR・メンションを一覧にする |
+| [skills-update](.agents/skills/skills-update/SKILL.md) | スキル集を更新し、Codex 用リンクと事前確認を行う |
 
 </details>
 
@@ -145,13 +168,16 @@ Claude Code は `/スキル名`、Codex は `$スキル名` で呼ぶ。\
 
 | スキル | エージェント | できること |
 | --- | --- | --- |
-| [rename-files-by-content](.agents/skills/rename-files-by-content/SKILL.md) | Codex | 内容に合わせてファイルを `YYYY-MM-DD_名前.拡張子` に改名する |
+| rename-files-by-content | [Claude Code](.claude/skills/rename-files-by-content/SKILL.md)・[Codex](.agents/skills/rename-files-by-content/SKILL.md) | 内容に合わせてファイルを `YYYY-MM-DD_名前.拡張子` に改名する |
 
 </details>
 
 ## 関連情報
 
-- [スキルの追加・変更ルール](AGENTS.md)
-- [Claude Code・Codex 用のセキュリティ監査スキル](https://github.com/nir-nmttg/security-audit-workflow)
-- [README を設計判断の記録に使う例](https://gist.github.com/nir-nmttg/84d8e13fa9904cbfe56d05b1a7e90970)
-- [MIT License](LICENSE)
+| リンク | 参照できる内容 |
+| --- | --- |
+| [スキルの追加・変更ルール](AGENTS.md) | スキルの配置、呼び出し設定、変更時の確認手順。 |
+| [両環境で共通の判断基準](references/) | レビューの採否・再レビュー、作業状態の絵文字、日本語での報告、改名などの基準。 |
+| [セキュリティ監査スキル](https://github.com/nir-nmttg/security-audit-workflow) | Codex で監査結果を GitHub Issue にまとめ、判断が残った項目を Claude Code で再確認するスキル集。 |
+| [README を設計判断の記録に使う例](https://gist.github.com/nir-nmttg/84d8e13fa9904cbfe56d05b1a7e90970) | ディレクトリごとの責務・設計意図・注意点を README に残し、後の作業に引き継ぐためのルール例。 |
+| [MIT License](LICENSE) | 利用・改変・配布の条件を定めるライセンス本文。 |
