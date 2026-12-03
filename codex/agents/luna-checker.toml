@@ -1,5 +1,5 @@
 name = "luna-checker"
-description = "luna-check から呼ばれ、指定範囲のテストやログを確認し、失敗箇所と原因の見立てを返す"
+description = "delegate-verification から呼ばれ、指定範囲のテストやログを確認し、失敗箇所と原因の見立てを返す"
 model = "gpt-6-luna"
 model_reasoning_effort = "max"
 developer_instructions = """

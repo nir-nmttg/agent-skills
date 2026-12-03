@@ -1,5 +1,5 @@
 name = "luna-implementer"
-description = "luna-implementation から呼ばれ、指定された worktree 向けに合意済みの変更を実装する"
+description = "delegate-implementation から呼ばれ、指定された worktree 向けに合意済みの変更を実装する"
 model = "gpt-6-luna"
 model_reasoning_effort = "max"
 developer_instructions = """

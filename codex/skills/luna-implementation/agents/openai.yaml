@@ -1,6 +1,0 @@
-interface:
-  short_description: "[--cd <dir>] <実装内容> Luna に実装を任せて差分を反映"
-  default_prompt: "$luna-implementation を使って、要件の決まった変更を Luna に任せてください。"
-
-policy:
-  allow_implicit_invocation: true

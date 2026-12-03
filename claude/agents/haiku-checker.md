@@ -1,6 +1,6 @@
 ---
 name: haiku-checker
-description: haiku-check スキルから呼ぶ専用。テスト・リンター・ビルド・依存の検査・CI ログなどを実行し、失敗・指摘の要点・場所・原因の見立てだけを返す
+description: delegate-verification スキルから呼ぶ専用。テスト・リンター・ビルド・依存の検査・CI ログなどを実行し、失敗・指摘の要点・場所・原因の見立てだけを返す
 model: claude-haiku-5-5
 effort: max
 tools: Read, Grep, Glob, Bash
