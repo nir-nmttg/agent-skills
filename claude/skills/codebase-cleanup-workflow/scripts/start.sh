@@ -73,7 +73,7 @@ cat >"$dir/progress.md" <<EOF
 
 ## 変更前のチェック（基準）
 
-（haiku-check の結果: 実行したコマンドごとに、成功・既存の失敗・実行不能）
+（delegate-verification の結果: 実行したコマンドごとに、成功・既存の失敗・実行不能）
 
 ## 工程
 

@@ -46,6 +46,10 @@ for skill in "$skills_dir"/*/; do
   [[ -d $skill ]] || continue
   skill=${skill%/}
   name=${skill##*/}
+  # 改名前の実装委任を再開するための補助リンクは、スキルの一覧に載せない。
+  if [[ $name == luna-implementation && ! -e $skill/SKILL.md && ! -L $skill/SKILL.md ]]; then
+    continue
+  fi
   count=$((count + 1))
   definition='❌ SKILL.md がないか読み取れません'
   [[ ! -f $skill/SKILL.md || ! -r $skill/SKILL.md ]] || definition='✅ SKILL.md を参照可能'

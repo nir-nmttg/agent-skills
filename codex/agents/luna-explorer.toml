@@ -1,5 +1,5 @@
 name = "luna-explorer"
-description = "luna-explore から呼ばれ、指定したリポジトリの定義・使用箇所・既存実装を検索する"
+description = "delegate-exploration から呼ばれ、指定したリポジトリの定義・使用箇所・既存実装を検索する"
 model = "gpt-6-luna"
 model_reasoning_effort = "max"
 developer_instructions = """

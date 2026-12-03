@@ -72,12 +72,12 @@ check_cmd() {
 }
 
 # Claude の担当（Fable か Opus）だけなら Codex なしで動くので、クロスレビューは Codex の担当の分だけ Codex を使う
-codex_users="implementation-cross-review（Sol・Astra）・plan-cross-review（Astra）・architecture-alignment-cross-review（Sol）・codebase-cleanup-workflow（Sol・Astra）"
+codex_users="implementation-review（Sol・Astra）・plan-review（Astra）・architecture-alignment-review（Sol）・codebase-cleanup-workflow（Sol・Astra）"
 
 check_cmd git "ほぼすべて" "\`xcode-select --install\`（または \`brew install git\`）" git git --version
-check_cmd jq "haiku-implementation, クロスレビューの Codex の担当" "\`brew install jq\`" jq jq --version
+check_cmd jq "delegate-implementation, クロスレビューの Codex の担当" "\`brew install jq\`" jq jq --version
 check_cmd codex "$codex_users" "\`brew install --cask codex\` のあと \`codex login\`" cask:codex codex --version
-check_cmd perl "haiku-implementation, plan-cross-review, architecture-alignment-cross-review, implementation-cross-review, codebase-cleanup-workflow" "\`brew install perl\`（macOS には標準で入っている）" perl perl -e 'print "perl $^V\n"'
+check_cmd perl "delegate-implementation, plan-review, architecture-alignment-review, implementation-review, codebase-cleanup-workflow" "\`brew install perl\`（macOS には標準で入っている）" perl perl -e 'print "perl $^V\n"'
 check_cmd gh "gh-todo" "\`brew install gh\` のあと \`gh auth login\`" gh gh --version
 
 if has python3 && ! python3 -I -S -c 'import sys; sys.exit(sys.version_info < (3, 9))' >/dev/null 2>&1; then
@@ -116,7 +116,7 @@ fi
 
 agents_src="$repo_root/claude/agents"
 agents_dir="${CLAUDE_CONFIG_DIR:-$HOME/.claude}/agents"
-agent_users="haiku-explore, haiku-implementation, haiku-check, plan-cross-review, architecture-alignment-cross-review, implementation-cross-review, codebase-cleanup-workflow"
+agent_users="delegate-exploration, delegate-implementation, delegate-verification, plan-review, architecture-alignment-review, implementation-review, codebase-cleanup-workflow"
 unlinked_agents=()
 occupied_links=()
 can_link=false
@@ -170,12 +170,12 @@ fi
 
 skill_needs() {
   case $1 in
-    plan-cross-review) echo "perl agents-link" ;;
-    implementation-cross-review) echo "git perl agents-link" ;;
-    architecture-alignment-cross-review) echo "git perl agents-link" ;;
-    haiku-implementation) echo "git jq perl agents-link" ;;
-    haiku-check) echo "git agents-link" ;;
-    haiku-explore) echo "agents-link" ;;
+    plan-review) echo "perl agents-link" ;;
+    implementation-review) echo "git perl agents-link" ;;
+    architecture-alignment-review) echo "git perl agents-link" ;;
+    delegate-implementation) echo "git jq perl agents-link" ;;
+    delegate-verification) echo "git agents-link" ;;
+    delegate-exploration) echo "agents-link" ;;
     codebase-cleanup-workflow) echo "git perl agents-link" ;;
     gh-todo) echo "gh gh-login" ;;
     rename-files-by-content) echo "python3" ;;
@@ -215,18 +215,18 @@ for skill in "$skills_dir"/*/; do
   done
   if ((${#lack[@]} > 0)); then
     blocked+=("${name}（${lack[*]}）")
-  elif [[ $name == architecture-alignment-cross-review ]] && ! codex_ready; then
+  elif [[ $name == architecture-alignment-review ]] && ! codex_ready; then
     ready+=("${name}（Opus のみ）")
-  elif [[ $name == implementation-cross-review || $name == codebase-cleanup-workflow ]] && ! codex_ready; then
+  elif [[ $name == implementation-review || $name == codebase-cleanup-workflow ]] && ! codex_ready; then
     ready+=("${name}（Opus か Fable のみ）")
-  elif [[ $name == *-cross-review ]] && ! codex_ready; then
+  elif [[ $name == plan-review ]] && ! codex_ready; then
     ready+=("${name}（Fable のみ）")
   else
     ready+=("$name")
   fi
 done
 
-skill_link_users="このスキル集の全スキル（haiku-implementation の hook の guard.sh を含む）"
+skill_link_users="このスキル集の全スキル（delegate-implementation の hook の guard.sh を含む）"
 if ((${#unlinked[@]} == 0)); then
   add links ok "\`$link_dir\` へのリンク" "展開した追跡済みのスキルはすべてリンク済み" "$skill_link_users"
 else

@@ -55,6 +55,8 @@ Claude Code は `/スキル名`、Codex は `$スキル名` で呼ぶ。\
 
 旧配置（`.claude/skills/`、`.agents/skills/` など）から移行するときは、メイン checkout に新しい配置を取り込んでから `scripts/link-skills.sh --all` を一度実行する。\
 sparse checkout を使っている場合は、利用する定義と補助ファイルの新しいパスを展開してからリンクする。\
+改名前に始めた Claude Code の実装委任を sparse checkout で続ける場合は、リンク更新前に `git sparse-checkout add claude/skills/delegate-implementation claude/skills/haiku-implementation` を実行する。\
+Codex で同じ作業を続ける場合は、`git sparse-checkout add codex/skills/delegate-implementation codex/skills/luna-implementation` を実行する。\
 別の worktree で作業するときも、両環境はユーザー用のリンクからメイン checkout の定義を読み込む。
 
 `skills-update` は共有の checkout を更新し、呼び出した環境のリンクを整えて導入状態を確認する。\
@@ -91,7 +93,7 @@ sparse checkout を使っている場合は、利用する定義と補助ファ�
 | デスクトップアプリ | session-status-emoji |
 | 組み込みブラウザ | ui-behavior-check |
 | Python 3.9 以降 | rename-files-by-content、Codex の codebase-cleanup-workflow |
-| macOS・Linux（WSL を含む） | luna-implementation の worktree 補助、Codex の codebase-cleanup-workflow |
+| macOS・Linux（WSL を含む） | Codex の delegate-implementation の worktree 補助と codebase-cleanup-workflow |
 | 未コミットの変更がない Git 作業ツリー | codebase-cleanup-workflow |
 | `git sparse-checkout check-rules` | 一部のディレクトリだけを展開したスキル集での単独更新 |
 
@@ -103,33 +105,30 @@ Claude Code は `/スキル名`、Codex は `$スキル名` で呼ぶ。
 
 ### 自動で使われるスキル
 
-#### Claude Code 用
+| スキル | エージェント | できること | 使う場面 |
+| --- | --- | --- | --- |
+| session-status-emoji | [Claude Code](claude/skills/session-status-emoji/SKILL.md)・[Codex](codex/skills/session-status-emoji/SKILL.md) | セッション名やチャット名に作業段階を表示する。 | デスクトップでの初回・段階変更・ターン終了 |
+| delegate-exploration | [Claude Code](claude/skills/delegate-exploration/SKILL.md)・[Codex](codex/skills/delegate-exploration/SKILL.md) | コードの定義・呼び出し元・既存パターンの探索を任せる。 | 検索範囲が広いとき |
+| plan-review | [Claude Code](claude/skills/plan-review/SKILL.md)・[Codex](codex/skills/plan-review/SKILL.md) | 設計案の要件・前提・確認方法を独立してレビューする。 | 設計判断を含む計画の提示前・実装前 |
+| delegate-implementation | [Claude Code](claude/skills/delegate-implementation/SKILL.md)・[Codex](codex/skills/delegate-implementation/SKILL.md) | コードや文書の編集を任せる。 | 要件と確認方法が明確な編集 |
+| delegate-verification | [Claude Code](claude/skills/delegate-verification/SKILL.md)・[Codex](codex/skills/delegate-verification/SKILL.md) | テスト・lint・CI 出力の確認を任せる。 | 長い出力や失敗の切り分け |
+| architecture-alignment-review | [Claude Code](claude/skills/architecture-alignment-review/SKILL.md)・[Codex](codex/skills/architecture-alignment-review/SKILL.md) | 差分の配置・責務・依存が既存設計に沿うか確認する。 | 構造上の判断を含む変更のテスト後 |
+| ui-behavior-check | [Claude Code](claude/skills/ui-behavior-check/SKILL.md)・[Codex](codex/skills/ui-behavior-check/SKILL.md) | ブラウザで画面の表示や操作を確かめる。 | Web アプリの画面や操作が変わるとき |
+| implementation-review | [Claude Code](claude/skills/implementation-review/SKILL.md)・[Codex](codex/skills/implementation-review/SKILL.md) | 差分の不具合や回帰を独立してレビューする。 | 動作や説明の意味が変わる変更の完了報告・コミット・PR の前 |
+| japanese-report | [Claude Code](claude/skills/japanese-report/SKILL.md)・[Codex](codex/skills/japanese-report/SKILL.md) | 前提・変更前後・確認結果を日本語で伝える。 | 報告・進捗・質問を書くとき |
 
-| スキル | できること | 使う場面 |
+### 旧スキル名からの移行
+
+手動呼び出しや外部設定で旧名を使っている場合は、新名に置き換える。
+
+| Claude Code の旧名 | Codex の旧名 | 統一名 |
 | --- | --- | --- |
-| [session-status-emoji](claude/skills/session-status-emoji/SKILL.md) | セッション名に作業段階を表示する | デスクトップの初回・段階変更・ターン終了 |
-| [haiku-explore](claude/skills/haiku-explore/SKILL.md) | コードの探索を Haiku に任せる | 検索範囲が広いとき |
-| [plan-cross-review](claude/skills/plan-cross-review/SKILL.md) | 設計を Astra と Fable にレビューさせる | 設計判断を含む計画の提示・実装前 |
-| [haiku-implementation](claude/skills/haiku-implementation/SKILL.md) | コードや文書の編集を Haiku に任せる | 要件と確認方法が明確な編集 |
-| [haiku-check](claude/skills/haiku-check/SKILL.md) | テスト・lint・CI ログの確認を Haiku に任せる | 長い出力や失敗の切り分け |
-| [architecture-alignment-cross-review](claude/skills/architecture-alignment-cross-review/SKILL.md) | 既存設計への適合を Sol と Opus に確認させる | 構造上の判断を含む変更のテスト後 |
-| [ui-behavior-check](claude/skills/ui-behavior-check/SKILL.md) | ブラウザで画面の挙動を確かめる | Web の画面や操作が変わるとき |
-| [implementation-cross-review](claude/skills/implementation-cross-review/SKILL.md) | 差分を Sol と Opus、高リスクなら Astra と Fable にレビューさせる | 完了報告・コミット・PR の前 |
-| [japanese-report](claude/skills/japanese-report/SKILL.md) | 前提・変更前後・確認結果を文章・表・図で伝える | 報告・進捗・質問を書くとき |
-
-#### Codex 用
-
-| スキル | できること | 使う場面 |
-| --- | --- | --- |
-| [session-status-emoji](codex/skills/session-status-emoji/SKILL.md) | チャット名に作業段階を表示する | デスクトップの初回・段階変更・ターン終了 |
-| [luna-explore](codex/skills/luna-explore/SKILL.md) | コードの探索を Luna に任せる | 検索範囲が広いとき |
-| [plan-review](codex/skills/plan-review/SKILL.md) | 設計を Astra と Sol にレビューさせる | 設計判断を含む計画の提示・実装前 |
-| [luna-implementation](codex/skills/luna-implementation/SKILL.md) | コードや文書の編集を Luna に任せる | 要件と確認方法が明確な編集 |
-| [luna-check](codex/skills/luna-check/SKILL.md) | テスト・lint・CI ログの確認を Luna に任せる | 長い出力や失敗の切り分け |
-| [architecture-alignment-review](codex/skills/architecture-alignment-review/SKILL.md) | 既存設計への適合を Sol と Terra に確認させる | 構造上の判断を含む変更のテスト後 |
-| [ui-behavior-check](codex/skills/ui-behavior-check/SKILL.md) | ブラウザで画面の挙動を確かめる | Web の画面や操作が変わるとき |
-| [implementation-review](codex/skills/implementation-review/SKILL.md) | 差分を Sol と Terra、高リスクなら Astra と Sol にレビューさせる | 動作や説明の意味が変わる変更の完了前 |
-| [japanese-report](codex/skills/japanese-report/SKILL.md) | 前提・変更前後・確認結果を文章・表・図で伝える | 報告・進捗・質問を書くとき |
+| haiku-explore | luna-explore | delegate-exploration |
+| haiku-implementation | luna-implementation | delegate-implementation |
+| haiku-check | luna-check | delegate-verification |
+| plan-cross-review | plan-review | plan-review |
+| architecture-alignment-cross-review | architecture-alignment-review | architecture-alignment-review |
+| implementation-cross-review | implementation-review | implementation-review |
 
 ### リファクタリング用スキル
 

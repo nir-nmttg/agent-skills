@@ -1,6 +1,6 @@
 ---
 name: fable-reviewer
-description: plan-cross-review・implementation-cross-review（上位の組・代わり）から呼ぶ専用。読み取り専用で設計や実装をレビューする
+description: plan-review・implementation-review（上位の組・代わり）から呼ぶ専用。読み取り専用で設計や実装をレビューする
 model: claude-fable-5-2
 effort: high
 tools: Read, Grep, Glob

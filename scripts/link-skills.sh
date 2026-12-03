@@ -55,6 +55,11 @@ tracked() {
   grep -qxF -- "$1" <<<"$tracked_files"
 }
 
+sparse_checkout=false
+if $check_tracked && [[ "$(git -C "$repo_root" config --bool core.sparseCheckout)" == true ]]; then
+  sparse_checkout=true
+fi
+
 migrated=false
 other_needs_migration=false
 
@@ -66,12 +71,54 @@ moved_definition() {
     [[ $kind == skills && -d $current && ! -L $current && ! -e $current/SKILL.md && ! -L $current/SKILL.md ]]
 }
 
+# 改名前のリンクを持つ環境にだけ、新しいリンクと sparse checkout の必要なパスを案内する。
+check_renamed_skills() {
+  local relative=$1 dest_dir=$2 old_src_dir=$3 src_dir="$repo_root/$1"
+  local link name current replacement
+  for link in "$dest_dir"/*; do
+    [[ -L $link ]] || continue
+    name=${link##*/}
+    case "$relative/$name" in
+      claude/skills/haiku-explore | codex/skills/luna-explore) replacement=delegate-exploration ;;
+      claude/skills/haiku-implementation | codex/skills/luna-implementation) replacement=delegate-implementation ;;
+      claude/skills/haiku-check | codex/skills/luna-check) replacement=delegate-verification ;;
+      claude/skills/plan-cross-review) replacement=plan-review ;;
+      claude/skills/architecture-alignment-cross-review) replacement=architecture-alignment-review ;;
+      claude/skills/implementation-cross-review) replacement=implementation-review ;;
+      *) continue ;;
+    esac
+    current=$(readlink "$link") || continue
+    moved_definition "$current" "$src_dir/$name" skills ||
+      moved_definition "$current" "$old_src_dir/$name" skills || continue
+
+    if [[ $replacement == delegate-implementation ]] &&
+      tracked "$relative/$name/scripts" && tracked "$relative/$name/references"; then
+      if [[ -d $src_dir/$name/scripts && -r $src_dir/$name/references/recovery.md && -f $src_dir/$replacement/SKILL.md ]]; then
+        if [[ $current == "$old_src_dir/$name" && ( $target == all || $target == "${relative%%/*}" ) ]]; then
+          ln -sfn "$src_dir/$name" "$link"
+          printf 'relinked %s（改名前の実行用）\n' "$name"
+          migrated=true
+        fi
+      elif $sparse_checkout; then
+        printf 'skip [%s の実装委任] 改名前の実行を続けるには、メインの checkout で git sparse-checkout add %s/%s %s/%s を実行してからリンクを更新してください。\n' \
+          "${relative%%/*}" "$relative" "$replacement" "$relative" "$name" >&2
+      fi
+    fi
+    if [[ $target != all && $target != "${relative%%/*}" && ! -e $dest_dir/$replacement ]]; then
+      other_needs_migration=true
+    fi
+  done
+}
+
 # link_entries <製品/定義ディレクトリ> <dest_dir> <label> <skills | md | toml> <旧配置の相対パス>
 # skills は SKILL.md のあるフォルダを、md / toml は同じ拡張子のファイルをリンクする
 link_entries() {
   local src_dir="$repo_root/$1" dest_dir=$2 label=$3 kind=$4 old_src_dir="$repo_root/$5"
   local entry name dest current link rel what retarget
 
+  if [[ $kind == skills ]]; then
+    check_renamed_skills "$1" "$dest_dir" "$old_src_dir"
+  fi
   if [[ $target != all && $target != "${1%%/*}" ]]; then
     # 旧版で片方だけ更新しても checkout の定義は両方移る。未指定側は旧リンクの有無だけを確認する。
     $other_needs_migration && return 0
@@ -171,9 +218,9 @@ link_entries() {
       "$old_src_dir/${link##*/}") rel="${src_dir#"$repo_root"/}/${link##*/}" ;;
       *) continue ;;
     esac
-    # sparse checkout で展開していない追跡済みの定義は、削除された定義に含めない。
+    # sparse checkout で展開していない定義や、改名前の実行用の scripts リンクは残す。
     [[ $kind != skills ]] || rel=$rel/SKILL.md
-    if $check_tracked && tracked "$rel" && [[ "$(git -C "$repo_root" config --bool core.sparseCheckout)" == true ]]; then
+    if $sparse_checkout && { tracked "$rel" || { [[ $kind == skills ]] && tracked "${rel%/SKILL.md}/scripts"; }; }; then
       continue
     fi
     rm -f "$link"
@@ -191,7 +238,7 @@ if [[ $target != claude || -n ${CODEX_HOME:-${HOME:-}} ]]; then
 fi
 if $other_needs_migration; then
   # 旧版の更新コマンドも skip を表示するので、指定側が変更済みでも復旧方法が届く。
-  echo "skip [旧配置からの移行] 未指定の環境に旧リンクがあります。両環境を使う場合は必要な新パスを展開し、メインの checkout で scripts/link-skills.sh --all を実行してください。" >&2
+  echo "skip [スキルの移行] 未指定の環境に移動・改名前のリンクがあります。両環境を使う場合は必要なパスを展開し、メインの checkout で scripts/link-skills.sh --all を実行してください。" >&2
 fi
 if $migrated; then
   echo "[導入確認] 新しいセッションで Claude Code の /skills-preflight または Codex の \$skills-preflight を実行してください。"
