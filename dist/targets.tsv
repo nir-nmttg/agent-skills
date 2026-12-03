@@ -1,0 +1,2 @@
+claude-code	claude	CLAUDE_CONFIG_DIR	.claude	skills	CLAUDE_CONFIG_DIR	.claude	agents
+codex	codex	-	.agents	skills	CODEX_HOME	.codex	agents

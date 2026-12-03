@@ -1,0 +1,4 @@
+argument-hint = "[--resume <実行フォルダ>] [--steps <工程番号>] [対象のパス・範囲・上限]"
+allowed-tools = "Bash(bash *codebase-cleanup-workflow/scripts/start.sh*), Read, Grep, Glob, Write(//**/artifacts/codebase-cleanup-workflow/**), Edit(//**/artifacts/codebase-cleanup-workflow/**)"
+shared_scripts = ["repo-root.sh"]
+references = ["pr-merge.md"]

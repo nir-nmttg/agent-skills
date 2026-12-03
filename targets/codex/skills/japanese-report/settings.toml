@@ -1,0 +1,2 @@
+short_description = "[書き直す範囲] 前提・変更前後・確認結果を分かりやすく伝える"
+default_prompt = "$japanese-report を使って、直前の報告を自然な日本語で書き直してください。"

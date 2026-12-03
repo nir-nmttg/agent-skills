@@ -1,0 +1,12 @@
+id = "codex"
+alias = "codex"
+format = "codex"
+
+[skills]
+default = ".agents"
+subdir = "skills"
+
+[agents]
+env = "CODEX_HOME"
+default = ".codex"
+subdir = "agents"

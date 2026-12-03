@@ -5,7 +5,7 @@
 # 使い方: scripts/check-descriptions.sh
 #   - 1 行に「種類（auto / manual / agent） 文字数/上限 名前」を出力する
 #   - 上限: 自動で使う・確認されるスキルは 200 文字、明示的に呼び出すスキルと Claude のサブエージェントは 120 文字
-#   - サブエージェント（claude/agents/*.md）は、frontmatter の name とファイル名の一致と、model がフルのモデル ID かも確かめる
+#   - サブエージェント（dist/claude-code/agents/*.md）は、frontmatter の name とファイル名の一致と、model がフルのモデル ID かも確かめる
 #   - Codex の agents/openai.yaml に short_description・default_prompt がないか、display_name があれば指摘する
 #   - 上限超えか openai.yaml の指摘があれば終了コード 1
 set -euo pipefail
@@ -26,16 +26,19 @@ repo_root=$(cd -P "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)
 over=0
 claude_context=0
 codex_context=0
-for f in "$repo_root"/claude/skills/*/SKILL.md "$repo_root"/codex/skills/*/SKILL.md; do
+for f in "$repo_root"/dist/claude-code/skills/*/SKILL.md "$repo_root"/dist/codex/skills/*/SKILL.md; do
   [[ -f "$f" ]] || continue
   name=$(basename "$(dirname "$f")")
-  if [[ "$f" == "$repo_root"/codex/* ]]; then
+  if [[ "$f" == "$repo_root"/dist/codex/* ]]; then
     name="codex/$name"
   else
     name="claude/$name"
   fi
   frontmatter=$(awk '/^---$/ { n++; next } n == 1' "$f")
   desc=$(sed -n 's/^description:[[:space:]]*//p' <<<"$frontmatter")
+  if [[ $desc == \"* ]]; then
+    desc=$(python3 -c 'import json,sys; print(json.load(sys.stdin))' <<<"$desc")
+  fi
   ui_config="$(dirname "$f")/agents/openai.yaml"
   if grep -q '^disable-model-invocation:[[:space:]]*true' <<<"$frontmatter" || {
     [[ "$name" == codex/* && -f "$ui_config" ]] &&
@@ -73,7 +76,7 @@ done
 
 # サブエージェントの description は Agent ツールの一覧として毎回読み込まれる。スキルから呼ぶ専用なので短くする
 agent_context=0
-for f in "$repo_root"/claude/agents/*.md; do
+for f in "$repo_root"/dist/claude-code/agents/*.md; do
   [[ -f "$f" ]] || continue
   file_name=$(basename "$f" .md)
   frontmatter=$(awk '/^---$/ { n++; next } n == 1' "$f")

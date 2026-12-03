@@ -1,0 +1,320 @@
+#!/usr/bin/env bash
+# このリポジトリのスキルを使うのに必要なコマンド・ログイン・リンクがそろっているかを確かめ、
+# Markdown で結果と、足りないもののインストール方法を出力する。
+# Claude が了承を得て実行できるもの（Homebrew でのインストール・リンク）は、&& でつないだ 1 行のコマンドとしても出す。
+#
+# 使い方: check.sh
+#   - 何も変更しない（インストールやログインはしない）
+#   - 足りないものがあっても終了コードは 0（スキルの読み込み時に実行するため）
+set -uo pipefail
+
+script_dir=$(cd -P "$(dirname "${BASH_SOURCE[0]}")" && pwd)
+source "$script_dir/repo-root.sh" || exit 1
+source "$script_dir/dist-common.sh" || exit 1
+dist_init_git "$repo_root"
+check_tracked=$DIST_TRACKED
+
+targets_file="$repo_root/dist/targets.tsv"
+if ! dist_find_target_id "$targets_file" claude-code; then
+  echo "エラー: dist/targets.tsv に target ID claude-code の導入先設定がありません。" >&2
+  exit 1
+fi
+skills_dir="$repo_root/dist/$DIST_ID/skills"
+agents_src="$repo_root/dist/$DIST_ID/agents"
+if ! dist_package_ready "$repo_root" "$DIST_ID" >/dev/null; then
+  echo "エラー: Claude Code 用の配布物を読み込めません。上記の診断を確認してください。"
+  exit 0
+fi
+link_alias=$DIST_ALIAS
+link_dir=$(dist_destination "$DIST_SKILLS_ENV" "$DIST_SKILLS_DEFAULT" "$DIST_SKILLS_SUBDIR") || {
+  echo "エラー: Claude Code のスキル導入先を解決できません。" >&2; exit 1;
+}
+claude_agents_dir=$(dist_destination "$DIST_AGENTS_ENV" "$DIST_AGENTS_DEFAULT" "$DIST_AGENTS_SUBDIR") || {
+  echo "エラー: Claude Code の agent 導入先を解決できません。" >&2; exit 1;
+}
+
+has() { command -v "$1" >/dev/null 2>&1; }
+ver() { "$@" 2>/dev/null | head -1 | sed 's/|/\\|/g'; }
+
+# メインの checkout か。worktree からは link-skills.sh が断り、判定できないときも worktree かもしれないので、
+# どちらもリンクを Claude が実行できるコマンドに入れない
+main_checkout=false
+if has git && gd=$(cd "$repo_root" && git rev-parse --git-dir 2>/dev/null) && gcd=$(cd "$repo_root" && git rev-parse --git-common-dir 2>/dev/null); then
+  [[ $(cd "$repo_root" && cd -P "$gd" && pwd) == "$(cd "$repo_root" && cd -P "$gcd" && pwd)" ]] && main_checkout=true
+fi
+link_note=""
+$main_checkout || link_note="（git worktree からは実行できないので、メインの checkout で実行する）"
+
+# git で追跡しているファイルの一覧。link-skills.sh は追跡していないスキル・エージェントを新しくリンクしないので、
+# リンクの確認から外す（不足として数えると、直せない不足になる）。git で判定できないときは、すべて追跡しているとみなす
+tracked() { dist_is_tracked "${1#"$repo_root"/}"; }
+
+rows=()      # 結果の表の行
+missing=()   # 足りないもの（キー）
+fixes=()     # 対処方法の行
+formulas=()  # brew install で入れられるもの
+casks=()     # brew install --cask で入れられるもの
+
+# 結果を記録する: add <キー> <状態 ok|ng|warn> <項目> <詳細> <使うスキル> [対処方法]
+add() {
+  local key=$1 state=$2 item=$3 detail=$4 used_by=$5 fix=${6:-}
+  local mark
+  case $state in
+    ok) mark='✅' ;;
+    ng) mark='❌'; missing+=("$key") ;;
+    warn) mark='⚠️' ;;
+  esac
+  rows+=("| $mark | $item | $detail | $used_by |")
+  [[ $state == ok || -z $fix ]] || fixes+=("- **$item**: $fix")
+}
+
+# --- コマンド -----------------------------------------------------------------
+
+# check_cmd <コマンド> <使うスキル> <インストール方法> <Homebrew のパッケージ（cask は cask:名前）> [バージョンを出すコマンド...]
+check_cmd() {
+  local cmd=$1 used_by=$2 fix=$3 pkg=$4
+  shift 4
+  if has "$cmd"; then
+    local v=""
+    (($# > 0)) && v=$(ver "$@")
+    add "$cmd" ok "\`$cmd\`" "${v:-$(command -v "$cmd")}" "$used_by"
+  else
+    add "$cmd" ng "\`$cmd\`" "見つかりません" "$used_by" "$fix"
+    case $pkg in
+      cask:*) casks+=("${pkg#cask:}") ;;
+      *) formulas+=("$pkg") ;;
+    esac
+  fi
+}
+
+# Claude の担当（Fable か Opus）だけなら Codex なしで動くので、クロスレビューは Codex の担当の分だけ Codex を使う
+codex_users="implementation-review（Sol・Astra）・plan-review（Astra）・architecture-alignment-review（Sol）・codebase-cleanup-workflow（Sol・Astra）"
+
+check_cmd git "ほぼすべて" "\`xcode-select --install\`（または \`brew install git\`）" git git --version
+check_cmd jq "delegate-implementation, クロスレビューの Codex の担当" "\`brew install jq\`" jq jq --version
+check_cmd codex "$codex_users" "\`brew install --cask codex\` のあと \`codex login\`" cask:codex codex --version
+check_cmd perl "delegate-implementation, plan-review, architecture-alignment-review, implementation-review, codebase-cleanup-workflow" "\`brew install perl\`（macOS には標準で入っている）" perl perl -e 'print "perl $^V\n"'
+check_cmd gh "gh-todo" "\`brew install gh\` のあと \`gh auth login\`" gh gh --version
+
+if has python3 && ! python3 -I -S -c 'import sys; sys.exit(sys.version_info < (3, 9))' >/dev/null 2>&1; then
+  add python3 ng '`python3`' "3.9 以降が必要です" "rename-files-by-content" "Python 3.9 以降の python3 を PATH に通してください"
+else
+  check_cmd python3 "rename-files-by-content" "\`brew install python\`" python python3 --version
+fi
+
+# インストール方法は Homebrew 前提なので、足りないコマンドがあって Homebrew も無ければ先に入れてもらう
+need_brew=false
+if ((${#formulas[@]} + ${#casks[@]} > 0)) && ! has brew; then
+  need_brew=true
+  rows+=("| ⚠️ | Homebrew | 見つかりません | インストールに使う |")
+fi
+
+# --- ログイン -----------------------------------------------------------------
+
+if has codex; then
+  if out=$(codex login status 2>&1); then
+    add codex-login ok "Codex のログイン" "$(echo "$out" | head -1)" "$codex_users"
+  else
+    add codex-login ng "Codex のログイン" "未ログイン" "$codex_users" "\`codex login\`"
+  fi
+fi
+
+if has gh; then
+  if gh auth status >/dev/null 2>&1; then
+    user=$(gh api user --jq .login 2>/dev/null || true)
+    add gh-login ok "GitHub（gh）のログイン" "${user:+@$user}" "gh-todo"
+  else
+    add gh-login ng "GitHub（gh）のログイン" "未ログイン" "gh-todo" "\`gh auth login\`"
+  fi
+fi
+
+# --- サブエージェントのリンク（agent_users のスキルに必須） ---------
+
+agents_dir="$claude_agents_dir"
+agent_users="delegate-exploration, delegate-implementation, delegate-verification, plan-review, architecture-alignment-review, implementation-review, codebase-cleanup-workflow"
+unlinked_agents=()
+occupied_links=()
+can_link=false
+# 同名のファイルや別の有効なリンクは link-skills.sh が保護する。
+is_known_legacy_link() {
+  local link=$1 kind=$2 current
+  [[ -L $link ]] || return 1
+  current=$(readlink "$link" 2>/dev/null) || return 1
+  dist_is_legacy_link "$repo_root" "$DIST_ID" "$kind" "${link##*/}" "$current"
+}
+record_missing_link() {
+  local link=$1 kind=skills
+  [[ $link == "$agents_dir/"* ]] && kind=agents
+  if [[ -L $link ]]; then
+    if is_known_legacy_link "$link" "$kind"; then
+      # link-skills.sh が確認できる旧配置だけを自動移行候補にする。
+      can_link=true
+    else
+      # 出所のわからない切れたリンクも、同名項目がある状態として保護する。
+      occupied_links+=("$link")
+    fi
+  elif [[ ! -e $link ]]; then
+    can_link=true
+  else
+    occupied_links+=("$link")
+  fi
+}
+for f in "$agents_src"/*.md; do
+  [[ -f $f ]] || continue
+  tracked "$f" || continue
+  name=$(basename "$f")
+  if [[ ! -L $agents_dir/$name || ! $agents_dir/$name -ef $f ]]; then
+    unlinked_agents+=("${name%.md}")
+    record_missing_link "$agents_dir/$name"
+  fi
+done
+if ((${#unlinked_agents[@]} == 0)); then
+  add agents-link ok "\`$agents_dir\` へのリンク" "すべてリンク済み" "$agent_users"
+else
+  add agents-link ng "\`$agents_dir\` へのリンク" "未リンク: ${unlinked_agents[*]}" "$agent_users"
+fi
+
+# --- git で追跡していないスキル（新しくリンクされず、すでにあるリンクは残る） --------
+
+if $check_tracked; then
+  untracked=()
+  for entry in "$skills_dir"/*/SKILL.md "$agents_src"/*.md; do
+    [[ -f $entry ]] || continue
+    tracked "$entry" && continue
+    rel=${entry#"$repo_root"/}
+    untracked+=("${rel%/SKILL.md}")
+  done
+  if ((${#untracked[@]} == 0)); then
+    add untracked ok "git で追跡していないスキル" "なし" "リンク・クロスレビュー"
+  else
+    add untracked warn "git で追跡していないスキル" "${untracked[*]}" "リンク・クロスレビュー" \
+      "新規リンクは追跡済みの定義が対象。\`git status\` で対象を確認し、意図した定義を追跡した後に \`$repo_root/scripts/link-skills.sh --$link_alias\`${link_note} で反映する"
+  fi
+fi
+
+# --- スキルごとの使える / 使えない ---------------------------------------------
+
+skill_needs() {
+  case $1 in
+    plan-review) echo "perl agents-link" ;;
+    implementation-review) echo "git perl agents-link" ;;
+    architecture-alignment-review) echo "git perl agents-link" ;;
+    delegate-implementation) echo "git jq perl agents-link" ;;
+    delegate-verification) echo "git agents-link" ;;
+    delegate-exploration) echo "agents-link" ;;
+    codebase-cleanup-workflow) echo "git perl agents-link" ;;
+    gh-todo) echo "gh gh-login" ;;
+    rename-files-by-content) echo "python3" ;;
+    skills-update) echo "git" ;;
+    *) echo "" ;;
+  esac
+}
+
+# Codex の担当（Astra か Sol）を動かすのに必要なものがそろっているか
+codex_ready() {
+  local m
+  for m in ${missing[@]+"${missing[@]}"}; do
+    [[ $m == jq || $m == codex || $m == codex-login ]] && return 1
+  done
+  return 0
+}
+
+ready=()
+blocked=()
+unlinked=()
+for skill in "$skills_dir"/*/; do
+  skill=${skill%/}
+  name=$(basename "$skill")
+  [[ -f $skill/SKILL.md ]] || continue
+  lack=()
+  if [[ ! -L $link_dir/$name || ! $link_dir/$name -ef $skill ]]; then
+    lack+=(links)
+    if tracked "$skill/SKILL.md"; then
+      unlinked+=("$name")
+      record_missing_link "$link_dir/$name"
+    fi
+  fi
+  for need in $(skill_needs "$name"); do
+    for m in ${missing[@]+"${missing[@]}"}; do
+      [[ $m == "$need" ]] && lack+=("$need")
+    done
+  done
+  if ((${#lack[@]} > 0)); then
+    blocked+=("${name}（${lack[*]}）")
+  elif [[ $name == architecture-alignment-review ]] && ! codex_ready; then
+    ready+=("${name}（Opus のみ）")
+  elif [[ $name == implementation-review || $name == codebase-cleanup-workflow ]] && ! codex_ready; then
+    ready+=("${name}（Opus か Fable のみ）")
+  elif [[ $name == plan-review ]] && ! codex_ready; then
+    ready+=("${name}（Fable のみ）")
+  else
+    ready+=("$name")
+  fi
+done
+
+skill_link_users="このスキル集の全スキル（delegate-implementation の hook の guard.sh を含む）"
+if ((${#unlinked[@]} == 0)); then
+  add links ok "\`$link_dir\` へのリンク" "展開した追跡済みのスキルはすべてリンク済み" "$skill_link_users"
+else
+  add links ng "\`$link_dir\` へのリンク" "未リンク: ${unlinked[*]}" "$skill_link_users"
+fi
+if $can_link; then
+  fixes+=("- 未作成または切れたリンクは \`$repo_root/scripts/link-skills.sh --$link_alias\`$link_note で作成する。")
+fi
+for occupied in ${occupied_links[@]+"${occupied_links[@]}"}; do
+  fixes+=("- \`$occupied\` の内容とリンク先を確認する。このスキル集に切り替える場合は同名の項目を退避してから \`$repo_root/scripts/link-skills.sh --$link_alias\`$link_note を実行する。")
+done
+
+# --- 出力 ---------------------------------------------------------------------
+
+if ((${#missing[@]} == 0)); then
+  echo "**確認したコマンド・ログイン・必須リンクはそろっています。**"
+else
+  echo "**足りないものが ${#missing[@]} 件あります。** 下の「対処方法」を実行してください。"
+fi
+echo
+echo "| | 項目 | 状態 | 使うスキル |"
+echo "| --- | --- | --- | --- |"
+printf '%s\n' "${rows[@]}"
+echo
+echo "- 確認した前提を満たす: ${ready[*]:-なし}"
+((${#blocked[@]} == 0)) || echo "- 不足あり: ${blocked[*]}"
+if ((${#fixes[@]} > 0)); then
+  echo
+  echo "## 対処方法"
+  echo
+  ! $need_brew || echo '- **Homebrew**: 先に `/bin/bash -c "$(curl -fsSL https://raw.githubusercontent.com/Homebrew/install/HEAD/install.sh)"` で入れる（https://brew.sh の手順。パスワードの入力が要る）'
+  printf '%s\n' "${fixes[@]}"
+fi
+
+# Claude が了承を得て実行できるもの。&& でつないだ 1 行にし、途中で失敗したら止める。
+# Homebrew がなければインストールは出さない（先に入れてもらう）
+auto=() notes=()
+if ! $need_brew; then
+  if ((${#formulas[@]} > 0)); then
+    auto+=("brew install ${formulas[*]}")
+    notes+=("- \`brew install ${formulas[*]}\`: Homebrew で ${formulas[*]} を入れる")
+  fi
+  if ((${#casks[@]} > 0)); then
+    auto+=("brew install --cask ${casks[*]}")
+    notes+=("- \`brew install --cask ${casks[*]}\`: Homebrew で ${casks[*]} を入れる")
+  fi
+fi
+if $can_link && $main_checkout; then
+  printf -v link_cmd 'bash %q --%s' "$repo_root/scripts/link-skills.sh" "$link_alias"
+  auto+=("$link_cmd")
+  notes+=("- \`link-skills.sh --$link_alias\` は、このスキル集のスキルとサブエージェントをユーザー用ディレクトリにリンクする。新しいサブエージェントは次のセッションから使える。")
+fi
+if ((${#auto[@]} > 0)); then
+  echo
+  echo "## Claude が実行できるコマンド"
+  echo
+  printf '%s\n' "${notes[@]}"
+  echo
+  echo '```bash'
+  joined=${auto[0]}
+  for c in "${auto[@]:1}"; do joined+=" && $c"; done
+  echo "$joined"
+  echo '```'
+fi
+exit 0

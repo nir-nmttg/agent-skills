@@ -1,0 +1,2 @@
+argument-hint = "<フォルダの絶対パス>"
+allowed-tools = ["Bash(bash \"${CLAUDE_SKILL_DIR}/scripts/run.sh\" new-run)", "Bash(bash \"${CLAUDE_SKILL_DIR}/scripts/run.sh\" inventory *)"]
