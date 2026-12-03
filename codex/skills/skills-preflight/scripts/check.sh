@@ -3,4 +3,4 @@
 set -euo pipefail
 
 repo_root=$(cd -P "$(dirname "${BASH_SOURCE[0]}")/../../../.." && pwd)
-exec bash "$repo_root/scripts/check-codex-skills.sh" "$@"
+exec bash "$repo_root/codex/check-skills.sh" "$@"

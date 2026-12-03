@@ -9,7 +9,7 @@
 set -uo pipefail
 
 repo_root=$(cd -P "$(dirname "${BASH_SOURCE[0]}")/../../../.." && pwd)
-skills_dir="$repo_root/.claude/skills"
+skills_dir="$repo_root/claude/skills"
 link_dir="${CLAUDE_CONFIG_DIR:-$HOME/.claude}/skills"
 
 has() { command -v "$1" >/dev/null 2>&1; }
@@ -27,7 +27,7 @@ $main_checkout || link_note="（git worktree からは実行できないので�
 # git で追跡しているファイルの一覧。link-skills.sh は追跡していないスキル・エージェントを新しくリンクしないので、
 # リンクの確認から外す（不足として数えると、直せない不足になる）。git で判定できないときは、すべて追跡しているとみなす
 tracked_files="" check_tracked=false
-if [[ -e $repo_root/.git ]] && has git && tracked_files=$(git -C "$repo_root" ls-files -- .claude/skills .claude/agents 2>/dev/null); then
+if [[ -e $repo_root/.git ]] && has git && tracked_files=$(git -C "$repo_root" ls-files -- claude/skills claude/agents 2>/dev/null); then
   check_tracked=true
 fi
 # tracked <絶対パス>
@@ -114,47 +114,38 @@ fi
 
 # --- サブエージェントのリンク（agent_users のスキルに必須） ---------
 
-agents_src="$repo_root/.claude/agents"
+agents_src="$repo_root/claude/agents"
 agents_dir="${CLAUDE_CONFIG_DIR:-$HOME/.claude}/agents"
 agent_users="haiku-explore, haiku-implementation, haiku-check, plan-cross-review, architecture-alignment-cross-review, implementation-cross-review, codebase-cleanup-workflow"
 unlinked_agents=()
+occupied_links=()
+can_link=false
+# 同名のファイルや別の有効なリンクは link-skills.sh が保護する。
+record_missing_link() {
+  local link=$1 old_skill=${2:-}
+  if [[ ! -e $link ]]; then
+    can_link=true
+  elif [[ -n $old_skill && -L $link && $(readlink "$link") == "$old_skill" ]] &&
+    [[ -d $old_skill && ! -L $old_skill && ! -e $old_skill/SKILL.md && ! -L $old_skill/SKILL.md ]]; then
+    # link-skills.sh は、個人ファイルだけ残った旧スキルのフォルダも張り替えられる。
+    can_link=true
+  else
+    occupied_links+=("$link")
+  fi
+}
 for f in "$agents_src"/*.md; do
   [[ -f $f ]] || continue
   tracked "$f" || continue
   name=$(basename "$f")
-  [[ -L $agents_dir/$name && $(readlink "$agents_dir/$name") == "$f" ]] || unlinked_agents+=("${name%.md}")
+  if [[ ! -L $agents_dir/$name || ! $agents_dir/$name -ef $f ]]; then
+    unlinked_agents+=("${name%.md}")
+    record_missing_link "$agents_dir/$name"
+  fi
 done
 if ((${#unlinked_agents[@]} == 0)); then
-  add agents-link ok "\`~/.claude/agents\` へのリンク" "すべてリンク済み" "$agent_users"
+  add agents-link ok "\`$agents_dir\` へのリンク" "すべてリンク済み" "$agent_users"
 else
-  add agents-link ng "\`~/.claude/agents\` へのリンク" "未リンク: ${unlinked_agents[*]}" "$agent_users" \
-    "\`$repo_root/scripts/link-skills.sh --claude\`${link_note}（初めて \`~/.claude/agents\` を作ったときは、新しいセッションで使う）"
-fi
-# haiku-implementer の hook は、ユーザー用のスキルのリンクから guard.sh を呼ぶ
-if ! tracked "$skills_dir/haiku-implementation/SKILL.md"; then
-  : # 追跡していないので link-skills.sh はリンクしない（下の「git で追跡していないスキル」に出る）
-elif [[ -L $link_dir/haiku-implementation && $(readlink "$link_dir/haiku-implementation") == "$skills_dir/haiku-implementation" ]]; then
-  add haiku-implementation-link ok "\`~/.claude/skills/haiku-implementation\` のリンク" "リンク済み" "haiku-implementation（hook の guard.sh）"
-else
-  add haiku-implementation-link ng "\`~/.claude/skills/haiku-implementation\` のリンク" "未リンク" "haiku-implementation（hook の guard.sh）" \
-    "\`$repo_root/scripts/link-skills.sh --claude\`$link_note"
-fi
-
-# --- 他のフォルダから使うためのリンク（任意） --------------------------------
-
-unlinked=()
-for skill in "$skills_dir"/*/; do
-  skill=${skill%/}
-  name=$(basename "$skill")
-  [[ -f $skill/SKILL.md ]] || continue
-  tracked "$skill/SKILL.md" || continue
-  [[ -L $link_dir/$name && $(readlink "$link_dir/$name") == "$skill" ]] || unlinked+=("$name")
-done
-if ((${#unlinked[@]} == 0)); then
-  add links ok "\`~/.claude/skills\` へのリンク（任意）" "すべてリンク済み" "他のフォルダで使うとき"
-else
-  add links warn "\`~/.claude/skills\` へのリンク（任意）" "未リンク: ${unlinked[*]}" "他のフォルダで使うとき" \
-    "（他のフォルダでも使うなら）\`$repo_root/scripts/link-skills.sh --claude\`"
+  add agents-link ng "\`$agents_dir\` へのリンク" "未リンク: ${unlinked_agents[*]}" "$agent_users"
 fi
 
 # --- git で追跡していないスキル（新しくリンクされず、すでにあるリンクは残る） --------
@@ -182,7 +173,7 @@ skill_needs() {
     plan-cross-review) echo "perl agents-link" ;;
     implementation-cross-review) echo "git perl agents-link" ;;
     architecture-alignment-cross-review) echo "git perl agents-link" ;;
-    haiku-implementation) echo "git jq perl agents-link haiku-implementation-link" ;;
+    haiku-implementation) echo "git jq perl agents-link" ;;
     haiku-check) echo "git agents-link" ;;
     haiku-explore) echo "agents-link" ;;
     codebase-cleanup-workflow) echo "git perl agents-link" ;;
@@ -204,10 +195,19 @@ codex_ready() {
 
 ready=()
 blocked=()
+unlinked=()
 for skill in "$skills_dir"/*/; do
+  skill=${skill%/}
   name=$(basename "$skill")
   [[ -f $skill/SKILL.md ]] || continue
   lack=()
+  if [[ ! -L $link_dir/$name || ! $link_dir/$name -ef $skill ]]; then
+    lack+=(links)
+    if tracked "$skill/SKILL.md"; then
+      unlinked+=("$name")
+      record_missing_link "$link_dir/$name" "$repo_root/.claude/skills/$name"
+    fi
+  fi
   for need in $(skill_needs "$name"); do
     for m in ${missing[@]+"${missing[@]}"}; do
       [[ $m == "$need" ]] && lack+=("$need")
@@ -224,6 +224,19 @@ for skill in "$skills_dir"/*/; do
   else
     ready+=("$name")
   fi
+done
+
+skill_link_users="このスキル集の全スキル（haiku-implementation の hook の guard.sh を含む）"
+if ((${#unlinked[@]} == 0)); then
+  add links ok "\`$link_dir\` へのリンク" "展開した追跡済みのスキルはすべてリンク済み" "$skill_link_users"
+else
+  add links ng "\`$link_dir\` へのリンク" "未リンク: ${unlinked[*]}" "$skill_link_users"
+fi
+if $can_link; then
+  fixes+=("- 未作成または切れたリンクは \`$repo_root/scripts/link-skills.sh --claude\`$link_note で作成する。")
+fi
+for occupied in ${occupied_links[@]+"${occupied_links[@]}"}; do
+  fixes+=("- \`$occupied\` の内容とリンク先を確認する。このスキル集に切り替える場合は同名の項目を退避してから \`$repo_root/scripts/link-skills.sh --claude\`$link_note を実行する。")
 done
 
 # --- 出力 ---------------------------------------------------------------------
@@ -261,14 +274,11 @@ if ! $need_brew; then
     notes+=("- \`brew install --cask ${casks[*]}\`: Homebrew で ${casks[*]} を入れる")
   fi
 fi
-for m in ${missing[@]+"${missing[@]}"}; do
-  if [[ $m == agents-link || $m == haiku-implementation-link ]] && $main_checkout; then
-    printf -v link_cmd 'bash %q --claude' "$repo_root/scripts/link-skills.sh"
-    auto+=("$link_cmd")
-    notes+=("- \`link-skills.sh --claude\`: Claude Code のすべてのスキルとサブエージェントを \`~/.claude/\` にリンクする（ほかのフォルダでも自動で使われるスキルが動くようになる。サブエージェントは新しいセッションから使える）")
-    break
-  fi
-done
+if $can_link && $main_checkout; then
+  printf -v link_cmd 'bash %q --claude' "$repo_root/scripts/link-skills.sh"
+  auto+=("$link_cmd")
+  notes+=("- \`link-skills.sh --claude\` は、このスキル集のスキルとサブエージェントをユーザー用ディレクトリにリンクする。新しいサブエージェントは次のセッションから使える。")
+fi
 if ((${#auto[@]} > 0)); then
   echo
   echo "## Claude が実行できるコマンド"

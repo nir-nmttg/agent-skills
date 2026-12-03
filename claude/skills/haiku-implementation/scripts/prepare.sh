@@ -43,7 +43,7 @@ if [[ ! -f $linked_guard ]] || [[ $(cd -P "$(dirname "$linked_guard")" && pwd) !
   exit 1
 fi
 [[ -f $config_dir/agents/haiku-implementer.md ]] ||
-  echo "注意: $config_dir/agents/haiku-implementer.md がありません。このリポジトリの .claude/agents にない限り、haiku-implementer を呼べません（scripts/link-skills.sh --claude でリンクする）" >&2
+  echo "注意: $config_dir/agents/haiku-implementer.md がありません。このスキル集の定義を使うには scripts/link-skills.sh --claude でリンクしてください。Claude Code を開いたプロジェクトの .claude/agents/ で提供する定義も使えます。" >&2
 
 [[ -d $workdir ]] || { echo "エラー: 作業フォルダ $workdir がありません" >&2; exit 1; }
 repo=$(git -C "$workdir" rev-parse --show-toplevel 2>/dev/null) || { echo "エラー: $workdir は git リポジトリではありません" >&2; exit 1; }
