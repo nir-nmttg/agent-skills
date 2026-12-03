@@ -89,8 +89,7 @@ Claude Code は `/スキル名`、Codex は `$スキル名` で呼ぶ。
 
 ### 自動で使われるスキル
 
-<details>
-<summary>Claude Code 用</summary>
+#### Claude Code 用
 
 | スキル | できること | 使う場面 |
 | --- | --- | --- |
@@ -104,10 +103,7 @@ Claude Code は `/スキル名`、Codex は `$スキル名` で呼ぶ。
 | [implementation-cross-review](.claude/skills/implementation-cross-review/SKILL.md) | 差分を Sol と Opus、高リスクなら Astra と Fable にレビューさせる | 完了報告・コミット・PR の前 |
 | [japanese-report](.claude/skills/japanese-report/SKILL.md) | 前提・変更前後・確認結果を文章・表・図で伝える | 報告・進捗・質問を書くとき |
 
-</details>
-
-<details>
-<summary>Codex 用</summary>
+#### Codex 用
 
 | スキル | できること | 使う場面 |
 | --- | --- | --- |
@@ -120,8 +116,6 @@ Claude Code は `/スキル名`、Codex は `$スキル名` で呼ぶ。
 | [ui-behavior-check](.agents/skills/ui-behavior-check/SKILL.md) | ブラウザで画面の挙動を確かめる | Web の画面や操作が変わるとき |
 | [implementation-review](.agents/skills/implementation-review/SKILL.md) | 差分を Sol と Terra、高リスクなら Astra と Sol にレビューさせる | 動作や説明の意味が変わる変更の完了前 |
 | [japanese-report](.agents/skills/japanese-report/SKILL.md) | 前提・変更前後・確認結果を文章・表・図で伝える | 報告・進捗・質問を書くとき |
-
-</details>
 
 ### リファクタリング用スキル
 
@@ -144,16 +138,11 @@ Claude Code は `/スキル名`、Codex は `$スキル名` で呼ぶ。
 | whats-next | [Claude Code](.claude/skills/whats-next/SKILL.md)・[Codex](.agents/skills/whats-next/SKILL.md) | 進捗から次の作業を一つ提案する |
 | gh-todo | [Claude Code](.claude/skills/gh-todo/SKILL.md)・[Codex](.agents/skills/gh-todo/SKILL.md) | 自分が対応する GitHub の Issue・PR・メンションを一覧にする |
 
-<details>
-<summary>開発以外のスキル</summary>
-
 ### 開発以外のスキル
 
 | スキル | エージェント | できること |
 | --- | --- | --- |
 | rename-files-by-content | [Claude Code](.claude/skills/rename-files-by-content/SKILL.md)・[Codex](.agents/skills/rename-files-by-content/SKILL.md) | 内容に合わせてファイルを `YYYY-MM-DD_名前.拡張子` に改名する |
-
-</details>
 
 ## 関連情報
 
