@@ -55,11 +55,40 @@ tracked() {
   grep -qxF -- "$1" <<<"$tracked_files"
 }
 
-# link_entries <src_dir> <dest_dir> <label> <skills | md | toml>
+migrated=false
+other_needs_migration=false
+
+# 同じ checkout の旧配置にあった定義が消えたか。フォルダに個人用ファイルだけが残る場合もある。
+moved_definition() {
+  local current=$1 old_entry=$2 kind=$3
+  [[ $current == "$old_entry" ]] || return 1
+  [[ ! -e $current ]] ||
+    [[ $kind == skills && -d $current && ! -L $current && ! -e $current/SKILL.md && ! -L $current/SKILL.md ]]
+}
+
+# link_entries <製品/定義ディレクトリ> <dest_dir> <label> <skills | md | toml> <旧配置の相対パス>
 # skills は SKILL.md のあるフォルダを、md / toml は同じ拡張子のファイルをリンクする
 link_entries() {
-  local src_dir=$1 dest_dir=$2 label=$3 kind=$4
+  local src_dir="$repo_root/$1" dest_dir=$2 label=$3 kind=$4 old_src_dir="$repo_root/$5"
   local entry name dest current link rel what retarget
+
+  if [[ $target != all && $target != "${1%%/*}" ]]; then
+    # 旧版で片方だけ更新しても checkout の定義は両方移る。未指定側は旧リンクの有無だけを確認する。
+    $other_needs_migration && return 0
+    for link in "$dest_dir"/*; do
+      name=${link##*/}
+      [[ -L $link ]] || continue
+      current=$(readlink "$link") || continue
+      moved_definition "$current" "$old_src_dir/$name" "$kind" || continue
+      rel="$1/$name"
+      [[ $kind != skills ]] || rel=$rel/SKILL.md
+      if [[ -e $repo_root/$rel ]] || { $check_tracked && tracked "$rel"; }; then
+        other_needs_migration=true
+        break
+      fi
+    done
+    return 0
+  fi
 
   echo "[$label] $dest_dir"
   mkdir -p "$dest_dir"
@@ -91,6 +120,12 @@ link_entries() {
       current=$(readlink "$dest")
       if [[ "$current" == "$entry" ]]; then
         echo "linked  $name"
+        continue
+      fi
+      if moved_definition "$current" "$old_src_dir/$name" "$kind"; then
+        ln -sfn "$entry" "$dest"
+        echo "relinked ${name}（旧配置: ${current}）"
+        migrated=true
         continue
       fi
       if [[ ! -e "$dest" ]]; then
@@ -130,24 +165,34 @@ link_entries() {
   # このリポジトリから消えたスキル・エージェントを指す、切れたリンクを片付ける
   for link in "$dest_dir"/*; do
     [[ -L "$link" && ! -e "$link" ]] || continue
-    current=$(readlink "$link")
-    [[ "$current" == "$src_dir"/* ]] || continue
+    current=$(readlink "$link") || { [[ ! -L $link ]] && continue; return 1; }
+    case "$current" in
+      "$src_dir"/*) rel=${current#"$repo_root"/} ;;
+      "$old_src_dir/${link##*/}") rel="${src_dir#"$repo_root"/}/${link##*/}" ;;
+      *) continue ;;
+    esac
     # sparse checkout で展開していない追跡済みの定義は、削除された定義に含めない。
-    rel=${current#"$repo_root"/}
     [[ $kind != skills ]] || rel=$rel/SKILL.md
     if $check_tracked && tracked "$rel" && [[ "$(git -C "$repo_root" config --bool core.sparseCheckout)" == true ]]; then
       continue
     fi
-    rm "$link"
+    rm -f "$link"
     echo "removed $(basename "$link")（リンク切れ）"
   done
 }
 
-if [[ "$target" == all || "$target" == claude ]]; then
-  link_entries "$repo_root/.claude/skills" "${CLAUDE_CONFIG_DIR:-$HOME/.claude}/skills" "Claude Code" skills
-  link_entries "$repo_root/.claude/agents" "${CLAUDE_CONFIG_DIR:-$HOME/.claude}/agents" "Claude Code（エージェント）" md
+link_entries claude/skills "${CLAUDE_CONFIG_DIR:-$HOME/.claude}/skills" "Claude Code" skills .claude/skills
+link_entries claude/agents "${CLAUDE_CONFIG_DIR:-$HOME/.claude}/agents" "Claude Code（エージェント）" md .claude/agents
+if [[ $target != claude || -n ${HOME:-} ]]; then
+  link_entries codex/skills "$HOME/.agents/skills" "Codex" skills .agents/skills
 fi
-if [[ "$target" == all || "$target" == codex ]]; then
-  link_entries "$repo_root/.agents/skills" "$HOME/.agents/skills" "Codex" skills
-  link_entries "$repo_root/.codex/agents" "${CODEX_HOME:-$HOME/.codex}/agents" "Codex（エージェント）" toml
+if [[ $target != claude || -n ${CODEX_HOME:-${HOME:-}} ]]; then
+  link_entries codex/agents "${CODEX_HOME:-$HOME/.codex}/agents" "Codex（エージェント）" toml .codex/agents
+fi
+if $other_needs_migration; then
+  # 旧版の更新コマンドも skip を表示するので、指定側が変更済みでも復旧方法が届く。
+  echo "skip [旧配置からの移行] 未指定の環境に旧リンクがあります。両環境を使う場合は必要な新パスを展開し、メインの checkout で scripts/link-skills.sh --all を実行してください。" >&2
+fi
+if $migrated; then
+  echo "[導入確認] 新しいセッションで Claude Code の /skills-preflight または Codex の \$skills-preflight を実行してください。"
 fi

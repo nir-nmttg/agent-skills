@@ -4,18 +4,18 @@
 set -euo pipefail
 
 if (( $# > 0 )); then
-  echo '使い方: bash scripts/check-codex-skills.sh' >&2
+  echo '使い方: bash codex/check-skills.sh' >&2
   exit 2
 fi
 
 repo_root=$(cd -P "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)
-skills_dir="$repo_root/.agents/skills"
+skills_dir="$repo_root/codex/skills"
 link_dir="$HOME/.agents/skills"
 
 # git で追跡しているファイルの一覧。link-skills.sh は追跡していないスキルを新しくリンクしない。
 # git で判定できないときは、すべて追跡しているとみなす（set -e で止まらないよう、if の中で判定する）
 check_tracked=false tracked_files="" untracked_found=false
-if [[ -e $repo_root/.git ]] && command -v git >/dev/null 2>&1 && tracked_files=$(git -C "$repo_root" ls-files -- .agents/skills 2>/dev/null); then
+if [[ -e $repo_root/.git ]] && command -v git >/dev/null 2>&1 && tracked_files=$(git -C "$repo_root" ls-files -- codex/skills 2>/dev/null); then
   check_tracked=true
 fi
 
@@ -39,7 +39,7 @@ else
   printf '| ⚠️ | `git` | 見つかりません。履歴・差分の確認に使います |\n'
 fi
 
-printf '\n| スキル | 定義 | UI・呼び出し設定 | ユーザー用リンク（任意） |\n'
+printf '\n| スキル | 定義 | UI・呼び出し設定 | ユーザー用リンク |\n'
 printf '| --- | --- | --- | --- |\n'
 count=0
 for skill in "$skills_dir"/*/; do
@@ -66,7 +66,7 @@ for skill in "$skills_dir"/*/; do
   else
     link='⚠️ 未リンク'
   fi
-  if $check_tracked && ! grep -qxF -- ".agents/skills/$name/SKILL.md" <<<"$tracked_files"; then
+  if $check_tracked && ! grep -qxF -- "codex/skills/$name/SKILL.md" <<<"$tracked_files"; then
     untracked_found=true
     definition="${definition}（⚠️ git で追跡していません）"
     link="${link}（追跡していないので link-skills.sh は新しくリンクしない）"
