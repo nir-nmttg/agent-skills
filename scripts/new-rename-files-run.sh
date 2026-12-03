@@ -3,12 +3,12 @@
 set -euo pipefail
 
 if (( $# != 0 )); then
-  echo '使い方: bash scripts/new-run.sh' >&2
+  echo '使い方: bash scripts/new-rename-files-run.sh' >&2
   exit 2
 fi
 
 script_dir=$(cd -P "$(dirname "${BASH_SOURCE[0]}")" && pwd)
-repo_root=$(cd -P "$script_dir/../../../.." && pwd)
+repo_root=$(cd -P "$script_dir/.." && pwd)
 output_root="$repo_root/artifacts/rename-files-by-content"
 
 if [[ -L "$repo_root/artifacts" || -L "$output_root" ]]; then
