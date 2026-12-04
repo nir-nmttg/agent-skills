@@ -138,16 +138,17 @@ class Distribution(unittest.TestCase):
     def test_published_catalog(self):
         readme = (ROOT / "README.md").read_text()
         listed = {}
+        section = None
         for line in readme.splitlines():
-            if line.startswith("### "):
-                category = line
-            if not line.startswith("|"):
+            if line.startswith("## "):
+                section = line.removeprefix("## ")
+            if section not in ("パッシブスキル", "アクティブスキル") or not line.startswith("|"):
                 continue
             for target, name in re.findall(r"\]\(dist/([a-z0-9-]+)/skills/([a-z0-9-]+)/SKILL\.md\)", line):
                 key = (target, name)
                 self.assertNotIn(key, listed)
                 self.assertIn(f"| {name} |", line)
-                listed[key] = category == "### パッシブスキル"
+                listed[key] = section == "パッシブスキル"
         found = {}
         for skill in self.dist.glob("*/skills/*/SKILL.md"):
             name, target = skill.parent.name, skill.parents[2].name
