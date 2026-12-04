@@ -2,13 +2,19 @@
 # 生成済みの製品を一括でリンクする。生成・依存解決は保守側で済ませる。
 set -euo pipefail
 
-usage='使い方: scripts/link-skills.sh [--all | --claude | --codex | --登録別名]'
-if (( $# > 1 )); then echo "$usage" >&2; exit 2; fi
-case ${1:---all} in
-  -h|--help) echo "$usage"; exit 0 ;;
-  --*) selection=${1:---all}; selection=${selection#--} ;;
-  *) echo "$usage" >&2; exit 2 ;;
-esac
+usage='使い方: scripts/link-skills.sh [--all | --claude | --codex | --登録別名] [--context-1m]'
+if (( $# == 1 )) && [[ $1 == -h || $1 == --help ]]; then echo "$usage"; exit 0; fi
+usage_error() { echo "$usage" >&2; exit 2; }
+selection= context_1m=false
+for option in "$@"; do
+  case $option in
+    --context-1m) $context_1m && usage_error; context_1m=true ;;
+    --help) usage_error ;;
+    --?*) [[ -z $selection ]] || usage_error; selection=${option#--} ;;
+    *) usage_error ;;
+  esac
+done
+selection=${selection:-all}
 
 root=$(cd -P "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)
 lib="$root/scripts/dist-common.sh"
@@ -46,20 +52,30 @@ trap 'rm -f "$plan"' EXIT
 codex_config= claude_settings=
 prepare_product() {
   local id=$1 alias=$2
+  if $context_1m && [[ $alias == context-1m ]]; then
+    echo '製品の別名 context-1m が導入オプションと重複しています。' >&2
+    return 1
+  fi
   [[ $selection == all || $selection == "$alias" ]] || return 0
   dist_destination "$3" "$4" "$5" >/dev/null && dist_destination "$6" "$7" "$8" >/dev/null || {
     echo "$alias の導入先に HOME または設定ディレクトリが必要です。" >&2; return 1
   }
-  case $id in
-    codex) codex_config=$(dist_destination "$6" "$7" config.toml) || return 1 ;;
-    claude-code) claude_settings=$(dist_destination "$6" "$7" settings.json) || return 1 ;;
-  esac
+  if $context_1m; then
+    case $id in
+      codex) codex_config=$(dist_destination "$6" "$7" config.toml) || return 1 ;;
+      claude-code) claude_settings=$(dist_destination "$6" "$7" settings.json) || return 1 ;;
+    esac
+  fi
   dist_package_ready "$root" "$id" >> "$plan"
 }
 dist_targets "$registry" prepare_product || exit 1
 
 context_python=
-if [[ -n $codex_config || -n $claude_settings ]]; then
+if $context_1m; then
+  if [[ -z $codex_config && -z $claude_settings ]]; then
+    echo '--context-1m は Codex と Claude Code の導入で使えます。' >&2
+    exit 2
+  fi
   context_script="$root/scripts/configure-context.py"
   if [[ ! -f $context_script || ! -r $context_script || -L $context_script ]] ||
     ! dist_is_tracked scripts/configure-context.py; then

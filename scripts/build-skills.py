@@ -188,11 +188,11 @@ def validate_links(output):
 
 def registry():
     result = {}
-    aliases = set()
+    aliases = {"all", "context-1m"}
     for config in sorted((ROOT / "targets").glob("*/target.toml")):
         target = read_toml(config)
         key, alias = target["id"], target["alias"]
-        if key != config.parent.name or not NAME.fullmatch(key) or not NAME.fullmatch(alias) or alias in aliases or alias == "all":
+        if key != config.parent.name or not NAME.fullmatch(key) or not NAME.fullmatch(alias) or alias in aliases:
             raise ValueError(f"{config}: 不正または重複した対象名です")
         result[key] = target
         aliases.add(alias)

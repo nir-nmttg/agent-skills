@@ -1,6 +1,6 @@
 +++
 name = "skills-update"
-description = "agent-skills の既定ブランチを更新し、対象エージェントのリンク・1M 設定・導入確認の結果を報告する。"
+description = "agent-skills の既定ブランチを更新し、対象エージェント用リンクと導入確認の結果を報告する。"
 invocation = "manual"
 requires = ["skills-preflight"]
 shared_scripts = ["repo-root.sh", "dist-common.sh"]
@@ -8,7 +8,7 @@ shared_scripts = ["repo-root.sh", "dist-common.sh"]
 
 # スキル集を更新する
 
-更新する対象は agent-skills のメイン checkout とその既定ブランチであり、利用先プロジェクトの checkout とは区別する。指定エージェントのリンクと 1M 設定を適用し、取り込み前後のコミット、リンクや設定の変更、導入確認の結果を簡潔に報告する。
+更新する対象は agent-skills のメイン checkout とその既定ブランチであり、利用先プロジェクトの checkout とは区別する。指定エージェントのリンクを更新し、取り込み前後のコミットとリンクの変更、導入確認の結果を簡潔に報告する。
 
 1. リモートの既定ブランチを確認し、agent-skills のメイン checkout がそのブランチ上で作業ツリーが clean の場合だけ fast-forward する。別ブランチ、未コミットの変更、fast-forward できない履歴、状態を確認できない場合は取り込みを見送る。更新できたときだけリンクを変更し、同じ checkout ではほかの Git 操作を並行しない。worktree からの呼び出しは可能ならメイン checkout に渡す。
 2. 更新またはリンクに失敗・保留があれば、出力を現在の HEAD とリンク状態に照らして原因と理由を示す。リンク失敗は原因を解消してから同じコマンドで再試行し、既定ブランチと作業ツリーを再確認する。
