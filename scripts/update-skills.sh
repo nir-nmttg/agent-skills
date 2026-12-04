@@ -246,15 +246,15 @@ link() {
     code_block "$out"
     return "$status"
   fi
-  changes=$(grep -E '^(added|relinked|removed|skip) ' <<<"$out")
+  changes=$(grep -E '^(added|relinked|removed|configured|skip) ' <<<"$out")
   if [[ -z $changes ]]; then
     echo "変更なし（対象のスキルはリンク済み）。"
     return
   fi
   # どちら向けの変更かわかるよう、[Claude Code] などの見出し行も残す
-  code_block "$(grep -E '^(\[|(added|relinked|removed|skip) )' <<<"$out")"
-  if grep -q '^added ' <<<"$changes"; then
-    echo "追加したスキル・サブエージェントが表示されない場合は、新しいセッションで確認してください。"
+  code_block "$(grep -E '^(\[|(added|relinked|removed|configured|skip) )' <<<"$out")"
+  if grep -qE '^(added|configured) ' <<<"$changes"; then
+    echo "追加したスキル・サブエージェントや設定は、新しいセッションで確認してください。"
     [[ "$mode" == --claude ]] || echo "Codex では再起動が必要な場合があります。"
   fi
 }

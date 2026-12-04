@@ -43,15 +43,41 @@ fi
 # 全対象の配布物と導入先を確かめてから、最初のリンクを変更する。
 plan=$(mktemp "${TMPDIR:-/tmp}/agent-skills-links.XXXXXX")
 trap 'rm -f "$plan"' EXIT
+codex_config= claude_settings=
 prepare_product() {
   local id=$1 alias=$2
   [[ $selection == all || $selection == "$alias" ]] || return 0
   dist_destination "$3" "$4" "$5" >/dev/null && dist_destination "$6" "$7" "$8" >/dev/null || {
     echo "$alias の導入先に HOME または設定ディレクトリが必要です。" >&2; return 1
   }
+  case $id in
+    codex) codex_config=$(dist_destination "$6" "$7" config.toml) || return 1 ;;
+    claude-code) claude_settings=$(dist_destination "$6" "$7" settings.json) || return 1 ;;
+  esac
   dist_package_ready "$root" "$id" >> "$plan"
 }
 dist_targets "$registry" prepare_product || exit 1
+
+context_python=
+if [[ -n $codex_config || -n $claude_settings ]]; then
+  context_script="$root/scripts/configure-context.py"
+  if [[ ! -f $context_script || ! -r $context_script || -L $context_script ]] ||
+    ! dist_is_tracked scripts/configure-context.py; then
+    echo "導入に必要なファイルがありません: $context_script" >&2
+    exit 1
+  fi
+  for candidate in python3 python3.14 python3.13 python3.12 python3.11; do
+    if "$candidate" -I -S -B -c 'import tomllib' >/dev/null 2>&1; then
+      context_python=$candidate
+      break
+    fi
+  done
+  if [[ -z $context_python ]]; then
+    echo 'コンテキストを設定するには Python 3.11 以降が必要です。' >&2
+    exit 1
+  fi
+  "$context_python" -I -S -B "$context_script" --check -- "$codex_config" "$claude_settings" || exit 1
+fi
 
 link_one() {
   local id=$1 kind=$2 name=$3 directory=$4 source="$root/dist/$1/$2/$3" dest="$4/$3" current
@@ -129,6 +155,9 @@ install_product() {
 }
 migrated=false
 dist_targets "$registry" install_product || exit 1
+if [[ -n $context_python ]]; then
+  "$context_python" -I -S -B "$context_script" -- "$codex_config" "$claude_settings" || exit 1
+fi
 if $migrated; then
   [[ $selection == all ]] || echo '両製品を使う環境は --all で両方を張り替えてください。' >&2
   echo '新しいセッションで skills-preflight を実行してください。'
