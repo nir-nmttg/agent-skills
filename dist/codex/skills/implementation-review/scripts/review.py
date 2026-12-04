@@ -222,8 +222,6 @@ def run_one(run, results, source, model, effort):
 def review(args):
     run = args.run_dir.resolve(strict=True)
     data = load_run(run)
-    if args.high_risk and data["kind"] != "implementation-review":
-        raise ValueError("--high-risk は実装レビューで指定してください")
     root_effort = active_effort()
     if root_effort and args.effort and args.effort != root_effort:
         raise ValueError("--effort が現在のルートの推論レベルと一致していません")
@@ -231,8 +229,7 @@ def review(args):
     if not effort:
         raise ValueError("現在の推論レベルを取得できません。ルートと同じ値を --effort で指定してください")
     check_current(data)
-    high_risk = data["kind"] == "plan-review" or args.high_risk
-    models = ("astra", "sol") if high_risk else ("sol", "terra")
+    models = ("astra", "sol") if data["kind"] == "plan-review" else ("sol", "terra")
     if args.only:
         models = (args.only,)
     elif data["followup"]:
@@ -267,7 +264,6 @@ def main():
     launch.add_argument("run_dir", type=Path)
     launch.add_argument("--effort", choices=EFFORTS)
     launch.add_argument("--only", choices=MODELS)
-    launch.add_argument("--high-risk", action="store_true")
     args = parser.parse_args()
     try:
         if args.command == "prepare":
