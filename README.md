@@ -15,8 +15,9 @@ flowchart TB
     accTitle: Claude Code と Codex でできること
     accDescr {
         agent-skills は Claude Code と Codex に対応する。
-        パッシブスキルは、開発の状況に応じて自動で使われ、探索・設計から実装、テスト・レビュー、日本語での報告までを支える。
-        アクティブスキルは、既存コードの整備、GitHub などの作業整理、書類の改名などでスキル名を指定して使う。
+        パッシブスキルの開発系は、開発の状況に応じて自動で使われ、探索・設計から実装、テスト・レビュー、日本語での報告までを支える。
+        アクティブスキルは名前を指定して使う。
+        リファクタリング系は既存コードの整備、補助系は GitHub などの作業整理、雑務系は書類の改名などに使う。
     }
     Claude["Claude Code"] --> Skills["agent-skills"]
     Codex["Codex"] --> Skills
@@ -24,10 +25,10 @@ flowchart TB
     Skills --> Auto["パッシブスキル"]
     Skills --> Manual["アクティブスキル"]
 
-    Auto --> Dev["開発スキル"]
-    Manual --> Refactor["リファクタリングスキル"]
-    Manual --> Tasks["補助スキル"]
-    Manual --> Files["雑務スキル"]
+    Auto --> Dev["開発系"]
+    Manual --> Refactor["リファクタリング系"]
+    Manual --> Tasks["補助系"]
+    Manual --> Files["雑務系"]
 ```
 
 | 開発での役割 | Claude Code | Codex |
@@ -169,7 +170,7 @@ scripts/link-skills.sh --context-1m
 
 作業の内容や段階に応じて、エージェントが使うスキルを選ぶ。
 
-### 開発スキル
+### 開発系
 
 | スキル | エージェント | できること | 使う場面 |
 | --- | --- | --- | --- |
@@ -187,7 +188,7 @@ scripts/link-skills.sh --context-1m
 
 使いたいスキルを選び、Claude Code では `/スキル名`、Codex では `$スキル名` で呼び出す。
 
-### リファクタリングスキル
+### リファクタリング系
 
 | 工程 | スキル | エージェント | できること |
 | --- | --- | --- | --- |
@@ -199,7 +200,7 @@ scripts/link-skills.sh --context-1m
 | 5 | code-order-refactor | [Claude Code](dist/claude-code/skills/code-order-refactor/SKILL.md)・[Codex](dist/codex/skills/code-order-refactor/SKILL.md) | 挙動を保ちながら宣言を並べ替える |
 | 6 | docs-align-with-code | [Claude Code](dist/claude-code/skills/docs-align-with-code/SKILL.md)・[Codex](dist/codex/skills/docs-align-with-code/SKILL.md) | 文書を現在の実装に合わせる |
 
-### 補助スキル
+### 補助系
 
 | スキル | エージェント | できること |
 | --- | --- | --- |
@@ -208,7 +209,7 @@ scripts/link-skills.sh --context-1m
 | whats-next | [Claude Code](dist/claude-code/skills/whats-next/SKILL.md)・[Codex](dist/codex/skills/whats-next/SKILL.md) | 進捗から次の作業を一つ提案する |
 | gh-todo | [Claude Code](dist/claude-code/skills/gh-todo/SKILL.md)・[Codex](dist/codex/skills/gh-todo/SKILL.md) | 自分が対応する GitHub の Issue・PR・メンションを一覧にする |
 
-### 雑務スキル
+### 雑務系
 
 | スキル | エージェント | できること |
 | --- | --- | --- |
