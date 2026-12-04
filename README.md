@@ -35,87 +35,111 @@ flowchart TB
 | コード探索・編集・ログ確認を委任 | Haiku（推論レベル `max`） | Luna（推論レベル `max`） |
 | 設計・実装を独立レビュー | Claude と Codex の組み合わせ | Codex のモデル同士で完結 |
 
-## ディレクトリ構成
-
-| 変更するもの | 編集元 |
-| --- | --- |
-| 両製品の目的・手順・呼び出し区分 | [skills/](skills/) の各 `definition.md` |
-| 一つのスキルで使う処理・資料 | `skills/<名前>/{scripts,references,assets}/` |
-| 複数スキルで使う判断基準・処理 | [references/](references/)・[scripts/](scripts/) |
-| 製品の配置・表示・実行手順・サブエージェント | [Claude Code](targets/claude-code/)・[Codex](targets/codex/) |
-
-利用者に配る定義は [dist/](dist/) に生成して Git で追跡する。\
-`dist/` には配布用ファイルだけを置き、個人用ファイルがある場合は移してから生成・導入する。\
-利用時はメイン checkout の生成済みファイルをリンクし、実行記録は同じ checkout の `artifacts/<スキル名>/` に保存する。
-
-## スキルを変更する
-
-共通の手順は `skills/<名前>/definition.md` で編集する。\
-製品に固有の手順は `targets/<製品>/skills/<名前>/execution.md`、引数・表示・許可ツールは同じ場所の `settings.toml` に書く。\
-編集後は全体を展開した checkout で次を実行し、原稿と配布物を一緒にコミットする。
-
-```bash
-python3 scripts/build-skills.py --write
-python3 scripts/build-skills.py --check
-scripts/check-descriptions.sh
-git diff --check
-```
-
-生成と照合には Python 3.11 以降を使う（`python3` が古い環境では、たとえば `python3.13` を指定する）。\
-定義の項目と資材の配置は [作成・変更ルール](AGENTS.md) に従う。
-
-配布先を追加するときは、[Claude Code](targets/claude-code/target.toml) や [Codex](targets/codex/target.toml) と同じ形式で、製品の識別子、コマンドの別名、配布形式、スキルとサブエージェントの導入先を登録する。\
-`include_skills` で必要なスキルとその依存だけを選び、共通の本文で表せない実行手順をその製品の `execution.md` に追加する。
-
 ## はじめに
 
-このリポジトリのメイン checkout のルートで実行し、両環境が読み込むユーザー用ディレクトリに定義をリンクする。
+### 導入する
+
+メイン checkout のルートで実行して、Claude Code と Codex の両方にスキルをリンクする。
 
 ```bash
 scripts/link-skills.sh
 ```
 
-Claude Code は `/スキル名`、Codex は `$スキル名` で呼ぶ。\
-導入後は Claude Code で `/skills-preflight`、Codex で `$skills-preflight` を実行する。 [Claude Code](dist/claude-code/skills/skills-preflight/SKILL.md) · [Codex](dist/codex/skills/skills-preflight/SKILL.md)
+### 確認・更新する
 
-sparse checkout では利用する製品の `dist/` を丸ごと展開する。\
-Codex だけなら `git sparse-checkout add scripts dist/codex`、Claude Code だけなら `git sparse-checkout add scripts dist/claude-code`、両方なら `git sparse-checkout add scripts dist/codex dist/claude-code` を実行する。\
-non-cone 形式を使っている場合はルートの管理ファイルも明示し、たとえば Codex 用には `git sparse-checkout add '/.agent-skills-root' '/.gitignore' '/scripts/' '/dist/targets.tsv' '/dist/codex/'` を実行する。\
-Claude Code 用は `/dist/claude-code/` に置き換え、両方を使う場合は両方のディレクトリを指定する。
+| やりたいこと | Claude Code | Codex |
+| --- | --- | --- |
+| 導入直後に動作を確認する | `/skills-preflight` | `$skills-preflight` |
+| 導入済みのスキルを更新する | `/skills-update` | `$skills-update` |
 
-実行中の委任やレビューを終えてから更新する。\
+実行中の委任やレビューを終えてから更新する。
+
+<details>
+<summary>両方の環境をまとめて更新する</summary>
+
 `skills-update` は共有の checkout を更新し、呼び出した環境のリンクを整えて導入状態を確認する。\
-両環境が同じ checkout をリンクしていれば、生成済みの本文を更新すると両方に反映される。\
-両環境のリンク作成・整理と導入確認をまとめて行うには `bash scripts/update-skills.sh --all` を使う。
+同じ checkout をリンクしていれば、生成済みの本文の更新は両環境に反映される。\
+両環境のリンク作成・整理と導入確認をまとめて行うには次を実行する。
 
-### 1M コンテキストを設定する場合
+```bash
+bash scripts/update-skills.sh --all
+```
 
-ユーザー設定に 1M コンテキスト用の値を適用するには、導入コマンドに `--context-1m` を付ける。\
+</details>
+
+### 導入オプションと前提
+
+<details>
+<summary>片方だけに導入する</summary>
+
+| 導入先 | コマンド |
+| --- | --- |
+| Claude Code | `scripts/link-skills.sh --claude` |
+| Codex | `scripts/link-skills.sh --codex` |
+
+</details>
+
+<details>
+<summary>一部だけチェックアウトしている</summary>
+
+sparse checkout では、導入前に利用する製品の配布物を丸ごと展開する。
+
+| 導入先 | コマンド |
+| --- | --- |
+| Claude Code | `git sparse-checkout add scripts dist/claude-code` |
+| Codex | `git sparse-checkout add scripts dist/codex` |
+| 両方 | `git sparse-checkout add scripts dist/codex dist/claude-code` |
+
+non-cone 形式では、ルートの管理ファイルも指定する。\
+次は Codex 用の例で、Claude Code 用は `/dist/claude-code/` に置き換え、両方を使う場合は両方のディレクトリを指定する。
+
+```bash
+git sparse-checkout add '/.agent-skills-root' '/.gitignore' '/scripts/' '/dist/targets.tsv' '/dist/codex/'
+```
+
+</details>
+
+<details>
+<summary>1M コンテキストを設定する</summary>
+
+Python 3.11 以降が使える環境で実行する。\
 片方だけ設定する場合は `--claude` または `--codex` を併用する。
 
 ```bash
 scripts/link-skills.sh --context-1m
 ```
 
-このオプションには Python 3.11 以降が必要。\
-Codex は `~/.codex/config.toml` でコンテキスト枠を 100 万トークン、自動圧縮のしきい値を 90 万トークンに設定する。\
-Claude Code は `~/.claude/settings.json` で自動圧縮ウィンドウの既定値を 100 万トークンに設定する。\
+| 環境 | 設定ファイル | 設定値 |
+| --- | --- | --- |
+| Claude Code | `~/.claude/settings.json` | 自動圧縮ウィンドウの既定値は 100 万トークン |
+| Codex | `~/.codex/config.toml` | コンテキスト枠は 100 万トークン、自動圧縮のしきい値は 90 万トークン |
+
 実際に使える枠はモデルに依存し、Claude Code のモデル別設定や管理設定があれば優先される。
 
-<details>
-<summary>リンク先と使う機能ごとの前提</summary>
+</details>
 
-- `--claude` / `--codex` で片方だけをリンクできる。
-- リンク先は Claude Code が `~/.claude/skills/`・`~/.claude/agents/`、Codex が `~/.agents/skills/`・`~/.codex/agents/`。
-- `CLAUDE_CONFIG_DIR` を指定すると、Claude Code のリンクをその配下に置く。\
-  `CODEX_HOME` を指定すると、Codex のサブエージェントのリンクをその配下に置く。\
-  `--context-1m` を使う場合は、設定ファイルにもこれらの場所を使う。
+<details>
+<summary>スキルとサブエージェントのリンク先を確認する</summary>
+
+| 環境 | スキル | サブエージェント |
+| --- | --- | --- |
+| Claude Code | `~/.claude/skills/` | `~/.claude/agents/` |
+| Codex | `~/.agents/skills/` | `~/.codex/agents/` |
+
+- `CLAUDE_CONFIG_DIR` は Claude Code のリンク先を指定する。\
+  `CODEX_HOME` は Codex のサブエージェントのリンク先を指定する。\
+  `--context-1m` を使う場合は、設定ファイルも指定したディレクトリに置く。
 - Git checkout では追跡済みの製品ファイル、アーカイブでは同梱の `files.txt` をもとに、配布物がそろっていることを確かめてリンクする。\
   同名のファイルや管理外のリンクは保つ。
 - スキルの追加・改名・削除後は再実行する。\
   反映されなければ、新しいセッションを始めるか Codex を再起動する。
 
-### 自動のレビュー・委任で使う前提
+</details>
+
+<details>
+<summary>使う機能ごとの前提を確認する</summary>
+
+#### 自動のレビュー・委任で使う前提
 
 | 前提 | 使う場面 |
 | --- | --- |
@@ -126,7 +150,7 @@ Claude Code は `~/.claude/settings.json` で自動圧縮ウィンドウの既�
 | GPT-6 Luna を指定できるサブエージェント | Codex の探索・実装・確認の委任 |
 | メインが auto モードと確認できる | Claude Code で実装を Haiku に委任するとき |
 
-### スキル固有の前提
+#### スキル固有の前提
 
 | 前提 | 使う場面 |
 | --- | --- |
@@ -194,12 +218,68 @@ Claude Code は `/スキル名`、Codex は `$スキル名` で呼ぶ。
 | --- | --- | --- |
 | rename-files-by-content | [Claude Code](dist/claude-code/skills/rename-files-by-content/SKILL.md)・[Codex](dist/codex/skills/rename-files-by-content/SKILL.md) | 内容に合わせてファイルを `YYYY-MM-DD_名前.拡張子` に改名する |
 
+## ディレクトリ構成
+
+```mermaid
+flowchart LR
+    accTitle: 原稿からスキルを導入するまで
+    accDescr {
+        共通の原稿と製品別の定義から dist/ に配布物を生成する。
+        Claude Code と Codex は、メイン checkout の配布物へのリンクからスキルを読み込む。
+    }
+    Common["skills/ などの共通原稿・資料"] --> Dist["dist/ に配布物を生成"]
+    Targets["targets/ の製品別定義"] --> Dist
+    Dist -->|リンク| Agents["Claude Code・Codex"]
+```
+
+| 変更するもの | 編集元 |
+| --- | --- |
+| 両製品の目的・手順・呼び出し区分 | [skills/](skills/) の各 `definition.md` |
+| 一つのスキルで使う処理・資料 | `skills/<名前>/{scripts,references,assets}/` |
+| 複数スキルで使う判断基準・処理 | [references/](references/)・[scripts/](scripts/) |
+| 製品固有のスキル実行手順 | `targets/<製品>/skills/<名前>/execution.md` |
+| 製品固有の引数・表示・許可ツール | `targets/<製品>/skills/<名前>/settings.toml` |
+| 製品の配置・サブエージェント | [Claude Code](targets/claude-code/)・[Codex](targets/codex/) |
+
+[dist/](dist/) の配布物は Git で追跡する。\
+`dist/` に個人用ファイルを置いている場合は、移してから生成・導入する。\
+実行記録はメイン checkout の `artifacts/<スキル名>/` に保存する。
+
+## スキルを変更する
+
+### 原稿を編集する
+
+[ディレクトリ構成](#ディレクトリ構成)の表から編集元を選ぶ。\
+定義の項目と資材の配置は [作成・変更ルール](AGENTS.md) を参照する。
+
+### 配布物を生成・確認する
+
+全体を展開した checkout で Python 3.11 以降を使って実行する。\
+`python3` が古い場合は、たとえば `python3.13` に置き換える。
+
+```bash
+python3 scripts/build-skills.py --write
+python3 scripts/build-skills.py --check
+scripts/check-descriptions.sh
+git diff --check
+```
+
+確認が通ったら、原稿と配布物を一緒にコミットする。
+
+<details>
+<summary>配布先を追加する</summary>
+
+[Claude Code](targets/claude-code/target.toml) や [Codex](targets/codex/target.toml) と同じ形式で、製品の識別子、コマンドの別名、配布形式、スキルとサブエージェントの導入先を登録する。\
+`include_skills` で必要なスキルとその依存だけを選び、共通の本文で表せない実行手順をその製品の `execution.md` に追加する。
+
+</details>
+
 ## 関連情報
 
-| リンク | 参照できる内容 |
+| 知りたいこと | 参照先 |
 | --- | --- |
-| [スキルの追加・変更ルール](AGENTS.md) | スキルの配置、呼び出し設定、変更時の確認手順。 |
-| [両環境で共通の判断基準](references/) | 複数のスキルで使うレビュー・リファクタリング・PR の基準。 |
-| [セキュリティ監査スキル](https://github.com/nir-nmttg/security-audit-workflow) | Codex で監査結果を GitHub Issue にまとめ、判断が残った項目を Claude Code で再確認するスキル集。 |
-| [README を設計判断の記録に使う例](https://gist.github.com/nir-nmttg/84d8e13fa9904cbfe56d05b1a7e90970) | ディレクトリごとの責務・設計意図・注意点を README に残し、後の作業に引き継ぐためのルール例。 |
-| [MIT License](LICENSE) | 利用・改変・配布の条件を定めるライセンス本文。 |
+| 配置・呼び出し設定・変更時の確認 | [スキルの追加・変更ルール](AGENTS.md) |
+| 両環境のレビュー・リファクタリング・PR の判断基準 | [共通の判断基準](references/) |
+| Codex で監査結果を GitHub Issue にまとめ、判断が残った項目を Claude Code で再確認する手順 | [セキュリティ監査スキル](https://github.com/nir-nmttg/security-audit-workflow) |
+| ディレクトリの責務・設計意図・注意点を README に残す方法 | [README を設計判断の記録に使う例](https://gist.github.com/nir-nmttg/84d8e13fa9904cbfe56d05b1a7e90970) |
+| 利用・改変・配布の条件 | [MIT License](LICENSE) |
