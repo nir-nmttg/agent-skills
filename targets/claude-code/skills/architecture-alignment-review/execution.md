@@ -24,8 +24,6 @@ bash "${CLAUDE_SKILL_DIR}/scripts/prepare.sh" [--cd <dir>] [--base <ref> | --com
 bash "${CLAUDE_SKILL_DIR}/scripts/review.sh" --effort "${CLAUDE_EFFORT}" <実行フォルダ>
 ```
 
-初回の一方が失敗しても代替を呼ばず、得られた結果を判断する。
-
 ## 再レビュー
 
 再レビューするときは `${CLAUDE_SKILL_DIR}/references/followup.md` に従う。修正箇所の確認は Sol 1 体、Sol が失敗した場合だけ Opus を起動する。設計上の選択を変えた場合は初回の組で全体を見直す。
