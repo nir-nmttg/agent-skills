@@ -104,6 +104,14 @@ class Distribution(unittest.TestCase):
         self.assertNotEqual(self.build("--write", check=False).returncode, 0)
         self.assertEqual((self.dist / "codex/files.txt").read_bytes(), before)
 
+    def test_context_option_is_reserved_as_a_product_alias(self):
+        target = self.repo / "targets/codex/target.toml"
+        target.write_text(target.read_text().replace('alias = "codex"', 'alias = "context-1m"'))
+
+        result = self.build("--check", check=False)
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("不正または重複した対象名", result.stderr)
+
     def test_plan_review_packages_the_runner_for_each_client(self):
         for target in ("claude-code", "codex"):
             profile = self.repo / "targets" / target / "target.toml"

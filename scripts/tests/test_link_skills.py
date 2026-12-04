@@ -116,16 +116,13 @@ class ProductLinkTests(unittest.TestCase):
 
     def run_linker(
         self,
-        mode: Optional[str] = None,
+        *options: str,
         root: Optional[Path] = None,
         overrides: Optional[dict[str, str]] = None,
     ) -> subprocess.CompletedProcess[str]:
         checkout = root or self.root
-        args = ["bash", str(checkout / "scripts/link-skills.sh")]
-        if mode is not None:
-            args.append(mode)
         return subprocess.run(
-            args,
+            ["bash", str(checkout / "scripts/link-skills.sh"), *options],
             check=False,
             capture_output=True,
             text=True,
@@ -151,17 +148,36 @@ class ProductLinkTests(unittest.TestCase):
             wrapper.chmod(0o755)
         return bindir, str(bindir) + os.pathsep + os.environ["PATH"]
 
-    def test_all_links_each_selected_product_from_file_manifest(self) -> None:
-        result = self.run_linker("--all")
+    def test_default_install_links_both_products_without_the_context_helper(self) -> None:
+        (self.root / "scripts/configure-context.py").unlink()
+        result = self.run_linker()
         self.assertEqual(result.returncode, 0, result.stderr)
         self.link_is(self.claude_config / "skills/japanese-report", self.root / "dist/claude-code/skills/japanese-report")
         self.link_is(self.claude_config / "skills/delegate-exploration", self.root / "dist/claude-code/skills/delegate-exploration")
         self.link_is(self.claude_config / "agents/haiku-explorer.md", self.root / "dist/claude-code/agents/haiku-explorer.md")
         self.link_is(self.home / ".agents/skills/gh-todo", self.root / "dist/codex/skills/gh-todo")
         self.link_is(self.codex_home / "agents/luna-explorer.toml", self.root / "dist/codex/agents/luna-explorer.toml")
+        self.assertFalse((self.codex_home / "config.toml").exists())
+        self.assertFalse((self.claude_config / "settings.json").exists())
 
-    def test_default_install_configures_both_products_in_the_default_directories(self) -> None:
-        result = self.run_linker(overrides={"CODEX_HOME": "", "CLAUDE_CONFIG_DIR": ""})
+    def test_multiple_product_options_are_rejected_before_installing(self) -> None:
+        result = self.run_linker("--claude", "--codex", "--context-1m")
+        self.assertEqual(result.returncode, 2)
+        self.assertFalse(self.claude_config.exists())
+        self.assertFalse(self.codex_home.exists())
+
+    def test_context_option_rejects_a_conflicting_legacy_product_alias(self) -> None:
+        targets = self.root / "dist/targets.tsv"
+        targets.write_text(targets.read_text().replace("codex\tcodex\t-", "codex\tcontext-1m\t-"))
+
+        result = self.run_linker("--context-1m")
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("導入オプションと重複", result.stderr)
+        self.assertFalse(self.claude_config.exists())
+        self.assertFalse(self.codex_home.exists())
+
+    def test_context_option_configures_both_products_in_the_default_directories(self) -> None:
+        result = self.run_linker("--context-1m", overrides={"CODEX_HOME": "", "CLAUDE_CONFIG_DIR": ""})
         self.assertEqual(result.returncode, 0, result.stderr)
         codex = self.home / ".codex/config.toml"
         claude = self.home / ".claude/settings.json"
@@ -197,7 +213,7 @@ class ProductLinkTests(unittest.TestCase):
         }
         claude.write_text(json.dumps(claude_settings))
 
-        first = self.run_linker("--all")
+        first = self.run_linker("--all", "--context-1m")
         self.assertEqual(first.returncode, 0, first.stderr)
         self.assertTrue(config_link.is_symlink())
         self.assertEqual(os.readlink(config_link), str(codex))
@@ -207,17 +223,17 @@ class ProductLinkTests(unittest.TestCase):
         ))
         self.assertEqual(json.loads(claude.read_text()), dict(claude_settings, autoCompactWindow=1000000))
         before = (codex.stat().st_ino, claude.stat().st_ino)
-        second = self.run_linker("--all")
+        second = self.run_linker("--all", "--context-1m")
         self.assertEqual(second.returncode, 0, second.stderr)
         self.assertNotIn("configured", second.stdout)
         self.assertEqual((codex.stat().st_ino, claude.stat().st_ino), before)
 
-    def test_invalid_configuration_stops_before_linking_either_product(self) -> None:
+    def test_invalid_configuration_blocks_only_install_with_context_option(self) -> None:
         self.codex_home.mkdir()
         broken = self.codex_home / "config.toml"
         broken.write_text("[broken\n")
 
-        result = self.run_linker("--all")
+        result = self.run_linker("--all", "--context-1m")
         self.assertNotEqual(result.returncode, 0)
         self.assertIn("config.toml", result.stderr)
         self.assertEqual(broken.read_text(), "[broken\n")
@@ -225,13 +241,19 @@ class ProductLinkTests(unittest.TestCase):
         self.assertFalse((self.claude_config / "skills").exists())
         self.assertFalse((self.home / ".agents/skills").exists())
 
+        normal = self.run_linker("--all")
+        self.assertEqual(normal.returncode, 0, normal.stderr)
+        self.assertEqual(broken.read_text(), "[broken\n")
+        self.assertFalse((self.claude_config / "settings.json").exists())
+        self.link_is(self.home / ".agents/skills/gh-todo", self.root / "dist/codex/skills/gh-todo")
+
     def test_read_only_configuration_is_not_replaced(self) -> None:
         self.claude_config.mkdir()
         config = self.claude_config / "settings.json"
         config.write_text("{}\n")
         config.chmod(0o444)
 
-        result = self.run_linker("--claude")
+        result = self.run_linker("--claude", "--context-1m")
         self.assertNotEqual(result.returncode, 0)
         self.assertIn("書き込めません", result.stderr)
         self.assertEqual(config.read_text(), "{}\n")
@@ -240,7 +262,7 @@ class ProductLinkTests(unittest.TestCase):
         config.chmod(0o600)
         config.write_text('{"autoCompactWindow": 1000000}\n')
         config.chmod(0o444)
-        result = self.run_linker("--claude")
+        result = self.run_linker("--claude", "--context-1m")
         self.assertEqual(result.returncode, 0, result.stderr)
 
     @unittest.skipUnless(sys.platform.startswith("linux"), "Linux の POSIX ACL を確認する")
@@ -265,7 +287,7 @@ class ProductLinkTests(unittest.TestCase):
                 raise
             self.skipTest("一時ファイルのファイルシステムが POSIX ACL に対応していない")
 
-        result = self.run_linker("--claude")
+        result = self.run_linker("--claude", "--context-1m")
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertEqual(os.getxattr(config, name), acl)
         self.assertEqual(json.loads(config.read_text()), {"autoCompactWindow": 1000000})
@@ -287,7 +309,7 @@ class ProductLinkTests(unittest.TestCase):
         os.symlink(old_claude, claude_skills / "japanese-report")
         os.symlink((self.root / "codex/skills/gh-todo").resolve(), codex_skills / "gh-todo")
 
-        result = self.run_linker("--codex-local")
+        result = self.run_linker("--context-1m", "--codex-local")
         self.assertEqual(result.returncode, 0, result.stderr)
         self.link_is(codex_skills / "gh-todo", self.root / "dist/codex/skills/gh-todo")
         self.link_is(claude_skills / "japanese-report", old_claude)
@@ -445,13 +467,13 @@ class ProductLinkTests(unittest.TestCase):
         ln.chmod(0o755)
         path = str(bin_dir) + os.pathsep + os.environ["PATH"]
 
-        failed = self.run_linker("--claude", overrides={"PATH": path, "FAIL_LINK": "1"})
+        failed = self.run_linker("--claude", "--context-1m", overrides={"PATH": path, "FAIL_LINK": "1"})
         self.assertNotEqual(failed.returncode, 0)
         self.assertNotIn("added   japanese-report", failed.stdout)
         self.assertFalse((self.claude_config / "skills/japanese-report").is_symlink())
         self.assertFalse((self.claude_config / "settings.json").exists())
 
-        retried = self.run_linker("--claude")
+        retried = self.run_linker("--claude", "--context-1m")
         self.assertEqual(retried.returncode, 0, retried.stderr)
         self.link_is(self.claude_config / "skills/japanese-report", self.root / "dist/claude-code/skills/japanese-report")
 
@@ -511,24 +533,28 @@ class ProductLinkTests(unittest.TestCase):
                 holder.stdin.close()
         self.assertEqual(self.run_linker("--codex").returncode, 0)
 
-    def test_updater_reports_settings_changes_when_links_are_already_current(self) -> None:
+    def test_updater_leaves_existing_user_settings_untouched(self) -> None:
         self.git("branch", "-M", "main")
         remote = self.base / "origin.git"
         self.git("clone", "--bare", str(self.root), str(remote))
         self.git("remote", "add", "origin", str(remote))
-        initial = self.run_linker("--all")
-        self.assertEqual(initial.returncode, 0, initial.stderr)
+        self.codex_home.mkdir()
+        self.claude_config.mkdir()
         codex = self.codex_home / "config.toml"
-        codex.write_text('model = "gpt-6.2-sol"\n')
+        claude = self.claude_config / "settings.json"
+        codex_text = "model_context_window = 400000\n"
+        claude_text = '{"autoCompactWindow": 1000000}\n'
+        codex.write_text(codex_text)
+        claude.write_text(claude_text)
 
         updated = subprocess.run(
-            ["bash", "scripts/update-skills.sh", "--codex"], cwd=self.root,
+            ["bash", "scripts/update-skills.sh", "--all"], cwd=self.root,
             env=self.env(), capture_output=True, text=True,
         )
         self.assertEqual(updated.returncode, 0, updated.stdout + updated.stderr)
-        self.assertIn(f"configured  {codex}", updated.stdout)
-        self.assertNotIn("変更なし（対象のスキルはリンク済み）", updated.stdout)
-        self.assertEqual(tomllib.loads(codex.read_text())["model_context_window"], 1000000)
+        self.link_is(self.home / ".agents/skills/gh-todo", self.root / "dist/codex/skills/gh-todo")
+        self.assertEqual(codex.read_text(), codex_text)
+        self.assertEqual(claude.read_text(), claude_text)
 
 
 if __name__ == "__main__":

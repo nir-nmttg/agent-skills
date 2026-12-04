@@ -75,11 +75,6 @@ git diff --check
 scripts/link-skills.sh
 ```
 
-導入には Python 3.11 以降が必要で、選択した Codex や Claude Code のユーザー設定に 1M コンテキスト用の値を適用する。\
-Codex は `~/.codex/config.toml` でコンテキスト枠を 100 万トークン、自動圧縮のしきい値を 90 万トークンに設定する。\
-Claude Code は `~/.claude/settings.json` で自動圧縮ウィンドウの既定値を 100 万トークンに設定する。\
-実際に使える枠はモデルに依存し、Claude Code のモデル別設定や管理設定があれば優先される。
-
 Claude Code は `/スキル名`、Codex は `$スキル名` で呼ぶ。\
 導入後は Claude Code で `/skills-preflight`、Codex で `$skills-preflight` を実行する。 [Claude Code](dist/claude-code/skills/skills-preflight/SKILL.md) · [Codex](dist/codex/skills/skills-preflight/SKILL.md)
 
@@ -93,18 +88,33 @@ non-cone 形式を使っている場合はルートの管理ファイルも明�
 Claude Code 用は `/dist/claude-code/` に置き換え、両方を使う場合は両方のディレクトリを指定する。\
 両製品を使う場合は両方を張り替え、新しいセッションで導入を確認する。
 
-`skills-update` は共有の checkout を更新し、呼び出した環境のリンクと 1M 設定を適用して導入状態を確認する。\
+`skills-update` は共有の checkout を更新し、呼び出した環境のリンクを整えて導入状態を確認する。\
 両環境が同じ checkout をリンクしていれば、生成済みの本文を更新すると両方に反映される。\
 両環境のリンク作成・整理と導入確認をまとめて行うには `bash scripts/update-skills.sh --all` を使う。\
 両環境を更新する旧版の `/skills-update` から移行する場合は、変更のないメイン checkout の既定ブランチを先に `origin` の現行版まで fast-forward してから、新しい入口を使う。
+
+### 1M コンテキストを設定する場合
+
+ユーザー設定に 1M コンテキスト用の値を適用するには、導入コマンドに `--context-1m` を付ける。\
+片方だけ設定する場合は `--claude` または `--codex` を併用する。
+
+```bash
+scripts/link-skills.sh --context-1m
+```
+
+このオプションには Python 3.11 以降が必要。\
+Codex は `~/.codex/config.toml` でコンテキスト枠を 100 万トークン、自動圧縮のしきい値を 90 万トークンに設定する。\
+Claude Code は `~/.claude/settings.json` で自動圧縮ウィンドウの既定値を 100 万トークンに設定する。\
+実際に使える枠はモデルに依存し、Claude Code のモデル別設定や管理設定があれば優先される。
 
 <details>
 <summary>リンク先と使う機能ごとの前提</summary>
 
 - `--claude` / `--codex` で片方だけをリンクできる。
 - リンク先は Claude Code が `~/.claude/skills/`・`~/.claude/agents/`、Codex が `~/.agents/skills/`・`~/.codex/agents/`。
-- `CLAUDE_CONFIG_DIR` を指定すると、Claude Code のリンクと `settings.json` をその配下に置く。\
-  `CODEX_HOME` を指定すると、Codex のサブエージェントのリンクと `config.toml` をその配下に置く。
+- `CLAUDE_CONFIG_DIR` を指定すると、Claude Code のリンクをその配下に置く。\
+  `CODEX_HOME` を指定すると、Codex のサブエージェントのリンクをその配下に置く。\
+  `--context-1m` を使う場合は、設定ファイルにもこれらの場所を使う。
 - Git checkout では追跡済みの製品ファイル、アーカイブでは同梱の `files.txt` をもとに、配布物がそろっていることを確かめてリンクする。\
   同名のファイルや管理外のリンクは保つ。
 - スキルの追加・改名・削除後は再実行する。\
@@ -125,7 +135,7 @@ Claude Code 用は `/dist/claude-code/` に置き換え、両方を使う場合�
 
 | 前提 | 使う場面 |
 | --- | --- |
-| Python 3.11 以降 | スキルの導入・更新、原稿からの配布物生成・照合 |
+| Python 3.11 以降 | `--context-1m` での設定、原稿からの配布物生成・照合 |
 | `gh` のログイン | gh-todo、whats-next の PR 確認、CI のログ確認 |
 | デスクトップアプリ | session-status-emoji |
 | 組み込みブラウザ | ui-behavior-check |
@@ -179,7 +189,7 @@ Claude Code は `/スキル名`、Codex は `$スキル名` で呼ぶ。
 | スキル | エージェント | できること |
 | --- | --- | --- |
 | skills-preflight | [Claude Code](dist/claude-code/skills/skills-preflight/SKILL.md)・[Codex](dist/codex/skills/skills-preflight/SKILL.md) | コマンド・認証・リンクなど、スキルを使う前提を確認する |
-| skills-update | [Claude Code](dist/claude-code/skills/skills-update/SKILL.md)・[Codex](dist/codex/skills/skills-update/SKILL.md) | スキル集を更新し、呼び出した環境のリンクと 1M 設定を適用して導入状態を確認する |
+| skills-update | [Claude Code](dist/claude-code/skills/skills-update/SKILL.md)・[Codex](dist/codex/skills/skills-update/SKILL.md) | スキル集を更新し、呼び出した環境のリンクを整えて導入状態を確認する |
 | whats-next | [Claude Code](dist/claude-code/skills/whats-next/SKILL.md)・[Codex](dist/codex/skills/whats-next/SKILL.md) | 進捗から次の作業を一つ提案する |
 | gh-todo | [Claude Code](dist/claude-code/skills/gh-todo/SKILL.md)・[Codex](dist/codex/skills/gh-todo/SKILL.md) | 自分が対応する GitHub の Issue・PR・メンションを一覧にする |
 
