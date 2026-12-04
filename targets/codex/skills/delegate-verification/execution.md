@@ -1,5 +1,7 @@
 ## Codex の確認手順
 
+短い出力で成否が分かる確認はRootが行い、テスト全体・複数検査・長いCIログの切り分けをLunaに任せる。
+
 ```bash
 python3 -I -S -B <このスキル>/scripts/changes.py prepare [--cd <dir>]
 ```

@@ -1,0 +1,2 @@
+description = "定義・利用箇所・既存パターンを広く調べるとき、Root と同じ推論レベルの Hydrogen に読み取り専用で探索を任せる。"
+target_scripts = ["run_hydrogen.py"]

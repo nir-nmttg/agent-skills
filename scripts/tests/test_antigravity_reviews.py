@@ -1,0 +1,325 @@
+"""Antigravity review runner contracts checked with fake headless CLIs."""
+from __future__ import annotations
+
+import json
+import os
+from pathlib import Path
+import shutil
+import subprocess
+import sys
+import tempfile
+import unittest
+
+
+SOURCE_ROOT = Path(__file__).resolve().parents[2]
+
+
+def run(*args, cwd=None, env=None, check=True):
+    result = subprocess.run([str(arg) for arg in args], cwd=cwd, env=env,
+                            capture_output=True, text=True)
+    if check and result.returncode:
+        raise AssertionError(f"{args}:\nstdout:\n{result.stdout}\nstderr:\n{result.stderr}")
+    return result
+
+
+class AntigravityReviews(unittest.TestCase):
+    def setUp(self):
+        self.temp = tempfile.TemporaryDirectory(prefix="antigravity-reviews-")
+        self.addCleanup(self.temp.cleanup)
+        self.base = Path(self.temp.name)
+        self.skills = self.base / "skills checkout"
+        self.skills.mkdir()
+        (self.skills / ".agent-skills-root").write_text("test\n", encoding="utf-8")
+        runner_dir = self.skills / "targets/antigravity/scripts"
+        runner_dir.mkdir(parents=True)
+        shutil.copy2(SOURCE_ROOT / "targets/antigravity/scripts/review.py", runner_dir / "review.py")
+        shutil.copy2(SOURCE_ROOT / "scripts/git_state.py", runner_dir / "git_state.py")
+        self.runner = runner_dir / "review.py"
+        self.project = self.base / "sample project"
+        self.project.mkdir()
+        self.git("init", "-q")
+        self.git("config", "user.name", "Review Test")
+        self.git("config", "user.email", "review-test@example.invalid")
+        (self.project / "README.md").write_text("設計と実装の前提\n", encoding="utf-8")
+        (self.project / "src").mkdir()
+        (self.project / "src/app.py").write_text("value = 1\n", encoding="utf-8")
+        self.git("add", "-A")
+        self.git("commit", "-qm", "baseline")
+        self.head = self.git("rev-parse", "HEAD").stdout.strip()
+        self.fakebin = self.base / "bin"
+        self.fakebin.mkdir()
+        self.capture = self.base / "captures"
+        self.capture.mkdir()
+        self.home = self.base / "home"
+        self.home.mkdir()
+        self.write_cli("agy", AGY_STUB)
+        self.write_cli("claude", CLAUDE_STUB)
+        self.write_cli("codex", CODEX_STUB)
+        self.env = {
+            **os.environ,
+            "PATH": str(self.fakebin) + os.pathsep + os.environ.get("PATH", ""),
+            "HOME": str(self.home),
+            "CAPTURE_DIR": str(self.capture),
+            "FAKE_AGY_MODELS": "",
+        }
+
+    def git(self, *args):
+        return run("git", "-C", self.project, *args)
+
+    def write_cli(self, name, content):
+        path = self.fakebin / name
+        path.write_text(content, encoding="utf-8")
+        path.chmod(0o755)
+
+    def new_run(self, kind, slug):
+        result = run(sys.executable, "-I", "-S", "-B", self.runner, "new-run", kind, slug,
+                     cwd=self.project, env=self.env)
+        return Path(result.stdout.strip())
+
+    def prepare_candidate(self, kind="implementation-review", slug="candidate"):
+        run_dir = self.new_run(kind, slug)
+        if kind == "implementation-review":
+            (run_dir / "requirements.md").write_text("R1: 変更後も既存契約を保つ\n", encoding="utf-8")
+        elif kind == "architecture-alignment-review":
+            (run_dir / "constraints.md").write_text("依存は内向きに保つ\n", encoding="utf-8")
+        (self.project / "src/app.py").write_text("value = 2\n", encoding="utf-8")
+        (self.project / "src/new.py").write_text("print('new')\n", encoding="utf-8")
+        tree = self.candidate_tree()
+        prepared = run(sys.executable, "-I", "-S", "-B", self.runner, "prepare", run_dir,
+                       "--cd", self.project, "--uncommitted", "--source-head", self.head,
+                       "--candidate-tree", tree, env=self.env)
+        info = json.loads((run_dir / "run.json").read_text(encoding="utf-8"))
+        return run_dir, info, tree, prepared
+
+    def candidate_tree(self):
+        index = self.base / "temporary-index"
+        env = {**self.env, "GIT_INDEX_FILE": str(index)}
+        run("git", "-C", self.project, "read-tree", "HEAD", env=env)
+        run("git", "-C", self.project, "add", "-A", "--", ".", env=env)
+        result = run("git", "-C", self.project, "write-tree", env=env)
+        return result.stdout.strip()
+
+    def fake_capture(self):
+        return [json.loads(p.read_text(encoding="utf-8")) for p in sorted(self.capture.glob("*.json"))]
+
+    def test_review_detects_racy_same_size_edit(self):
+        self.git("config", "core.trustctime", "false")
+        source = self.project / "src/app.py"
+        index = self.project / ".git/index"
+        stamp = 1600000000
+        source.write_text("value = 2\n")
+        os.utime(source, (stamp, stamp))
+        self.git("add", "src/app.py")
+        self.git("write-tree")
+        os.utime(index, (stamp, stamp))
+        source.write_text("value = 3\n")
+        os.utime(source, (stamp, stamp))
+        folder = self.new_run("implementation-review", "same-size")
+        run(sys.executable, "-I", "-S", "-B", self.runner, "prepare", folder,
+            "--cd", self.project, "--uncommitted", env=self.env)
+        self.assertIn("+value = 3", (folder / "prompt.md").read_text())
+
+    def test_reference_uses_files_and_scoped_instructions_from_reviewed_commit(self):
+        (self.project / "lib").mkdir()
+        (self.project / "lib/base.py").write_text("original_policy = True\n")
+        (self.project / "lib/AGENTS.md").write_text("Use original_policy.\n")
+        self.git("add", "lib")
+        self.git("commit", "-qm", "reference")
+        self.git("rm", "-rq", "lib")
+        self.git("commit", "-qm", "remove")
+        folder = self.new_run("architecture-alignment-review", "historical")
+        run(sys.executable, "-I", "-S", "-B", self.runner, "prepare", folder,
+            "--cd", self.project, "--commit", "HEAD^", "--reference", "lib/base.py", env=self.env)
+        prompt = (folder / "prompt.md").read_text()
+        self.assertIn("reference/lib/base.py", prompt)
+        self.assertIn("project-instructions/lib/AGENTS.md", prompt)
+
+    def test_whole_candidate_with_rename_and_large_patch(self):
+        self.git("mv", "src/app.py", "src/renamed.py")
+        (self.project / "src/AGENTS.md").write_text("Nested layout rule.\n")
+        (self.project / "src/large.txt").write_text("large candidate line\n" * 30000)
+        run_dir = self.new_run("implementation-review", "whole")
+        run(sys.executable, "-I", "-S", "-B", self.runner, "prepare", run_dir,
+            "--cd", self.project, "--uncommitted", env=self.env)
+        record = json.loads((run_dir / "run.json").read_text())
+        self.assertEqual(record["diff"]["base"], self.head)
+        self.assertEqual(set(record["candidate_files"]),
+                         {"src/app.py", "src/renamed.py", "src/AGENTS.md", "src/large.txt"})
+        prompt = (run_dir / "prompt.md").read_text()
+        self.assertIn("project-instructions/src/AGENTS.md", prompt)
+        self.assertGreater(len(prompt.encode()), 512_000)
+        self.assertNotIn('"path": "source/src/large.txt"', prompt)
+
+    def test_malformed_provider_results_leave_other_reviewers_intact(self):
+        folder = self.new_run("plan-review", "null-answers")
+        run(sys.executable, "-I", "-S", "-B", self.runner, "prepare", folder,
+            "--cd", self.project, env=self.env)
+        self.write_cli("agy", AGY_STUB.replace('"init":{"model":model,"cwd":os.getcwd(),"tools":[]}', '"init":None'))
+        self.write_cli("claude", CLAUDE_STUB.replace('"result":"Fable review completed"', '"result":None'))
+        result = run(sys.executable, "-I", "-S", "-B", self.runner, "run", folder,
+                     "--effort", "high", env={**self.env, "FAKE_AGY_MODELS": "gemini-4-carbon-high"},
+                     check=False)
+        self.assertEqual(result.returncode, 1, result.stderr)
+        report = json.loads(Path(result.stdout.split("結果: ")[-1].strip()).read_text())
+        self.assertEqual([r["status"] for r in report["results"]], ["failed", "failed", "completed"])
+
+    def test_plan_review_uses_same_input_and_aggregates_exact_models(self):
+        run_dir = self.new_run("plan-review", "design")
+        (run_dir / "requirements.md").write_text("R1: 読み取り専用\n", encoding="utf-8")
+        (run_dir / "design.md").write_text("レビュー資料のみに判断を限定する。\n", encoding="utf-8")
+        run(sys.executable, "-I", "-S", "-B", self.runner, "prepare", run_dir,
+            "--cd", self.project, "--reference", "src/app.py", cwd=self.project, env=self.env)
+        self.env["FAKE_AGY_MODELS"] = "gemini-4-carbon-high\n"
+        self.env["FAKE_AGY_FAIL_FIRST"] = "gemini-4-carbon-high"
+
+        first = run(sys.executable, "-I", "-S", "-B", self.runner, "run", run_dir,
+                    "--effort", "high", cwd=self.project, env=self.env, check=False)
+        self.assertEqual(first.returncode, 1)
+        status_path = run_dir / "status.json"
+        initial = json.loads(status_path.read_text())
+        self.assertEqual([r["status"] for r in initial["results"]], ["failed", "completed", "completed"])
+        second = run(sys.executable, "-I", "-S", "-B", self.runner, "run", run_dir,
+                     "--effort", "low", cwd=self.project, env=self.env)
+        self.assertIn(str(status_path), second.stdout)
+        final_status = json.loads(status_path.read_text())
+        self.assertEqual(final_status["status"], "completed")
+        self.assertEqual(initial["results"][1:], final_status["results"][1:])
+        self.assertEqual(final_status["results"][2]["effort"], "high")
+        self.assertTrue(all(r["prompt_sha256"] == initial["prompt_sha256"] for r in final_status["results"]))
+
+        prompt = (run_dir / "prompt.md").read_text(encoding="utf-8")
+        captures = self.fake_capture()
+        contents = {
+            json.loads(entry["stdin"])["message"]["content"]
+            if entry["provider"] == "agy" else entry["stdin"]
+            for entry in captures
+        }
+        self.assertEqual(contents, {prompt})
+        by_provider = {entry["provider"]: entry for entry in captures}
+        self.assertIn("--mode", by_provider["agy"]["args"])
+        self.assertIn("plan", by_provider["agy"]["args"])
+        self.assertIn("--sandbox", by_provider["agy"]["args"])
+        self.assertNotIn("--disable-slash-commands", by_provider["agy"]["args"])
+        self.assertIn("--tools", by_provider["claude"]["args"])
+        self.assertNotIn("--bare", by_provider["claude"]["args"])
+        self.assertIn('{"mcpServers":{}}', by_provider["claude"]["args"])
+        self.assertIn("--sandbox", by_provider["codex"]["args"])
+        self.assertIn("read-only", by_provider["codex"]["args"])
+        self.assertIn("model_context_window=1000000", by_provider["codex"]["args"])
+        self.assertIn("model_auto_compact_token_limit=900000", by_provider["codex"]["args"])
+        self.assertTrue(any('model_reasoning_effort="high"' == entry for entry in by_provider["codex"]["args"]))
+
+    def test_implementation_record_matches_candidate_and_never_falls_back(self):
+        run_dir, info, tree, _ = self.prepare_candidate()
+        self.env["FAKE_AGY_MODELS"] = "gemini-4-hydrogen-high\n"
+        result = run(sys.executable, "-I", "-S", "-B", self.runner, "run", run_dir,
+                     "--effort", "medium", cwd=self.project, env=self.env, check=False)
+        self.assertEqual(result.returncode, 1)
+        status_file = Path(result.stdout.split("結果: ")[-1].strip())
+        status = json.loads(status_file.read_text(encoding="utf-8"))
+        self.assertEqual(status["status"], "incomplete")
+        self.assertEqual(status["source_repository"], str(self.project.resolve()))
+        self.assertEqual(status["source_head"], self.head)
+        self.assertIsNone(status["target_commit"])
+        self.assertEqual(status["candidate_tree"], tree)
+        self.assertEqual(set(status["candidate_files"]), {"src/app.py", "src/new.py"})
+        neon = next(item for item in status["results"] if item["reviewer"] == "neon")
+        opus = next(item for item in status["results"] if item["reviewer"] == "opus")
+        self.assertEqual((neon["status"], opus["status"]), ("unavailable", "unavailable"))
+        self.assertIn("gemini-4-neon-xhigh", neon["reason"])
+        self.assertEqual([item["status"] for item in status["results"] if item["reviewer"] == "sol"], ["completed"])
+        self.assertEqual(info["candidate_tree"], tree)
+        prompt = (run_dir / "prompt.md").read_text(encoding="utf-8")
+        self.assertIn("value = 2", prompt)
+        self.assertIn("print('new')", prompt)
+
+    def test_approved_candidate_tree_mismatch_is_rejected(self):
+        run_dir = self.new_run("implementation-review", "mismatch")
+        (run_dir / "requirements.md").write_text("R1: check\n", encoding="utf-8")
+        (self.project / "src/app.py").write_text("value = 9\n", encoding="utf-8")
+        stale_tree = self.candidate_tree()
+        (self.project / "src/app.py").write_text("value = 10\n", encoding="utf-8")
+        result = run(sys.executable, "-I", "-S", "-B", self.runner, "prepare", run_dir,
+                     "--cd", self.project, "--uncommitted", "--source-head", self.head,
+                     "--candidate-tree", stale_tree, cwd=self.project, env=self.env, check=False)
+        self.assertEqual(result.returncode, 2)
+        self.assertIn("承認済み candidate_tree と異なります", result.stderr)
+
+    def test_symlink_target_is_not_read_into_fixed_input(self):
+        secret = self.base / "outside-secret.txt"
+        secret.write_text("MUST_NOT_APPEAR_8fb18e", encoding="utf-8")
+        (self.project / "src/leak.py").symlink_to(secret)
+        run_dir, info, _, _ = self.prepare_candidate(slug="symlink")
+        prompt = (run_dir / "prompt.md").read_text(encoding="utf-8")
+        self.assertIn("src/leak.py", info["candidate_files"])
+        self.assertNotIn("MUST_NOT_APPEAR_8fb18e", prompt)
+
+    def test_claude_configuration_error_is_not_retried(self):
+        run_dir = self.new_run("plan-review", "fable-failure")
+        (run_dir / "requirements.md").write_text("R1: 依頼\n", encoding="utf-8")
+        (run_dir / "design.md").write_text("設計\n", encoding="utf-8")
+        run(sys.executable, "-I", "-S", "-B", self.runner, "prepare", run_dir,
+            "--cd", self.project, cwd=self.project, env=self.env)
+        self.env["FAKE_CLAUDE_STDERR"] = "Invalid MCP configuration: mcpServers expected record"
+        result = run(sys.executable, "-I", "-S", "-B", self.runner, "run", run_dir, "--only", "fable",
+                     cwd=self.project, env=self.env, check=False)
+        self.assertEqual(result.returncode, 1)
+        status = json.loads(Path(result.stdout.split("結果: ")[-1].strip()).read_text(encoding="utf-8"))
+        fable = next(item for item in status["results"] if item["reviewer"] == "fable")
+        self.assertEqual(fable["status"], "failed")
+        self.assertIn("Invalid MCP configuration", fable["reason"])
+
+
+AGY_STUB = r'''#!/usr/bin/env python3
+import json, os, pathlib, sys
+args = sys.argv[1:]
+if args == ["models"]:
+    print(os.environ.get("FAKE_AGY_MODELS", ""))
+    raise SystemExit(0)
+model = args[args.index("--model") + 1]
+base = pathlib.Path(os.environ["CAPTURE_DIR"])
+capture = {"provider": "agy", "model": model, "args": args, "stdin": sys.stdin.read()}
+def save():
+    number = len(list(base.glob("agy-*.json")))
+    (base / f"agy-{number}.json").write_text(json.dumps(capture), encoding="utf-8")
+save()
+count_file = base / ("count-" + model)
+count = int(count_file.read_text()) if count_file.exists() else 0
+count_file.write_text(str(count + 1))
+print(json.dumps({"event":"init","init":{"model":model,"cwd":os.getcwd(),"tools":[]}}))
+failed = model in os.environ.get("FAKE_AGY_FAIL_FIRST", "").split(",") and count == 0
+print(json.dumps({"event":"result","result":{"status":"ERROR" if failed else "SUCCESS","response":"" if failed else "Review completed"}}))
+raise SystemExit(1 if failed else 0)
+'''
+
+
+CLAUDE_STUB = r'''#!/usr/bin/env python3
+import json, os, pathlib, sys
+base = pathlib.Path(os.environ["CAPTURE_DIR"])
+capture = {"provider":"claude", "args":sys.argv[1:], "stdin":sys.stdin.read()}
+(base / "claude.json").write_text(json.dumps(capture), encoding="utf-8")
+args = sys.argv[1:]
+if os.environ.get("FAKE_CLAUDE_STDERR"):
+    print(os.environ["FAKE_CLAUDE_STDERR"], file=sys.stderr)
+    raise SystemExit(1)
+model = args[args.index("--model") + 1]
+print(json.dumps({"type":"result","subtype":"success","is_error":False,"result":"Fable review completed","modelUsage":{model:{}}}))
+'''
+
+
+CODEX_STUB = r'''#!/usr/bin/env python3
+import json, os, pathlib, sys
+args = sys.argv[1:]
+base = pathlib.Path(os.environ["CAPTURE_DIR"])
+capture = {"provider":"codex", "args":args, "stdin":sys.stdin.read()}
+(base / "codex.json").write_text(json.dumps(capture), encoding="utf-8")
+answer = pathlib.Path(args[args.index("--output-last-message") + 1])
+answer.write_text("Codex review completed", encoding="utf-8")
+model = args[args.index("--model") + 1]
+print(json.dumps({"type":"thread.started","thread_id":"test"}))
+print(json.dumps({"type":"turn.completed","model":model}))
+'''
+
+
+if __name__ == "__main__":
+    unittest.main()

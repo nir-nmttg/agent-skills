@@ -1,6 +1,6 @@
 ## Claude Code の実行方法
 
-委任はメインが auto モードで動作していると確認できる場合に限る。Haiku はメインと同じ権限モードを使う。`haiku-implementer` 定義と、worktree 境界を検査する hook が利用できることを `prepare.sh` が確認する。
+要件が決まっていても、小さく簡単に確認できる修正はClaudeが直接行う。委任はメインが auto モードで動作していると確認できる場合に限る。Haiku はメインと同じ権限モードを使う。`haiku-implementer` 定義と、worktree 境界を検査する hook が利用できることを `prepare.sh` が確認する。
 
 
 1. タスクごとに実行フォルダを作る。

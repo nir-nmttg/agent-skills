@@ -1,5 +1,6 @@
 description = "Git の差分を Sol と Terra が独立してレビューする。動作や利用者に伝わる意味が変わる変更の完了報告・コミット・PR の前に使う。"
 short_description = "[--base <ref> | --commit <sha> | --uncommitted] 実装の差分をレビューする"
 default_prompt = "$implementation-review を使って、この差分の不具合や回帰をレビューしてください。"
-target_scripts = ["review.py", "git_state.py"]
+shared_scripts = ["git_state.py"]
+target_scripts = ["review.py"]
 target_references = ["run.md", "followup.md"]

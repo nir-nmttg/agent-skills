@@ -168,12 +168,27 @@ class Distribution(unittest.TestCase):
             self.assertRegex(config["model"], r"^gpt-[a-z0-9.-]+$")
             self.assertEqual(config["model_reasoning_effort"], "max")
 
+    def test_antigravity_packages_all_skills_in_open_skill_format(self):
+        packages = sorted((self.dist / "antigravity/skills").glob("*/SKILL.md"))
+        self.assertEqual(len(packages), 21)
+        manual = 0
+        for package in packages:
+            meta = tomllib.loads((self.repo / "skills" / package.parent.name / "definition.md").read_text().split("+++\n", 2)[1])
+            frontmatter = package.read_text().split("---\n", 2)[1]
+            self.assertIn(f"name: {meta['name']}\n", frontmatter)
+            self.assertRegex(frontmatter, r"(?m)^description: \".+\"$")
+            is_manual = "disable-model-invocation: true" in frontmatter
+            self.assertEqual(is_manual, meta["invocation"] == "manual")
+            manual += is_manual
+            self.assertFalse((package.parent / "agents/openai.yaml").exists())
+        self.assertEqual(manual, 12)
+
     def test_rename_preview_from_public_links(self):
         target = self.workspace / "テスト 資料"
         target.mkdir()
         original = target / "original.txt"
         original.write_text("2025年1月2日 請求書")
-        for client in ("codex", "claude-code"):
+        for client in ("codex", "claude-code", "antigravity"):
             with self.subTest(client=client):
                 link = self.workspace / client / "rename-files-by-content"
                 link.parent.mkdir()
@@ -203,7 +218,8 @@ class Distribution(unittest.TestCase):
         program.write_text('#!/bin/sh\nif [ "$1" = auth ]; then exit "$AUTH_STATUS"; fi\nprintf "%s\\n" "$@"\n')
         program.chmod(0o755)
         env = {**os.environ, "PATH": str(self.workspace) + os.pathsep + os.environ["PATH"]}
-        for target, script in (("claude-code", "todo.sh"), ("codex", "github-todo.sh")):
+        for target, script in (("claude-code", "todo.sh"), ("codex", "github-todo.sh"),
+                               ("antigravity", "github-todo.sh")):
             with self.subTest(target=target):
                 entry = self.dist / target / "skills/gh-todo/scripts" / script
                 query = run("bash", entry, "repo:example/test", env={**env, "AUTH_STATUS": "0"})

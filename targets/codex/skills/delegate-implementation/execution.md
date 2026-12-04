@@ -1,5 +1,7 @@
 ## Codex の実行方法
 
+要件が決まっていても、小さく簡単に確認できる修正はCodex Rootが直接行う。
+
 ```bash
 python3 -I -S -B <このスキル>/scripts/worktree.py prepare [--cd <dir>]
 ```

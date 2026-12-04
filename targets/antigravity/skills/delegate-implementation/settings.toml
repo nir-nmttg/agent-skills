@@ -1,0 +1,4 @@
+description = "編集範囲と確認方法が決まったら、短い修正も含めて Root と同じ推論レベルの Hydrogen に実装を任せる。"
+shared_scripts = ["git_state.py", "worktree.py"]
+target_scripts = ["run_hydrogen.py"]
+requires = ["implementation-review"]

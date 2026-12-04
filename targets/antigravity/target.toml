@@ -1,0 +1,11 @@
+id = "antigravity"
+alias = "antigravity"
+format = "antigravity"
+
+[skills]
+default = ".gemini"
+subdir = "config/skills"
+
+[agents]
+default = ".gemini"
+subdir = "config/agents"

@@ -4,15 +4,17 @@
 # 更新からリンク完了まで同じ checkout の管理操作を直列化する。入れ子のリンカーはロックを引き継ぐ。
 dist_lock_checkout() {
   local root=$1 script=$2
+  local lock_env=("AGENT_SKILLS_LINK_LOCK=$root")
   shift 2
   [[ ${AGENT_SKILLS_LINK_LOCK:-} != "$root" ]] || return 0
   [[ -f $root/.agent-skills-root && ! -L $root/.agent-skills-root ]] || {
     echo "管理用マーカーがありません: $root/.agent-skills-root" >&2; return 1
   }
+  [[ ${AGENT_SKILLS_LINK_ALL_PRODUCTS:-} != 1 ]] || lock_env+=("AGENT_SKILLS_LINK_ALL_PRODUCTS=1")
   if command -v flock >/dev/null; then
-    exec flock -n "$root/.agent-skills-root" env AGENT_SKILLS_LINK_LOCK="$root" bash "$script" "$@"
+    exec flock -n "$root/.agent-skills-root" env "${lock_env[@]}" bash "$script" "$@"
   elif command -v lockf >/dev/null; then
-    exec lockf -k -t 0 "$root/.agent-skills-root" env AGENT_SKILLS_LINK_LOCK="$root" bash "$script" "$@"
+    exec lockf -k -t 0 "$root/.agent-skills-root" env "${lock_env[@]}" bash "$script" "$@"
   fi
   return 0
 }
@@ -69,8 +71,10 @@ dist_targets() {
     dist_safe_id "$id" && dist_safe_id "$alias" &&
       [[ $se == - || $se =~ ^[A-Z][A-Z0-9_]*_(HOME|CONFIG_DIR)$ ]] &&
       [[ $ae == - || $ae =~ ^[A-Z][A-Z0-9_]*_(HOME|CONFIG_DIR)$ ]] &&
-      dist_safe_path "$sd" && dist_safe_path "$ss" &&
-      dist_safe_path "$ad" && dist_safe_path "$ass" || {
+      [[ $sd =~ ^\.?[a-z][a-z0-9-]*(/\.?[a-z][a-z0-9-]*)*$ ]] &&
+      [[ $ss =~ ^\.?[a-z][a-z0-9-]*(/\.?[a-z][a-z0-9-]*)*$ ]] &&
+      [[ $ad =~ ^\.?[a-z][a-z0-9-]*(/\.?[a-z][a-z0-9-]*)*$ ]] &&
+      [[ $ass =~ ^\.?[a-z][a-z0-9-]*(/\.?[a-z][a-z0-9-]*)*$ ]] || {
         echo "エラー: $file に不正な target 設定があります。" >&2
         return 1
       }
