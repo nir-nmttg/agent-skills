@@ -1,6 +1,6 @@
 ---
 name: implementation-review
-description: "動作や説明の意味が変わる差分を、完了報告・コミット・PR の前に Sol と Opus がレビューする。高リスクの変更は Astra と Fable が担当する。"
+description: "動作や説明の意味が変わる差分を、完了報告・コミット・PR の前に Sol と Opus が独立してレビューする。"
 argument-hint: "[--only astra|sol|fable|opus] [--base <ref> | --commit <sha> | --uncommitted] [補足]"
 allowed-tools: "Bash(bash *implementation-review/scripts/new-run.sh*), Bash(bash *implementation-review/scripts/prepare.sh*), Bash(bash *implementation-review/scripts/review.sh*), Read, Grep, Glob, Write(//**/artifacts/implementation-review/claude/**), Edit(//**/artifacts/implementation-review/claude/**)"
 ---
@@ -11,7 +11,7 @@ allowed-tools: "Bash(bash *implementation-review/scripts/new-run.sh*), Bash(bash
 
 実装作業では必要なテスト・型チェック・lint の後、完了報告・コミット・PR の前に行う。
 
-1. 要件、差分の範囲、確認内容をまとめ、リスクに応じた独立レビュアーを選ぶ。
+1. 要件、差分の範囲、確認内容をまとめ、独立レビュアーに渡す。
 2. 要件との食い違いと指摘が起きる条件・影響を対象コードで調べる。採否は [レビュー指摘の採否](references/review-judgment.md) に従い、判断と必要な追試を記録する。
 3. 採用した指摘を直したら影響範囲を確かめる。再レビューの要否・範囲・上限は [再レビューの要否と範囲](references/review-followup.md) を使う。
 
@@ -19,7 +19,7 @@ allowed-tools: "Bash(bash *implementation-review/scripts/new-run.sh*), Bash(bash
 
 確認の実行先は `delegate-verification` の選択基準に合わせる。画面確認・設計適合レビューも対象なら先に終える。確認できなかった項目は理由を記録し、そのままレビューを進める。
 
-通常は Sol と Opus。非同期状態変更、保存・削除・移行、外部呼び出し、秘密・権限、取り消せない操作を含むコードや実行設定は Astra と Fable を選ぶ。テスト・文書・プロンプトだけなら通常の組を使い、権限・hook 設定は実行設定として分類する。`--only astra|sol|fable|opus` または「〇〇だけ」は一人の指定、「Codex だけ」は選択中の組の Codex 側。「〇〇で」はその担当を含む組を使い、不正な値は知らせて止める。同じ差分を同じ組で確認済みなら自動では繰り返さず、明示依頼では再実行する。代替は `references/reviewers.md` に従う。
+既定の担当は Sol と Opus。`--only astra|sol|fable|opus` または「〇〇だけ」は一人を指定する。「Codex だけ」は選択中の組の Codex 側に任せる。「Sol で」「Opus で」は Sol と Opus、「Astra で」「Fable で」は Astra と Fable の組を使う。不正な値は知らせて止める。同じ差分を同じ組で確認済みなら自動では繰り返さず、明示依頼では再実行する。代替は `references/reviewers.md` に従う。
 
 
 ## 対象を用意する
@@ -44,7 +44,7 @@ bash "${CLAUDE_SKILL_DIR}/scripts/prepare.sh" [--cd <dir>] [--base <ref> | --com
 bash "${CLAUDE_SKILL_DIR}/scripts/review.sh" --model <gpt-6.2-sol|gpt-6.2-astra> --effort "${CLAUDE_EFFORT}" <実行フォルダ>
 ```
 
-上位の組を選んだ理由と、採用指摘の確認以外で不足しているテストを `decisions.md` に残す。報告には不足件数を記す。
+採用指摘の確認以外で不足しているテストを `decisions.md` に残す。報告には不足件数を記す。
 
 ## 再レビュー
 

@@ -181,7 +181,7 @@ scripts/link-skills.sh --context-1m
 | delegate-verification | [Claude Code](dist/claude-code/skills/delegate-verification/SKILL.md)・[Codex](dist/codex/skills/delegate-verification/SKILL.md) | テスト・lint・CI 出力の確認を任せる。 | 長い出力や失敗の切り分け |
 | architecture-alignment-review | [Claude Code](dist/claude-code/skills/architecture-alignment-review/SKILL.md)・[Codex](dist/codex/skills/architecture-alignment-review/SKILL.md) | 差分の配置・責務・依存が既存設計に沿うか確認する。 | 構造上の判断を含む変更のテスト後 |
 | ui-behavior-check | [Claude Code](dist/claude-code/skills/ui-behavior-check/SKILL.md)・[Codex](dist/codex/skills/ui-behavior-check/SKILL.md) | ブラウザで画面の表示や操作を確かめる。 | Web アプリの画面や操作が変わるとき |
-| implementation-review | [Claude Code](dist/claude-code/skills/implementation-review/SKILL.md)・[Codex](dist/codex/skills/implementation-review/SKILL.md) | 差分の不具合や回帰を独立してレビューする。 | 動作や説明の意味が変わる変更の完了報告・コミット・PR の前 |
+| implementation-review | [Claude Code](dist/claude-code/skills/implementation-review/SKILL.md)・[Codex](dist/codex/skills/implementation-review/SKILL.md) | Claude Code では Sol と Opus、Codex では Sol と Terra が差分の不具合や回帰を独立してレビューする。 | 動作や説明の意味が変わる変更の完了報告・コミット・PR の前 |
 | japanese-report | [Claude Code](dist/claude-code/skills/japanese-report/SKILL.md)・[Codex](dist/codex/skills/japanese-report/SKILL.md) | 前提・変更前後・確認結果を日本語で伝える。 | 報告・進捗・質問を書くとき |
 
 ## アクティブスキル
