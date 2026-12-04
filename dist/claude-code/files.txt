@@ -8,7 +8,6 @@ skills/architecture-alignment-refactor/references/refactoring.md
 skills/architecture-alignment-review/SKILL.md
 skills/architecture-alignment-review/assets/followup-prompt.md
 skills/architecture-alignment-review/assets/review-prompt.md
-skills/architecture-alignment-review/references/fable-usage.md
 skills/architecture-alignment-review/references/followup.md
 skills/architecture-alignment-review/references/review-followup.md
 skills/architecture-alignment-review/references/review-judgment.md
@@ -51,7 +50,6 @@ skills/gh-todo/scripts/todo.sh
 skills/implementation-review/SKILL.md
 skills/implementation-review/assets/followup-prompt.md
 skills/implementation-review/assets/review-prompt.md
-skills/implementation-review/references/fable-usage.md
 skills/implementation-review/references/followup.md
 skills/implementation-review/references/review-followup.md
 skills/implementation-review/references/review-judgment.md
@@ -70,7 +68,6 @@ skills/overengineering-refactor/references/refactoring.md
 skills/plan-review/SKILL.md
 skills/plan-review/assets/followup-prompt.md
 skills/plan-review/assets/review-prompt.md
-skills/plan-review/references/fable-usage.md
 skills/plan-review/references/followup.md
 skills/plan-review/references/review-followup.md
 skills/plan-review/references/review-judgment.md

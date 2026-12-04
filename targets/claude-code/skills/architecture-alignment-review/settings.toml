@@ -3,5 +3,5 @@ argument-hint = "[--base <ref> | --commit <sha> | --uncommitted] [補足]"
 allowed-tools = "Bash(bash *architecture-alignment-review/scripts/new-run.sh*), Bash(bash *architecture-alignment-review/scripts/prepare.sh*), Bash(bash *architecture-alignment-review/scripts/review.sh*), Read, Grep, Glob, Write(//**/artifacts/architecture-alignment-review/claude/**), Edit(//**/artifacts/architecture-alignment-review/claude/**), Write(//**/artifacts/architecture-alignment-cross-review/**), Edit(//**/artifacts/architecture-alignment-cross-review/**)"
 shared_scripts = ["repo-root.sh"]
 target_scripts = ["lib.sh", "run-codex-review.sh"]
-target_references = ["workflow.md", "fable-usage.md"]
+target_references = ["workflow.md"]
 agents = ["opus-reviewer.md"]
