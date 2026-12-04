@@ -35,7 +35,7 @@ flowchart TB
 | コード探索・編集・ログ確認を委任 | Haiku（推論レベル `max`） | Luna（推論レベル `max`） |
 | 設計・実装を独立レビュー | Claude と Codex の組み合わせ | Codex のモデル同士で完結 |
 
-## はじめに
+## 導入と更新
 
 ### 導入する
 
@@ -165,15 +165,11 @@ scripts/link-skills.sh --context-1m
 
 </details>
 
-## スキルを探す
-
-Claude Code は `/スキル名`、Codex は `$スキル名` で呼ぶ。
-
-### パッシブスキル
+## パッシブスキル
 
 作業の内容や段階に応じて、エージェントが使うスキルを選ぶ。
 
-#### 開発スキル
+### 開発スキル
 
 | スキル | エージェント | できること | 使う場面 |
 | --- | --- | --- | --- |
@@ -187,11 +183,11 @@ Claude Code は `/スキル名`、Codex は `$スキル名` で呼ぶ。
 | implementation-review | [Claude Code](dist/claude-code/skills/implementation-review/SKILL.md)・[Codex](dist/codex/skills/implementation-review/SKILL.md) | 差分の不具合や回帰を独立してレビューする。 | 動作や説明の意味が変わる変更の完了報告・コミット・PR の前 |
 | japanese-report | [Claude Code](dist/claude-code/skills/japanese-report/SKILL.md)・[Codex](dist/codex/skills/japanese-report/SKILL.md) | 前提・変更前後・確認結果を日本語で伝える。 | 報告・進捗・質問を書くとき |
 
-### アクティブスキル
+## アクティブスキル
 
-行いたい作業に合わせて、スキル名を指定して呼び出す。
+使いたいスキルを選び、Claude Code では `/スキル名`、Codex では `$スキル名` で呼び出す。
 
-#### リファクタリングスキル
+### リファクタリングスキル
 
 | 工程 | スキル | エージェント | できること |
 | --- | --- | --- | --- |
@@ -203,7 +199,7 @@ Claude Code は `/スキル名`、Codex は `$スキル名` で呼ぶ。
 | 5 | code-order-refactor | [Claude Code](dist/claude-code/skills/code-order-refactor/SKILL.md)・[Codex](dist/codex/skills/code-order-refactor/SKILL.md) | 挙動を保ちながら宣言を並べ替える |
 | 6 | docs-align-with-code | [Claude Code](dist/claude-code/skills/docs-align-with-code/SKILL.md)・[Codex](dist/codex/skills/docs-align-with-code/SKILL.md) | 文書を現在の実装に合わせる |
 
-#### 補助スキル
+### 補助スキル
 
 | スキル | エージェント | できること |
 | --- | --- | --- |
@@ -212,13 +208,15 @@ Claude Code は `/スキル名`、Codex は `$スキル名` で呼ぶ。
 | whats-next | [Claude Code](dist/claude-code/skills/whats-next/SKILL.md)・[Codex](dist/codex/skills/whats-next/SKILL.md) | 進捗から次の作業を一つ提案する |
 | gh-todo | [Claude Code](dist/claude-code/skills/gh-todo/SKILL.md)・[Codex](dist/codex/skills/gh-todo/SKILL.md) | 自分が対応する GitHub の Issue・PR・メンションを一覧にする |
 
-#### 雑務スキル
+### 雑務スキル
 
 | スキル | エージェント | できること |
 | --- | --- | --- |
 | rename-files-by-content | [Claude Code](dist/claude-code/skills/rename-files-by-content/SKILL.md)・[Codex](dist/codex/skills/rename-files-by-content/SKILL.md) | 内容に合わせてファイルを `YYYY-MM-DD_名前.拡張子` に改名する |
 
-## ディレクトリ構成
+## スキルを変更する
+
+### 編集元を選ぶ
 
 ```mermaid
 flowchart LR
@@ -241,21 +239,22 @@ flowchart LR
 | 製品固有の引数・表示・許可ツール | `targets/<製品>/skills/<名前>/settings.toml` |
 | 製品の配置・サブエージェント | [Claude Code](targets/claude-code/)・[Codex](targets/codex/) |
 
+定義の項目と資材の配置は [作成・変更ルール](AGENTS.md) を参照する。
+
+<details>
+<summary>配布物と実行記録の扱い</summary>
+
 [dist/](dist/) の配布物は Git で追跡する。\
-`dist/` に個人用ファイルを置いている場合は、移してから生成・導入する。\
 実行記録はメイン checkout の `artifacts/<スキル名>/` に保存する。
 
-## スキルを変更する
-
-### 原稿を編集する
-
-[ディレクトリ構成](#ディレクトリ構成)の表から編集元を選ぶ。\
-定義の項目と資材の配置は [作成・変更ルール](AGENTS.md) を参照する。
+</details>
 
 ### 配布物を生成・確認する
 
 全体を展開した checkout で Python 3.11 以降を使って実行する。\
 `python3` が古い場合は、たとえば `python3.13` に置き換える。
+
+`dist/` に個人用ファイルを置いている場合は、別の場所に移してから生成・導入する。
 
 ```bash
 python3 scripts/build-skills.py --write
