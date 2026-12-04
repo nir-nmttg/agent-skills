@@ -100,15 +100,8 @@ link_one() {
   if [[ -L $dest ]]; then
     current=$(readlink "$dest") || return 1
     if [[ $current == "$source" ]]; then echo "linked  $name"; return 0; fi
-    if ! dist_is_legacy_link "$root" "$id" "$kind" "$name" "$current"; then
-      [[ $kind != agents ]] || agent_conflict=true
-      echo "skip $name: 別の場所へのリンクを保持します（${current}）" >&2; return 0
-    fi
-    [[ -L $dest && $(readlink "$dest") == "$current" ]] || return 1
-    rm -f "$dest" || return 1
-    ln -s "$source" "$directory/" || return 1
-    echo "relinked ${name}（旧配置: ${current}）"
-    migrated=true
+    [[ $kind != agents ]] || agent_conflict=true
+    echo "skip $name: 別の場所へのリンクを保持します（${current}）" >&2
   elif [[ -e $dest ]]; then
     [[ $kind != agents ]] || agent_conflict=true
     echo "skip $name: 同名のファイルまたはディレクトリを保持します。" >&2
@@ -118,33 +111,23 @@ link_one() {
   fi
 }
 
-# 古い呼び出し名は置換先が使用可能になってから整理する。
-# 削除済みの現行名は、その配布パスをGitが過去に追跡した場合だけ整理する。
+# 削除済みの定義は、その配布パスを Git が過去に追跡した場合だけ整理する。
 clean_links() {
-  local id=$1 kind=$2 directory=$3 dest name current replacement path prior
+  local id=$1 kind=$2 directory=$3 dest name current path prior
+  $DIST_TRACKED || return 0
   for dest in "$directory"/*; do
-    [[ -L $dest ]] || continue
-    name=${dest##*/}; current=$(readlink "$dest") || return 1
-    if dist_is_legacy_link "$root" "$id" "$kind" "$name" "$current"; then
-      if [[ $kind == skills ]] && replacement=$(dist_legacy_replacement "$id" "$name"); then
-        if [[ ! -L $directory/$replacement || ! $directory/$replacement -ef $root/dist/$id/skills/$replacement ]]; then
-          echo "skip $name: 新しい名前が利用できないため旧リンクを残しました。" >&2; continue
-        fi
-      elif [[ -e $dest || -e $root/dist/$id/$kind/$name ]]; then
-        continue
-      fi
-    elif [[ ! -e $dest && $current == "$root/dist/$id/$kind/$name" ]] && $DIST_TRACKED; then
-      path="dist/$id/$kind/$name"
-      [[ $kind != skills ]] || path="$path/SKILL.md"
-      dist_is_tracked "$path" && continue
-      prior=$(git --literal-pathspecs -C "$root" log -1 --format=%H -- "$path") || return 1
-      [[ -n $prior ]] || continue
-    else
-      continue
-    fi
+    [[ -L $dest && ! -e $dest ]] || continue
+    name=${dest##*/}
+    current=$(readlink "$dest") || return 1
+    path="dist/$id/$kind/$name"
+    [[ $current == "$root/$path" ]] || continue
+    [[ $kind != skills ]] || path="$path/SKILL.md"
+    dist_is_tracked "$path" && continue
+    prior=$(git --literal-pathspecs -C "$root" log -1 --format=%H -- "$path") || return 1
+    [[ -n $prior ]] || continue
+    [[ -L $dest && ! -e $dest && $(readlink "$dest") == "$current" ]] || continue
     rm -f "$dest" || return 1
-    echo "removed ${name}（旧リンク）"
-    migrated=true
+    echo "removed ${name}（配布終了）"
   done
 }
 
@@ -163,18 +146,13 @@ install_product() {
     esac
   done < "$plan"
   if $agent_conflict; then
-    echo "skip $id: 同名のサブエージェントを保持したため、旧リンクの整理を見送りました。" >&2
+    echo "skip $id: 同名のサブエージェントを保持したため、配布終了したリンクの整理を見送りました。" >&2
     return 0
   fi
   clean_links "$id" skills "$skill_dir" || return 1
   clean_links "$id" agents "$agent_dir" || return 1
 }
-migrated=false
 dist_targets "$registry" install_product || exit 1
 if [[ -n $context_python ]]; then
   "$context_python" -I -S -B "$context_script" -- "$codex_config" "$claude_settings" || exit 1
-fi
-if $migrated; then
-  [[ $selection == all ]] || echo '両製品を使う環境は --all で両方を張り替えてください。' >&2
-  echo '新しいセッションで skills-preflight を実行してください。'
 fi

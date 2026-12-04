@@ -2,7 +2,7 @@
 name: architecture-alignment-review
 description: "配置・責務・依存の向きが既存の設計に沿うか、Sol と Opus が独立して確認する。構造上の判断を含む変更のテスト後に使う。"
 argument-hint: "[--base <ref> | --commit <sha> | --uncommitted] [補足]"
-allowed-tools: "Bash(bash *architecture-alignment-review/scripts/new-run.sh*), Bash(bash *architecture-alignment-review/scripts/prepare.sh*), Bash(bash *architecture-alignment-review/scripts/review.sh*), Read, Grep, Glob, Write(//**/artifacts/architecture-alignment-review/claude/**), Edit(//**/artifacts/architecture-alignment-review/claude/**), Write(//**/artifacts/architecture-alignment-cross-review/**), Edit(//**/artifacts/architecture-alignment-cross-review/**)"
+allowed-tools: "Bash(bash *architecture-alignment-review/scripts/new-run.sh*), Bash(bash *architecture-alignment-review/scripts/prepare.sh*), Bash(bash *architecture-alignment-review/scripts/review.sh*), Read, Grep, Glob, Write(//**/artifacts/architecture-alignment-review/claude/**), Edit(//**/artifacts/architecture-alignment-review/claude/**)"
 ---
 
 # 差分と既存設計の整合を確かめる

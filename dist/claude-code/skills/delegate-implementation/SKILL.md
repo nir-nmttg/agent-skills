@@ -2,7 +2,7 @@
 name: delegate-implementation
 description: "要件・担当範囲・確認方法が決まった実装や文書編集を、auto モードで Haiku 5.5 に任せる。独立した変更は worktree ごとに並行して進める。"
 argument-hint: "[--cd <リポジトリ>] <実装してほしいこと>"
-allowed-tools: "Bash(bash *delegate-implementation/scripts/new-run.sh*), Bash(bash *delegate-implementation/scripts/prepare.sh*), Bash(bash *delegate-implementation/scripts/diff.sh*), Bash(bash *delegate-implementation/scripts/apply.sh*), Read, Grep, Glob, Write(//**/artifacts/delegate-implementation/claude/**), Edit(//**/artifacts/delegate-implementation/claude/**), Write(//**/artifacts/haiku-implementation/**), Edit(//**/artifacts/haiku-implementation/**)"
+allowed-tools: "Bash(bash *delegate-implementation/scripts/new-run.sh*), Bash(bash *delegate-implementation/scripts/prepare.sh*), Bash(bash *delegate-implementation/scripts/diff.sh*), Bash(bash *delegate-implementation/scripts/apply.sh*), Read, Grep, Glob, Write(//**/artifacts/delegate-implementation/claude/**), Edit(//**/artifacts/delegate-implementation/claude/**)"
 ---
 
 # 実装を委任する

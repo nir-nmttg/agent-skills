@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Codex の配布物とユーザー用リンクを確認し、結果を Markdown にまとめる。
 set -euo pipefail
-if (( $# )); then echo '使い方: bash codex/check-skills.sh' >&2; exit 2; fi
+if (( $# )); then printf '使い方: bash %q\n' "${BASH_SOURCE[0]}" >&2; exit 2; fi
 script_dir=$(cd -P "$(dirname "${BASH_SOURCE[0]}")" && pwd)
 source "$script_dir/repo-root.sh"
 source "$script_dir/dist-common.sh"
@@ -31,7 +31,6 @@ while IFS=$'\t' read -r id kind name; do
     dest="$agents_link/$name"; definition='agent'
   fi
   if [[ -L $dest && $dest -ef $source ]]; then link='✅ リンク済み'
-  elif [[ -L $dest ]] && dist_is_legacy_link "$repo_root" "$id" "$kind" "$name" "$(readlink "$dest")"; then link="旧リンク（--$DIST_ALIAS で張り替え）"
   elif [[ -L $dest || -e $dest ]]; then link='⚠️ 同名の項目を確認'
   else link='未リンク'; fi
   printf '| %s | %s | %s | %s |\n' "$kind" "$name" "$definition" "$link"

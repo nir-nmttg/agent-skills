@@ -19,16 +19,24 @@ snapshot() {
   rm -f "$idx"
 }
 
-# runs_root [--legacy]  実行フォルダの親を出力する。旧名で開始した作業には --legacy を使う。
+# runs_root  実行フォルダの親を出力する。
 # ~/.claude/skills のシンボリックリンク経由で呼ばれても、リンク先のリポジトリを指す
 runs_root() {
   local repo_root
   source "$(dirname "${BASH_SOURCE[0]}")/repo-root.sh" || return 1
-  if [[ ${1:-} == --legacy ]]; then
-    echo "$repo_root/artifacts/haiku-implementation"
-  else
-    echo "$repo_root/artifacts/delegate-implementation/claude"
+  echo "$repo_root/artifacts/delegate-implementation/claude"
+}
+
+# run_path <path>  現行の実行ルート配下にあるフォルダの物理パスを出力する。
+run_path() {
+  local run_dir root root_real
+  run_dir=$(cd -P -- "$1" && pwd) || return 1
+  root=$(runs_root) || return 1
+  if ! root_real=$(cd -P "$root" 2>/dev/null && pwd) || [[ $run_dir != "$root_real"/* ]]; then
+    echo "エラー: 実行フォルダが $root の下にありません。new-run.sh で作ってください" >&2
+    return 1
   fi
+  printf '%s\n' "$run_dir"
 }
 
 # real_path <path>  実体のパスを出力する（存在しない末尾はそのままつなぐ）。相対パスは今のフォルダから

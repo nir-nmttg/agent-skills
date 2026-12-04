@@ -22,7 +22,7 @@ REPO_ROOT = Path(__file__).resolve().parents[2]
 class ProductLinkTests(unittest.TestCase):
     def setUp(self) -> None:
         self.temp = tempfile.TemporaryDirectory(prefix="product-links-")
-        self.base = Path(self.temp.name)
+        self.base = Path(self.temp.name).resolve()
         self.root = self.base / "repo"
         self.home = self.base / "home"
         self.claude_config = self.base / "claude-config"
@@ -166,7 +166,7 @@ class ProductLinkTests(unittest.TestCase):
         self.assertFalse(self.claude_config.exists())
         self.assertFalse(self.codex_home.exists())
 
-    def test_context_option_rejects_a_conflicting_legacy_product_alias(self) -> None:
+    def test_context_option_rejects_a_conflicting_product_alias(self) -> None:
         targets = self.root / "dist/targets.tsv"
         targets.write_text(targets.read_text().replace("codex\tcodex\t-", "codex\tcontext-1m\t-"))
 
@@ -292,7 +292,7 @@ class ProductLinkTests(unittest.TestCase):
         self.assertEqual(os.getxattr(config, name), acl)
         self.assertEqual(json.loads(config.read_text()), {"autoCompactWindow": 1000000})
 
-    def test_registered_alias_only_relinks_that_product(self) -> None:
+    def test_registered_alias_only_links_that_product(self) -> None:
         targets = self.root / "dist/targets.tsv"
         targets.write_text(
             targets.read_text(encoding="utf-8").replace("codex\tcodex\t-", "codex\tcodex-local\t-"),
@@ -301,98 +301,79 @@ class ProductLinkTests(unittest.TestCase):
         self.git("add", "dist/targets.tsv")
         self.git("commit", "-qm", "register custom alias")
 
-        claude_skills = self.claude_config / "skills"
-        codex_skills = self.home / ".agents/skills"
-        claude_skills.mkdir(parents=True)
-        codex_skills.mkdir(parents=True)
-        old_claude = (self.root / "claude/skills/japanese-report").resolve()
-        os.symlink(old_claude, claude_skills / "japanese-report")
-        os.symlink((self.root / "codex/skills/gh-todo").resolve(), codex_skills / "gh-todo")
-
         result = self.run_linker("--context-1m", "--codex-local")
         self.assertEqual(result.returncode, 0, result.stderr)
-        self.link_is(codex_skills / "gh-todo", self.root / "dist/codex/skills/gh-todo")
-        self.link_is(claude_skills / "japanese-report", old_claude)
+        self.link_is(self.home / ".agents/skills/gh-todo", self.root / "dist/codex/skills/gh-todo")
         self.assertEqual(tomllib.loads((self.codex_home / "config.toml").read_text())["model_context_window"], 1000000)
-        self.assertFalse((self.claude_config / "settings.json").exists())
+        self.assertFalse(self.claude_config.exists())
 
-    def test_known_legacy_links_migrate_and_personal_links_survive(self) -> None:
+    def test_existing_nonmanaged_links_and_files_are_preserved(self) -> None:
         claude_skills = self.claude_config / "skills"
         claude_agents = self.claude_config / "agents"
         claude_skills.mkdir(parents=True)
         claude_agents.mkdir(parents=True)
-        os.symlink((self.root / "claude/skills/japanese-report").resolve(), claude_skills / "japanese-report")
-        os.symlink((self.root / ".claude/skills/haiku-explore").resolve(), claude_skills / "delegate-exploration")
-        os.symlink((self.root / ".claude/skills/haiku-explore").resolve(), claude_skills / "haiku-explore")
-        os.symlink((self.root / ".claude/agents/haiku-explorer.md").resolve(), claude_agents / "haiku-explorer.md")
 
-        personal_skill = self.write("claude/skills/personal-note/SKILL.md", "private\n")
-        personal_agent = self.write("claude/agents/personal-reviewer.md", "private\n")
-        os.symlink(personal_skill.resolve(), claude_skills / "personal-note")
-        os.symlink(personal_agent.resolve(), claude_agents / "personal-reviewer.md")
-        outside_file = self.base / "outside.txt"
-        outside_file.write_text("outside\n", encoding="utf-8")
-        os.symlink(outside_file, claude_skills / "external-live")
-        os.symlink("/no/such/external/skill", claude_skills / "external-broken")
+        personal_skill = self.write("personal/skills/japanese-report/SKILL.md", "private\n").parent
+        personal_agent = self.write("personal/agents/haiku-explorer.md", "private\n")
+        (claude_skills / "japanese-report").symlink_to(personal_skill)
+        (claude_agents / "haiku-explorer.md").symlink_to(personal_agent)
+        broken_target = self.base / "missing/delegate-exploration"
+        (claude_skills / "delegate-exploration").symlink_to(broken_target)
         (claude_skills / "whats-next").write_text("keep regular file", encoding="utf-8")
 
         result = self.run_linker("--claude")
         self.assertEqual(result.returncode, 0, result.stderr)
-        self.link_is(claude_skills / "japanese-report", self.root / "dist/claude-code/skills/japanese-report")
-        self.link_is(claude_skills / "delegate-exploration", self.root / "dist/claude-code/skills/delegate-exploration")
-        self.assertFalse((claude_skills / "haiku-explore").is_symlink())
-        self.link_is(claude_agents / "haiku-explorer.md", self.root / "dist/claude-code/agents/haiku-explorer.md")
-        self.link_is(claude_skills / "personal-note", personal_skill)
-        self.link_is(claude_agents / "personal-reviewer.md", personal_agent)
-        self.assertEqual(os.readlink(claude_skills / "external-live"), str(outside_file))
-        self.assertEqual(os.readlink(claude_skills / "external-broken"), "/no/such/external/skill")
+        self.link_is(claude_skills / "japanese-report", personal_skill)
+        self.link_is(claude_skills / "delegate-exploration", broken_target)
+        self.link_is(claude_agents / "haiku-explorer.md", personal_agent)
+        self.link_is(claude_agents / "fable-reviewer.md", self.root / "dist/claude-code/agents/fable-reviewer.md")
         self.assertEqual((claude_skills / "whats-next").read_text(encoding="utf-8"), "keep regular file")
 
-    def test_known_old_alias_is_preserved_if_new_name_is_occupied(self) -> None:
+    def test_cleanup_only_removes_links_to_retired_tracked_definitions(self) -> None:
+        self.skill("claude-code", "retired")
+        self.agent("claude-code", "retired-reviewer.md")
+        self.git("add", "-A")
+        self.git("commit", "-qm", "track definitions before retirement")
+        self.git("rm", "dist/claude-code/skills/retired/SKILL.md", "dist/claude-code/agents/retired-reviewer.md")
+        self.git("commit", "-qm", "retire definitions")
+
         skills = self.claude_config / "skills"
+        agents = self.claude_config / "agents"
         skills.mkdir(parents=True)
-        os.symlink((self.root / "claude/skills/haiku-explore").resolve(), skills / "haiku-explore")
-        (skills / "delegate-exploration").write_text("keep file", encoding="utf-8")
+        agents.mkdir(parents=True)
+        retired_skill = skills / "retired"
+        retired_agent = agents / "retired-reviewer.md"
+        untracked_path = self.root / "dist/claude-code/skills/personal"
+        retired_skill.symlink_to(self.root / "dist/claude-code/skills/retired")
+        retired_agent.symlink_to(self.root / "dist/claude-code/agents/retired-reviewer.md")
+        (skills / "personal").symlink_to(untracked_path)
 
         result = self.run_linker("--claude")
         self.assertEqual(result.returncode, 0, result.stderr)
-        self.assertTrue((skills / "haiku-explore").is_symlink())
-        self.assertEqual((skills / "delegate-exploration").read_text(encoding="utf-8"), "keep file")
+        self.assertFalse(retired_skill.is_symlink())
+        self.assertFalse(retired_agent.is_symlink())
+        self.link_is(skills / "personal", untracked_path)
 
     def test_all_preflights_every_product_but_single_product_does_not(self) -> None:
-        codex_agent = self.root / "dist/codex/agents/luna-explorer.toml"
-        codex_agent.unlink()
-        claude_skills = self.claude_config / "skills"
-        codex_skills = self.home / ".agents/skills"
-        claude_skills.mkdir(parents=True)
-        codex_skills.mkdir(parents=True)
-        old_claude = (self.root / "claude/skills/japanese-report").resolve()
-        old_codex = (self.root / "codex/skills/gh-todo").resolve()
-        os.symlink(old_claude, claude_skills / "japanese-report")
-        os.symlink(old_codex, codex_skills / "gh-todo")
+        (self.root / "dist/codex/agents/luna-explorer.toml").unlink()
 
         all_result = self.run_linker("--all")
         self.assertNotEqual(all_result.returncode, 0)
-        self.link_is(claude_skills / "japanese-report", old_claude)
-        self.link_is(codex_skills / "gh-todo", old_codex)
+        self.assertFalse(self.claude_config.exists())
+        self.assertFalse(self.codex_home.exists())
 
         claude_result = self.run_linker("--claude")
         self.assertEqual(claude_result.returncode, 0, claude_result.stderr)
-        self.link_is(claude_skills / "japanese-report", self.root / "dist/claude-code/skills/japanese-report")
-        self.link_is(codex_skills / "gh-todo", old_codex)
+        self.link_is(self.claude_config / "skills/japanese-report", self.root / "dist/claude-code/skills/japanese-report")
+        self.assertFalse(self.codex_home.exists())
 
     def test_manifest_must_match_staged_package_files(self) -> None:
-        skills = self.claude_config / "skills"
-        skills.mkdir(parents=True)
-        old_link = (self.root / "claude/skills/japanese-report").resolve()
-        os.symlink(old_link, skills / "japanese-report")
-
         self.write("dist/claude-code/files.txt", "")
         self.git("add", "dist/claude-code/files.txt")
         self.git("commit", "-qm", "empty manifest")
         empty = self.run_linker("--claude")
         self.assertNotEqual(empty.returncode, 0)
-        self.link_is(skills / "japanese-report", old_link)
+        self.assertFalse(self.claude_config.exists())
 
         untracked = self.write("dist/claude-code/skills/whats-next/assets/untracked.md", "not staged\n")
         self.file_list("claude-code", [
@@ -408,13 +389,9 @@ class ProductLinkTests(unittest.TestCase):
         unstaged = self.run_linker("--claude")
         self.assertNotEqual(unstaged.returncode, 0)
         self.assertIn("untracked.md", unstaged.stderr)
-        self.link_is(skills / "japanese-report", old_link)
+        self.assertFalse(self.claude_config.exists())
 
     def test_missing_tracked_file_stops_before_linking_even_with_stale_archive_list(self) -> None:
-        skills = self.claude_config / "skills"
-        skills.mkdir(parents=True)
-        old_link = (self.root / "claude/skills/japanese-report").resolve()
-        os.symlink(old_link, skills / "japanese-report")
         self.write("dist/claude-code/skills/japanese-report/references/local.md", "tracked but unlisted\n")
         self.git("add", "dist/claude-code/skills/japanese-report/references/local.md")
         self.git("commit", "-qm", "add unlisted tracked file")
@@ -423,40 +400,32 @@ class ProductLinkTests(unittest.TestCase):
         result = self.run_linker("--claude")
         self.assertNotEqual(result.returncode, 0)
         self.assertIn("local.md", result.stderr)
-        self.link_is(skills / "japanese-report", old_link)
+        self.assertFalse(self.claude_config.exists())
 
     def test_unlisted_local_addition_is_kept_out_of_public_links(self) -> None:
-        skills = self.claude_config / "skills"
-        skills.mkdir(parents=True)
-        old_link = (self.root / "claude/skills/japanese-report").resolve()
-        os.symlink(old_link, skills / "japanese-report")
         self.write("dist/claude-code/skills/japanese-report/local-note.md", "local addition\n")
 
         result = self.run_linker("--claude")
         self.assertNotEqual(result.returncode, 0)
-        self.link_is(skills / "japanese-report", old_link)
+        self.assertFalse(self.claude_config.exists())
         self.assertTrue((self.root / "dist/claude-code/skills/japanese-report/local-note.md").is_file())
 
     def test_one_skill_sparse_checkout_fails_until_product_directory_is_added(self) -> None:
-        skills = self.claude_config / "skills"
-        skills.mkdir(parents=True)
-        old_link = (self.root / "claude/skills/japanese-report").resolve()
-        os.symlink(old_link, skills / "japanese-report")
         self.git("sparse-checkout", "init", "--cone")
         self.git("sparse-checkout", "set", "scripts", "dist/claude-code/skills/japanese-report")
 
         all_result = self.run_linker("--all")
         self.assertNotEqual(all_result.returncode, 0)
-        self.link_is(skills / "japanese-report", old_link)
+        self.assertFalse(self.claude_config.exists())
 
         one_skill = self.run_linker("--claude")
         self.assertNotEqual(one_skill.returncode, 0)
-        self.link_is(skills / "japanese-report", old_link)
+        self.assertFalse(self.claude_config.exists())
 
         self.git("sparse-checkout", "add", "dist/claude-code", "scripts")
         complete = self.run_linker("--claude")
         self.assertEqual(complete.returncode, 0, complete.stderr)
-        self.link_is(skills / "japanese-report", self.root / "dist/claude-code/skills/japanese-report")
+        self.link_is(self.claude_config / "skills/japanese-report", self.root / "dist/claude-code/skills/japanese-report")
         self.assertFalse((self.root / "dist/codex/skills").exists())
 
     def test_link_failure_reports_error_and_same_command_can_finish(self) -> None:
@@ -477,8 +446,8 @@ class ProductLinkTests(unittest.TestCase):
         self.assertEqual(retried.returncode, 0, retried.stderr)
         self.link_is(self.claude_config / "skills/japanese-report", self.root / "dist/claude-code/skills/japanese-report")
 
-    def test_noncone_migration_includes_root_files_and_only_the_selected_product(self):
-        self.git("sparse-checkout", "set", "--no-cone", "/scripts/", "/codex/skills/")
+    def test_noncone_checkout_includes_root_files_and_only_the_selected_product(self):
+        self.git("sparse-checkout", "set", "--no-cone", "/scripts/", "/dist/codex/skills/")
         self.assertFalse((self.root / ".agent-skills-root").exists())
         self.assertNotEqual(self.run_linker("--codex").returncode, 0)
         self.git("sparse-checkout", "add", "/.agent-skills-root", "/.gitignore", "/scripts/",
@@ -499,17 +468,13 @@ class ProductLinkTests(unittest.TestCase):
         self.assertFalse((self.home / ".agents/skills").exists())
 
     def test_worktree_checkout_is_refused(self) -> None:
-        old_link = (self.root / "claude/skills/japanese-report").resolve()
-        skills = self.claude_config / "skills"
-        skills.mkdir(parents=True)
-        os.symlink(old_link, skills / "japanese-report")
         worktree = self.base / "worktree"
         self.git("worktree", "add", "-qb", "test-worktree", str(worktree))
 
         result = self.run_linker("--claude", root=worktree)
         self.assertNotEqual(result.returncode, 0)
         self.assertIn("worktree", result.stderr)
-        self.link_is(skills / "japanese-report", old_link)
+        self.assertFalse(self.claude_config.exists())
 
     def test_updater_and_linker_share_the_checkout_lock(self) -> None:
         if shutil.which("flock"):

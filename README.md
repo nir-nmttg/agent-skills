@@ -78,20 +78,15 @@ scripts/link-skills.sh
 Claude Code は `/スキル名`、Codex は `$スキル名` で呼ぶ。\
 導入後は Claude Code で `/skills-preflight`、Codex で `$skills-preflight` を実行する。 [Claude Code](dist/claude-code/skills/skills-preflight/SKILL.md) · [Codex](dist/codex/skills/skills-preflight/SKILL.md)
 
-旧配置から移行する場合は、実行中の委任・レビューと、同じリンク先を変更するほかの導入操作を終え、メイン checkout を更新してから `scripts/link-skills.sh --all` を一度実行する。\
-片方だけ使う場合は `--claude` または `--codex` を選ぶ。\
-この checkout の旧配置を指すリンクを張り替え、中断時は同じコマンドを再実行する。\
-sparse checkout の導入単位は製品全体とする。\
-従来スキルを個別に展開していた環境では、利用する製品の `dist/` が一部だけだと、リンクを変更する前に停止する。\
+sparse checkout では利用する製品の `dist/` を丸ごと展開する。\
 Codex だけなら `git sparse-checkout add scripts dist/codex`、Claude Code だけなら `git sparse-checkout add scripts dist/claude-code`、両方なら `git sparse-checkout add scripts dist/codex dist/claude-code` を実行する。\
 non-cone 形式を使っている場合はルートの管理ファイルも明示し、たとえば Codex 用には `git sparse-checkout add '/.agent-skills-root' '/.gitignore' '/scripts/' '/dist/targets.tsv' '/dist/codex/'` を実行する。\
-Claude Code 用は `/dist/claude-code/` に置き換え、両方を使う場合は両方のディレクトリを指定する。\
-両製品を使う場合は両方を張り替え、新しいセッションで導入を確認する。
+Claude Code 用は `/dist/claude-code/` に置き換え、両方を使う場合は両方のディレクトリを指定する。
 
+実行中の委任やレビューを終えてから更新する。\
 `skills-update` は共有の checkout を更新し、呼び出した環境のリンクを整えて導入状態を確認する。\
 両環境が同じ checkout をリンクしていれば、生成済みの本文を更新すると両方に反映される。\
-両環境のリンク作成・整理と導入確認をまとめて行うには `bash scripts/update-skills.sh --all` を使う。\
-両環境を更新する旧版の `/skills-update` から移行する場合は、変更のないメイン checkout の既定ブランチを先に `origin` の現行版まで fast-forward してから、新しい入口を使う。
+両環境のリンク作成・整理と導入確認をまとめて行うには `bash scripts/update-skills.sh --all` を使う。
 
 ### 1M コンテキストを設定する場合
 
@@ -198,22 +193,6 @@ Claude Code は `/スキル名`、Codex は `$スキル名` で呼ぶ。
 | スキル | エージェント | できること |
 | --- | --- | --- |
 | rename-files-by-content | [Claude Code](dist/claude-code/skills/rename-files-by-content/SKILL.md)・[Codex](dist/codex/skills/rename-files-by-content/SKILL.md) | 内容に合わせてファイルを `YYYY-MM-DD_名前.拡張子` に改名する |
-
-<details>
-<summary>旧スキル名からの移行</summary>
-
-手動呼び出しや外部設定で旧名を使っている場合は、新名に置き換える。
-
-| Claude Code の旧名 | Codex の旧名 | 統一名 |
-| --- | --- | --- |
-| haiku-explore | luna-explore | delegate-exploration |
-| haiku-implementation | luna-implementation | delegate-implementation |
-| haiku-check | luna-check | delegate-verification |
-| plan-cross-review | plan-review | plan-review |
-| architecture-alignment-cross-review | architecture-alignment-review | architecture-alignment-review |
-| implementation-cross-review | implementation-review | implementation-review |
-
-</details>
 
 ## 関連情報
 
