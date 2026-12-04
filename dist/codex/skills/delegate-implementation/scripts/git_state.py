@@ -55,7 +55,9 @@ def snapshot(repo, *, literal=False, allow_unmerged=False):
     source = Path(os.fsdecode(git(repo, "rev-parse", "--path-format=absolute", "--git-path", "index").rstrip(b"\n")))
     with TemporaryDirectory(prefix="codex-snapshot-") as temp:
         index = Path(temp) / "index"
+        index_mtime = None
         if source.is_file():
+            index_mtime = source.stat().st_mtime_ns
             shutil.copyfile(source, index)
         else:
             git(repo, *filters, "read-tree", "--empty", index=index)
@@ -67,6 +69,10 @@ def snapshot(repo, *, literal=False, allow_unmerged=False):
         assumed = b"".join(entry[2:] + b"\0" for entry in entries if entry[:2] == b"h ")
         if assumed:
             git(repo, *filters, "update-index", "--no-assume-unchanged", "-z", "--stdin", index=index, input=assumed)
+        # Git uses the index timestamp to detect same-size edits made in the same
+        # clock tick. Copying or updating the temporary index must not advance it.
+        if index_mtime is not None:
+            os.utime(index, ns=(index_mtime, index_mtime))
         git(repo, *filters, "add", "--all", "--", ".", index=index)
         if literal and filters:
             git(repo, *filters, "add", "--renormalize", "--", ".", index=index)

@@ -39,7 +39,8 @@ class ProductLinkTests(unittest.TestCase):
         self.write(
             "dist/targets.tsv",
             "claude-code\tclaude\tCLAUDE_CONFIG_DIR\t.claude\tskills\tCLAUDE_CONFIG_DIR\t.claude\tagents\n"
-            "codex\tcodex\t-\t.agents\tskills\tCODEX_HOME\t.codex\tagents\n",
+            "codex\tcodex\t-\t.agents\tskills\tCODEX_HOME\t.codex\tagents\n"
+            "antigravity\tantigravity\t-\t.gemini\tconfig/skills\t-\t.gemini\tconfig/agents\n",
         )
 
         self.skill("claude-code", "japanese-report")
@@ -68,6 +69,12 @@ class ProductLinkTests(unittest.TestCase):
                 "agents/luna-explorer.toml",
             ],
         )
+        self.skill("antigravity", "japanese-report")
+        self.skill("antigravity", "whats-next")
+        self.file_list("antigravity", [
+            "skills/japanese-report/SKILL.md",
+            "skills/whats-next/SKILL.md",
+        ])
 
         self.git("init", "-q")
         self.git("config", "user.name", "Product link tests")
@@ -157,8 +164,63 @@ class ProductLinkTests(unittest.TestCase):
         self.link_is(self.claude_config / "agents/haiku-explorer.md", self.root / "dist/claude-code/agents/haiku-explorer.md")
         self.link_is(self.home / ".agents/skills/gh-todo", self.root / "dist/codex/skills/gh-todo")
         self.link_is(self.codex_home / "agents/luna-explorer.toml", self.root / "dist/codex/agents/luna-explorer.toml")
+        self.assertFalse((self.home / ".gemini/config/skills").exists())
         self.assertFalse((self.codex_home / "config.toml").exists())
         self.assertFalse((self.claude_config / "settings.json").exists())
+
+    def test_all_installs_antigravity_in_addition_to_the_legacy_two_products(self) -> None:
+        result = self.run_linker("--all")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.link_is(self.claude_config / "skills/japanese-report", self.root / "dist/claude-code/skills/japanese-report")
+        self.link_is(self.home / ".agents/skills/gh-todo", self.root / "dist/codex/skills/gh-todo")
+        self.link_is(self.home / ".gemini/config/skills/japanese-report", self.root / "dist/antigravity/skills/japanese-report")
+        self.assertTrue((self.home / ".gemini/config/agents").is_dir())
+
+    def test_legacy_updater_locked_all_argument_keeps_the_two_product_default(self) -> None:
+        result = self.run_linker("--all", overrides={"AGENT_SKILLS_LINK_LOCK": str(self.root)})
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.link_is(self.claude_config / "skills/japanese-report", self.root / "dist/claude-code/skills/japanese-report")
+        self.link_is(self.home / ".agents/skills/gh-todo", self.root / "dist/codex/skills/gh-todo")
+        self.assertFalse((self.home / ".gemini/config/skills").exists())
+
+    def test_explicit_all_still_links_every_product_without_a_lock_command(self) -> None:
+        no_lock_bin = self.base / "no-lock-bin"
+        no_lock_bin.mkdir()
+        for command in ("bash", "git", "grep", "dirname", "mkdir", "readlink", "ln", "mktemp",
+                        "find", "sort", "comm", "awk", "rm"):
+            source = shutil.which(command)
+            if not source:
+                self.skipTest(f"{command} がないためロックなしのリンクを確認できない")
+            (no_lock_bin / command).symlink_to(source)
+
+        result = self.run_linker("--all", overrides={"PATH": str(no_lock_bin)})
+
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.link_is(self.claude_config / "skills/japanese-report", self.root / "dist/claude-code/skills/japanese-report")
+        self.link_is(self.home / ".agents/skills/gh-todo", self.root / "dist/codex/skills/gh-todo")
+        self.link_is(self.home / ".gemini/config/skills/japanese-report", self.root / "dist/antigravity/skills/japanese-report")
+
+    def test_antigravity_alias_links_only_the_requested_product(self) -> None:
+        result = self.run_linker("--antigravity")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.link_is(self.home / ".gemini/config/skills/japanese-report", self.root / "dist/antigravity/skills/japanese-report")
+        self.assertTrue((self.home / ".gemini/config/agents").is_dir())
+        self.assertFalse(self.claude_config.exists())
+        self.assertFalse((self.home / ".agents/skills").exists())
+
+    def test_registered_legacy_alias_does_not_change_the_no_argument_default(self) -> None:
+        registry = self.root / "dist/targets.tsv"
+        registry.write_text(registry.read_text().replace("antigravity\tantigravity\t", "antigravity\tlegacy\t"))
+
+        default_result = self.run_linker()
+        self.assertEqual(default_result.returncode, 0, default_result.stderr)
+        self.link_is(self.claude_config / "skills/japanese-report", self.root / "dist/claude-code/skills/japanese-report")
+        self.link_is(self.home / ".agents/skills/gh-todo", self.root / "dist/codex/skills/gh-todo")
+        self.assertFalse((self.home / ".gemini/config/skills").exists())
+
+        alias_result = self.run_linker("--legacy")
+        self.assertEqual(alias_result.returncode, 0, alias_result.stderr)
+        self.link_is(self.home / ".gemini/config/skills/japanese-report", self.root / "dist/antigravity/skills/japanese-report")
 
     def test_multiple_product_options_are_rejected_before_installing(self) -> None:
         result = self.run_linker("--claude", "--codex", "--context-1m")
@@ -428,6 +490,21 @@ class ProductLinkTests(unittest.TestCase):
         self.link_is(self.claude_config / "skills/japanese-report", self.root / "dist/claude-code/skills/japanese-report")
         self.assertFalse((self.root / "dist/codex/skills").exists())
 
+    def test_legacy_default_works_with_two_product_sparse_checkout(self) -> None:
+        self.git("sparse-checkout", "init", "--cone")
+        self.git("sparse-checkout", "set", "scripts", "dist/claude-code", "dist/codex")
+
+        default_result = self.run_linker()
+        self.assertEqual(default_result.returncode, 0, default_result.stderr)
+        self.link_is(self.claude_config / "skills/japanese-report", self.root / "dist/claude-code/skills/japanese-report")
+        self.link_is(self.home / ".agents/skills/gh-todo", self.root / "dist/codex/skills/gh-todo")
+        self.assertFalse((self.root / "dist/antigravity/skills").exists())
+        self.assertFalse((self.home / ".gemini/config/skills").exists())
+
+        all_result = self.run_linker("--all")
+        self.assertNotEqual(all_result.returncode, 0)
+        self.assertIn("antigravity", all_result.stderr)
+
     def test_link_failure_reports_error_and_same_command_can_finish(self) -> None:
         bin_dir = self.base / "fail-bin"
         bin_dir.mkdir()
@@ -518,8 +595,25 @@ class ProductLinkTests(unittest.TestCase):
         )
         self.assertEqual(updated.returncode, 0, updated.stdout + updated.stderr)
         self.link_is(self.home / ".agents/skills/gh-todo", self.root / "dist/codex/skills/gh-todo")
+        self.link_is(self.home / ".gemini/config/skills/japanese-report", self.root / "dist/antigravity/skills/japanese-report")
         self.assertEqual(codex.read_text(), codex_text)
         self.assertEqual(claude.read_text(), claude_text)
+
+        (self.home / ".gemini/config/skills/japanese-report").unlink()
+        default_update = subprocess.run(
+            ["bash", "scripts/update-skills.sh"], cwd=self.root,
+            env=self.env(), capture_output=True, text=True,
+        )
+        self.assertEqual(default_update.returncode, 0, default_update.stdout + default_update.stderr)
+        self.assertFalse((self.home / ".gemini/config/skills/japanese-report").exists())
+        self.link_is(self.home / ".agents/skills/gh-todo", self.root / "dist/codex/skills/gh-todo")
+
+        single_update = subprocess.run(
+            ["bash", "scripts/update-skills.sh", "--antigravity"], cwd=self.root,
+            env=self.env(), capture_output=True, text=True,
+        )
+        self.assertEqual(single_update.returncode, 0, single_update.stdout + single_update.stderr)
+        self.link_is(self.home / ".gemini/config/skills/japanese-report", self.root / "dist/antigravity/skills/japanese-report")
 
 
 if __name__ == "__main__":

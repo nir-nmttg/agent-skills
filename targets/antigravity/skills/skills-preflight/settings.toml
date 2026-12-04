@@ -1,0 +1,2 @@
+description = "Antigravity のスキル配布・リンクとローカルで見えるモデルや認証状態を確認し、未確認事項を分けて報告する。"
+shared_scripts = ["repo-root.sh", "dist-common.sh"]

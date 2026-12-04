@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # agent-skills を origin の既定ブランチまで fast-forward し、指定した環境のリンクと確認結果を表示する。
 #
-# 使い方: update-skills.sh [--all | --claude | --codex]（省略時は両方）
+# 使い方: update-skills.sh [--all | --claude | --codex | --antigravity]（省略時はClaude CodeとCodex）
 #   - メインの checkout が既定ブランチにいるときだけ、取り込みとリンクを行う
 #   - 取り込みは git fetch origin <既定ブランチ> のあと merge --ff-only --no-autostash。
 #     未コミットの変更が衝突する・履歴が分かれているときは、作業ツリーを変えずに取り込みを飛ばす
@@ -10,9 +10,16 @@
 set -uo pipefail
 
 mode=${1:---all}
+legacy_default=false
+(( $# > 0 )) || legacy_default=true
+if [[ $mode == --all ]] && ! $legacy_default; then
+  export AGENT_SKILLS_LINK_ALL_PRODUCTS=1
+else
+  unset AGENT_SKILLS_LINK_ALL_PRODUCTS
+fi
 script_root=$(cd -P "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)
 if (( $# > 1 )) || [[ ! $mode =~ ^--[a-z0-9]+(-[a-z0-9]+)*$ ]]; then
-  echo "使い方: update-skills.sh [--all | --登録した製品の別名]" >&2
+  echo "使い方: update-skills.sh [--all | --登録した製品の別名]（省略時はClaude CodeとCodex）" >&2
   exit 2
 fi
 lib="$script_root/scripts/dist-common.sh"
@@ -64,7 +71,11 @@ main() {
     return
   fi
 
-  dist_lock_checkout "$repo_root" "$repo_root/scripts/update-skills.sh" "$mode" || return 1
+  if $legacy_default; then
+    dist_lock_checkout "$repo_root" "$repo_root/scripts/update-skills.sh" || return 1
+  else
+    dist_lock_checkout "$repo_root" "$repo_root/scripts/update-skills.sh" "$mode" || return 1
+  fi
 
   local default_branch remote_head branch can_link=false offline_links=false expected_link_head=""
   configure_git_connection "$repo_root"
@@ -239,7 +250,11 @@ link() {
     echo "\`scripts/link-skills.sh\` が見つからないので、リンクしていません。"
     return 1
   fi
-  out=$(bash "$script" "$current_mode" </dev/null 2>&1)
+  if $legacy_default && [[ -z $selected_id ]]; then
+    out=$(bash "$script" </dev/null 2>&1)
+  else
+    out=$(bash "$script" "$current_mode" </dev/null 2>&1)
+  fi
   status=$?
   if ((status != 0)); then
     echo "リンクに失敗しました（終了コード ${status}）。"
@@ -274,6 +289,7 @@ run_checks() {
 check_target() {
   local id=$1 alias=$2 label checker
   [[ -z $selected_id || $id == "$selected_id" ]] || return 0
+  if $legacy_default && [[ $id != claude-code && $id != codex ]]; then return 0; fi
   case $id in
     claude-code) label="Claude Code" ;;
     codex) label="Codex" ;;

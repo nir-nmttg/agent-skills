@@ -1,0 +1,4 @@
+description = "設計案や実装計画を Carbon・Fable・Astra が独立してレビューする。"
+target_scripts = ["review.py"]
+target_references = ["workflow.md", "reviewers.md"]
+shared_scripts = ["git_state.py"]

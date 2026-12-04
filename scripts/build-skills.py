@@ -58,9 +58,11 @@ def make_header(meta, options, kind):
         raise ValueError(f"{name}: description を1行・{limit}文字以内で指定してください")
     header = ["---", f"name: {name}", "description: " + yaml_string(desc)]
     ui = None
-    if kind == "claude-code":
+    if kind in {"claude-code", "antigravity"}:
         if meta["invocation"] == "manual":
             header.append("disable-model-invocation: true")
+        if kind == "antigravity":
+            return "\n".join([*header, "---", ""]), None
         for key in ("argument-hint", "allowed-tools"):
             if key in options:
                 value = options[key]
@@ -209,7 +211,7 @@ def registry_row(target):
         if env != "-" and not re.fullmatch(r"[A-Z][A-Z0-9_]*_(?:HOME|CONFIG_DIR)", env):
             raise ValueError(f"{target['id']}/{group}: 不正な環境変数")
         for key in ("default", "subdir"):
-            if not re.fullmatch(r"\.?[a-z][a-z0-9-]*", locations[key]):
+            if not re.fullmatch(r"\.?[a-z][a-z0-9-]*(?:/\.?[a-z][a-z0-9-]*)*", locations[key]):
                 raise ValueError(f"{target['id']}/{group}: 不正な配置先")
         columns.extend([env, locations["default"], locations["subdir"]])
     return "\t".join(columns)

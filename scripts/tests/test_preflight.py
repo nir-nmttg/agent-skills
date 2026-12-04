@@ -1,6 +1,7 @@
 """target ID lookup、切れたリンクの保護、更新 wrapper の alias 解決を確認する。"""
 from __future__ import annotations
 
+import json
 import os
 from pathlib import Path
 import shutil
@@ -22,9 +23,11 @@ class PreflightTests(unittest.TestCase):
         self.home.mkdir()
         self.claude_config = self.base / "claude config"
         self.codex_home = self.base / "codex home"
+        self.gemini_config = self.base / "gemini config"
         self.fake_bin = self.base / "fake bin"
         self.fake_bin.mkdir()
         self.update_capture = self.base / "update args"
+        self.agy_args_capture = self.base / "agy args"
 
         self.write(".agent-skills-root", "agent-skills distribution root\n")
         self.copy_file(ROOT / "scripts/repo-root.sh", "scripts/repo-root.sh")
@@ -34,10 +37,12 @@ class PreflightTests(unittest.TestCase):
         self.write(
             "dist/targets.tsv",
             "claude-code\tclaude-runtime\tCLAUDE_CONFIG_DIR\t.claude\tskills\tCLAUDE_CONFIG_DIR\t.claude\tagents\n"
-            "codex\tcodex-runtime\t-\t.agents\tskills\tCODEX_HOME\t.codex\tagents\n",
+            "codex\tcodex-runtime\t-\t.agents\tskills\tCODEX_HOME\t.codex\tagents\n"
+            "antigravity\tantigravity\t-\t.gemini\tconfig/skills\t-\t.gemini\tconfig/agents\n",
         )
         self._install_target("claude-code")
         self._install_target("codex")
+        self._install_target("antigravity")
         self._install_command_stubs()
         self._commit_fixture()
 
@@ -56,7 +61,13 @@ class PreflightTests(unittest.TestCase):
     def _install_target(self, target: str) -> None:
         file_rows = []
         for name in ("plain", "skills-preflight", "skills-update"):
-            self.write(f"dist/{target}/skills/{name}/SKILL.md", f"# {name}\n")
+            if target == "antigravity":
+                invocation = "auto" if name == "plain" else "manual"
+                manual = "disable-model-invocation: true\n" if invocation == "manual" else ""
+                body = f"---\nname: {name}\ndescription: test skill\n{manual}---\n# {name}\n"
+            else:
+                body = f"# {name}\n"
+            self.write(f"dist/{target}/skills/{name}/SKILL.md", body)
             file_rows.append(f"skills/{name}/SKILL.md")
         self.write(f"dist/{target}/agents/checker.md", "agent definition\n")
         file_rows.append("agents/checker.md")
@@ -92,11 +103,15 @@ class PreflightTests(unittest.TestCase):
     def _skills_destination(self, target: str) -> Path:
         if target == "claude-code":
             return self.claude_config / "skills"
+        if target == "antigravity":
+            return self.gemini_config / "skills"
         return self.home / ".agents/skills"
 
     def _agents_destination(self, target: str) -> Path:
         if target == "claude-code":
             return self.claude_config / "agents"
+        if target == "antigravity":
+            return self.gemini_config / "agents"
         return self.codex_home / ".codex/agents"
 
     def _install_command_stubs(self) -> None:
@@ -106,6 +121,7 @@ class PreflightTests(unittest.TestCase):
             "perl": '#!/bin/sh\necho "perl test"\n',
             "gh": '#!/bin/sh\nif [ "$1" = auth ]; then exit 1; fi\necho "gh test"\n',
             "brew": '#!/bin/sh\necho "brew test"\n',
+            "agy": '#!/bin/sh\nif [ "$1" = --version ]; then printf "%s\\n" "agy ${AGY_VERSION:-1.5.24}"; elif [ "$1" = models ]; then printf "Hydrogen 1\\nHydrogen 2\\n"; elif [ "$1" = -p ]; then printf "%s\\n" "$@" > "$AGY_ARGS_FILE"; echo "diagnostic on stderr" >&2; printf "%s\\n" "$AGY_SKILLS_JSON"; else exit 2; fi\n',
         }
         for name, content in stubs.items():
             path = self.fake_bin / name
@@ -125,20 +141,33 @@ class PreflightTests(unittest.TestCase):
             "HOME": str(self.home),
             "CLAUDE_CONFIG_DIR": str(self.claude_config),
             "CODEX_HOME": str(self.codex_home),
+            "AGY_SKILLS_JSON": json.dumps({
+                "command": {"data": {"skills": [
+                    {
+                        "name": name,
+                        "path": str(self._skills_destination("antigravity") / name / "SKILL.md"),
+                        "model_invocable": name == "plain",
+                    }
+                    for name in ("plain", "skills-preflight", "skills-update")
+                ]}},
+            }),
+            "AGY_ARGS_FILE": str(self.agy_args_capture),
             "UPDATE_ARGS_FILE": str(self.update_capture),
             "PATH": str(self.fake_bin) + os.pathsep + os.environ.get("PATH", ""),
         })
         return env
 
-    def check(self, target: str) -> str:
+    def check(self, target: str, overrides=None) -> str:
         script = self.repo / f"dist/{target}/skills/skills-preflight/scripts/check.sh"
+        env = self.env()
+        env.update(overrides or {})
         result = subprocess.run(
             ["bash", str(script)],
             check=False,
             capture_output=True,
             text=True,
             errors="replace",
-            env=self.env(),
+            env=env,
         )
         self.assertEqual(result.returncode, 0, result.stderr)
         return result.stdout
@@ -180,6 +209,32 @@ class PreflightTests(unittest.TestCase):
         self.assertNotIn("Codex の導入先設定がありません", codex_output)
         self.assertIn("dist/codex/skills", codex_output)
 
+    def test_antigravity_preflight_checks_models_adopted_paths_and_invocation_mode(self) -> None:
+        output = self.check("antigravity")
+        self.assertIn("Hydrogen 1", output)
+        self.assertIn("採用元・呼び出し区分が一致", output)
+        self.assertIn("実行権限・実行環境・本体 workflow の動作は未確認", output)
+        self.assertIn("Codex", output)
+        self.assertIn("Claude Code", output)
+        self.assertNotIn("diagnostic on stderr", output)
+        self.assertIn('{"disableSlashCommands":false}', self.agy_args_capture.read_text(encoding="utf-8"))
+
+    def test_antigravity_skills_query_is_skipped_before_cli_1514(self) -> None:
+        output = self.check("antigravity", {"AGY_VERSION": "1.5.13"})
+        self.assertIn("1.5.14 以降", output)
+        self.assertFalse(self.agy_args_capture.exists())
+
+    def test_antigravity_preflight_reports_a_same_name_source_conflict(self) -> None:
+        skill_link = self._skills_destination("antigravity") / "plain"
+        skill_link.unlink()
+        conflict = self.write("personal/skills/plain/SKILL.md", "personal skill\n").parent
+        skill_link.symlink_to(conflict)
+
+        output = self.check("antigravity")
+
+        self.assertIn("⚠️ 同名競合", output)
+        self.assertIn(str(conflict.resolve()), output)
+
     def test_update_does_not_execute_a_replaced_preflight(self) -> None:
         self.copy_file(ROOT / "scripts/update-skills.sh", "scripts/update-skills.sh")
         checker = self.repo / "dist/codex/skills/skills-preflight/scripts/check.sh"
@@ -193,7 +248,8 @@ class PreflightTests(unittest.TestCase):
         self.assertIn("導入確認のファイルを確認", result.stdout + result.stderr)
 
     def test_update_wrappers_resolve_aliases_from_target_ids(self) -> None:
-        for target, alias in (("claude-code", "claude-runtime"), ("codex", "codex-runtime")):
+        for target, alias in (("claude-code", "claude-runtime"), ("codex", "codex-runtime"),
+                              ("antigravity", "antigravity")):
             with self.subTest(target=target):
                 script = self.repo / f"dist/{target}/skills/skills-update/scripts/update.sh"
                 result = subprocess.run(

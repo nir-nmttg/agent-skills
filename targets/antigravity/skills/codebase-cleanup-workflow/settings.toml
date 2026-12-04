@@ -1,0 +1,3 @@
+shared_scripts = ["git_state.py", "workflow.py"]
+target_scripts = ["run_hydrogen.py"]
+requires = ["delegate-verification"]

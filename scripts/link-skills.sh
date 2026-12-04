@@ -2,7 +2,7 @@
 # 生成済みの製品を一括でリンクする。生成・依存解決は保守側で済ませる。
 set -euo pipefail
 
-usage='使い方: scripts/link-skills.sh [--all | --claude | --codex | --登録別名] [--context-1m]'
+usage='使い方: scripts/link-skills.sh [--all | --claude | --codex | --antigravity | --登録別名] [--context-1m]'
 if (( $# == 1 )) && [[ $1 == -h || $1 == --help ]]; then echo "$usage"; exit 0; fi
 usage_error() { echo "$usage" >&2; exit 2; }
 selection= context_1m=false
@@ -14,7 +14,6 @@ for option in "$@"; do
     *) usage_error ;;
   esac
 done
-selection=${selection:-all}
 
 root=$(cd -P "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)
 lib="$root/scripts/dist-common.sh"
@@ -39,9 +38,18 @@ for file in .agent-skills-root dist/targets.tsv scripts/dist-common.sh scripts/u
     exit 1
   fi
 done
+# 以前の update-skills.sh は暗黙の既定値を --all にして、ロックを引き継いで新版へ渡す。
+# その呼び出しだけは既存2製品を維持する。新版の明示的な --all は marker で区別する。
+if [[ $selection == all ]]; then
+  if [[ ${AGENT_SKILLS_LINK_LOCK:-} == "$root" && ${AGENT_SKILLS_LINK_ALL_PRODUCTS:-} != 1 ]]; then
+    selection=
+  else
+    export AGENT_SKILLS_LINK_ALL_PRODUCTS=1
+  fi
+fi
 dist_lock_checkout "$root" "$0" "$@" || exit 1
 registry="$root/dist/targets.tsv"
-if [[ $selection != all ]] && ! dist_find_target "$registry" "$selection"; then
+if [[ -n $selection && $selection != all ]] && ! dist_find_target "$registry" "$selection"; then
   echo "登録されていない製品です: $selection" >&2
   exit 2
 fi
@@ -50,13 +58,18 @@ fi
 plan=$(mktemp "${TMPDIR:-/tmp}/agent-skills-links.XXXXXX")
 trap 'rm -f "$plan"' EXIT
 codex_config= claude_settings=
+selected_product() {
+  local id=$1 alias=$2
+  [[ $selection == all || $selection == "$alias" ||
+    ( -z $selection && ( $id == claude-code || $id == codex ) ) ]]
+}
 prepare_product() {
   local id=$1 alias=$2
   if $context_1m && [[ $alias == context-1m ]]; then
     echo '製品の別名 context-1m が導入オプションと重複しています。' >&2
     return 1
   fi
-  [[ $selection == all || $selection == "$alias" ]] || return 0
+  selected_product "$id" "$alias" || return 0
   dist_destination "$3" "$4" "$5" >/dev/null && dist_destination "$6" "$7" "$8" >/dev/null || {
     echo "$alias の導入先に HOME または設定ディレクトリが必要です。" >&2; return 1
   }
@@ -133,7 +146,7 @@ clean_links() {
 
 install_product() {
   local id=$1 alias=$2 skill_dir agent_dir product kind name agent_conflict=false
-  [[ $selection == all || $selection == "$alias" ]] || return 0
+  selected_product "$id" "$alias" || return 0
   skill_dir=$(dist_destination "$3" "$4" "$5") || return 1
   agent_dir=$(dist_destination "$6" "$7" "$8") || return 1
   mkdir -p "$skill_dir" "$agent_dir" || return 1

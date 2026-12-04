@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # スキルとサブエージェントの description の文字数を数え、上限を超えたものがないかを確かめる。
-# Claude / Codex 別に、自動選択される description の文字数も出す。
+# Claude Code / Codex / Antigravity 別に、自動選択される description の文字数も出す。
 #
 # 使い方: scripts/check-descriptions.sh
 #   - 1 行に「種類（auto / manual / agent） 文字数/上限 名前」を出力する
@@ -26,14 +26,15 @@ repo_root=$(cd -P "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)
 over=0
 claude_context=0
 codex_context=0
-for f in "$repo_root"/dist/claude-code/skills/*/SKILL.md "$repo_root"/dist/codex/skills/*/SKILL.md; do
+antigravity_context=0
+for f in "$repo_root"/dist/claude-code/skills/*/SKILL.md "$repo_root"/dist/codex/skills/*/SKILL.md "$repo_root"/dist/antigravity/skills/*/SKILL.md; do
   [[ -f "$f" ]] || continue
   name=$(basename "$(dirname "$f")")
-  if [[ "$f" == "$repo_root"/dist/codex/* ]]; then
-    name="codex/$name"
-  else
-    name="claude/$name"
-  fi
+  case "$f" in
+    "$repo_root"/dist/codex/*) name="codex/$name"; target=codex ;;
+    "$repo_root"/dist/antigravity/*) name="antigravity/$name"; target=antigravity ;;
+    *) name="claude/$name"; target=claude ;;
+  esac
   frontmatter=$(awk '/^---$/ { n++; next } n == 1' "$f")
   desc=$(sed -n 's/^description:[[:space:]]*//p' <<<"$frontmatter")
   if [[ $desc == \"* ]]; then
@@ -47,11 +48,11 @@ for f in "$repo_root"/dist/claude-code/skills/*/SKILL.md "$repo_root"/dist/codex
     kind=manual limit=$manual_limit
   else
     kind=auto limit=$auto_limit
-    if [[ "$name" == codex/* ]]; then
-      codex_context=$((codex_context + ${#desc}))
-    else
-      claude_context=$((claude_context + ${#desc}))
-    fi
+    case $target in
+      codex) codex_context=$((codex_context + ${#desc})) ;;
+      antigravity) antigravity_context=$((antigravity_context + ${#desc})) ;;
+      claude) claude_context=$((claude_context + ${#desc})) ;;
+    esac
   fi
   mark=""
   if (( ${#desc} > limit )); then
@@ -59,7 +60,7 @@ for f in "$repo_root"/dist/claude-code/skills/*/SKILL.md "$repo_root"/dist/codex
     over=1
   fi
   # Codex の openai.yaml は short_description・default_prompt を必須とし、display_name を禁止する
-  if [[ "$name" == codex/* ]]; then
+  if [[ $target == codex ]]; then
     for key in short_description default_prompt; do
       if [[ ! -f "$ui_config" ]] || ! grep -Eq "^[[:space:]]+${key}:[[:space:]]*[^[:space:]]" "$ui_config"; then
         mark+="  ← openai.yaml に ${key} がない"
@@ -99,6 +100,6 @@ for f in "$repo_root"/dist/claude-code/agents/*.md; do
   fi
   printf '%-6s %3d/%d  %s%s\n' agent "${#desc}" "$manual_limit" "claude-agent/$file_name" "$mark"
 done
-echo "自動選択用 description の合計: Claude ${claude_context} 文字 / Codex ${codex_context} 文字 / Claude のサブエージェント ${agent_context} 文字"
+echo "自動選択用 description の合計: Claude ${claude_context} 文字 / Codex ${codex_context} 文字 / Antigravity ${antigravity_context} 文字 / Claude のサブエージェント ${agent_context} 文字"
 
 exit "$over"
