@@ -3,8 +3,7 @@
 # 悪意のある回避（sh -c で包むなど）は想定しない。監視はメインのセッションの権限（auto モードの分類器など）に任せる。
 #
 # 標準入力に hook の JSON を受け取り、許可なら終了コード 0、止めるなら理由を標準エラーに出して終了コード 2 で終わる。
-# 作業場所として認めるのは、Claude Code の新旧どちらかの実行フォルダの置き場所のうち、
-# prepare.sh で準備済み（repo と worktree がある）の実行フォルダだけ。
+# 作業場所として認めるのは、実行ルートの下で prepare.sh により準備済み（repo と worktree がある）の実行フォルダだけ。
 # - Edit / Write: 実体のパスが worktree の中（.git を除く）でなければ止める。リンクした依存フォルダは実体がもとのリポジトリなので止まる
 # - Grep / Glob: path が実行フォルダの中でなければ止める（省略するとメインの作業フォルダが対象になるので止める）。
 #   読み取りだけなので、リンクした依存フォルダ（実体はもとのリポジトリ）の中も見かけのパスで判定して通す
@@ -26,26 +25,20 @@ tool=$(field .tool_name) || exit 2
 cwd=$(field .cwd) || exit 2
 
 root=$(runs_root) || deny "delegate-implementation の guard.sh: 実行フォルダの置き場所を決められないため止めました"
-legacy_root=$(runs_root --legacy) || deny "delegate-implementation の guard.sh: 旧名の実行フォルダの置き場所を決められないため止めました"
-root_real=$(cd -P "$root" 2>/dev/null && pwd) || root_real=""
-legacy_real=$(cd -P "$legacy_root" 2>/dev/null && pwd) || legacy_real=""
-[[ -n $root_real || -n $legacy_real ]] || deny "実行フォルダの置き場所 $root がありません。prepare.sh で準備した worktree で作業してください"
+root_real=$(cd -P "$root" 2>/dev/null && pwd) ||
+  deny "実行フォルダの置き場所 $root がありません。prepare.sh で準備した worktree で作業してください"
 
 # real <path>  実体のパスを出力する（相対パスは hook の cwd から）
 real() { [[ $1 == /* ]] && real_path "$1" || (cd "${cwd:-$PWD}" 2>/dev/null && real_path "$1"); }
 
 # run_of <実体のパス>  そのパスを含む、準備済みの実行フォルダを出力する
 run_of() {
-  local p=$1 base run
-  for base in "$root_real" "$legacy_real"; do
-    [[ -n $base && $p == "$base"/* ]] || continue
-    run=${p#"$base"/}
-    run=${run%%/*}
-    [[ -n $run && -f $base/$run/repo && -d $base/$run/worktree ]] || continue
-    printf '%s\n' "$base/$run"
-    return 0
-  done
-  return 1
+  local p=$1 run
+  [[ $p == "$root_real"/* ]] || return 1
+  run=${p#"$root_real"/}
+  run=${run%%/*}
+  [[ -n $run && -f $root_real/$run/repo && -d $root_real/$run/worktree ]] || return 1
+  printf '%s\n' "$root_real/$run"
 }
 
 workplace_hint="作業場所は prompt.md の「作業場所（worktree）」です"
@@ -71,10 +64,9 @@ case $tool in
     abs=$(sed -E -e 's#/+#/#g' -e ':a' -e 's#/\./#/#' -e 'ta' -e 's#/\.$##' <<<"$abs")
     lexical_ok=""
     if [[ /$abs/ != */../* ]]; then
-      for base in "$root_real" "$legacy_real" "$root" "$legacy_root"; do
-        [[ -n $base && $abs == "$base"/* ]] || continue
-        canonical=$(cd -P "$base" 2>/dev/null && pwd) || continue
-        if run_of "$canonical/${abs#"$base"/}" >/dev/null; then
+      for base in "$root_real" "$root"; do
+        [[ $abs == "$base"/* ]] || continue
+        if run_of "$root_real/${abs#"$base"/}" >/dev/null; then
           lexical_ok=1
           break
         fi

@@ -14,7 +14,6 @@ sys.path.insert(0, str(HERE))
 from git_state import skills_checkout, diff, disable_filters, git, repository, rev, snapshot
 
 ARTIFACTS = skills_checkout() / "artifacts" / "delegate-implementation"
-LEGACY_ARTIFACTS = ARTIFACTS.with_name("luna-implementation")
 
 
 def prepare(directory):
@@ -120,8 +119,7 @@ def main():
             prepare(args.cd)
         else:
             run = args.run_dir.resolve(strict=True)
-            run_roots = (ARTIFACTS.resolve(), LEGACY_ARTIFACTS.resolve())
-            if run.parent not in run_roots or not (run / "worktree.json").is_file():
+            if run.parent != ARTIFACTS.resolve() or not (run / "worktree.json").is_file():
                 raise ValueError("prepare で作った実行フォルダを指定してください")
             with (run / "worktree.lock").open("a") as lock:
                 fcntl.flock(lock, fcntl.LOCK_EX)

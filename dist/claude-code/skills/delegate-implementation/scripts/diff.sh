@@ -11,7 +11,7 @@ usage() { sed -n '4,4p' "$0" | sed 's/^# \{0,1\}//' >&2; exit 1; }
 source "$(dirname "$0")/lib.sh"
 
 (($# == 1)) || usage
-run_dir=$(cd -P "$1" && pwd)
+run_dir=$(run_path "$1") || exit 1
 wt=$run_dir/worktree
 [[ -f $run_dir/repo && -d $wt ]] || { echo "エラー: worktree がありません（prepare.sh で準備していないか、反映・破棄済み）" >&2; exit 1; }
 

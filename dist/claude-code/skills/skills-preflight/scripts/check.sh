@@ -135,28 +135,13 @@ agent_users="delegate-exploration, delegate-implementation, delegate-verificatio
 unlinked_agents=()
 occupied_links=()
 can_link=false
-# 同名のファイルや別の有効なリンクは link-skills.sh が保護する。
-is_known_legacy_link() {
-  local link=$1 kind=$2 current
-  [[ -L $link ]] || return 1
-  current=$(readlink "$link" 2>/dev/null) || return 1
-  dist_is_legacy_link "$repo_root" "$DIST_ID" "$kind" "${link##*/}" "$current"
-}
+# 同名の項目は、リンクが切れていても link-skills.sh が保護する。
 record_missing_link() {
-  local link=$1 kind=skills
-  [[ $link == "$agents_dir/"* ]] && kind=agents
-  if [[ -L $link ]]; then
-    if is_known_legacy_link "$link" "$kind"; then
-      # link-skills.sh が確認できる旧配置だけを自動移行候補にする。
-      can_link=true
-    else
-      # 出所のわからない切れたリンクも、同名項目がある状態として保護する。
-      occupied_links+=("$link")
-    fi
-  elif [[ ! -e $link ]]; then
-    can_link=true
-  else
+  local link=$1
+  if [[ -L $link || -e $link ]]; then
     occupied_links+=("$link")
+  else
+    can_link=true
   fi
 }
 for f in "$agents_src"/*.md; do
@@ -259,7 +244,7 @@ else
   add links ng "\`$link_dir\` へのリンク" "未リンク: ${unlinked[*]}" "$skill_link_users"
 fi
 if $can_link; then
-  fixes+=("- 未作成または切れたリンクは \`$repo_root/scripts/link-skills.sh --$link_alias\`$link_note で作成する。")
+  fixes+=("- 未作成のリンクは \`$repo_root/scripts/link-skills.sh --$link_alias\`$link_note で作成する。")
 fi
 for occupied in ${occupied_links[@]+"${occupied_links[@]}"}; do
   fixes+=("- \`$occupied\` の内容とリンク先を確認する。このスキル集に切り替える場合は同名の項目を退避してから \`$repo_root/scripts/link-skills.sh --$link_alias\`$link_note を実行する。")

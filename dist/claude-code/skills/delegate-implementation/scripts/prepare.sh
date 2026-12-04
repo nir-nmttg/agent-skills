@@ -26,15 +26,9 @@ done
 
 script_dir=$(cd -P "$(dirname "$0")" && pwd)
 [[ -d $run_dir ]] || { echo "エラー: 実行フォルダ $run_dir がありません" >&2; exit 1; }
-run_dir=$(cd -P "$run_dir" && pwd)
+run_dir=$(run_path "$run_dir") || exit 1
 [[ -s $run_dir/task.md ]] || { echo "エラー: $run_dir/task.md がないか空です" >&2; exit 1; }
 [[ ! -e $run_dir/repo ]] || { echo "エラー: この実行フォルダは準備済みです。続きは同じ Haiku に SendMessage で頼むか、新しい実行フォルダを作ってください" >&2; exit 1; }
-root=$(runs_root) || exit 1
-legacy_root=$(runs_root --legacy) || exit 1
-root_real=$(cd -P "$root" 2>/dev/null && pwd) || root_real=""
-legacy_real=$(cd -P "$legacy_root" 2>/dev/null && pwd) || legacy_real=""
-[[ -n $root_real && $run_dir == "$root_real"/* || -n $legacy_real && $run_dir == "$legacy_real"/* ]] ||
-  { echo "エラー: 実行フォルダが $root の下にありません（guard.sh が作業場所として認めません）。new-run.sh で作ってください" >&2; exit 1; }
 
 # haiku-implementer の hook は、ユーザー用のスキルのリンクから guard.sh を呼ぶ。リンクが別の場所を指していると、
 # 古い guard.sh が動いたり、見つからずにすべての操作が止まったりするので、先に確かめる

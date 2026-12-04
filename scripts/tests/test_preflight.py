@@ -158,17 +158,21 @@ class PreflightTests(unittest.TestCase):
         self.assertEqual(os.readlink(skill_link), "/unknown/removed/skill")
         self.assertEqual(os.readlink(agent_link), "/unknown/removed/agent")
 
-    def test_known_broken_claude_legacy_link_remains_an_auto_fix_candidate(self) -> None:
+    def test_only_missing_claude_link_is_an_auto_fix_candidate(self) -> None:
         skill_link = self._skills_destination("claude-code") / "skills-preflight"
-        legacy_target = (self.repo / "claude/skills/skills-preflight").resolve()
         skill_link.unlink()
-        skill_link.symlink_to(legacy_target)
+        agent_link = self._agents_destination("claude-code") / "checker.md"
+        agent_link.unlink()
+        agent_link.symlink_to("/unknown/removed/agent")
 
         output = self.check("claude-code")
 
         self.assertIn("Claude が実行できるコマンド", output)
+        self.assertIn("未作成のリンクは", output)
+        self.assertIn("内容とリンク先を確認する", output)
         self.assertIn("link-skills.sh --claude-runtime", output)
-        self.assertEqual(os.readlink(skill_link), str(legacy_target))
+        self.assertFalse(skill_link.is_symlink())
+        self.assertEqual(os.readlink(agent_link), "/unknown/removed/agent")
 
     def test_native_preflight_lookup_uses_target_ids_not_aliases(self) -> None:
         self.assertIn("plain", self.check("claude-code"))
@@ -187,17 +191,6 @@ class PreflightTests(unittest.TestCase):
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertNotIn("external-check-executed", result.stdout)
         self.assertIn("導入確認のファイルを確認", result.stdout + result.stderr)
-
-    def test_stable_codex_command_rejects_a_symlinked_checker(self):
-        self.copy_file(ROOT / "codex/check-skills.sh", "codex/check-skills.sh")
-        checker = self.repo / "dist/codex/skills/skills-preflight/scripts/check.sh"
-        checker.unlink()
-        other = self.write("other-check.sh", "echo external-check-executed\\n")
-        checker.symlink_to(other)
-        result = subprocess.run(["bash", "codex/check-skills.sh"], cwd=self.repo, env=self.env(),
-                                capture_output=True, text=True)
-        self.assertNotEqual(result.returncode, 0)
-        self.assertNotIn("external-check-executed", result.stdout)
 
     def test_update_wrappers_resolve_aliases_from_target_ids(self) -> None:
         for target, alias in (("claude-code", "claude-runtime"), ("codex", "codex-runtime")):

@@ -38,7 +38,7 @@ put() {
 
 overall=0
 for run_dir in "$@"; do
-  run_dir=$(cd -P "$run_dir" && pwd)
+  run_dir=$(run_path "$run_dir") || exit 1
   wt=$run_dir/worktree
   echo "## $(basename "$run_dir")"
   if [[ ! -f $run_dir/repo || ! -d $wt ]]; then

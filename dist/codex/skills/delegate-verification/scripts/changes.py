@@ -12,7 +12,6 @@ sys.path.insert(0, str(HERE))
 from git_state import skills_checkout, diff, git, repository, rev, snapshot
 
 ARTIFACTS = skills_checkout() / "artifacts" / "delegate-verification"
-LEGACY_ARTIFACTS = ARTIFACTS.with_name("luna-check")
 
 
 def prepare(source):
@@ -35,7 +34,7 @@ def prepare(source):
 
 def check(run):
     run = run.resolve(strict=True)
-    if run.parent not in (ARTIFACTS.resolve(), LEGACY_ARTIFACTS.resolve()):
+    if run.parent != ARTIFACTS.resolve():
         raise ValueError("prepare で作った実行フォルダを指定してください")
     before = json.loads((run / "before.json").read_text(encoding="utf-8"))
     if "repo" not in before:
