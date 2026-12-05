@@ -235,6 +235,10 @@ class PreflightTests(unittest.TestCase):
                 self.assertIn("対応: high/xhigh", output)
                 if product == "antigravity":
                     self.assertIn("opus (claude, claude-opus-5-5): ログイン済み", output)
+                elif product == "codex":
+                    self.assertIn("astra (agent, gpt-6.2-astra): Codex のサブエージェント一覧で astra-reviewer を確認", output)
+                    self.assertIn("sol (agent, gpt-6.2-sol): Codex のサブエージェント一覧で sol-reviewer を確認", output)
+                    self.assertIn("opus (claude, claude-opus-5-5): ログイン済み", output)
 
     def test_antigravity_skills_query_is_skipped_before_cli_1514(self) -> None:
         output = self.check("antigravity", {"AGY_VERSION": "1.5.13"})

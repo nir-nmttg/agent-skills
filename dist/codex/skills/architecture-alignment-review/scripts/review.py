@@ -1,11 +1,11 @@
 #!/usr/bin/env python3
-"""Codex CLI で設計・設計との整合・実装差分をレビューする。"""
+"""設計・設計との整合・実装差分のレビュー入力を固定し、外部 CLI 起動とサブエージェント結果の記録を行う。"""
 import argparse
 from concurrent.futures import ThreadPoolExecutor
+from contextlib import contextmanager
 import json
 import os
 from pathlib import Path
-import shutil
 import subprocess
 import sys
 from tempfile import TemporaryDirectory, mkdtemp
@@ -89,6 +89,61 @@ def commit_source(repo, commit, destination):
         filters = disable_filters(repo)
         git(repo, *filters, "read-tree", commit, index=index)
         git(repo, *filters, "checkout-index", "--all", "--prefix=" + str(destination) + "/", index=index)
+
+
+@contextmanager
+def run_lock(run):
+    with (run / "run.lock").open("a+b") as lock:
+        if os.name == "nt":
+            import msvcrt
+            lock.seek(0)
+            msvcrt.locking(lock.fileno(), msvcrt.LK_LOCK, 1)
+            try:
+                yield
+            finally:
+                lock.seek(0)
+                msvcrt.locking(lock.fileno(), msvcrt.LK_UNLCK, 1)
+        else:
+            import fcntl
+            fcntl.flock(lock, fcntl.LOCK_EX)
+            try:
+                yield
+            finally:
+                fcntl.flock(lock, fcntl.LOCK_UN)
+
+
+def save_results(run, updates, requested_effort=None):
+    with run_lock(run):
+        status_path = run / "status.json"
+        results_path = run / "results.json"
+        status = {}
+        if status_path.is_file():
+            saved_status = json.loads(status_path.read_text(encoding="utf-8"))
+            if isinstance(saved_status, dict):
+                status.update(saved_status)
+        rows = {}
+        previous_effort = None
+        if results_path.is_file():
+            saved_results = json.loads(results_path.read_text(encoding="utf-8"))
+            if isinstance(saved_results, dict):
+                previous_effort = saved_results.get("requested_effort")
+                for row in saved_results.get("results", []):
+                    if isinstance(row, dict) and isinstance(row.get("reviewer"), str):
+                        rows[row["reviewer"]] = row
+        for name, row in updates.items():
+            status[name] = row.get("status") == "completed"
+            rows[name] = row
+        payload = {
+            "requested_effort": requested_effort or previous_effort,
+            "results": list(rows.values()),
+        }
+        tmp_results = run / "results.tmp"
+        tmp_results.write_text(json.dumps(payload, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
+        tmp_results.replace(results_path)
+        tmp_status = run / "status.tmp"
+        tmp_status.write_text(json.dumps(status, ensure_ascii=False) + "\n", encoding="utf-8")
+        tmp_status.replace(status_path)
+    return status
 
 
 def prepare(args):
@@ -226,6 +281,8 @@ def prepare(args):
     (run / "prompt.md").write_text(prompt, encoding="utf-8")
     data["scope"] = scope
     (run / "review.json").write_text(json.dumps(data, ensure_ascii=False) + "\n", encoding="utf-8")
+    for name in team:
+        (run / name).mkdir(exist_ok=True)
     print(run)
 
 
@@ -251,104 +308,124 @@ def prior_materials(run):
 
 
 def previous_result(run, requested=None):
-    attempts = sorted(run.glob("review-*/status.json"), key=lambda path: path.stat().st_mtime, reverse=True)
-    for attempt in attempts:
-        results = json.loads(attempt.read_text(encoding="utf-8"))
+    status_files = [path for path in [run / "status.json", *run.glob("review-*/status.json")] if path.is_file()]
+    status_files.sort(key=lambda path: path.stat().st_mtime_ns, reverse=True)
+    for status_file in status_files:
+        results = json.loads(status_file.read_text(encoding="utf-8"))
         for model, completed in results.items():
             if completed and (requested is None or model == requested):
-                for answer in (attempt.parent / (model + ".md"), attempt.parent / model / "answer.md"):
-                    if answer.is_file() and answer.stat().st_size:
+                for answer in (status_file.parent / model / "answer.md", status_file.parent / (model + ".md")):
+                    if not answer.is_symlink() and answer.is_file() and answer.stat().st_size:
                         return model, answer
     raise ValueError("指定できる担当の完了記録と回答がそろっていません。前回の結果を確認してください")
 
 
-def run_one(run, results, source, model, effort, prompt, available, catalog_error, native_access):
-    if not native_access or model not in MODELS:
-        return invoke(model, prompt, effort, results, available, catalog_error, product="codex")
-    if not shutil.which("codex"):
-        return {"reviewer": model, "provider": "codex", "model": MODELS[model],
-                "requested_effort": effort, "effort": effort, "effective_effort": effort,
-                "status": "unavailable", "reason": "codex CLI が見つかりません"}
-    answer = results / (model + ".md")
-    args = [
-        "codex", "exec", "--ignore-user-config", "--ephemeral", "--sandbox", "read-only",
-        "--skip-git-repo-check", "--cd", source, "--model", MODELS[model],
-        "-c", f'model_reasoning_effort="{effort}"',
-        "-c", "model_context_window=1000000", "-c", "model_auto_compact_token_limit=900000",
-        "-c", 'approval_policy="never"', "-c", "project_doc_max_bytes=0",
-        "-c", "skills.include_instructions=false", "-c", "skills.bundled.enabled=false",
-        "-c", "features.plugins=false", "-c", "features.apps=false", "-c", "features.hooks=false",
-        "-c", "agents.enabled=false", "--json", "--output-last-message", str(answer), "-",
-    ]
-    env = {**os.environ, "GIT_CEILING_DIRECTORIES": str(run)}
-    native_prompt = (prompt + f"\n\nコードの追加確認先: {source}\n"
-                     "必要なコード・テスト・文書をこの checkout から読み取り専用で参照できます。")
-    with (results / (model + ".jsonl")).open("wb") as events, \
-            (results / (model + ".log")).open("wb") as log:
-        try:
-            process = subprocess.run(args, input=native_prompt.encode("utf-8"), stdout=events, stderr=log, env=env)
-        except OSError as error:
-            return {"reviewer": model, "provider": "codex", "model": MODELS[model],
-                    "requested_effort": effort, "effort": effort, "effective_effort": effort,
-                    "status": "failed", "reason": str(error)}
-    complete = process.returncode == 0 and answer.is_file() and bool(answer.read_text(encoding="utf-8").strip())
-    return {"reviewer": model, "provider": "codex", "model": MODELS[model],
-            "requested_effort": effort, "effort": effort, "effective_effort": effort,
-            "status": "completed" if complete else "failed"}
+def resolve_effort_value(cli_value, required=True):
+    root_effort = active_effort()
+    cli_effort = normalize_effort(cli_value)
+    if root_effort and cli_effort and cli_effort != root_effort:
+        raise ValueError("--effort が現在のルートの推論レベルと一致していません")
+    effort = root_effort or cli_effort
+    if required and not effort:
+        raise ValueError("現在の推論レベルを取得できません。ルートと同じ値を --effort で指定してください")
+    return effort
 
 
 def review(args):
     run = args.run_dir.resolve(strict=True)
     data = load_run(run)
-    root_effort = active_effort()
-    cli_effort = normalize_effort(args.effort)
-    if root_effort and cli_effort and cli_effort != root_effort:
-        raise ValueError("--effort が現在のルートの推論レベルと一致していません")
-    effort = root_effort or cli_effort
+    effort = resolve_effort_value(args.effort, required=True)
     check_current(data)
     team = planned_reviewers(data)
-    legacy_run = "reviewers" not in data
     if args.only:
         if args.only not in candidates("codex", data["kind"]):
             raise ValueError(f"{args.only} はこのレビューで選べる reviewer ではありません")
         if (data.get("workflow_fixed") or data.get("followup")) and args.only not in team:
             raise ValueError("この実行の担当一覧から選んでください")
+        if args.only in MODELS:
+            raise ValueError(f"{args.only} は Codex のサブエージェント（{args.only}-reviewer）から起動してください")
         models = (args.only,)
-    elif legacy_run and data["followup"]:
-        models = (previous_result(Path(data["followup"]))[0],)
     else:
-        models = tuple(team)
-    if not effort:
-        raise ValueError("現在の推論レベルを取得できません。ルートと同じ値を --effort で指定してください")
-    results = Path(mkdtemp(prefix="review-", dir=run))
-    print(f"推論レベル: {effort} / 担当: {', '.join(models)}", flush=True)
-    print(f"保存先: {results}", flush=True)
-    available, catalog_error = get_agy_availability(resolve_agy(), list(models), results, "codex")
+        models = tuple(name for name in team if name not in MODELS)
+        if not models:
+            native = "・".join(team)
+            raise ValueError(f"この実行の担当（{native}）は Codex のサブエージェントから起動してください")
+    print(f"推論レベル: {effort} / 外部担当: {', '.join(models)}", flush=True)
+    print(f"保存先: {run}", flush=True)
+    available, catalog_error = get_agy_availability(resolve_agy(), list(models), run, "codex")
     prompt = (run / "prompt.md").read_text(encoding="utf-8")
-    native_access = legacy_run or len(team) == 1 or (data.get("workflow_fixed") and all(name in MODELS for name in team))
     with ThreadPoolExecutor(max_workers=len(models)) as executor:
         pending = {
-            model: executor.submit(run_one, run, results, data["source"], model, effort,
-                                   prompt, available, catalog_error, native_access)
+            model: executor.submit(invoke, model, prompt, effort, run, available, catalog_error, product="codex")
             for model in models
         }
         rows = {model: future.result() for model, future in pending.items()}
-    status = {model: row.get("status") == "completed" for model, row in rows.items()}
-    for model, completed in status.items():
-        answer = results / model / "answer.md" if (results / model).is_dir() else results / (model + ".md")
-        row = rows[model]
+    for model, row in rows.items():
+        completed = row.get("status") == "completed"
+        answer = run / model / "answer.md"
         detail = row.get("reason")
         note = ""
         if row.get("requested_effort") and row.get("effective_effort") and row["requested_effort"] != row["effective_effort"]:
             note = f" [effort={row['requested_effort']}→{row['effective_effort']}]"
         print(f"{model}: {'完了' if completed else '失敗'}{note} / {answer}" + (f" — {detail}" if detail else ""))
     check_current(data)
-    (results / "results.json").write_text(
-        json.dumps({"requested_effort": effort, "results": list(rows.values())}, ensure_ascii=False, indent=2) + "\n",
-        encoding="utf-8",
-    )
-    (results / "status.json").write_text(json.dumps(status) + "\n", encoding="utf-8")
-    return 0 if all(status.values()) else 1
+    save_results(run, rows, requested_effort=effort)
+    return 0 if all(row.get("status") == "completed" for row in rows.values()) else 1
+
+
+def record(args):
+    run = args.run_dir.resolve(strict=True)
+    data = load_run(run)
+    team = planned_reviewers(data)
+    reviewer = args.reviewer
+    if reviewer not in MODELS:
+        raise ValueError(f"{reviewer} は Codex の自社サブエージェントではありません")
+    if reviewer not in candidates("codex", data["kind"]):
+        raise ValueError(f"{reviewer} はこのレビューで選べる reviewer ではありません")
+    if (data.get("workflow_fixed") or data.get("followup")) and reviewer not in team:
+        raise ValueError("この実行の担当一覧から選んでください")
+    effort = resolve_effort_value(args.effort, required=False)
+    check_current(data)
+    folder = run / reviewer
+    folder.mkdir(exist_ok=True)
+    answer = folder / "answer.md"
+    if args.failed:
+        row = {
+            "reviewer": reviewer, "provider": "agent", "model": MODELS[reviewer],
+            "status": "failed",
+        }
+        if args.reason:
+            row["reason"] = args.reason
+    else:
+        if args.answer is not None:
+            if args.answer.is_symlink():
+                raise ValueError(f"回答ファイルには通常ファイルを指定してください: {args.answer}")
+            source_path = args.answer.resolve(strict=True)
+            if not source_path.is_file():
+                raise ValueError(f"回答ファイルが見つかりません: {args.answer}")
+            content = source_path.read_text(encoding="utf-8")
+            if not content.strip():
+                raise ValueError("回答が空のため完了として記録できません")
+            answer.write_text(content, encoding="utf-8")
+        elif args.stdin:
+            content = sys.stdin.read()
+            if not content.strip():
+                raise ValueError("標準入力の回答が空のため完了として記録できません")
+            answer.write_text(content, encoding="utf-8")
+        else:
+            if answer.is_symlink() or not answer.is_file() or not answer.read_text(encoding="utf-8").strip():
+                raise ValueError(f"回答が {answer} に保存されていません")
+        row = {
+            "reviewer": reviewer, "provider": "agent", "model": MODELS[reviewer],
+            "status": "completed",
+        }
+    if effort:
+        row.update(requested_effort=effort, effort=effort, effective_effort=effort)
+    save_results(run, {reviewer: row}, requested_effort=effort)
+    state = "完了" if row["status"] == "completed" else "失敗"
+    detail = f" — {row['reason']}" if row.get("reason") else ""
+    print(f"{reviewer}: {state} / {answer}{detail}")
+    return 0
 
 
 def main():
@@ -369,11 +446,22 @@ def main():
     launch.add_argument("run_dir", type=Path)
     launch.add_argument("--effort", type=effort_arg)
     launch.add_argument("--only")
+    rec = commands.add_parser("record")
+    rec.add_argument("run_dir", type=Path)
+    rec.add_argument("reviewer")
+    source_group = rec.add_mutually_exclusive_group()
+    source_group.add_argument("--answer", type=Path)
+    source_group.add_argument("--stdin", action="store_true")
+    source_group.add_argument("--failed", action="store_true")
+    rec.add_argument("--reason", default="")
+    rec.add_argument("--effort", type=effort_arg)
     args = parser.parse_args()
     try:
         if args.command == "prepare":
             prepare(args)
             return 0
+        if args.command == "record":
+            return record(args)
         return review(args)
     except subprocess.CalledProcessError as error:
         print("Git の確認に失敗しました: " + os.fsdecode(error.stderr or b"").strip(), file=sys.stderr)

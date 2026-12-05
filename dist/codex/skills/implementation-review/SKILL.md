@@ -19,7 +19,16 @@ description: "動作・テスト・指示・文書の意味を変える Git 差�
 
 ```bash
 python3 -I -S -B <review.py> prepare implementation-review <入力ファイル> [--cd <dir>] [--base <ref> | --commit <sha> | --uncommitted]
-python3 -I -S -B <review.py> run <実行フォルダ> [--only <担当>] [--effort <level>]
 ```
 
-実行前に固定した入力と担当を確認し、[起動・再試行の手順](references/run.md) に従う。
+実行前に `prompt.md` と `review.json` の担当を確認し、[起動・記録の手順](references/run.md) で自社担当（サブエージェント）と外部 CLI 担当を並列起動する。外部 CLI 担当には次を使う。
+
+```bash
+python3 -I -S -B <review.py> run <実行フォルダ> --only <外部担当> [--effort <level>]
+```
+
+自社サブエージェントの返答は `<実行フォルダ>/<担当>/answer.md` に保存し、`record` で完了を記録する。
+
+```bash
+python3 -I -S -B <review.py> record <実行フォルダ> <自社担当> [--effort <level>]
+```

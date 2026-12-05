@@ -31,12 +31,12 @@ python3 -I -S -B <workflow.py> baseline <実行フォルダ> <変更前の確認
 2. 変更範囲と確認方法を決める。設計の選択が必要なら `plan-review` の条件に従う。機械的に分けられる編集は `delegate-implementation` に任せてよい。worktree を用意できない場合や編集範囲を保証できない場合は、そのスキルの代替手順を使う。決めた工程の役割を越える変更は切り分ける。設計レビューを行う工程は `prepare plan-review` に `--team astra --team sol` を渡す。
 3. 差分を読み、今回の変更だけを `git add -- <変更したパス>` でステージする。`candidate` に対象パスを渡し、検証するステージの内容を記録する。変更不要ならパスを省く。影響範囲を確認し、出力されたツリー ID と確認結果を `{"tree":"<候補のツリー ID>","checks":{...}}` の形式で記録する。新しい失敗は修正し、重要な契約が維持されたと確認できない変更は保留する。
 4. 差分にレビューで検出できる回帰の余地があれば、工程開始時の SHA を `--base` にし、一括整備の担当を `prepare --team sol --team terra` で指定して `implementation-review` を使う。工程内で確かめた設計適合の観点は再度レビューを起動する理由にしない。差分を修正したらステージと検証対象を記録し直してから、影響範囲を再確認する。
-5. `ready` に検証とレビューの結果を渡す。`--review-record` は `implementation-review` の `status.json` がある結果フォルダを指定する。レビューが不要・未実施なら理由を `--note` に書く。新しい失敗、必要な確認の欠落、検証・レビュー対象からの差分があると止まる。委任分を含む場合は `--delegated` を付け、レビューが完了していなければ保留する。
+5. `ready` に検証とレビューの結果を渡す。`--review-record` は `implementation-review` の `status.json` がある実行フォルダを指定する。レビューが不要・未実施なら理由を `--note` に書く。新しい失敗、必要な確認の欠落、検証・レビュー対象からの差分があると止まる。委任分を含む場合は `--delegated` を付け、レビューが完了していなければ保留する。
 
 ```bash
 python3 -I -S -B <workflow.py> begin <実行フォルダ> <工程番号> [--check <キー>]
 python3 -I -S -B <workflow.py> candidate <実行フォルダ> [--path <変更したパス>]
-python3 -I -S -B <workflow.py> ready <実行フォルダ> <工程の確認.json> --review completed --review-record <レビュー結果フォルダ>
+python3 -I -S -B <workflow.py> ready <実行フォルダ> <工程の確認.json> --review completed --review-record <レビュー実行フォルダ>
 ```
 
 `--path` はリポジトリ相対パスで、複数あれば繰り返す。変更不要なら `ready` で結果だけを記録する。変更をコミットする直前に作業ブランチと工程開始時の SHA を確かめ、この作業場所で並行してブランチやファイルを変えない。確認済みのパスを明示してコミットし、`resume` で親コミットとツリーの一致を確かめて進捗に記録する。

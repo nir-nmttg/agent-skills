@@ -1,6 +1,9 @@
+agents/astra-reviewer.toml
 agents/luna-checker.toml
 agents/luna-explorer.toml
 agents/luna-implementer.toml
+agents/sol-reviewer.toml
+agents/terra-reviewer.toml
 skills/architecture-alignment-refactor/SKILL.md
 skills/architecture-alignment-refactor/agents/openai.yaml
 skills/architecture-alignment-refactor/references/refactoring.md

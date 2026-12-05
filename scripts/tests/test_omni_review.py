@@ -115,6 +115,8 @@ class OmniSetup(unittest.TestCase):
         command.write_text(
             f"#!{sys.executable}\n"
             "import json, pathlib, sys\n"
+            "if sys.argv[1:3] == ['auth', 'status']:\n"
+            "    raise SystemExit(0)\n"
             "model = sys.argv[sys.argv.index('--model') + 1]\n"
             "effort = sys.argv[sys.argv.index('--effort') + 1]\n"
             "assert effort == 'high', effort\n"
@@ -131,12 +133,25 @@ class OmniSetup(unittest.TestCase):
                 self.assertEqual(rows["fable"]["status"], "needs_agent")
                 self.assertEqual(rows["opus"]["status"], "needs_agent")
                 self.assertEqual(rows["fable"]["requested_effort"], "high")
+                self.assertEqual(rows["astra"]["provider"], "codex")
+            elif product == "codex":
+                self.assertEqual(rows["astra"]["provider"], "agent")
+                self.assertEqual(rows["astra"]["status"], "needs_agent")
+                self.assertEqual(rows["sol"]["status"], "needs_agent")
+                self.assertEqual(rows["terra"]["status"], "needs_agent")
+                self.assertEqual(rows["astra"]["requested_effort"], "high")
+                self.assertEqual(rows["fable"]["status"], "failed")
+                self.assertEqual(rows["opus"]["provider"], "claude")
+                self.assertEqual(rows["opus"]["status"], "completed")
+                self.assertEqual(rows["opus"]["requested_effort"], "high")
+                self.assertEqual(rows["opus"]["effective_effort"], "high")
             else:
                 self.assertEqual(rows["fable"]["status"], "failed")
                 self.assertEqual(rows["opus"]["provider"], "claude")
                 self.assertEqual(rows["opus"]["status"], "completed")
                 self.assertEqual(rows["opus"]["requested_effort"], "high")
                 self.assertEqual(rows["opus"]["effective_effort"], "high")
+                self.assertEqual(rows["astra"]["provider"], "codex")
             self.assertEqual(rows["carbon"]["phases"], ["plan"])
             self.assertEqual(rows["neon"]["phases"], ["diff"])
             self.assertEqual(rows["carbon"]["status"], "unavailable")
@@ -158,6 +173,8 @@ class OmniSetup(unittest.TestCase):
         claude.write_text(
             f"#!{sys.executable}\n"
             "import json, sys\n"
+            "if sys.argv[1:3] == ['auth', 'status']:\n"
+            "    raise SystemExit(0)\n"
             "model = sys.argv[sys.argv.index('--model') + 1]\n"
             "effort = sys.argv[sys.argv.index('--effort') + 1]\n"
             "assert effort in ('low', 'medium', 'high', 'xhigh', 'max'), effort\n"
@@ -192,3 +209,63 @@ class OmniSetup(unittest.TestCase):
             self.assertEqual(claude_rows["fable"]["requested_effort"], "high")
             self.assertEqual(claude_rows["carbon"]["requested_effort"], "high")
             self.assertEqual(claude_rows["carbon"]["effective_effort"], "high")
+
+    def test_probe_distinguishes_not_installed_needs_login_and_execution_error(self):
+        # 1) すべて未導入 → unavailable + error_kind=not_installed
+        not_installed = {r["reviewer"]: r for r in map(json.loads, self.cli(
+            "antigravity", "probe.py", "antigravity", "--effort", "high").splitlines())}
+        for name in ("carbon", "neon", "fable", "opus", "astra", "sol"):
+            self.assertEqual(not_installed[name]["status"], "unavailable")
+            self.assertEqual(not_installed[name]["error_kind"], "not_installed")
+            self.assertNotIn("login_command", not_installed[name])
+
+        # 2) 各 CLI は導入済みだが未ログイン（claude auth status / codex login status / agy models が失敗）
+        claude = self.root / "claude"
+        claude.write_text(
+            f"#!{sys.executable}\n"
+            "import sys\n"
+            "if sys.argv[1:3] == ['auth', 'status']:\n"
+            "    raise SystemExit(1)\n"
+            "raise AssertionError('unlogged-in claude should not be invoked')\n")
+        claude.chmod(0o755)
+        codex = self.root / "codex"
+        codex.write_text(
+            f"#!{sys.executable}\n"
+            "import sys\n"
+            "if sys.argv[1:3] == ['login', 'status']:\n"
+            "    raise SystemExit(1)\n"
+            "raise AssertionError('unlogged-in codex should not be invoked')\n")
+        codex.chmod(0o755)
+        agy = self.root / "agy"
+        agy.write_text(
+            f"#!{sys.executable}\n"
+            "import sys\n"
+            "if sys.argv[1:] == ['models']:\n"
+            "    raise SystemExit(1)\n"
+            "raise AssertionError('unlogged-in agy should not be invoked')\n")
+        agy.chmod(0o755)
+
+        unlogged = {r["reviewer"]: r for r in map(json.loads, self.cli(
+            "antigravity", "probe.py", "antigravity", "--effort", "high").splitlines())}
+        for name, cmd in (("fable", "claude auth login"), ("opus", "claude auth login"),
+                          ("astra", "codex login"), ("sol", "codex login"),
+                          ("carbon", "agy"), ("neon", "agy")):
+            self.assertEqual(unlogged[name]["status"], "needs_login")
+            self.assertEqual(unlogged[name]["error_kind"], "needs_login")
+            self.assertEqual(unlogged[name]["login_command"], cmd)
+            self.assertIn(cmd, unlogged[name]["reason"])
+
+        # 3) ログイン済みだが実行エラー（応答不正）→ failed + error_kind=execution_error
+        claude.write_text(
+            f"#!{sys.executable}\n"
+            "import json, sys\n"
+            "if sys.argv[1:3] == ['auth', 'status']:\n"
+            "    raise SystemExit(0)\n"
+            "model = sys.argv[sys.argv.index('--model') + 1]\n"
+            "print(json.dumps(dict(subtype='success', result='WRONG', modelUsage={model: {}})))\n")
+        claude.chmod(0o755)
+        errored = {r["reviewer"]: r for r in map(json.loads, self.cli(
+            "antigravity", "probe.py", "antigravity", "--effort", "high").splitlines())}
+        self.assertEqual(errored["opus"]["status"], "failed")
+        self.assertEqual(errored["opus"]["error_kind"], "execution_error")
+        self.assertNotIn("login_command", errored["opus"])

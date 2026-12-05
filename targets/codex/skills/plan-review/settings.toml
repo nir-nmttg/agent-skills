@@ -3,3 +3,4 @@ default_prompt = "$plan-review を使って、この設計案を提示する前�
 shared_scripts = ["git_state.py", "omni_review.py", "review_providers.py"]
 target_scripts = ["review.py"]
 target_references = ["run.md", "followup.md"]
+agents = ["astra-reviewer.toml", "sol-reviewer.toml", "terra-reviewer.toml"]
