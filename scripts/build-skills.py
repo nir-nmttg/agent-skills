@@ -31,6 +31,9 @@ FORBIDDEN_PLACEHOLDERS = (
 )
 BAD_RELATIVE_SCRIPT_RE = re.compile(r"(?:<[^>\n]+>|\$[A-Za-z_][A-Za-z0-9_]*|\.\.?)/scripts/")
 BACKTICK_REFERENCE_RE = re.compile(r"`(?:(?:\.\./)+[a-z0-9-]+/)?references/[a-zA-Z0-9_.-]+\.md`")
+ENV_VAR_RE = re.compile(r"[A-Z][A-Z0-9_]*_(?:HOME|CONFIG_DIR)")
+LOCATION_PATH_RE = re.compile(r"\.?[a-z][a-z0-9-]*(?:/\.?[a-z][a-z0-9-]*)*")
+RULES_SUBDIR_RE = re.compile(r"\.?[A-Za-z0-9][A-Za-z0-9_.-]*(?:/\.?[A-Za-z0-9][A-Za-z0-9_.-]*)*")
 
 
 def commands_list(value, label):
@@ -139,6 +142,38 @@ def copy_resources(directory, destination):
             copy_file(file, destination / relative)
 
 
+def render_execution(body, name, target_config, target, kind, execution, host_cmds):
+    """execution.md の規約を検査し、{{execution}} スロットへ差し込んだ本文を返す。"""
+    lines = body.splitlines()
+    slots = lines.count(SLOT)
+    if slots != int(execution.is_file()) or body.count(SLOT) != slots:
+        raise ValueError(f"{name}/{target.name}: 実行章と原稿の {SLOT} を1対1で指定してください")
+    if host_cmds and not slots:
+        raise ValueError(f"{name}/{target.name}: host_commands を使うスキルには {SLOT} が必要です")
+    if not slots:
+        return body
+    if lines[-1] != SLOT:
+        raise ValueError(f"{name}: {SLOT} は definition.md の末尾に置いてください")
+    section = execution.read_text(encoding="utf-8").strip()
+    if not section:
+        raise ValueError(f"空の実行章: {execution}")
+    expected_heading = f"## {target_config['display_name']} での実行"
+    if section.splitlines()[0] != expected_heading:
+        raise ValueError(f"{execution}: 先頭行は '{expected_heading}' にしてください")
+    for placeholder in FORBIDDEN_PLACEHOLDERS:
+        if placeholder in section:
+            raise ValueError(f"{execution}: 禁止されたプレースホルダ '{placeholder}' が含まれています")
+    if kind != "claude-code":
+        bad_script = BAD_RELATIVE_SCRIPT_RE.search(section)
+        if bad_script:
+            raise ValueError(f"{execution}: スクリプト参照はスキル相対の scripts/<ファイル名> に統一してください: {bad_script.group(0)}")
+    host_note = target_config.get("host_execution_note")
+    if host_note and host_cmds:
+        formatted = "・".join(f"`{cmd}`" for cmd in host_cmds)
+        section = section + "\n\n" + host_note.replace("{commands}", formatted)
+    return body.replace(SLOT, section)
+
+
 def render_skill(source, target_config, target, kind, output):
     meta, body = definition(source / "definition.md")
     name = meta["name"]
@@ -166,34 +201,7 @@ def render_skill(source, target_config, target, kind, output):
         *commands_list(meta.get("host_commands", []), f"{name}: host_commands"),
         *commands_list(options.get("host_commands", []), f"{options_file}: host_commands"),
     ]
-    execution = native / "execution.md"
-    lines = body.splitlines()
-    slots = lines.count(SLOT)
-    if slots != int(execution.is_file()) or body.count(SLOT) != slots:
-        raise ValueError(f"{name}/{target.name}: 実行章と原稿の {SLOT} を1対1で指定してください")
-    if host_cmds and not slots:
-        raise ValueError(f"{name}/{target.name}: host_commands を使うスキルには {SLOT} が必要です")
-    if slots:
-        if lines[-1] != SLOT:
-            raise ValueError(f"{name}: {SLOT} は definition.md の末尾に置いてください")
-        section = execution.read_text(encoding="utf-8").strip()
-        if not section:
-            raise ValueError(f"空の実行章: {execution}")
-        expected_heading = f"## {target_config['display_name']} での実行"
-        if section.splitlines()[0] != expected_heading:
-            raise ValueError(f"{execution}: 先頭行は '{expected_heading}' にしてください")
-        for placeholder in FORBIDDEN_PLACEHOLDERS:
-            if placeholder in section:
-                raise ValueError(f"{execution}: 禁止されたプレースホルダ '{placeholder}' が含まれています")
-        if kind != "claude-code":
-            bad_script = BAD_RELATIVE_SCRIPT_RE.search(section)
-            if bad_script:
-                raise ValueError(f"{execution}: スクリプト参照はスキル相対の scripts/<ファイル名> に統一してください: {bad_script.group(0)}")
-        host_note = target_config.get("host_execution_note")
-        if host_note and host_cmds:
-            formatted = "・".join(f"`{cmd}`" for cmd in host_cmds)
-            section = section + "\n\n" + host_note.replace("{commands}", formatted)
-        body = body.replace(SLOT, section)
+    body = render_execution(body, name, target_config, target, kind, native / "execution.md", host_cmds)
     dest = output / "skills" / name
     dest.mkdir(parents=True)
     header, ui = make_header(meta, options, kind)
@@ -267,32 +275,31 @@ def registry():
     return result
 
 
+def location_columns(target_id, group, locations, subdir_re=LOCATION_PATH_RE):
+    """配置先グループの環境変数とパスを検証し、TSV 列を返す。"""
+    env = locations.get("env", "-")
+    if env != "-" and not ENV_VAR_RE.fullmatch(env):
+        raise ValueError(f"{target_id}/{group}: 不正な環境変数")
+    for key, pattern in (("default", LOCATION_PATH_RE), ("subdir", subdir_re)):
+        if not pattern.fullmatch(locations[key]):
+            raise ValueError(f"{target_id}/{group}: 不正な配置先")
+    return [env, locations["default"], locations["subdir"]]
+
+
 def registry_row(target):
-    columns = [target["id"], target["alias"]]
+    target_id = target["id"]
+    columns = [target_id, target["alias"]]
     for group in ("skills", "agents"):
-        locations = target[group]
-        env = locations.get("env", "-")
-        if env != "-" and not re.fullmatch(r"[A-Z][A-Z0-9_]*_(?:HOME|CONFIG_DIR)", env):
-            raise ValueError(f"{target['id']}/{group}: 不正な環境変数")
-        for key in ("default", "subdir"):
-            if not re.fullmatch(r"\.?[a-z][a-z0-9-]*(?:/\.?[a-z][a-z0-9-]*)*", locations[key]):
-                raise ValueError(f"{target['id']}/{group}: 不正な配置先")
-        columns.extend([env, locations["default"], locations["subdir"]])
+        columns.extend(location_columns(target_id, group, target[group]))
     rules = target.get("rules")
     if rules is None:
         columns.extend(["-", "-", "-", "-"])
     else:
-        env = rules.get("env", "-")
-        if env != "-" and not re.fullmatch(r"[A-Z][A-Z0-9_]*_(?:HOME|CONFIG_DIR)", env):
-            raise ValueError(f"{target['id']}/rules: 不正な環境変数")
-        if not re.fullmatch(r"\.?[a-z][a-z0-9-]*(?:/\.?[a-z][a-z0-9-]*)*", rules["default"]):
-            raise ValueError(f"{target['id']}/rules: 不正な配置先")
-        if not re.fullmatch(r"\.?[A-Za-z0-9][A-Za-z0-9_.-]*(?:/\.?[A-Za-z0-9][A-Za-z0-9_.-]*)*", rules["subdir"]):
-            raise ValueError(f"{target['id']}/rules: 不正な配置先")
+        columns.extend(location_columns(target_id, "rules", rules, subdir_re=RULES_SUBDIR_RE))
         mode = rules.get("mode")
         if mode not in {"link", "marker"}:
-            raise ValueError(f"{target['id']}/rules: mode は link または marker です")
-        columns.extend([env, rules["default"], rules["subdir"], mode])
+            raise ValueError(f"{target_id}/rules: mode は link または marker です")
+        columns.append(mode)
     return "\t".join(columns)
 
 

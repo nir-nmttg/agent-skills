@@ -141,6 +141,32 @@ def frozen_roster(run: Path, info: dict) -> list[str]:
     return roster
 
 
+def select_followup_roster(
+    product: str,
+    kind: str,
+    previous: Path,
+    previous_info: dict,
+    requested: list[str] | None,
+) -> list[str]:
+    """再レビューの担当を前回担当の部分集合に制限して検証する。"""
+    prev_roster = frozen_roster(previous, previous_info)
+    if not requested:
+        return prev_roster
+    deduped = list(dict.fromkeys(requested))
+    if not set(deduped) <= set(prev_roster):
+        raise ValueError("再レビューの担当は前回の担当（" + "・".join(prev_roster) + "）から選んでください")
+    return validate_roster(product, kind, deduped)
+
+
+def load_frozen_prompt(run: Path, info: dict) -> tuple[str, str]:
+    """固定済みの prompt.md を読み込み、run.json の SHA-256 と照合する。"""
+    prompt = read_text_file(run / "prompt.md", "prompt.md")
+    digest = hashlib.sha256(prompt.encode("utf-8")).hexdigest()
+    if digest != info.get("prompt_sha256"):
+        raise ValueError("準備済みの入力が変更されています。new-run から作り直してください")
+    return prompt, digest
+
+
 def prompt_template(kind: str, followup: bool) -> str:
     filename = "followup-prompt.md" if followup else "review-prompt.md"
     candidates_dirs = []
@@ -207,14 +233,7 @@ def new_run(args: argparse.Namespace) -> None:
         max_depth = MAX_FOLLOWUP_DEPTH[kind]
         if followup_depth > max_depth:
             raise ValueError(f"{kind} の再レビュー上限（最大 {max_depth} 回）を超えています")
-        prev_roster = frozen_roster(previous, previous_info)
-        if args.team:
-            requested = list(dict.fromkeys(args.team))
-            if not set(requested) <= set(prev_roster):
-                raise ValueError("再レビューの担当は前回の担当（" + "・".join(prev_roster) + "）から選んでください")
-            roster = validate_roster(product, kind, requested)
-        else:
-            roster = prev_roster
+        roster = select_followup_roster(product, kind, previous, previous_info, args.team)
     elif args.team:
         roster = validate_roster(product, kind, list(dict.fromkeys(args.team)))
     else:
@@ -384,6 +403,95 @@ def load_reference(repo: Path, value: str, tree: str | None) -> tuple[str, str]:
     return relative, read_text_file(path, relative)
 
 
+def prepare_diff_review(
+    source: Path,
+    args: argparse.Namespace,
+    materials: dict[str, str],
+    *,
+    is_followup: bool,
+    previous_info: dict | None,
+) -> tuple[Path, str, list[str], str, dict]:
+    """差分レビュー用の差分と変更後ソースを収集して materials に追加する。"""
+    patch, staged_patch, changed_paths, scope, diff_metadata = collect_diff(
+        source, args, previous_info=previous_info
+    )
+    diff_key = "fix-diff.patch" if is_followup else "diff.patch"
+    if patch.strip():
+        materials[diff_key] = patch.decode("utf-8", errors="replace")
+    if staged_patch:
+        materials["staged-diff.patch"] = staged_patch.decode("utf-8", errors="replace")
+    repo = Path(diff_metadata["repo"])
+    candidate_tree = diff_metadata["candidate_tree"]
+    for relative in changed_paths:
+        content = tree_text(repo, candidate_tree, relative, max_bytes=MAX_INLINE_SOURCE_BYTES)
+        if content is not None:
+            materials[f"source/{relative}"] = content
+    return repo, candidate_tree, changed_paths, scope, diff_metadata
+
+
+def prepare_plan_review(
+    source: Path,
+    args: argparse.Namespace,
+    materials: dict[str, str],
+    *,
+    is_followup: bool,
+    previous_path: Path | None,
+) -> tuple[Path, str | None, list[str], str, dict]:
+    """設計レビュー用の設計差分と Git メタデータを収集する。"""
+    if args.base or args.commit or args.uncommitted or args.path:
+        raise ValueError("設計レビューでは差分範囲オプションを使いません")
+    try:
+        repo = repository(source)
+        is_git = True
+    except subprocess.CalledProcessError:
+        repo, is_git = source, False
+
+    scope = "要件と設計案の修正確認" if is_followup else "要件と設計案"
+    diff_metadata: dict = {}
+    candidate_tree: str | None = None
+
+    if is_followup and previous_path is not None and (previous_path / "design.md").is_file():
+        prev_design = read_text_file(previous_path / "design.md", "previous design.md")
+        design_diff = "".join(
+            difflib.unified_diff(
+                prev_design.splitlines(keepends=True),
+                materials["design.md"].splitlines(keepends=True),
+                fromfile="a/design.md",
+                tofile="b/design.md",
+            )
+        )
+        if not design_diff:
+            raise ValueError("前回の design.md からの差分がありません。修正を反映してから prepare してください")
+        materials["design.diff"] = design_diff
+
+    if is_git:
+        try:
+            actual_head = git_rev(repo, "HEAD")
+        except subprocess.CalledProcessError:
+            if args.source_head or args.candidate_tree:
+                raise ValueError("未コミットの初期リポジトリでは --source-head / --candidate-tree を使えません")
+            actual_head = None
+        if actual_head is not None:
+            source_head = git_rev(repo, f"{args.source_head or actual_head}^{{commit}}")
+            if source_head != actual_head:
+                raise ValueError(f"HEAD が prepare 前に変わりました: 期待 {source_head}, 現在 {actual_head}")
+            current_tree = snapshot(repo)[1]
+            candidate_tree = checked_tree(repo, args.candidate_tree) if args.candidate_tree else current_tree
+            if args.candidate_tree and candidate_tree != current_tree:
+                raise ValueError(f"worktree の tree が承認済み candidate_tree と異なります: {current_tree}")
+            diff_metadata = {
+                "repo": str(repo),
+                "head": actual_head,
+                "source_head": source_head,
+                "target_commit": None,
+                "candidate_tree": candidate_tree,
+            }
+    elif args.candidate_tree or args.source_head:
+        raise ValueError("--candidate-tree と --source-head は Git checkout でのみ使えます")
+
+    return repo, candidate_tree, [], scope, diff_metadata
+
+
 def prepare(args: argparse.Namespace) -> None:
     run, info = run_path(args.run_dir)
     product = info["product"]
@@ -399,12 +507,10 @@ def prepare(args: argparse.Namespace) -> None:
     if args.team:
         if info.get("team_fixed"):
             raise ValueError("担当一覧は new-run で固定済みです。変更する場合は new-run からやり直してください")
-        requested = list(dict.fromkeys(args.team))
         if previous_path is not None and previous_info is not None:
-            prev_roster = frozen_roster(previous_path, previous_info)
-            if not set(requested) <= set(prev_roster):
-                raise ValueError("再レビューの担当は前回の担当（" + "・".join(prev_roster) + "）から選んでください")
-        info["reviewers"] = validate_roster(product, kind, requested)
+            info["reviewers"] = select_followup_roster(product, kind, previous_path, previous_info, args.team)
+        else:
+            info["reviewers"] = validate_roster(product, kind, list(dict.fromkeys(args.team)))
         info["team_fixed"] = True
 
     source = Path(args.cd or info.get("source") or Path.cwd()).resolve(strict=True)
@@ -422,72 +528,14 @@ def prepare(args: argparse.Namespace) -> None:
             raise ValueError("fixes.md に対応した指摘と修正内容を書いてください")
         materials["fixes.md"] = fixes
 
-    changed_paths: list[str] = []
-    scope = "要件と設計案の修正確認" if is_followup else "要件と設計案"
-    diff_metadata: dict = {}
-    if kind == "plan-review" and (args.base or args.commit or args.uncommitted or args.path):
-        raise ValueError("設計レビューでは差分範囲オプションを使いません")
-
-    try:
-        repo = repository(source)
-        is_git = True
-    except subprocess.CalledProcessError:
-        repo, is_git = source, False
-
-    candidate_tree = None
-    if kind != "plan-review":
-        patch, staged_patch, changed_paths, scope, diff_metadata = collect_diff(
-            source, args, previous_info=previous_info
+    if kind == "plan-review":
+        repo, candidate_tree, changed_paths, scope, diff_metadata = prepare_plan_review(
+            source, args, materials, is_followup=is_followup, previous_path=previous_path
         )
-        diff_key = "fix-diff.patch" if is_followup else "diff.patch"
-        if patch.strip():
-            materials[diff_key] = patch.decode("utf-8", errors="replace")
-        if staged_patch:
-            materials["staged-diff.patch"] = staged_patch.decode("utf-8", errors="replace")
-        repo = Path(diff_metadata["repo"])
-        candidate_tree = diff_metadata["candidate_tree"]
-        for relative in changed_paths:
-            content = tree_text(repo, candidate_tree, relative, max_bytes=MAX_INLINE_SOURCE_BYTES)
-            if content is not None:
-                materials[f"source/{relative}"] = content
     else:
-        if is_followup and previous_path is not None and (previous_path / "design.md").is_file():
-            prev_design = read_text_file(previous_path / "design.md", "previous design.md")
-            design_diff = "".join(
-                difflib.unified_diff(
-                    prev_design.splitlines(keepends=True),
-                    materials["design.md"].splitlines(keepends=True),
-                    fromfile="a/design.md",
-                    tofile="b/design.md",
-                )
-            )
-            if not design_diff:
-                raise ValueError("前回の design.md からの差分がありません。修正を反映してから prepare してください")
-            materials["design.diff"] = design_diff
-        if is_git:
-            try:
-                actual_head = git_rev(repo, "HEAD")
-            except subprocess.CalledProcessError:
-                if args.source_head or args.candidate_tree:
-                    raise ValueError("未コミットの初期リポジトリでは --source-head / --candidate-tree を使えません")
-                actual_head = None
-            if actual_head is not None:
-                source_head = git_rev(repo, f"{args.source_head or actual_head}^{{commit}}")
-                if source_head != actual_head:
-                    raise ValueError(f"HEAD が prepare 前に変わりました: 期待 {source_head}, 現在 {actual_head}")
-                current_tree = snapshot(repo)[1]
-                candidate_tree = checked_tree(repo, args.candidate_tree) if args.candidate_tree else current_tree
-                if args.candidate_tree and candidate_tree != current_tree:
-                    raise ValueError(f"worktree の tree が承認済み candidate_tree と異なります: {current_tree}")
-                diff_metadata = {
-                    "repo": str(repo),
-                    "head": actual_head,
-                    "source_head": source_head,
-                    "target_commit": None,
-                    "candidate_tree": candidate_tree,
-                }
-        elif args.candidate_tree or args.source_head:
-            raise ValueError("--candidate-tree と --source-head は Git checkout でのみ使えます")
+        repo, candidate_tree, changed_paths, scope, diff_metadata = prepare_diff_review(
+            source, args, materials, is_followup=is_followup, previous_info=previous_info
+        )
 
     reference_paths = []
     for value in args.reference:
@@ -600,10 +648,7 @@ def run_reviews(args: argparse.Namespace) -> int:
 
 def run_selected(args: argparse.Namespace, run: Path, info: dict) -> int:
     product = info["product"]
-    prompt = read_text_file(run / "prompt.md", "prompt.md")
-    digest = hashlib.sha256(prompt.encode("utf-8")).hexdigest()
-    if digest != info.get("prompt_sha256"):
-        raise ValueError("準備済みの入力が変更されています。new-run から作り直してください")
+    prompt, digest = load_frozen_prompt(run, info)
     status_path = run / "status.json"
     team = frozen_roster(run, info)
     requested = list(dict.fromkeys(args.only or []))
@@ -649,10 +694,7 @@ def run_selected(args: argparse.Namespace, run: Path, info: dict) -> int:
 def record_native(args: argparse.Namespace) -> int:
     run, info = run_path(args.run_dir)
     product = info["product"]
-    prompt = read_text_file(run / "prompt.md", "prompt.md")
-    digest = hashlib.sha256(prompt.encode("utf-8")).hexdigest()
-    if digest != info.get("prompt_sha256"):
-        raise ValueError("準備済みの入力が変更されています。new-run から作り直してください")
+    _, digest = load_frozen_prompt(run, info)
     reviewer = args.reviewer
     provider, model = reviewer_model(reviewer, product)
     if provider != "agent":
