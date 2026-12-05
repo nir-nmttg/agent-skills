@@ -271,8 +271,6 @@ def render_execution(body, name, target_config, target, kind, execution, host_cm
     slots = lines.count(SLOT)
     if slots != int(execution.is_file()) or body.count(SLOT) != slots:
         raise ValueError(f"{name}/{target.name}: 実行章と原稿の {SLOT} を1対1で指定してください")
-    if host_cmds and not slots:
-        raise ValueError(f"{name}/{target.name}: host_commands を使うスキルには {SLOT} が必要です")
     if not slots:
         return body
     if lines[-1] != SLOT:
@@ -495,6 +493,44 @@ def render(target, output):
     (output / "files.txt").write_text("\n".join(files) + "\n", encoding="utf-8")
 
 
+def _assert_resource_parity(product_roots, skill_name, subdir, label, *, exclude_fn=None, show_diff=False):
+    """CLI 対象製品間で指定リソースディレクトリの構成と内容のバイト一致を検証する。"""
+    present = {
+        tid: root / "skills" / skill_name / subdir
+        for tid, root in product_roots.items()
+        if (root / "skills" / skill_name / subdir).is_dir()
+    }
+    if len(present) < 2:
+        return
+    file_maps = {}
+    for tid, res_dir in present.items():
+        excluded = exclude_fn(tid, skill_name) if exclude_fn else set()
+        file_maps[tid] = {
+            p.relative_to(res_dir): p
+            for p in regular_files(res_dir)
+            if p.name not in excluded
+        }
+    ordered_ids = sorted(file_maps)
+    base_id = ordered_ids[0]
+    base_files = file_maps[base_id]
+    for other_id in ordered_ids[1:]:
+        other_files = file_maps[other_id]
+        if set(base_files) != set(other_files):
+            suffix = (
+                f": {sorted(str(p) for p in set(base_files) ^ set(other_files))}"
+                if show_diff
+                else ""
+            )
+            raise ValueError(
+                f"CLI 共通{label}の構成が {base_id} と {other_id} で一致しません ({skill_name}){suffix}"
+            )
+        for rel, base_path in sorted(base_files.items()):
+            if not filecmp.cmp(base_path, other_files[rel], shallow=False):
+                raise ValueError(
+                    f"CLI 共通{label}の内容が {base_id} と {other_id} で一致しません: {skill_name}/{subdir}/{rel}"
+                )
+
+
 def validate_cli_shared_parity(stage, targets, chosen, write_mode):
     """CLI_COMMANDS と dispatch.py SUBCOMMANDS の整合・実体存在・製品間バイト一致を検証する。"""
     subcommands = load_dispatch_subcommands()
@@ -554,63 +590,12 @@ def validate_cli_shared_parity(stage, targets, chosen, write_mode):
         }
     )
     for skill_name in shared_skills:
-        present = {
-            tid: root / "skills" / skill_name / "scripts"
-            for tid, root in product_roots.items()
-            if (root / "skills" / skill_name / "scripts").is_dir()
-        }
-        if len(present) < 2:
-            continue
-        file_maps = {}
-        for tid, scripts_dir in present.items():
-            excluded = target_only_scripts(tid, skill_name)
-            file_maps[tid] = {
-                p.relative_to(scripts_dir): p
-                for p in regular_files(scripts_dir)
-                if p.name not in excluded
-            }
-        ordered_ids = sorted(file_maps)
-        base_id = ordered_ids[0]
-        base_files = file_maps[base_id]
-        for other_id in ordered_ids[1:]:
-            other_files = file_maps[other_id]
-            if set(base_files) != set(other_files):
-                raise ValueError(
-                    f"CLI 共通スクリプトの構成が {base_id} と {other_id} で一致しません ({skill_name}): "
-                    f"{sorted(str(p) for p in set(base_files) ^ set(other_files))}"
-                )
-            for rel, base_path in sorted(base_files.items()):
-                if not filecmp.cmp(base_path, other_files[rel], shallow=False):
-                    raise ValueError(
-                        f"CLI 共通スクリプトの内容が {base_id} と {other_id} で一致しません: {skill_name}/scripts/{rel}"
-                    )
+        _assert_resource_parity(
+            product_roots, skill_name, "scripts", "スクリプト", exclude_fn=target_only_scripts, show_diff=True
+        )
 
     for skill_name in CLI_SHARED_ASSET_SKILLS:
-        present = {
-            tid: root / "skills" / skill_name / "assets"
-            for tid, root in product_roots.items()
-            if (root / "skills" / skill_name / "assets").is_dir()
-        }
-        if len(present) < 2:
-            continue
-        file_maps = {
-            tid: {p.relative_to(assets_dir): p for p in regular_files(assets_dir)}
-            for tid, assets_dir in present.items()
-        }
-        ordered_ids = sorted(file_maps)
-        base_id = ordered_ids[0]
-        base_files = file_maps[base_id]
-        for other_id in ordered_ids[1:]:
-            other_files = file_maps[other_id]
-            if set(base_files) != set(other_files):
-                raise ValueError(
-                    f"CLI 共通 assets の構成が {base_id} と {other_id} で一致しません ({skill_name})"
-                )
-            for rel, base_path in sorted(base_files.items()):
-                if not filecmp.cmp(base_path, other_files[rel], shallow=False):
-                    raise ValueError(
-                        f"CLI 共通 assets の内容が {base_id} と {other_id} で一致しません: {skill_name}/assets/{rel}"
-                    )
+        _assert_resource_parity(product_roots, skill_name, "assets", " assets ")
 
 
 def inventory(directory, target):

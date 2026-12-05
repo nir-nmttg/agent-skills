@@ -37,14 +37,6 @@ GEN_DIR_RE = re.compile(r"^g\d{6}-\d{14}-[0-9a-f]{8}$")
 STAGE_OR_CUR_RE = re.compile(r"^\.(?:stage|current)\.(\d+)\.[0-9a-f]{8}$")
 
 
-def is_within(path: Path, ancestor: Path) -> bool:
-    try:
-        path.relative_to(ancestor)
-        return True
-    except ValueError:
-        return False
-
-
 def nearest_git_root(cwd: Path) -> Path | None:
     for candidate in (cwd, *cwd.parents):
         if (candidate / ".git").exists():
@@ -58,7 +50,7 @@ def _is_broad_root(candidate: Path) -> bool:
     try:
         home = Path.home()
         home_resolved = home.resolve()
-        if is_within(home, candidate) or is_within(home_resolved, candidate):
+        if home.is_relative_to(candidate) or home_resolved.is_relative_to(candidate):
             return True
     except (OSError, RuntimeError):
         pass
@@ -88,6 +80,16 @@ def forbidden_workspace_roots() -> list[Path]:
     return roots
 
 
+def _is_safe_owner_and_mode(st: os.stat_result, euid: int) -> bool:
+    if st.st_uid not in (0, euid):
+        return False
+    if st.st_mode & 0o002:
+        return False
+    if st.st_uid != euid and (st.st_mode & 0o020):
+        return False
+    return True
+
+
 def is_safe_exec_dir(raw_dir: str, *, check_workspace: bool = True) -> bool:
     if not raw_dir or not raw_dir.startswith("/"):
         return False
@@ -97,18 +99,11 @@ def is_safe_exec_dir(raw_dir: str, *, check_workspace: bool = True) -> bool:
         st = os.stat(resolved)
     except OSError:
         return False
-    if not stat.S_ISDIR(st.st_mode):
-        return False
-    euid = os.geteuid()
-    if st.st_uid not in (0, euid):
-        return False
-    if st.st_mode & 0o002:
-        return False
-    if st.st_uid != euid and (st.st_mode & 0o020):
+    if not stat.S_ISDIR(st.st_mode) or not _is_safe_owner_and_mode(st, os.geteuid()):
         return False
     if check_workspace:
         for root in forbidden_workspace_roots():
-            if is_within(candidate, root) or is_within(resolved, root):
+            if candidate.is_relative_to(root) or resolved.is_relative_to(root):
                 return False
     return True
 
@@ -129,14 +124,7 @@ def is_safe_executable(path: Path, *, check_workspace: bool = False, require_tru
         return False
     if not os.access(path, os.X_OK):
         return False
-    euid = os.geteuid()
-    if st.st_uid not in (0, euid):
-        return False
-    if st.st_mode & 0o002:
-        return False
-    if st.st_uid != euid and (st.st_mode & 0o020):
-        return False
-    return True
+    return _is_safe_owner_and_mode(st, os.geteuid())
 
 
 def probe_python39(candidate: Path, *, require_trusted_dir: bool = True) -> bool:
@@ -251,7 +239,7 @@ def validated_manifest_paths(product_dir: Path) -> list[str]:
         if candidate.is_symlink() or not candidate.is_file():
             raise ValueError(f"配布ファイルがありません: {product_dir}/{rel}")
         resolved = candidate.resolve()
-        if not is_within(resolved, root_resolved):
+        if not resolved.is_relative_to(root_resolved):
             raise ValueError(f"配布ディレクトリ外を参照しています: {rel}")
     return rel_paths
 
@@ -329,8 +317,6 @@ def load_generation_state(gen_dir: Path) -> tuple[Path | None, dict]:
 
 def load_current_state(runtime_root: Path) -> tuple[Path | None, Path | None, dict]:
     current_link = runtime_root / "current"
-    if not current_link.exists() and not current_link.is_symlink():
-        return None, None, {}
     if not current_link.is_dir():
         return None, None, {}
     current_dir = current_link.resolve()
@@ -344,6 +330,16 @@ def checkout_exists(path: Path) -> bool:
         return path.is_dir() and marker.is_file() and not marker.is_symlink()
     except OSError:
         return False
+
+
+def _collect_missing_takeover_roots(meta: dict, *, exclude: set[str] | frozenset[str] = frozenset()) -> list[str]:
+    roots: list[str] = []
+    seen = set(exclude)
+    for prev in meta.get("takeover_from", []):
+        if isinstance(prev, str) and prev and prev not in seen and not checkout_exists(Path(prev)):
+            seen.add(prev)
+            roots.append(prev)
+    return roots
 
 
 def evaluate_ownership(runtime_root: Path, checkout: Path, takeover_runtime: bool) -> dict:
@@ -362,9 +358,7 @@ def evaluate_ownership(runtime_root: Path, checkout: Path, takeover_runtime: boo
                 same_owner = False
             if same_owner:
                 status = "same"
-                for prev in meta.get("takeover_from", []):
-                    if isinstance(prev, str) and prev and not checkout_exists(Path(prev)):
-                        takeover_roots.append(prev)
+                takeover_roots = _collect_missing_takeover_roots(meta)
             else:
                 old_alive = checkout_exists(owner_path)
                 if takeover_runtime:
@@ -372,15 +366,8 @@ def evaluate_ownership(runtime_root: Path, checkout: Path, takeover_runtime: boo
                         status = "other_alive"
                     else:
                         status = "takeover"
-                        takeover_roots.append(str(owner_path))
-                        for prev in meta.get("takeover_from", []):
-                            if (
-                                isinstance(prev, str)
-                                and prev
-                                and prev != str(owner_path)
-                                and not checkout_exists(Path(prev))
-                            ):
-                                takeover_roots.append(prev)
+                        owner_str = str(owner_path)
+                        takeover_roots = [owner_str, *_collect_missing_takeover_roots(meta, exclude={owner_str})]
                 else:
                     status = "other_alive" if old_alive else "other_missing"
 
@@ -436,6 +423,15 @@ def copy_product_dist(src_dir: Path, dst_dir: Path, *, git_checkout: Path | None
         shutil.copyfile(src, dst)
         dst.chmod(0o755 if src.stat().st_mode & 0o111 else 0o644)
     return compute_tree_digest(dst_dir)
+
+
+def _stage_checkout_product(checkout: Path, dist_dst: Path, prod: str, new_gen: int, commit: str) -> dict:
+    digest = copy_product_dist(checkout / "dist" / prod, dist_dst / prod, git_checkout=checkout, product=prod)
+    return {
+        "updated_generation": new_gen,
+        "commit": commit,
+        "tree_digest": digest,
+    }
 
 
 def render_launcher(template_path: Path, bash_bin: str, python_bin: str, dispatch_path: Path) -> str:
@@ -495,14 +491,7 @@ def cmd_stage(args: argparse.Namespace) -> int:
             prev_products = prev_meta.get("products", {}) if isinstance(prev_meta.get("products"), dict) else {}
 
             for prod in sorted(set(selected)):
-                src = checkout / "dist" / prod
-                dst = dist_dst / prod
-                digest = copy_product_dist(src, dst, git_checkout=checkout, product=prod)
-                products_meta[prod] = {
-                    "updated_generation": new_gen,
-                    "commit": commit,
-                    "tree_digest": digest,
-                }
+                products_meta[prod] = _stage_checkout_product(checkout, dist_dst, prod, new_gen, commit)
 
             # 実際に所有者が切り替わる takeover 以外のときだけ導入済み他 CLI 製品をマージする
             if not actual_takeover and current_dir is not None:
@@ -510,14 +499,7 @@ def cmd_stage(args: argparse.Namespace) -> int:
                     if prod in products_meta or prod not in cli_targets:
                         continue
                     if prod in ready_others:
-                        src = checkout / "dist" / prod
-                        dst = dist_dst / prod
-                        digest = copy_product_dist(src, dst, git_checkout=checkout, product=prod)
-                        products_meta[prod] = {
-                            "updated_generation": new_gen,
-                            "commit": commit,
-                            "tree_digest": digest,
-                        }
+                        products_meta[prod] = _stage_checkout_product(checkout, dist_dst, prod, new_gen, commit)
                     else:
                         old_prod_dir = current_dir / "dist" / prod
                         old_info = prev_products.get(prod, {})
@@ -554,9 +536,7 @@ def cmd_stage(args: argparse.Namespace) -> int:
             takeover_from: list[str] = []
             if actual_takeover and owner_path is not None and not checkout_exists(owner_path):
                 takeover_from.append(str(owner_path))
-            for prev in prev_meta.get("takeover_from", []):
-                if isinstance(prev, str) and prev and prev not in takeover_from and not checkout_exists(Path(prev)):
-                    takeover_from.append(prev)
+            takeover_from.extend(_collect_missing_takeover_roots(prev_meta, exclude=set(takeover_from)))
 
             (stage_dir / ".agent-skills-checkout").write_text(f"{checkout}\n", encoding="utf-8")
             meta_obj = {
@@ -648,8 +628,21 @@ def _is_active_temp_entry(name: str) -> bool:
     return False
 
 
-def _validate_entry_symlink_locked(runtime_root_raw: Path, runtime_root: Path, bin_dir: Path) -> None:
-    """ランタイム切替前にロック内で入口 symlink の衝突を検証する。"""
+def _replace_symlink_atomic(target: str, link_path: Path, temp_prefix: str) -> None:
+    tmp_link = link_path.parent / f"{temp_prefix}.{os.getpid()}.{secrets.token_hex(4)}"
+    os.symlink(target, tmp_link)
+    try:
+        os.replace(tmp_link, link_path)
+    except Exception:
+        try:
+            tmp_link.unlink()
+        except OSError:
+            pass
+        raise
+
+
+def _validate_entry_symlink_locked(runtime_root_raw: Path, runtime_root: Path, bin_dir: Path) -> str | None:
+    """ランタイム切替前後にロック内で入口 symlink の衝突を検証し、既存リンク先（未配置時は None）を返す。"""
     entry_link = bin_dir / "agent-skills"
     allowed_targets = {
         str(runtime_root / "current/bin/agent-skills"),
@@ -661,40 +654,23 @@ def _validate_entry_symlink_locked(runtime_root_raw: Path, runtime_root: Path, b
             raise ValueError(
                 f"{entry_link} は別の場所へのリンクです（{current_target}）。衝突を避けるため停止しました"
             )
-    elif entry_link.exists():
+        return current_target
+    if entry_link.exists():
         raise ValueError(f"{entry_link} に既存のファイルまたはディレクトリがあります。衝突を避けるため停止しました")
+    return None
 
 
 def _sync_entry_symlink_locked(runtime_root_raw: Path, runtime_root: Path, bin_dir: Path) -> str:
     """ランタイム切替後にロック内で入口 symlink を原子的に配置する。"""
     bin_dir.mkdir(parents=True, exist_ok=True)
+    current_target = _validate_entry_symlink_locked(runtime_root_raw, runtime_root, bin_dir)
     entry_link = bin_dir / "agent-skills"
     expected_target = str(runtime_root / "current/bin/agent-skills")
-    allowed_targets = {
-        expected_target,
-        str(runtime_root_raw / "current/bin/agent-skills"),
-    }
-    if entry_link.is_symlink():
-        current_target = os.readlink(entry_link)
-        if current_target not in allowed_targets:
-            raise ValueError(
-                f"{entry_link} は別の場所へのリンクです（{current_target}）。衝突を避けるため停止しました"
-            )
+    if current_target is not None:
         if current_target == expected_target and entry_link.exists():
             return "linked"
-        tmp_entry = bin_dir / f".agent-skills.{os.getpid()}.{secrets.token_hex(4)}"
-        os.symlink(expected_target, tmp_entry)
-        try:
-            os.replace(tmp_entry, entry_link)
-        except Exception:
-            try:
-                tmp_entry.unlink()
-            except OSError:
-                pass
-            raise
+        _replace_symlink_atomic(expected_target, entry_link, ".agent-skills")
         return "relinked"
-    if entry_link.exists():
-        raise ValueError(f"{entry_link} に既存のファイルまたはディレクトリがあります。衝突を避けるため停止しました")
     os.symlink(expected_target, entry_link)
     return "added"
 
@@ -729,16 +705,7 @@ def cmd_activate(args: argparse.Namespace) -> int:
                 prev_target_name = None
 
         os.rename(stage_dir, final_dir)
-        tmp_link = runtime_root / f".current.{os.getpid()}.{secrets.token_hex(4)}"
-        os.symlink(gen_id, tmp_link)
-        try:
-            os.replace(tmp_link, current_link)
-        except Exception:
-            try:
-                tmp_link.unlink()
-            except OSError:
-                pass
-            raise
+        _replace_symlink_atomic(gen_id, current_link, ".current")
 
         entry_action = ""
         if args.bin_dir:
@@ -791,7 +758,7 @@ def _own_snapshot_generation_dir(runtime_root: Path) -> Path | None:
         rr_resolved = runtime_root.resolve()
     except OSError:
         return None
-    if not is_within(self_path, rr_resolved):
+    if not self_path.is_relative_to(rr_resolved):
         return None
     rel = self_path.relative_to(rr_resolved)
     if rel.parts and GEN_DIR_RE.fullmatch(rel.parts[0]):
@@ -813,15 +780,18 @@ def cmd_diagnose(args: argparse.Namespace) -> int:
         return 0
 
 
+def _caller_path() -> str:
+    caller_path = os.environ.get("AGENT_SKILLS_CALLER_PATH")
+    return os.environ.get("PATH", "") if caller_path is None else caller_path
+
+
 def _diagnose_impl(args: argparse.Namespace) -> int:
     product = args.product
     checkout = Path(args.checkout).resolve()
     runtime_root = Path(args.runtime_root)
     bin_dir = Path(args.bin_dir)
     alias = args.alias
-    caller_path = os.environ.get("AGENT_SKILLS_CALLER_PATH")
-    if caller_path is None:
-        caller_path = os.environ.get("PATH", "")
+    caller_path = _caller_path()
 
     entry_link = bin_dir / "agent-skills"
     expected_link_target = runtime_root / "current/bin/agent-skills"
@@ -947,9 +917,7 @@ def _diagnose_impl(args: argparse.Namespace) -> int:
 
 
 def cmd_check_path_shadow(args: argparse.Namespace) -> int:
-    caller_path = os.environ.get("AGENT_SKILLS_CALLER_PATH")
-    if caller_path is None:
-        caller_path = os.environ.get("PATH", "")
+    caller_path = _caller_path()
     entry = Path(args.entry)
     first = find_in_path_readonly(caller_path, "agent-skills")
     if first is None:

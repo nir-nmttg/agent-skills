@@ -9,7 +9,7 @@ from tempfile import mkdtemp
 
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE))
-from git_state import PRODUCTS, diff, repository, rev, skills_checkout, snapshot
+from git_state import PRODUCTS, diff, repository, rev, skills_checkout, snapshot, write_json_atomic
 
 ARTIFACTS = skills_checkout() / "artifacts" / "delegate-verification"
 
@@ -52,16 +52,14 @@ def prepare(source, product):
     root = runs_root(product)
     root.mkdir(parents=True, exist_ok=True)
     run = Path(mkdtemp(prefix="run-", dir=root))
-    (run / "before.json").write_text(json.dumps(state, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
+    write_json_atomic(run / "before.json", state)
     print(run)
 
 
 def snap(run_dir):
     run, before = load_run(run_dir)
     state = capture_state(Path(before["directory"]), before["product"])
-    tmp = run / "before.json.tmp"
-    tmp.write_text(json.dumps(state, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
-    tmp.replace(run / "before.json")
+    write_json_atomic(run / "before.json", state)
     print(run)
 
 

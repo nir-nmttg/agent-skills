@@ -28,6 +28,7 @@ from git_state import (
     skills_checkout,
     snapshot,
     tree_text,
+    write_json_atomic,
 )
 from omni_review import candidates, reviewers
 from review_providers import (
@@ -71,12 +72,6 @@ REQUIRED_INPUTS = {
 
 def git_text(repo: Path, *args: str) -> str:
     return run_git(repo, *args).decode("utf-8", errors="strict").strip()
-
-
-def write_json_atomic(path: Path, data: dict) -> None:
-    tmp = path.with_suffix(path.suffix + ".tmp")
-    tmp.write_text(json.dumps(data, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
-    tmp.replace(path)
 
 
 def read_text_file(path: Path, label: str) -> str:
