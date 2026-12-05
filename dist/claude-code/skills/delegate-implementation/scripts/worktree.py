@@ -259,18 +259,15 @@ def inspect(run, command, *, discard=False, cleanup=False):
                 cleanup_worktree(repo, worktree, state, applied, require_exact_patch=True)
             except UnappliedWorktreeChangesError:
                 raise
-            except subprocess.CalledProcessError as error:
-                detail = error.stderr.decode(errors="replace").strip() if error.stderr else str(error)
+            except (subprocess.CalledProcessError, OSError, ValueError) as error:
+                if isinstance(error, subprocess.CalledProcessError):
+                    detail = error.stderr.decode(errors="replace").strip() if error.stderr else str(error)
+                else:
+                    detail = str(error)
                 raise ValueError(
                     "差分は反映済みですが worktree の片づけに失敗しました。"
                     f"状態を確認して `worktree.py cleanup {quoted_run}`（途中削除で差分が変わっている場合は `--discard` 付き、`.git` が欠けて通らない場合は状態確認後に `git worktree prune` 等で整理）を実行してください"
                     + (f": {detail}" if detail else "")
-                ) from error
-            except (OSError, ValueError) as error:
-                raise ValueError(
-                    "差分は反映済みですが worktree の片づけに失敗しました。"
-                    f"状態を確認して `worktree.py cleanup {quoted_run}`（途中削除で差分が変わっている場合は `--discard` 付き、`.git` が欠けて通らない場合は状態確認後に `git worktree prune` 等で整理）を実行してください"
-                    f": {error}"
                 ) from error
 
 
