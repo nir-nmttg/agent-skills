@@ -11,10 +11,14 @@ description: "Codex 用スキルの定義・設定・リンクと実行環境を
 2. 利用可能なコマンド、モデル・サブエージェント、ログイン状態、必要な権限を確認する。秘密値は表示しない。
 3. スキルごとに「使える・条件付き・使えない・未確認」を根拠とともに示し、不足の影響と対処を案内する。ログイン不足と権限不足は区別する。
 
-## Codex 固有の読み取り専用確認
+## Codex での実行
+
+このスキルのディレクトリを基準に `scripts/check.sh` を実行する。
 
 ```bash
-bash <スキルの実体>/scripts/check.sh
+bash scripts/check.sh
 ```
 
-`SKILL.md` と `agents/openai.yaml` の名前・形式・implicit/manual 設定、参照ファイルを照合する。指定プロジェクトや改名先があればそのパスで構成と権限も確かめる。「このプロジェクト」は現在の作業場所とし、指定がないときのプロジェクト固有条件は未確認とする。Luna・Astra・Sol・Terra の各 agent の名前・モデル・effort を確認する。レビューについては設計・差分の保存設定と、その担当に必要なサブエージェントまたは外部 CLI の診断結果を報告する。モデルの実応答を確かめる場合は `$omni-review-config` を案内する。リンクが不足していれば agent-skills main checkout から `scripts/link-skills.sh --codex` を案内する。
+`SKILL.md` と `agents/openai.yaml` の名前・形式・implicit/manual 設定、参照ファイルを照合する。指定プロジェクトや改名先があればそのパスで構成と権限も確かめる（「このプロジェクト」は現在の作業場所とし、指定がないときのプロジェクト固有条件は未確認とする）。Luna・Astra・Sol・Terra の各 agent の名前・モデル・effort、保存済みのレビュー担当と外部 CLI 診断を報告する。モデルの実応答を確かめる場合は `$omni-review-config`、リンク不足は `scripts/link-skills.sh --codex` を案内する。
+
+以下はネットワーク・認証・ホーム配下の設定・Git 一時領域へのアクセスが必要なため、サンドボックス外（ホスト）で実行する: `scripts/check.sh`

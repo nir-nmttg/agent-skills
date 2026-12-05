@@ -4,6 +4,7 @@ description = "agent-skills の既定ブランチを更新し、対象エージ�
 invocation = "manual"
 requires = ["skills-preflight"]
 shared_scripts = ["repo-root.sh", "dist-common.sh"]
+host_commands = ["scripts/update.sh"]
 +++
 
 # スキル集を更新する

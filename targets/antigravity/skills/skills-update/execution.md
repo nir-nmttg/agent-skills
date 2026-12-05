@@ -1,5 +1,7 @@
-## Antigravity の更新コマンド
+## Antigravity での実行
+
+このスキルのディレクトリを基準に実行する。
 
 ```bash
-bash <スキルの実体>/scripts/update.sh
+bash scripts/update.sh
 ```

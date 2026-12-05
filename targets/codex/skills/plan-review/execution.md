@@ -1,19 +1,20 @@
-## Codex で実行する
+## Codex での実行
 
-未設定時の担当は Astra。`$omni-review-config` で設計用の担当を保存してあれば、その組み合わせで実行する。
+未設定時の担当は Astra。`$omni-review-config` で設計用担当を保存していればその組み合わせを使う。その回だけ担当を指定する場合は `--team`（複数可）を渡す。スクリプトはこのスキルのディレクトリを基準に `scripts/review.py` を実行する。
 
 ```bash
-python3 -I -S -B <review.py> prepare plan-review <入力ファイル> [--cd <dir>]
+python3 -I -S -B scripts/review.py new-run --product codex plan-review <slug> [--team <担当>]
 ```
 
-実行前に `prompt.md` と `review.json` の担当を確認し、[起動・記録の手順](references/run.md) で自社担当（サブエージェント）と外部 CLI 担当を並列起動する。外部 CLI 担当には次を使う。
+実行フォルダの `requirements.md` に要件と制約、`design.md` に設計案・根拠・未確認の前提を書く。既存の設計やコードと比較する資料は `--reference` で添える。
 
 ```bash
-python3 -I -S -B <review.py> run <実行フォルダ> --only <外部担当> [--effort <level>]
+python3 -I -S -B scripts/review.py prepare <実行フォルダ> [--cd <dir>] [--reference <参照ファイル>]
 ```
 
-自社サブエージェントの返答は `<実行フォルダ>/<担当>/answer.md` に保存し、`record` で完了を記録する。
+`prompt.md` の共有範囲と `run.json` の担当を確認し、[起動・記録と再レビュー](references/review-workflow.md)・[担当と経路](references/reviewers.md) に沿って自社担当（サブエージェント）と外部 CLI 担当を並列起動する。外部 CLI 担当の実行と自社担当の記録には次を使う。
 
 ```bash
-python3 -I -S -B <review.py> record <実行フォルダ> <自社担当> [--effort <level>]
+python3 -I -S -B scripts/review.py run <実行フォルダ> [--only <担当>] [--effort <level>]
+python3 -I -S -B scripts/review.py record <実行フォルダ> <自社担当> [--effort <level>]
 ```

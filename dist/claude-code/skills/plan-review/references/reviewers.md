@@ -1,5 +1,8 @@
-# 更新前に準備したレビューを再開する
+# Claude Code で使うレビュー担当
 
-`reviewers.json` がなく、`prompt.md`・`source.txt`・`scope.txt` がある実行フォルダでは、当時の担当と入力を引き継ぐ。Claude の回答は元の実行記録、GPT の回答は `review.md` を確認する。未実行の GPT 担当は同じフォルダに `review.sh --model <当時のモデルID> --effort <推論レベル> <実行フォルダ>` を渡す。
+| 用途 | 未設定時 | 主な追加候補と経路 |
+| --- | --- | --- |
+| 設計 | Fable（Agent `fable-reviewer`） | Astra（Codex CLI）、Carbon（`agy` CLI）、ほか `omni-review-config` で選べる候補（Sol・Opus） |
+| 実装・設計適合 | Opus（Agent `opus-reviewer`） | Sol（Codex CLI）、Neon（`agy` CLI）、ほか `omni-review-config` で選べる候補（Astra・Fable） |
 
-旧実行から全体を再レビューする場合は、当時の実行記録で担当を確認し、新しい通常実行の `--team` に全員を指定する。
+全担当に Root の推論レベルを渡す（空・`auto` は `high`）。対象モデルの上限を超える場合は、そのモデルが対応する最大の推論レベルで実行し、要求値と適用値を `status.json` に記録する。利用可能な全候補の確認と組み合わせ変更は `/omni-review-config` で行う。

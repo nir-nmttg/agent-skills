@@ -9,12 +9,18 @@ from tempfile import mkdtemp
 
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE))
-from git_state import skills_checkout, diff, git, repository, rev, snapshot
+from git_state import PRODUCTS, diff, repository, rev, skills_checkout, snapshot
 
 ARTIFACTS = skills_checkout() / "artifacts" / "delegate-verification"
 
 
-def prepare(source):
+def runs_root(product):
+    if product not in PRODUCTS:
+        raise ValueError(f"未対応の製品です: {product}")
+    return ARTIFACTS / product
+
+
+def capture_state(source, product):
     source = source.resolve(strict=True)
     if not source.is_dir():
         raise ValueError("--cd はディレクトリを指定してください")
@@ -22,21 +28,45 @@ def prepare(source):
         repo = repository(source)
     except subprocess.CalledProcessError:
         repo = None
-    state = {"directory": str(source)}
+    state = {"product": product, "directory": str(source)}
     if repo:
         staged, working = snapshot(repo)
         state.update(repo=str(repo), staged=staged, working=working, head=rev(repo, "HEAD"))
-    ARTIFACTS.mkdir(parents=True, exist_ok=True)
-    run = Path(mkdtemp(prefix="run-", dir=ARTIFACTS))
-    (run / "before.json").write_text(json.dumps(state, ensure_ascii=False) + "\n", encoding="utf-8")
+    return state
+
+
+def load_run(run_dir):
+    run = run_dir.resolve(strict=True)
+    before_file = run / "before.json"
+    if not before_file.is_file():
+        raise ValueError("prepare で作った実行フォルダを指定してください")
+    before = json.loads(before_file.read_text(encoding="utf-8"))
+    product = before.get("product")
+    if product not in PRODUCTS or run.parent != runs_root(product).resolve():
+        raise ValueError("prepare で作った実行フォルダを指定してください")
+    return run, before
+
+
+def prepare(source, product):
+    state = capture_state(source, product)
+    root = runs_root(product)
+    root.mkdir(parents=True, exist_ok=True)
+    run = Path(mkdtemp(prefix="run-", dir=root))
+    (run / "before.json").write_text(json.dumps(state, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
     print(run)
 
 
-def check(run):
-    run = run.resolve(strict=True)
-    if run.parent != ARTIFACTS.resolve():
-        raise ValueError("prepare で作った実行フォルダを指定してください")
-    before = json.loads((run / "before.json").read_text(encoding="utf-8"))
+def snap(run_dir):
+    run, before = load_run(run_dir)
+    state = capture_state(Path(before["directory"]), before["product"])
+    tmp = run / "before.json.tmp"
+    tmp.write_text(json.dumps(state, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
+    tmp.replace(run / "before.json")
+    print(run)
+
+
+def check(run_dir):
+    run, before = load_run(run_dir)
     if "repo" not in before:
         print("Git の作業ツリーの変化は未確認です")
         return 0
@@ -64,19 +94,25 @@ def check(run):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     commands = parser.add_subparsers(dest="command", required=True)
-    commands.add_parser("prepare").add_argument("--cd", type=Path, default=Path.cwd())
+    prep = commands.add_parser("prepare")
+    prep.add_argument("--product", choices=PRODUCTS, required=True)
+    prep.add_argument("--cd", type=Path, default=Path.cwd())
+    commands.add_parser("snap").add_argument("run_dir", type=Path)
     commands.add_parser("check").add_argument("run_dir", type=Path)
     args = parser.parse_args()
     try:
         if args.command == "prepare":
-            prepare(args.cd)
+            prepare(args.cd, args.product)
+            return 0
+        if args.command == "snap":
+            snap(args.run_dir)
             return 0
         return check(args.run_dir)
     except subprocess.CalledProcessError as error:
         print("Git の確認に失敗しました: " + error.stderr.decode(errors="replace").strip(), file=sys.stderr)
     except (OSError, ValueError) as error:
         print(f"エラー: {error}", file=sys.stderr)
-    return 1
+    return 2
 
 
 if __name__ == "__main__":

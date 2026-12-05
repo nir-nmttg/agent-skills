@@ -1,3 +1,4 @@
 description = "単体テスト1件からテスト全体、lint、ビルド、CI の失敗調査まで、Root と同じ推論レベルの Hydrogen に確認を任せる。"
-shared_scripts = ["git_state.py", "changes.py"]
 target_scripts = ["run_hydrogen.py"]
+target_references = ["hydrogen.md"]
+host_commands = ["scripts/run_hydrogen.py"]

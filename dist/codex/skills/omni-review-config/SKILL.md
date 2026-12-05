@@ -18,7 +18,7 @@ description: "利用できるレビュー担当を実際に確認し、今後使
 - 新しく加える担当は応答を確認できた候補から選び、設計用・差分用を各 1 人以上にする。保存済みの担当が一時的に応答しない場合は、維持する選択肢も示す。
 - 選択が決まったら `save` で両方を保存する。設定を読み込めない場合は、診断に沿って再設定または解除を案内する。
 
-## 担当の確認と保存
+## Codex での実行
 
 このスキルのディレクトリを基準に実行する。
 
@@ -32,3 +32,5 @@ python3 -I -S -B scripts/omni_review.py reset codex
 接続確認の推論レベルは Root から自動取得する。別途現在の値が分かる場合は `--effort <level>` を指定できる。
 
 `needs_agent` の担当は Codex のサブエージェントで確認する。担当に対応する `astra-reviewer`・`sol-reviewer`・`terra-reviewer` を指定し、`reasoning_effort` は Root に合わせる。入力はこのスキルの `assets/probe.md` の絶対パスだけとし、そのファイルだけを読んで回答するよう伝える。`OMNI_REVIEW_OK` と応答した担当を利用可能とする。
+
+以下はネットワーク・認証・ホーム配下の設定・Git 一時領域へのアクセスが必要なため、サンドボックス外（ホスト）で実行する: `scripts/omni_review.py`・`scripts/probe.py`

@@ -1,6 +1,8 @@
 id = "antigravity"
 alias = "antigravity"
+display_name = "Antigravity"
 format = "antigravity"
+host_execution_note = "以下はネットワーク・認証・ホーム配下の設定・Git 一時領域へのアクセスが必要なため、サンドボックス外（ホスト）で実行する: {commands}"
 
 [skills]
 default = ".gemini"
@@ -9,3 +11,8 @@ subdir = "config/skills"
 [agents]
 default = ".gemini"
 subdir = "config/agents"
+
+[rules]
+default = ".gemini"
+subdir = "config/rules"
+mode = "link"

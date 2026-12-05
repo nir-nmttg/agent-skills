@@ -13,7 +13,7 @@ allowed-tools: "Bash(bash *skills-update/scripts/update.sh*)"
 2. 更新またはリンクに失敗・保留があれば、出力を現在の HEAD とリンク状態に照らして原因と理由を示す。リンク失敗は原因を解消してから同じコマンドで再試行し、既定ブランチと作業ツリーを再確認する。
 3. 導入確認だけに失敗した場合やコマンド・認証が不足している場合は `skills-preflight` で扱う。ブランチの切替・退避・リセットを使った修復は別の依頼として扱う。
 
-## Claude Code の更新コマンド
+## Claude Code での実行
 
 ```bash
 bash "${CLAUDE_SKILL_DIR}/scripts/update.sh"

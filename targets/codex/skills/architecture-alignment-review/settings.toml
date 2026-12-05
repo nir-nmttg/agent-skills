@@ -1,6 +1,4 @@
-short_description = "[--base <ref> | --commit <sha> | --uncommitted] 既存設計への適合を確認する"
+short_description = "[--team <担当>] [--base <ref> | --commit <sha> | --uncommitted] 既存設計への適合を確認する"
 default_prompt = "$architecture-alignment-review を使って、この差分が既存の設計に沿うか確認してください。"
-shared_scripts = ["git_state.py", "omni_review.py", "review_providers.py"]
-target_scripts = ["review.py"]
-target_references = ["run.md", "followup.md"]
+target_references = ["review-workflow.md", "reviewers.md"]
 agents = ["astra-reviewer.toml", "sol-reviewer.toml", "terra-reviewer.toml"]

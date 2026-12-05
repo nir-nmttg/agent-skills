@@ -1,19 +1,19 @@
-## Claude Code の確認条件と手順
+## Claude Code での実行
 
-短い出力で成否が分かる確認や結果自体を読む確認はClaudeが行い、テスト全体・複数検査・長いCIログの切り分けをHaikuに任せる。ユーザーがClaudeに実行を指定した確認はClaudeが行う。依存を追加・更新した場合は関係するテストと脆弱性検査を含める。同じコード・設定・依存・共有サービス・実行条件で得た結果だけを再利用し、入力や条件が変わる、またはユーザーが再実行を求めた場合は取り直す。
-
-Git の状態と依存環境を変えず、通常のキャッシュやビルド出力だけを許容する。マイグレーション、共有サービスの開始・停止、本番接続や外部書き込みは行わせない。共有テスト DB を別作業が使っている間は同じ DB の確認を並行させない。
+短い出力で成否が分かる確認や結果自体を読む確認は Claude が行い、テスト全体・複数検査・長い CI ログの切り分けを Haiku に任せる。ユーザーが Claude に直接実行を指定した確認は Claude が行う。
 
 ```bash
-bash "${CLAUDE_SKILL_DIR}/scripts/changes.sh" new [--cd <dir>]
+python3 -I -S -B "${CLAUDE_SKILL_DIR}/scripts/changes.py" prepare --product claude-code [--cd <dir>]
 ```
 
-`Agent` の `subagent_type` は `haiku-checker` にし、`model` と `effort` は渡さない。作業場所の絶対パスとログ保存先を指定する。CI の照合には PR・ブランチ・run ID、カバレッジには比較元を含める。
+Agent の `subagent_type` に `haiku-checker` を指定し、`model` と `effort` は渡さない。作業場所の絶対パスとログ保存先（`prepare` が返した実行フォルダ）を渡す。
 
 ```bash
-bash "${CLAUDE_SKILL_DIR}/scripts/changes.sh" check <実行フォルダ>
+python3 -I -S -B "${CLAUDE_SKILL_DIR}/scripts/changes.py" check <実行フォルダ>
 ```
 
-状態比較で変更が見つかったら、利用者の作業を保ったまま意図しない差分かを判断する。CI は対象 run の SHA と未コミット変更の有無を確認してからローカル結果と比較する。
+失敗した確認だけを同じ委任先に再実行する場合は、先に `snap` で現在の状態を取り直してから再度 `check` する。
 
-失敗した確認だけを同じ委任先に再実行する場合は `snap <実行フォルダ>` を先に行い、同じログ場所で次の連番を使ってから再度 `check` する。
+```bash
+python3 -I -S -B "${CLAUDE_SKILL_DIR}/scripts/changes.py" snap <実行フォルダ>
+```

@@ -19,7 +19,7 @@ disable-model-invocation: true
 - 新しく加える担当は応答を確認できた候補から選び、設計用・差分用を各 1 人以上にする。保存済みの担当が一時的に応答しない場合は、維持する選択肢も示す。
 - 選択が決まったら `save` で両方を保存する。設定を読み込めない場合は、診断に沿って再設定または解除を案内する。
 
-## 担当の確認と保存
+## Antigravity での実行
 
 このスキルのディレクトリを基準に実行する。
 
@@ -29,3 +29,5 @@ python3 -I -S -B scripts/probe.py antigravity --effort <現在のRootの推論�
 python3 -I -S -B scripts/omni_review.py save antigravity --plan <設計担当名...> --diff <差分担当名...>
 python3 -I -S -B scripts/omni_review.py reset antigravity
 ```
+
+以下はネットワーク・認証・ホーム配下の設定・Git 一時領域へのアクセスが必要なため、サンドボックス外（ホスト）で実行する: `scripts/omni_review.py`・`scripts/probe.py`

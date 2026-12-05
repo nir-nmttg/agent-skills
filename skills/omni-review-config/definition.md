@@ -3,6 +3,7 @@ name = "omni-review-config"
 description = "利用できるレビュー担当を実際に確認し、今後使う設計用・差分用の組み合わせを製品ごとに保存・変更・解除する。"
 invocation = "manual"
 shared_scripts = ["omni_review.py", "review_providers.py"]
+host_commands = ["scripts/omni_review.py", "scripts/probe.py"]
 +++
 
 # レビュー担当を設定する

@@ -106,14 +106,15 @@ git sparse-checkout add '/.agent-skills-root' '/.gitignore' '/scripts/' '/dist/t
 <details>
 <summary>スキルとサブエージェントのリンク先を確認する</summary>
 
-| 環境 | スキル | サブエージェント |
-| --- | --- | --- |
-| Claude Code | `~/.claude/skills/` | `~/.claude/agents/` |
-| Codex | `~/.agents/skills/` | `~/.codex/agents/` |
-| Antigravity | `~/.gemini/config/skills/` | `~/.gemini/config/agents/` |
+| 環境 | スキル | サブエージェント | 共通ルール |
+| --- | --- | --- | --- |
+| Claude Code | `~/.claude/skills/` | `~/.claude/agents/` | `~/.claude/rules/agent-skills.md` |
+| Codex | `~/.agents/skills/` | `~/.codex/agents/` | `~/.codex/AGENTS.md`（既存ファイルがある場合は `--rules` でマーカー区間を更新） |
+| Antigravity | `~/.gemini/config/skills/` | `~/.gemini/config/agents/` | `~/.gemini/config/rules/agent-skills.md` |
 
-- `CLAUDE_CONFIG_DIR` は Claude Code のリンク先を指定する。\
-  `CODEX_HOME` は Codex のサブエージェントのリンク先を指定する。\
+- `CLAUDE_CONFIG_DIR` は Claude Code のスキル・サブエージェント・共通ルールのリンク先を指定する。\
+  `CODEX_HOME` は Codex のサブエージェント・共通ルール（`AGENTS.md`）の配置先を指定する。\
+  既存の `~/.codex/AGENTS.md` がある場合は `--rules` を付けて実行するとマーカー区間だけを追記・更新する。\
   `--context-1m` を使う場合は、設定ファイルも指定したディレクトリに置く。
 - Git checkout では追跡済みの製品ファイル、アーカイブでは同梱の `files.txt` をもとに、配布物が揃っていることを確かめてリンクする。\
   同名のファイルや管理外のリンクはそのまま保つ。
@@ -164,9 +165,8 @@ scripts/link-skills.sh --context-1m
 | Astra・Sol・Terra・Luna を指定できるサブエージェント | Codex の通常レビューと探索・実装・確認の委任 |
 | Google AI Ultra とログイン済みの `agy` | Antigravity の Neon・Hydrogen・Carbon の利用 |
 | Fable・Opus を利用できる Claude Code | Claude Code の通常レビュー |
-| `perl` | Claude Code のクロスレビュー、実装の委任、一括整備 |
-| `jq` | Claude Code の Haiku への実装委任 |
-| Git と Python 3.9 以降 | 3 製品のレビュー、Codex・Antigravity の実装・確認の委任 |
+| `perl`・`jq` | Claude Code の Haiku への実装委任（`guard.sh`・`locked.sh`） |
+| Git と Python 3.9 以降 | 3 製品のレビュー、実装・確認の委任、一括整備 |
 | メインセッションが auto モードであること | Claude Code で実装を Haiku に委任するとき |
 
 #### スキル固有の前提
@@ -178,8 +178,8 @@ scripts/link-skills.sh --context-1m
 | `gh` のログイン | gh-todo、whats-next の PR 確認、CI のログ確認 |
 | 現在の会話名を読み書きできるデスクトップ環境 | session-status-emoji |
 | 操作可能なブラウザ（Antigravity CLI は Chrome） | ui-behavior-check |
-| Python 3.9 以降 | rename-files-by-content、Codex・Antigravity の codebase-cleanup-workflow |
-| macOS・Linux（WSL を含む） | Codex・Antigravity の delegate-implementation の worktree 補助と codebase-cleanup-workflow |
+| Python 3.9 以降 | rename-files-by-content |
+| macOS・Linux（WSL を含む） | 3 製品の delegate-implementation の worktree 補助と codebase-cleanup-workflow |
 | 未コミットの変更がない Git 作業ツリー | codebase-cleanup-workflow |
 | `git sparse-checkout check-rules` | 一部のディレクトリだけを展開したスキル集での単独更新 |
 
@@ -238,9 +238,8 @@ scripts/link-skills.sh --context-1m
 既定のレビュー担当は [できること](#できること) の表のとおりで、製品ごとに 1 人がレビューする。\
 レビューの推論レベルはどの環境でも Root に合わせ、対象モデルの上限を超える場合だけそのモデルの上限で実行する。\
 複数モデルを使うには、Claude Code・Antigravity では `/omni-review-config`、Codex では `$omni-review-config` を実行し、接続を確認できた担当から設計用と差分用の組み合わせを選ぶ。\
-設定は `${XDG_CONFIG_HOME:-~/.config}/agent-skills/reviews/<製品>.json` に保存され、別のリポジトリや新しいチャットでも、自動・明示の両方のレビューに適用される。\
-担当の変更や 1 人に戻す操作も同じスキルで行う。\
-一括整備は各製品に定めた担当と完了条件で進める。
+設定は `${XDG_CONFIG_HOME:-~/.config}/agent-skills/reviews/<製品>.json` に保存され、別のリポジトリや新しいチャットでも、自動・明示のレビューと一括整備の両方に適用される。\
+担当の変更や 1 人に戻す操作も同じスキルで行う。
 
 </details>
 
@@ -288,7 +287,7 @@ flowchart LR
 <summary>配布物と実行記録の扱い</summary>
 
 [dist/](dist/) の配布物は Git で追跡する。\
-実行記録はメイン checkout の `artifacts/<スキル名>/` に保存する。
+実行記録はメイン checkout の `artifacts/<スキル名>/<製品>/`（製品に依らないスキルは `artifacts/<スキル名>/`）に保存する。
 
 </details>
 
@@ -311,7 +310,7 @@ git diff --check
 <details>
 <summary>配布先を追加する</summary>
 
-[Claude Code](targets/claude-code/target.toml) や [Codex](targets/codex/target.toml) と同じ形式で、製品の識別子、コマンドの別名、配布形式、スキルとサブエージェントの導入先を登録する。\
+[Claude Code](targets/claude-code/target.toml) や [Codex](targets/codex/target.toml) と同じ形式で、製品の識別子、コマンドの別名、表示名（`display_name`）、配布形式、スキル・サブエージェント・共通ルール（`[rules]`）の導入先、必要に応じて `host_execution_note` を登録する。\
 `include_skills` で必要なスキルとその依存だけを選び、共通の本文で表せない実行手順をその製品の `execution.md` に追加する。
 
 </details>

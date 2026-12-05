@@ -1,6 +1,8 @@
 id = "codex"
 alias = "codex"
+display_name = "Codex"
 format = "codex"
+host_execution_note = "以下はネットワーク・認証・ホーム配下の設定・Git 一時領域へのアクセスが必要なため、サンドボックス外（ホスト）で実行する: {commands}"
 
 [skills]
 default = ".agents"
@@ -10,3 +12,9 @@ subdir = "skills"
 env = "CODEX_HOME"
 default = ".codex"
 subdir = "agents"
+
+[rules]
+env = "CODEX_HOME"
+default = ".codex"
+subdir = "AGENTS.md"
+mode = "marker"

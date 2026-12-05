@@ -1,5 +1,6 @@
 id = "claude-code"
 alias = "claude"
+display_name = "Claude Code"
 format = "claude-code"
 
 [skills]
@@ -11,3 +12,9 @@ subdir = "skills"
 env = "CLAUDE_CONFIG_DIR"
 default = ".claude"
 subdir = "agents"
+
+[rules]
+env = "CLAUDE_CONFIG_DIR"
+default = ".claude"
+subdir = "rules"
+mode = "link"
