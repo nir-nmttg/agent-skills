@@ -187,7 +187,7 @@ def lock_file(path: Path, *, blocking: bool) -> object:
 
 def update_status(run: Path, info: dict, team: list[str], digest: str, updates: dict[str, dict]) -> dict[str, dict]:
     with lock_file(run / "status.lock", blocking=True):
-        results = load_status_results(run, info, team, digest)
+        results = load_status_results(run, team, digest)
         results.update(updates)
         write_json_atomic(run / "status.json", build_report(info, team, digest, results))
         return results
@@ -539,7 +539,7 @@ def prepare(args: argparse.Namespace) -> None:
     print(f"SHA-256: {info['prompt_sha256']}")
 
 
-def load_status_results(run: Path, info: dict, team: list[str], digest: str) -> dict[str, dict]:
+def load_status_results(run: Path, team: list[str], digest: str) -> dict[str, dict]:
     results = {name: {"reviewer": name, "status": "pending"} for name in team}
     status_path = run / "status.json"
     if status_path.is_file():
@@ -618,7 +618,7 @@ def run_selected(args: argparse.Namespace, run: Path, info: dict) -> int:
         raise ValueError(f"{names} はネイティブのサブエージェントで実行し、record で結果を記録してください")
 
     with lock_file(run / "status.lock", blocking=True):
-        results = load_status_results(run, info, team, digest)
+        results = load_status_results(run, team, digest)
         cli_all = [name for name in team if reviewer_model(name, product)[0] != "agent"]
         is_retry_cli = any(results[name]["status"] != "pending" for name in cli_all)
         pending_cli = [name for name in cli_selected if results[name]["status"] != "completed"]
@@ -702,7 +702,7 @@ def record_native(args: argparse.Namespace) -> int:
                 answer_file.write_text(content, encoding="utf-8")
             row["status"] = "completed"
 
-        results = load_status_results(run, latest_info, team, digest)
+        results = load_status_results(run, team, digest)
         results[reviewer] = row
         status_path = run / "status.json"
         write_json_atomic(status_path, build_report(latest_info, team, digest, results))

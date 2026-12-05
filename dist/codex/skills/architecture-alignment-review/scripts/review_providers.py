@@ -18,7 +18,6 @@ CODEX_MODELS = {"astra": "gpt-6.2-astra", "sol": "gpt-6.2-sol", "terra": "gpt-6.
 CLAUDE_MODELS = {"fable": "claude-fable-5-2", "opus": "claude-opus-5-5"}
 EFFORTS = ("low", "medium", "high", "xhigh", "max", "ultra")
 EFFORT_ALIASES = {"extra": "xhigh"}
-EFFORT_CHOICES = (*EFFORTS, *EFFORT_ALIASES)
 CLAUDE_EFFORTS = ("low", "medium", "high", "xhigh", "max")
 
 
