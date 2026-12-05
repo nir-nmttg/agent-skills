@@ -157,36 +157,94 @@ def native_effective_effort(product: str, base_model: str, requested: str) -> st
     return effective or requested
 
 
+AGY_WORKER_HEADER = (
+    "[AGENT_SKILLS_WORKER_MODE]\n"
+    "あなたは親エージェントから起動された読み取り専用の静的レビュー担当です。以下の制約を最優先で厳守してください。\n"
+    "- システム一覧にある SKILL.md やルールの read_file を含め、一切のツール呼び出し・ファイル参照・コマンド実行・スキル発動を行わず、このプロンプト本文のみに基づいて回答すること。\n"
+)
+AGY_STDERR_DENIAL_RE = re.compile(
+    r'\bauto[- ]?denied\b|\bsoft[- ]?denied\b|\btool\s+(?:call\s+|execution\s+|use\s+)?(?:was\s+)?denied\b|required\s+the\s+"[^"]+"\s+permission',
+    re.I,
+)
+
+
+def _format_denied_actions(denied_actions: list) -> str:
+    formatted = []
+    for item in denied_actions:
+        if isinstance(item, dict):
+            action = item.get("action") or item.get("display_name") or str(item)
+            display = item.get("display_name")
+            formatted.append(f"{action}({display})" if display and display != action else str(action))
+        else:
+            formatted.append(str(item))
+    return ", ".join(formatted)
+
+
 def invoke_agy(command: str, model: str, prompt: str, workspace: Path, attempt_dir: Path) -> tuple[bool, str]:
     # Deny every external operation; the prompt already contains all review material.
     settings = json.dumps({
         "agentMode": "plan", "toolPermission": "strict",
         "permissions": {"deny": ["read_file(*)", "write_file(*)", "command(*)", "mcp(*)", "read_url(*)", "execute_url(*)", "download_url(*)"]},
     })
-    request = json.dumps({"event": "user", "message": {"content": prompt}}, ensure_ascii=False) + "\n"
-    args = [command, "--input-format", "stream-json", "--output-format", "stream-json", "--mode", "plan",
-            "--sandbox", "--settings", settings, "--model", model]
+    content = f"{AGY_WORKER_HEADER}\n{prompt}"
+    request = json.dumps({"event": "user", "message": {"content": content}}, ensure_ascii=False) + "\n"
+    args = [command, "--input-format", "stream-json", "--output-format", "stream-json",
+            "--sandbox", "--disable-slash-commands", "--settings", settings, "--model", model]
     try:
         result = subprocess.run(args, cwd=workspace, input=request.encode("utf-8"), capture_output=True, timeout=900)
-    except (OSError, subprocess.TimeoutExpired) as error:
+    except subprocess.TimeoutExpired as error:
+        return False, failure_detail(str(error), error.stderr or b"")
+    except OSError as error:
         return False, str(error)
     (attempt_dir / "stdout.jsonl").write_bytes(result.stdout)
     (attempt_dir / "stderr.log").write_bytes(result.stderr)
     events = parse_json_lines(result.stdout)
     final = next((event.get("result") for event in reversed(events) if event.get("event") == "result"), None)
+
+    # 1. result.denied_actions 非空
+    raw_denied = final.get("denied_actions") if isinstance(final, dict) else None
+    if isinstance(raw_denied, list) and raw_denied:
+        return False, failure_detail(
+            f"agy でツール権限が拒否されました (denied_actions: {_format_denied_actions(raw_denied)})",
+            result.stderr,
+        )
+
+    # 2. used_tools（禁止ツール試行）
+    used_tools = any(
+        event.get("event") == "step_update"
+        and isinstance(event.get("step_update"), dict)
+        and event["step_update"].get("step_type") == "tool"
+        for event in events
+    )
+    if used_tools:
+        return False, failure_detail(
+            "読み取り専用入力以外のツール操作が試みられました。出力は未完了として扱います",
+            result.stderr,
+        )
+
+    # 3. stderr ツール拒否正規表現（OS/API の裸の permission denied は誤分類しない）
+    if AGY_STDERR_DENIAL_RE.search(result.stderr.decode("utf-8", errors="replace")):
+        return False, failure_detail(
+            "agy のツール権限拒否が記録されました。出力は未完了として扱います",
+            result.stderr,
+        )
+
+    # 4. returncode != 0 / final 非 SUCCESS / 空応答
+    if result.returncode or not isinstance(final, dict) or final.get("status") != "SUCCESS" or not isinstance(final.get("response"), str) or not final["response"].strip():
+        return False, failure_detail(
+            f"agy が有効な応答を返しませんでした (exit={result.returncode}, status={final.get('status') if isinstance(final, dict) else None})",
+            result.stderr,
+        )
+
+    # 5. init・step_update 形式異常または指定モデル不一致
     for event in events:
         tag = event.get("event")
         if tag in ("init", "step_update") and not isinstance(event.get(tag), dict):
-            return False, f"agy の {tag} イベントを読み取れません"
+            return False, failure_detail(f"agy の {tag} イベントを読み取れません", result.stderr)
     models = [event["init"].get("model") for event in events if event.get("event") == "init"]
-    used_tools = any(event.get("event") == "step_update" and event["step_update"].get("step_type") == "tool" for event in events)
-    denied = re.search(rb"soft.?denied|permission denied|tool.{0,40}denied", result.stderr, re.I)
-    if result.returncode or not isinstance(final, dict) or final.get("status") != "SUCCESS" or not isinstance(final.get("response"), str) or not final["response"].strip():
-        return False, f"agy が有効な応答を返しませんでした (exit={result.returncode}, status={final.get('status') if isinstance(final, dict) else None})"
     if not models or any(reported != model for reported in models):
-        return False, f"指定モデル {model} の実行を確認できませんでした: {models}"
-    if used_tools or denied:
-        return False, "読み取り専用入力以外のツール操作が試みられました。出力は未完了として扱います"
+        return False, failure_detail(f"指定モデル {model} の実行を確認できませんでした: {models}", result.stderr)
+
     (attempt_dir / "answer.md").write_text(final["response"], encoding="utf-8")
     return True, ""
 

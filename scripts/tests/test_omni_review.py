@@ -302,3 +302,32 @@ class OmniSetup(unittest.TestCase):
         self.assertEqual(errored["opus"]["status"], "failed")
         self.assertEqual(errored["opus"]["error_kind"], "execution_error")
         self.assertNotIn("login_command", errored["opus"])
+
+        # 4) probe.py 経由の agy 呼び出しで --disable-slash-commands・制約ヘッダ・denied_actions 診断が全製品 dist に反映される
+        agy.write_text(
+            f"#!{sys.executable}\n"
+            "import json, sys\n"
+            "if sys.argv[1:] == ['models']:\n"
+            "    print('gemini-4-carbon-high\\ngemini-4-neon-high')\n"
+            "    raise SystemExit(0)\n"
+            "assert '--disable-slash-commands' in sys.argv, sys.argv\n"
+            "assert '--mode' not in sys.argv, sys.argv\n"
+            "payload = json.loads(sys.stdin.readline())\n"
+            "assert payload['message']['content'].startswith('[AGENT_SKILLS_WORKER_MODE]\\n')\n"
+            "model = sys.argv[sys.argv.index('--model') + 1]\n"
+            "print(json.dumps({'event': 'init', 'init': {'model': model}}))\n"
+            "if 'carbon' in model:\n"
+            "    print(json.dumps({'event': 'result', 'result': {'status': 'SUCCESS', 'response': '', 'denied_actions': [{'action': 'read_file', 'display_name': 'ReadFile'}]}}))\n"
+            "    sys.stderr.write('headless auto-denied\\n')\n"
+            "else:\n"
+            "    print(json.dumps({'event': 'result', 'result': {'status': 'SUCCESS', 'response': 'OMNI_REVIEW_OK'}}))\n")
+        agy.chmod(0o755)
+        for product in ("claude-code", "codex", "antigravity"):
+            with self.subTest(product=product):
+                probed = {r["reviewer"]: r for r in map(json.loads, self.cli(
+                    product, "probe.py", product, "--effort", "high").splitlines())}
+                self.assertEqual(probed["carbon"]["status"], "failed")
+                self.assertEqual(probed["carbon"]["error_kind"], "execution_error")
+                self.assertIn("denied_actions: read_file(ReadFile)", probed["carbon"]["reason"])
+                self.assertIn("headless auto-denied", probed["carbon"]["reason"])
+                self.assertEqual(probed["neon"]["status"], "completed")

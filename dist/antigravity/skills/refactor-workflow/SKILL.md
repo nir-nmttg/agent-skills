@@ -29,7 +29,7 @@ disable-model-invocation: true
 
 ## Antigravity での実行
 
-採用した候補の編集と工程の確認は、短い編集や短いテストも含めて Root と同じ推論レベルの Gemini 4 Hydrogen に任せる。Root のモデル・推論レベルを確認できない場合は委任を開始しない。標準 Orchestrator の handoff 判定と `run_hydrogen.py` の成否判定は [Hydrogen への委任条件](references/hydrogen.md) に従う。スクリプトはこのスキルのディレクトリを基準に実行する。
+採用した候補の編集と工程の確認は、短い編集や短いテストも含めて Root と同じ推論レベルの Gemini 4 Hydrogen に任せる。Root のモデル・推論レベルを確認できない場合は委任を開始しない。標準 Orchestrator の handoff 判定と `run_hydrogen.py` の成否判定（`denied_actions` や権限拒否・空応答時は未完了扱い）は [Hydrogen への委任条件](references/hydrogen.md) に従う。スクリプトはこのスキルのディレクトリを基準に実行する。
 
 ```bash
 python3 -I -S -B scripts/workflow.py start --product antigravity [--cd <dir>] [--steps 1,3] <slug>
@@ -42,10 +42,10 @@ python3 -I -S -B scripts/workflow.py resume <実行フォルダ>
    python3 -I -S -B scripts/workflow.py baseline <実行フォルダ> <変更前の確認.json>
    ```
 
-2. 工程ごとに `begin` で開始時の SHA を記録する。一工程につき一つのレビュー可能な candidate とコミットを計画し、標準 Orchestrator を使わない場合は工程ごとの依頼を `step-<番号>.prompt.md` に書いて `scripts/run_hydrogen.py` で実行する。
+2. 工程ごとに `begin` で開始時の SHA を記録する。一工程につき一つのレビュー可能な candidate とコミットを計画し、標準 Orchestrator を使わない場合は工程ごとの依頼を `step-<番号>.prompt.md` に書いて `scripts/run_hydrogen.py` に `--role implement` を付けて実行する。
 
    ```bash
-   python3 -I -S -B scripts/run_hydrogen.py run --root-model <選択中のRootモデル> --root-effort <Rootのeffort> --cd <対象リポジトリ> --prompt-file <実行フォルダ>/step-<番号>.prompt.md
+   python3 -I -S -B scripts/run_hydrogen.py run --role implement --root-model <選択中のRootモデル> --root-effort <Rootのeffort> --cd <対象リポジトリ> --prompt-file <実行フォルダ>/step-<番号>.prompt.md
    ```
 
 3. Root が差分を読み、今回の変更だけをステージして `candidate` で記録する。変更後の確認結果 JSON は `{"tree": "<候補のツリーID>", "checks": {...}}` の形式で保存する。

@@ -271,17 +271,18 @@ class AntigravityReviews(unittest.TestCase):
 
         prompt = (run_dir / "prompt.md").read_text(encoding="utf-8")
         captures = self.fake_capture()
-        contents = {
-            json.loads(entry["stdin"])["message"]["content"]
-            if entry["provider"] == "agy" else entry["stdin"]
-            for entry in captures
-        }
-        self.assertEqual(contents, {prompt})
         by_provider = {entry["provider"]: entry for entry in captures}
-        self.assertIn("--mode", by_provider["agy"]["args"])
-        self.assertIn("plan", by_provider["agy"]["args"])
+        agy_content = json.loads(by_provider["agy"]["stdin"])["message"]["content"]
+        self.assertTrue(agy_content.startswith("[AGENT_SKILLS_WORKER_MODE]\n"))
+        self.assertTrue(agy_content.endswith(prompt))
+        self.assertEqual(by_provider["claude"]["stdin"], prompt)
+        self.assertEqual(by_provider["codex"]["stdin"], prompt)
+        self.assertNotIn("--mode", by_provider["agy"]["args"])
         self.assertIn("--sandbox", by_provider["agy"]["args"])
-        self.assertNotIn("--disable-slash-commands", by_provider["agy"]["args"])
+        self.assertIn("--disable-slash-commands", by_provider["agy"]["args"])
+        agy_settings = json.loads(by_provider["agy"]["args"][by_provider["agy"]["args"].index("--settings") + 1])
+        self.assertEqual(agy_settings["agentMode"], "plan")
+        self.assertEqual(agy_settings["toolPermission"], "strict")
         self.assertIn("--tools", by_provider["claude"]["args"])
         self.assertEqual(by_provider["claude"]["args"][by_provider["claude"]["args"].index("--effort") + 1], "high")
         self.assertNotIn("--bare", by_provider["claude"]["args"])
@@ -449,6 +450,125 @@ class AntigravityReviews(unittest.TestCase):
                       "--cd", unborn, env=self.env, check=False)
         self.assertEqual(no_diff.returncode, 2)
         self.assertIn("差分がありません", no_diff.stderr)
+
+    def test_invoke_agy_five_stage_failure_classification_and_stderr_detail(self):
+        import importlib.util
+        spec = importlib.util.spec_from_file_location("review_providers", self.runner.parent / "review_providers.py")
+        providers = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(providers)
+
+        def run_case(label, events, stderr_text="", rc=0):
+            stub = self.base / f"agy-{label}"
+            stub.write_text(
+                f"#!{sys.executable}\n"
+                "import json, sys\n"
+                f"events = {json.dumps(events)}\n"
+                "for ev in events:\n"
+                "    print(json.dumps(ev, ensure_ascii=False))\n"
+                f"sys.stderr.write({json.dumps(stderr_text)})\n"
+                f"raise SystemExit({rc})\n",
+                encoding="utf-8",
+            )
+            stub.chmod(0o755)
+            attempt = self.base / f"attempt-{label}"
+            attempt.mkdir(exist_ok=True)
+            ws = self.base / f"ws-{label}"
+            ws.mkdir(exist_ok=True)
+            return providers.invoke_agy(str(stub), "gemini-4-carbon-high", "review body", ws, attempt)
+
+        # 1. denied_actions 非空（最優先・stderr 付与）
+        ok, reason = run_case(
+            "denied-actions",
+            [
+                {"event": "init", "init": {"model": "gemini-4-carbon-high"}},
+                {"event": "step_update", "step_update": {"step_type": "tool", "tool_name": "read_file"}},
+                {"event": "result", "result": {"status": "SUCCESS", "response": "", "denied_actions": [{"action": "read_file", "display_name": "ReadFile"}]}},
+            ],
+            stderr_text="auto-denied detail",
+        )
+        self.assertFalse(ok)
+        self.assertIn("denied_actions: read_file(ReadFile)", reason)
+        self.assertIn("auto-denied detail", reason)
+
+        # 2. used_tools（禁止ツール試行・stderr 付与）
+        ok, reason = run_case(
+            "used-tools",
+            [
+                {"event": "init", "init": {"model": "gemini-4-carbon-high"}},
+                {"event": "step_update", "step_update": {"step_type": "tool", "tool_name": "read_file"}},
+                {"event": "result", "result": {"status": "SUCCESS", "response": "answer"}},
+            ],
+            stderr_text="tool stderr detail",
+        )
+        self.assertFalse(ok)
+        self.assertIn("ツール操作が試みられました", reason)
+        self.assertIn("tool stderr detail", reason)
+
+        # 3. stderr ツール拒否（tool call denied / tool was denied）
+        for idx, msg in enumerate(("tool was denied by sandbox", "tool call denied by sandbox")):
+            ok, reason = run_case(
+                f"stderr-denied-{idx}",
+                [
+                    {"event": "init", "init": {"model": "gemini-4-carbon-high"}},
+                    {"event": "result", "result": {"status": "SUCCESS", "response": "answer"}},
+                ],
+                stderr_text=msg,
+            )
+            self.assertFalse(ok)
+            self.assertIn("ツール権限拒否", reason)
+            self.assertIn(msg, reason)
+
+        # 4a. 裸の OS Permission denied（パスに tool を含むケース含む）はツール拒否へ誤分類せず異常終了として報告
+        for idx, msg in enumerate(("open /tmp/x: permission denied", "open /tmp/tool-cache: permission denied")):
+            ok, reason = run_case(
+                f"os-perm-denied-{idx}",
+                [],
+                stderr_text=msg,
+                rc=1,
+            )
+            self.assertFalse(ok)
+            self.assertIn("有効な応答を返しませんでした", reason)
+            self.assertNotIn("ツール権限拒否", reason)
+            self.assertIn("permission denied", reason)
+
+        # 4b. 空応答
+        ok, reason = run_case(
+            "empty-response",
+            [
+                {"event": "init", "init": {"model": "gemini-4-carbon-high"}},
+                {"event": "result", "result": {"status": "SUCCESS", "response": "   "}},
+            ],
+            stderr_text="empty stderr",
+        )
+        self.assertFalse(ok)
+        self.assertIn("有効な応答を返しませんでした", reason)
+        self.assertIn("empty stderr", reason)
+
+        # 5. モデル不一致・step_update 形式異常（stderr 付与）
+        ok, reason = run_case(
+            "wrong-model",
+            [
+                {"event": "init", "init": {"model": "gemini-4-neon-high"}},
+                {"event": "result", "result": {"status": "SUCCESS", "response": "ok"}},
+            ],
+            stderr_text="model stderr",
+        )
+        self.assertFalse(ok)
+        self.assertIn("指定モデル gemini-4-carbon-high", reason)
+        self.assertIn("model stderr", reason)
+
+        ok, reason = run_case(
+            "malformed-step",
+            [
+                {"event": "init", "init": {"model": "gemini-4-carbon-high"}},
+                {"event": "step_update", "step_update": "not-a-dict"},
+                {"event": "result", "result": {"status": "SUCCESS", "response": "ok"}},
+            ],
+            stderr_text="step stderr",
+        )
+        self.assertFalse(ok)
+        self.assertIn("step_update イベントを読み取れません", reason)
+        self.assertIn("step stderr", reason)
 
 
 AGY_STUB = r'''#!/usr/bin/env python3

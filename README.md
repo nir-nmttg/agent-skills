@@ -144,7 +144,7 @@ CLI v1.5.14 以降では `/model` の Orchestrator で設定できる。\
 | 前提 | 使う場面 |
 | --- | --- |
 | Astra・Sol・Terra・Luna を指定できるサブエージェント | Codex の通常レビューと探索・実装・確認の委任 |
-| Google AI Ultra とログイン済みの `agy` | Antigravity の Neon・Hydrogen・Carbon の利用 |
+| Google AI Ultra とログイン済みの `agy`（`--disable-slash-commands` は v1.1.9 以降、`/skills` 確認・Orchestrator 設定は v1.5.14 以降、現行動作は v1.5.24 で確認） | Antigravity の Neon・Hydrogen・Carbon の利用 |
 | Fable・Opus を利用できる Claude Code | Claude Code の通常レビュー |
 | `perl`・`jq` | Claude Code の Haiku への実装委任（`guard.sh`・`locked.sh`） |
 | Git と Python 3.9 以降 | 3 製品のレビュー、実装・確認の委任、一括整備 |
