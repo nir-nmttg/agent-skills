@@ -141,20 +141,6 @@ class ProductLinkTests(unittest.TestCase):
         self.assertTrue(path.is_symlink(), f"expected symlink: {path}")
         self.assertEqual(os.readlink(path), str(target.resolve()))
 
-    def make_fail_commands(self) -> tuple[Path, str]:
-        bindir = self.base / "fail-bin"
-        bindir.mkdir()
-        for command in ("mkdir", "ln", "rm"):
-            wrapper = bindir / command
-            wrapper.write_text(
-                "#!/bin/sh\n"
-                f"if [ \"${{FAIL_TOOL:-}}\" = \"{command}\" ]; then exit 37; fi\n"
-                f"exec /bin/{command} \"$@\"\n",
-                encoding="utf-8",
-            )
-            wrapper.chmod(0o755)
-        return bindir, str(bindir) + os.pathsep + os.environ["PATH"]
-
     def test_default_install_links_both_products_without_the_context_helper(self) -> None:
         (self.root / "scripts/configure-context.py").unlink()
         result = self.run_linker()
@@ -437,7 +423,7 @@ class ProductLinkTests(unittest.TestCase):
         self.assertNotEqual(empty.returncode, 0)
         self.assertFalse(self.claude_config.exists())
 
-        untracked = self.write("dist/claude-code/skills/whats-next/assets/untracked.md", "not staged\n")
+        self.write("dist/claude-code/skills/whats-next/assets/untracked.md", "not staged\n")
         self.file_list("claude-code", [
             "skills/japanese-report/SKILL.md",
             "skills/delegate-exploration/SKILL.md",

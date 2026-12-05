@@ -2,6 +2,7 @@
 import json
 import os
 from pathlib import Path
+import shutil
 import subprocess
 import sys
 from tempfile import TemporaryDirectory
@@ -65,7 +66,7 @@ class OmniSetup(unittest.TestCase):
             output = run(sys.executable, "-I", "-S", "-B", str(review),
                          "new-run", "--product", "claude-code", "implementation-review", slug, *options)
             folder = Path(output.strip())
-            self.addCleanup(lambda p=folder: __import__("shutil").rmtree(p, ignore_errors=True))
+            self.addCleanup(lambda p=folder: shutil.rmtree(p, ignore_errors=True))
             return folder
 
         run("git", "init", "-q")
@@ -126,7 +127,7 @@ class OmniSetup(unittest.TestCase):
         self.config("claude-code", "save", "--plan", "fable", "--diff", "opus", "sol")
         folder = Path(run(sys.executable, "-I", "-S", "-B", str(review),
                           "new-run", "--product", "claude-code", "implementation-review", "mixed").strip())
-        self.addCleanup(lambda p=folder: __import__("shutil").rmtree(p, ignore_errors=True))
+        self.addCleanup(lambda p=folder: shutil.rmtree(p, ignore_errors=True))
         (folder / "requirements.md").write_text("R1: 混合チーム確認\n")
         run(sys.executable, "-I", "-S", "-B", str(review), "prepare", str(folder),
             "--cd", str(project), "--uncommitted")
