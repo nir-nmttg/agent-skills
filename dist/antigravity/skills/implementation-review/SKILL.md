@@ -25,7 +25,7 @@ python3 -I -S -B <review.py> new-run implementation-review <slug>
 
 ```bash
 python3 -I -S -B <review.py> prepare <実行フォルダ> [--cd <dir>] [--base <ref> | --commit <sha> | --uncommitted] [--path <相対パス>] [--reference <参照ファイル>]
-python3 -I -S -B <review.py> run <実行フォルダ> [--only <担当>] [--effort <Rootの推論レベル>]
+python3 -I -S -B <review.py> run <実行フォルダ> [--only <担当>] --effort <Rootの推論レベル>
 ```
 
-`run` の前に、選んだ担当へ共有する範囲を `prompt.md` で確認する。GPT 担当には Root の推論レベルを渡す。[実行結果と再レビュー](references/workflow.md)・[担当と認証](references/reviewers.md) を参照する。
+`run` の前に、選んだ担当へ共有する範囲を `prompt.md` で確認する。全担当に Root の推論レベルを渡す（モデルの上限を超える場合はそのモデルの上限で実行される）。[実行結果と再レビュー](references/workflow.md)・[担当と認証](references/reviewers.md) を参照する。

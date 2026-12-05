@@ -121,7 +121,7 @@ class PreflightTests(unittest.TestCase):
             "perl": '#!/bin/sh\necho "perl test"\n',
             "gh": '#!/bin/sh\nif [ "$1" = auth ]; then exit 1; fi\necho "gh test"\n',
             "brew": '#!/bin/sh\necho "brew test"\n',
-            "agy": '#!/bin/sh\nif [ "$1" = --version ]; then printf "%s\\n" "agy ${AGY_VERSION:-1.5.24}"; elif [ "$1" = models ]; then printf "Hydrogen 1\\nHydrogen 2\\n"; elif [ "$1" = -p ]; then printf "%s\\n" "$@" > "$AGY_ARGS_FILE"; echo "diagnostic on stderr" >&2; printf "%s\\n" "$AGY_SKILLS_JSON"; else exit 2; fi\n',
+            "agy": '#!/bin/sh\nif [ "$1" = --version ]; then printf "%s\\n" "agy ${AGY_VERSION:-1.5.24}"; elif [ "$1" = models ]; then printf "Hydrogen 1\\nHydrogen 2\\ngemini-4-carbon-low\\ngemini-4-carbon-medium\\ngemini-4-carbon-high\\ngemini-4-neon-high\\ngemini-4-neon-xhigh\\n"; elif [ "$1" = -p ]; then printf "%s\\n" "$@" > "$AGY_ARGS_FILE"; echo "diagnostic on stderr" >&2; printf "%s\\n" "$AGY_SKILLS_JSON"; else exit 2; fi\n',
         }
         for name, content in stubs.items():
             path = self.fake_bin / name
@@ -226,10 +226,15 @@ class PreflightTests(unittest.TestCase):
         for product in ("claude-code", "codex", "antigravity"):
             with self.subTest(product=product):
                 (config_dir / f"{product}.json").write_text(json.dumps(
-                    {"version": 1, "plan": ["fable", "astra"], "diff": ["neon", "sol"]}))
-                output = self.check(product).lower()
-                for name in ("fable", "astra", "neon", "sol"):
-                    self.assertIn(name, output)
+                    {"version": 1, "plan": ["carbon", "fable", "astra"], "diff": ["neon", "opus", "sol"]}))
+                output = self.check(product)
+                lowered = output.lower()
+                for name in ("carbon", "fable", "astra", "neon", "opus", "sol"):
+                    self.assertIn(name, lowered)
+                self.assertIn("対応: low/medium/high", output)
+                self.assertIn("対応: high/xhigh", output)
+                if product == "antigravity":
+                    self.assertIn("opus (claude, claude-opus-5-5): ログイン済み", output)
 
     def test_antigravity_skills_query_is_skipped_before_cli_1514(self) -> None:
         output = self.check("antigravity", {"AGY_VERSION": "1.5.13"})

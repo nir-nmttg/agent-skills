@@ -123,7 +123,7 @@ class AntigravityReviews(unittest.TestCase):
         run(sys.executable, "-I", "-S", "-B", self.runner, "prepare", run_dir,
             "--cd", self.project, "--uncommitted", "--candidate-tree", tree,
             "--source-head", self.head, "--team", "neon", "--team", "opus", "--team", "sol", env=self.env)
-        self.env["FAKE_AGY_MODELS"] = "gemini-4-neon-xhigh"
+        self.env["FAKE_AGY_MODELS"] = "gemini-4-neon-high\ngemini-4-neon-xhigh"
         partial = run(sys.executable, "-I", "-S", "-B", self.runner, "run", run_dir, "--only", "neon",
                       "--effort", "high", cwd=self.project, env=self.env, check=False)
         self.assertEqual(partial.returncode, 1)
@@ -131,6 +131,8 @@ class AntigravityReviews(unittest.TestCase):
         self.assertEqual(status["status"], "incomplete")
         self.assertEqual(status["reviewers"], ["neon", "opus", "sol"])
         self.assertEqual([row["status"] for row in status["results"]], ["completed", "pending", "pending"])
+        self.assertEqual(status["results"][0]["model"], "gemini-4-neon-high")
+        self.assertEqual(status["results"][0]["effective_effort"], "high")
 
     def prepare_candidate(self, kind="implementation-review", slug="candidate"):
         run_dir = self.new_run(kind, slug)
@@ -227,7 +229,7 @@ class AntigravityReviews(unittest.TestCase):
         (run_dir / "design.md").write_text("レビュー資料のみに判断を限定する。\n", encoding="utf-8")
         run(sys.executable, "-I", "-S", "-B", self.runner, "prepare", run_dir,
             "--cd", self.project, "--reference", "src/app.py", cwd=self.project, env=self.env)
-        self.env["FAKE_AGY_MODELS"] = "gemini-4-carbon-high\n"
+        self.env["FAKE_AGY_MODELS"] = "gemini-4-carbon-low\ngemini-4-carbon-high\n"
         self.env["FAKE_AGY_FAIL_FIRST"] = "gemini-4-carbon-high"
 
         first = run(sys.executable, "-I", "-S", "-B", self.runner, "run", run_dir,
@@ -243,6 +245,9 @@ class AntigravityReviews(unittest.TestCase):
         self.assertEqual(final_status["status"], "completed")
         self.assertEqual(initial["results"][1:], final_status["results"][1:])
         self.assertEqual(initial["reviewers"], ["carbon", "fable", "astra"])
+        self.assertEqual(final_status["results"][0]["model"], "gemini-4-carbon-low")
+        self.assertEqual(final_status["results"][0]["effective_effort"], "low")
+        self.assertEqual(final_status["results"][1]["effective_effort"], "high")
         self.assertEqual(final_status["results"][2]["effort"], "high")
         self.assertTrue(all(r["prompt_sha256"] == initial["prompt_sha256"] for r in final_status["results"]))
 
@@ -260,6 +265,7 @@ class AntigravityReviews(unittest.TestCase):
         self.assertIn("--sandbox", by_provider["agy"]["args"])
         self.assertNotIn("--disable-slash-commands", by_provider["agy"]["args"])
         self.assertIn("--tools", by_provider["claude"]["args"])
+        self.assertEqual(by_provider["claude"]["args"][by_provider["claude"]["args"].index("--effort") + 1], "high")
         self.assertNotIn("--bare", by_provider["claude"]["args"])
         self.assertIn('{"mcpServers":{}}', by_provider["claude"]["args"])
         self.assertIn("--sandbox", by_provider["codex"]["args"])
@@ -286,13 +292,49 @@ class AntigravityReviews(unittest.TestCase):
         self.assertEqual(set(status["candidate_files"]), {"src/app.py", "src/new.py"})
         neon = next(item for item in status["results"] if item["reviewer"] == "neon")
         opus = next(item for item in status["results"] if item["reviewer"] == "opus")
-        self.assertEqual((neon["status"], opus["status"]), ("unavailable", "unavailable"))
-        self.assertIn("gemini-4-neon-xhigh", neon["reason"])
+        self.assertEqual(neon["status"], "unavailable")
+        self.assertIn("gemini-4-neon-medium", neon["reason"])
+        self.assertEqual(opus["provider"], "claude")
+        self.assertEqual(opus["status"], "completed")
+        self.assertEqual(opus["effective_effort"], "medium")
         self.assertEqual([item["status"] for item in status["results"] if item["reviewer"] == "sol"], ["completed"])
         self.assertEqual(info["candidate_tree"], tree)
         prompt = (run_dir / "prompt.md").read_text(encoding="utf-8")
         self.assertIn("value = 2", prompt)
         self.assertIn("print('new')", prompt)
+
+    def test_effort_alignment_clamps_carbon_and_uses_claude_cli_for_opus(self):
+        self.configure(plan=["carbon", "fable", "astra"], diff=["neon", "opus", "sol"])
+        self.env["FAKE_AGY_MODELS"] = (
+            "gemini-4-carbon-low\ngemini-4-carbon-medium\ngemini-4-carbon-high\n"
+            "gemini-4-neon-low\ngemini-4-neon-medium\ngemini-4-neon-high\ngemini-4-neon-xhigh\n"
+        )
+        plan_dir = self.prepare_plan("effort-plan")
+        missing = run(sys.executable, "-I", "-S", "-B", self.runner, "run", plan_dir, "--only", "carbon",
+                      cwd=self.project, env=self.env, check=False)
+        self.assertEqual(missing.returncode, 2)
+        self.assertIn("--effort", missing.stderr)
+
+        plan_out = run(sys.executable, "-I", "-S", "-B", self.runner, "run", plan_dir,
+                       "--effort", "xhigh", cwd=self.project, env=self.env)
+        self.assertIn("effort=xhigh→high", plan_out.stdout)
+        plan_status = {r["reviewer"]: r for r in json.loads((plan_dir / "status.json").read_text())["results"]}
+        self.assertEqual(plan_status["carbon"]["model"], "gemini-4-carbon-high")
+        self.assertEqual(plan_status["carbon"]["requested_effort"], "xhigh")
+        self.assertEqual(plan_status["carbon"]["effective_effort"], "high")
+        self.assertEqual(plan_status["fable"]["effective_effort"], "xhigh")
+        self.assertEqual(plan_status["astra"]["effective_effort"], "xhigh")
+
+        diff_dir, _, _, _ = self.prepare_candidate(slug="effort-diff")
+        run(sys.executable, "-I", "-S", "-B", self.runner, "run", diff_dir,
+            "--effort", "xhigh", cwd=self.project, env=self.env)
+        diff_status = {r["reviewer"]: r for r in json.loads((diff_dir / "status.json").read_text())["results"]}
+        self.assertEqual(diff_status["neon"]["model"], "gemini-4-neon-xhigh")
+        self.assertEqual(diff_status["neon"]["effective_effort"], "xhigh")
+        self.assertEqual(diff_status["opus"]["provider"], "claude")
+        self.assertEqual(diff_status["opus"]["model"], "claude-opus-5-5")
+        self.assertEqual(diff_status["opus"]["effective_effort"], "xhigh")
+        self.assertEqual(diff_status["sol"]["effective_effort"], "xhigh")
 
     def test_approved_candidate_tree_mismatch_is_rejected(self):
         run_dir = self.new_run("implementation-review", "mismatch")
@@ -323,7 +365,7 @@ class AntigravityReviews(unittest.TestCase):
             "--cd", self.project, cwd=self.project, env=self.env)
         self.env["FAKE_CLAUDE_STDERR"] = "Invalid MCP configuration: mcpServers expected record"
         result = run(sys.executable, "-I", "-S", "-B", self.runner, "run", run_dir, "--only", "fable",
-                     cwd=self.project, env=self.env, check=False)
+                     "--effort", "high", cwd=self.project, env=self.env, check=False)
         self.assertEqual(result.returncode, 1)
         status = json.loads(Path(result.stdout.split("結果: ")[-1].strip()).read_text(encoding="utf-8"))
         fable = next(item for item in status["results"] if item["reviewer"] == "fable")
