@@ -13,8 +13,8 @@ import subprocess
 import sys
 import tempfile
 import tomllib
-import unittest
 from typing import Optional
+import unittest
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
 
