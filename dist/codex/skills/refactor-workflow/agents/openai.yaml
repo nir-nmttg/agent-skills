@@ -1,0 +1,6 @@
+interface:
+  short_description: "[--steps <番号>] [対象] 6工程で整備する"
+  default_prompt: "$refactor-workflow を使って、振る舞いを保ちながらこのリポジトリを工程ごとに検証・整備してください。"
+
+policy:
+  allow_implicit_invocation: false

@@ -1,0 +1,6 @@
+interface:
+  short_description: "[--team <担当>] [--cd <dir>] [設計書] 設計案を独立レビューする"
+  default_prompt: "$review-plan を使って、この設計案を提示する前にレビューしてください。"
+
+policy:
+  allow_implicit_invocation: true

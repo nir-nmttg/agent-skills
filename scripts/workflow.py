@@ -16,14 +16,14 @@ sys.path.insert(0, str(HERE))
 from git_state import PRODUCTS, git, repository, rev, skills_checkout, snapshot
 from omni_review import candidates as review_candidates, reviewers as configured_reviewers
 
-RUN_ROOT = skills_checkout() / "artifacts" / "codebase-cleanup-workflow"
+RUN_ROOT = skills_checkout() / "artifacts" / "refactor-workflow"
 STEPS = (
-    "architecture-alignment-refactor",
-    "overengineering-refactor",
-    "code-structure-refactor",
-    "test-suite-refactor",
-    "code-order-refactor",
-    "docs-align-with-code",
+    "refactor-architecture",
+    "refactor-simplify",
+    "refactor-structure",
+    "refactor-tests",
+    "refactor-order",
+    "sync-docs",
 )
 
 
@@ -89,7 +89,7 @@ def start(args):
     runs_for(args.product).mkdir(parents=True, exist_ok=True)
     stamp = datetime.now().strftime("%Y%m%d-%H%M%S")
     run = Path(mkdtemp(prefix=f"{stamp}-{args.slug}.", dir=runs_for(args.product)))
-    name = f"{args.product}/codebase-cleanup/{run.name}"
+    name = f"{args.product}/refactor-workflow/{run.name}"
     state = {
         "repo": str(repo),
         "git_common_dir": str(common_dir(repo)),
@@ -203,11 +203,11 @@ def begin(args, repo, state):
     required_checks = list(dict.fromkeys(args.check if args.check is not None else state["baseline"]))
     if args.team:
         expected_reviewers = list(dict.fromkeys(args.team))
-        allowed = set(review_candidates(state["product"], "implementation-review"))
+        allowed = set(review_candidates(state["product"], "review-changes"))
         if not set(expected_reviewers) <= allowed:
             raise ValueError("指定されたレビュー担当が許可された候補と一致しません")
     else:
-        expected_reviewers = configured_reviewers(state["product"], "implementation-review")
+        expected_reviewers = configured_reviewers(state["product"], "review-changes")
     state["steps"][next_step].update(
         status="作業中",
         start_head=state["head"],
@@ -265,7 +265,7 @@ def check_review(record, product, repo, head, approved, expected_reviewers=None)
     review = read_json(status_file)
     expected = {
         "product": product,
-        "kind": "implementation-review",
+        "kind": "review-changes",
         "status": "completed",
         "source_repository": str(repo),
         "source_head": head,

@@ -9,7 +9,7 @@ from tempfile import NamedTemporaryFile
 
 
 PRODUCTS = ("claude-code", "codex", "antigravity")
-KINDS = {"plan-review": "plan", "implementation-review": "diff", "architecture-alignment-review": "diff"}
+KINDS = {"review-plan": "plan", "review-changes": "diff", "review-architecture": "diff"}
 DEFAULTS = {"claude-code": ("fable", "opus"), "codex": ("astra", "sol"), "antigravity": ("carbon", "neon")}
 TEAMS = {"plan": ("astra", "fable", "carbon"), "diff": ("sol", "opus", "neon")}
 # 各製品の従来の明示指定や組み合わせも選べる。
@@ -34,7 +34,7 @@ def config_path(product):
 def validate(product, config):
     if not isinstance(config, dict) or type(config.get("version")) is not int or config["version"] != 1:
         raise ValueError("未知の設定形式です")
-    for phase, kind in (("plan", "plan-review"), ("diff", "implementation-review")):
+    for phase, kind in (("plan", "review-plan"), ("diff", "review-changes")):
         team = config.get(phase)
         if not isinstance(team, list) or not team or not all(
                 isinstance(name, str) and name in candidates(product, kind) for name in team):
@@ -52,7 +52,7 @@ def read_config(product):
         plan, diff = DEFAULTS[product]
         return {"version": 1, "plan": [plan], "diff": [diff]}
     except ValueError as error:
-        raise ValueError(f"{path} を読み取れません。omni-review-config で再設定してください: {error}") from error
+        raise ValueError(f"{path} を読み取れません。review-config で再設定してください: {error}") from error
 
 
 def reviewers(product, kind):

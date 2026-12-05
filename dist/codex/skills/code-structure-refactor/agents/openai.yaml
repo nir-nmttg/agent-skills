@@ -1,6 +1,0 @@
-interface:
-  short_description: "[対象のパス・範囲] 振る舞いを保って責務と重複を整理する"
-  default_prompt: "$code-structure-refactor を使って、既存の振る舞いを保ちながら責務と重複を整理してください。"
-
-policy:
-  allow_implicit_invocation: false

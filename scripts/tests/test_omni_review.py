@@ -9,7 +9,7 @@ from tempfile import TemporaryDirectory
 import unittest
 
 ROOT = Path(__file__).resolve().parents[2]
-NAME = "omni-review-config"
+NAME = "review-config"
 
 
 class OmniSetup(unittest.TestCase):
@@ -36,26 +36,26 @@ class OmniSetup(unittest.TestCase):
     def test_persist_change_cancel_and_reset_for_one_product(self):
         for product, team in (("codex", ("astra", "sol")), ("antigravity", ("carbon", "neon")),
                               ("claude-code", ("fable", "opus"))):
-            for kind, expected in zip(("plan-review", "implementation-review"), team):
+            for kind, expected in zip(("review-plan", "review-changes"), team):
                 self.assertEqual(self.config(product, "team", kind), expected)
         self.config("codex", "save", "--plan", "astra", "fable", "--diff", "sol", "opus")
-        self.assertEqual(self.config("codex", "team", "plan-review"), "astra fable")
-        self.assertEqual(self.config("codex", "team", "architecture-alignment-review"), "sol opus")
+        self.assertEqual(self.config("codex", "team", "review-plan"), "astra fable")
+        self.assertEqual(self.config("codex", "team", "review-architecture"), "sol opus")
         self.config("codex", "save", "--plan", "astra", "--diff", "unknown", ok=False)
-        self.assertEqual(self.config("codex", "team", "implementation-review"), "sol opus")
-        self.assertEqual(self.config("claude-code", "team", "plan-review"), "fable")
+        self.assertEqual(self.config("codex", "team", "review-changes"), "sol opus")
+        self.assertEqual(self.config("claude-code", "team", "review-plan"), "fable")
         path = self.root / "config/agent-skills/reviews/codex.json"
         path.write_text("{")
         self.config("codex", "show", ok=False)
         self.config("codex", "reset")
         self.assertFalse(path.exists())
-        self.assertEqual(self.config("codex", "team", "plan-review"), "astra")
+        self.assertEqual(self.config("codex", "team", "review-plan"), "astra")
 
     def test_claude_diff_and_fix_include_selected_sources(self):
         project = self.root / "project"
         project.mkdir()
         env = {**os.environ, "XDG_CONFIG_HOME": self.env["XDG_CONFIG_HOME"]}
-        review = ROOT / "dist/claude-code/skills/implementation-review/scripts/review.py"
+        review = ROOT / "dist/claude-code/skills/review-changes/scripts/review.py"
 
         def run(*args):
             result = subprocess.run(args, cwd=project, env=env, capture_output=True, text=True)
@@ -64,7 +64,7 @@ class OmniSetup(unittest.TestCase):
 
         def start(slug, *options):
             output = run(sys.executable, "-I", "-S", "-B", str(review),
-                         "new-run", "--product", "claude-code", "implementation-review", slug, *options)
+                         "new-run", "--product", "claude-code", "review-changes", slug, *options)
             folder = Path(output.strip())
             self.addCleanup(lambda p=folder: shutil.rmtree(p, ignore_errors=True))
             return folder
@@ -104,7 +104,7 @@ class OmniSetup(unittest.TestCase):
     def test_claude_mixed_team_combines_external_run_and_native_record(self):
         project = self.root / "project-mixed"
         project.mkdir()
-        review = ROOT / "dist/claude-code/skills/implementation-review/scripts/review.py"
+        review = ROOT / "dist/claude-code/skills/review-changes/scripts/review.py"
         cli = self.root / "codex"
         cli.write_text(
             f"#!{sys.executable}\nimport json, pathlib, sys\n"
@@ -126,7 +126,7 @@ class OmniSetup(unittest.TestCase):
         (project / "a.py").write_text("x = 1\n")
         self.config("claude-code", "save", "--plan", "fable", "--diff", "opus", "sol")
         folder = Path(run(sys.executable, "-I", "-S", "-B", str(review),
-                          "new-run", "--product", "claude-code", "implementation-review", "mixed").strip())
+                          "new-run", "--product", "claude-code", "review-changes", "mixed").strip())
         self.addCleanup(lambda p=folder: shutil.rmtree(p, ignore_errors=True))
         (folder / "requirements.md").write_text("R1: 混合チーム確認\n")
         run(sys.executable, "-I", "-S", "-B", str(review), "prepare", str(folder),

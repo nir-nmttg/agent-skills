@@ -27,7 +27,7 @@ class AntigravityDelegation(unittest.TestCase):
         expected = {
             "delegate-implementation": {"git_state.py", "worktree.py"},
             "delegate-verification": {"git_state.py", "changes.py"},
-            "codebase-cleanup-workflow": {"git_state.py", "omni_review.py", "workflow.py"},
+            "refactor-workflow": {"git_state.py", "omni_review.py", "workflow.py"},
         }
         for skill, scripts in expected.items():
             meta = tomllib.loads((ROOT / f"skills/{skill}/definition.md").read_text().split("+++\n", 2)[1])
@@ -51,7 +51,7 @@ class AntigravityDelegation(unittest.TestCase):
         self.assertIn("標準 Orchestrator", hydrogen_doc)
         self.assertIn("二重起動しない", hydrogen_doc)
         self.assertIn("gemini-4-hydrogen-<Rootのeffort>", hydrogen_doc)
-        for skill in ("delegate-implementation", "delegate-exploration", "delegate-verification", "codebase-cleanup-workflow"):
+        for skill in ("delegate-implementation", "delegate-exploration", "delegate-verification", "refactor-workflow"):
             document = (ROOT / f"targets/antigravity/skills/{skill}/execution.md").read_text()
             self.assertTrue(document.startswith("## Antigravity での実行\n"))
             self.assertIn("scripts/run_hydrogen.py", document)
@@ -173,7 +173,7 @@ else:
                     record_dir.mkdir()
                     review = {
                         "product": client,
-                        "kind": "implementation-review",
+                        "kind": "review-changes",
                         "status": "completed",
                         "reviewers": team,
                         "source_repository": str(repo),
@@ -251,7 +251,7 @@ else:
             source_head = json.loads((run_dir / "progress.json").read_text())["head"]
             record = {
                 "product": "claude-code",
-                "kind": "implementation-review",
+                "kind": "review-changes",
                 "status": "completed",
                 "reviewers": ["opus", "sol"],
                 "source_repository": str(repo.resolve()),
@@ -328,7 +328,7 @@ else:
                 self.assertEqual(run_dir.parent.name, client)
                 self.assertEqual(state["product"], client)
                 self.assertEqual(list(state["steps"]), ["1", "3"])
-                self.assertTrue(state["branch"].startswith(f"{client}/codebase-cleanup/"))
+                self.assertTrue(state["branch"].startswith(f"{client}/refactor-workflow/"))
                 resumed = run(sys.executable, "-I", "-S", "-B", wf, "resume", run_dir, cwd=repo)
                 self.assertIn("progress.json", resumed.stdout)
                 self.assertEqual(json.loads((run_dir / "progress.json").read_text()), state)

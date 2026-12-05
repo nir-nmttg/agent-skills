@@ -1,0 +1,5 @@
+argument-hint = "<フォルダの絶対パス>"
+allowed-tools = [
+  'Bash(bash "${CLAUDE_SKILL_DIR}/scripts/new-rename-files-run.sh")',
+  'Bash(python3 "${CLAUDE_SKILL_DIR}/scripts/rename-files.py" inventory *)',
+]

@@ -38,33 +38,33 @@ from review_providers import (
     reviewer_model,
 )
 
-KINDS = ("plan-review", "implementation-review", "architecture-alignment-review")
+KINDS = ("review-plan", "review-changes", "review-architecture")
 MAX_FOLLOWUP_DEPTH = {
-    "plan-review": 3,
-    "implementation-review": 1,
-    "architecture-alignment-review": 1,
+    "review-plan": 3,
+    "review-changes": 1,
+    "review-architecture": 1,
 }
 MAX_INLINE_SOURCE_BYTES = 512_000
 ARTIFACTS = skills_checkout() / "artifacts"
 
 INITIAL_TEMPLATES = {
-    "plan-review": {
+    "review-plan": {
         "requirements.md": "# 要件\n\nR1: \n",
         "design.md": "# 設計\n\n",
     },
-    "implementation-review": {
+    "review-changes": {
         "requirements.md": "# 依頼と受け入れ条件\n\nR1: \n",
     },
-    "architecture-alignment-review": {
+    "review-architecture": {
         "constraints.md": "# 決定済みの配置・責務・依存の制約\n\n",
     },
 }
 FIXES_TEMPLATE = "# 対応した指摘と修正内容\n\n- \n"
 
 REQUIRED_INPUTS = {
-    "plan-review": ("requirements.md", "design.md"),
-    "implementation-review": ("requirements.md",),
-    "architecture-alignment-review": ("constraints.md",),
+    "review-plan": ("requirements.md", "design.md"),
+    "review-changes": ("requirements.md",),
+    "review-architecture": ("constraints.md",),
 }
 
 
@@ -528,7 +528,7 @@ def prepare(args: argparse.Namespace) -> None:
             raise ValueError("fixes.md に対応した指摘と修正内容を書いてください")
         materials["fixes.md"] = fixes
 
-    if kind == "plan-review":
+    if kind == "review-plan":
         repo, candidate_tree, changed_paths, scope, diff_metadata = prepare_plan_review(
             source, args, materials, is_followup=is_followup, previous_path=previous_path
         )
@@ -550,7 +550,7 @@ def prepare(args: argparse.Namespace) -> None:
         "followup": is_followup,
         "scope": scope,
         "source_repository": str(repo),
-        "candidate_files": changed_paths if kind != "plan-review" else [],
+        "candidate_files": changed_paths if kind != "review-plan" else [],
         "materials": list(materials.keys()),
     }
     rendered_materials = "\n".join(render_material_block(name, content) for name, content in materials.items())

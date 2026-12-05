@@ -34,7 +34,7 @@ class AntigravityReviews(unittest.TestCase):
         runner_dir.mkdir(parents=True)
         for name in ("review.py", "git_state.py", "omni_review.py", "review_providers.py"):
             shutil.copy2(SOURCE_ROOT / "scripts" / name, runner_dir / name)
-        for kind in ("plan-review", "implementation-review", "architecture-alignment-review"):
+        for kind in ("review-plan", "review-changes", "review-architecture"):
             shutil.copytree(SOURCE_ROOT / "skills" / kind / "assets", self.skills / "skills" / kind / "assets")
         self.runner = runner_dir / "review.py"
         self.project = self.base / "sample project"
@@ -87,7 +87,7 @@ class AntigravityReviews(unittest.TestCase):
         return Path(result.stdout.strip())
 
     def prepare_plan(self, slug):
-        run_dir = self.new_run("plan-review", slug)
+        run_dir = self.new_run("review-plan", slug)
         (run_dir / "requirements.md").write_text("R1: 固定 roster を確認する\n", encoding="utf-8")
         (run_dir / "design.md").write_text("同じ入力を使う。\n", encoding="utf-8")
         run(sys.executable, "-I", "-S", "-B", self.runner, "prepare", run_dir,
@@ -95,14 +95,14 @@ class AntigravityReviews(unittest.TestCase):
         return run_dir
 
     def test_default_rosters_and_reviewers_are_frozen_per_run(self):
-        plan = self.new_run("plan-review", "default-plan")
-        diff = self.new_run("implementation-review", "default-diff")
+        plan = self.new_run("review-plan", "default-plan")
+        diff = self.new_run("review-changes", "default-diff")
         self.assertEqual(json.loads((plan / "run.json").read_text())["reviewers"], ["carbon"])
         self.assertEqual(json.loads((diff / "run.json").read_text())["reviewers"], ["neon"])
 
         # new-run --team で 1 名に固定した実行は完了・followup ともその 1 名を引き継ぐ
         self.configure(plan=["carbon", "fable", "astra"])
-        first = self.new_run("plan-review", "one-reviewer", "--team", "carbon")
+        first = self.new_run("review-plan", "one-reviewer", "--team", "carbon")
         (first / "requirements.md").write_text("R1: 固定 roster を確認する\n", encoding="utf-8")
         (first / "design.md").write_text("同じ入力を使う。\n", encoding="utf-8")
         run(sys.executable, "-I", "-S", "-B", self.runner, "prepare", first,
@@ -116,7 +116,7 @@ class AntigravityReviews(unittest.TestCase):
         self.assertEqual([row["reviewer"] for row in status["results"]], ["carbon"])
         self.assertEqual(json.loads((first / "run.json").read_text())["reviewers"], ["carbon"])
 
-        followup = self.new_run("plan-review", "followup", "--followup", first)
+        followup = self.new_run("review-plan", "followup", "--followup", first)
         self.assertEqual(json.loads((followup / "run.json").read_text())["reviewers"], ["carbon"])
 
         # 3 名で準備した通常実行は run --only で部分実行しても roster を縮小しない
@@ -131,7 +131,7 @@ class AntigravityReviews(unittest.TestCase):
 
     def test_workflow_team_is_not_shrunk_by_initial_only(self):
         self.configure(diff=["neon", "opus", "sol"])
-        run_dir = self.new_run("implementation-review", "workflow-roster")
+        run_dir = self.new_run("review-changes", "workflow-roster")
         (run_dir / "requirements.md").write_text("R1: 候補全体を確認する\n", encoding="utf-8")
         (self.project / "src/app.py").write_text("value = 2\n", encoding="utf-8")
         tree = self.candidate_tree()
@@ -149,11 +149,11 @@ class AntigravityReviews(unittest.TestCase):
         self.assertEqual(status["results"][0]["model"], "gemini-4-neon-high")
         self.assertEqual(status["results"][0]["effective_effort"], "high")
 
-    def prepare_candidate(self, kind="implementation-review", slug="candidate"):
+    def prepare_candidate(self, kind="review-changes", slug="candidate"):
         run_dir = self.new_run(kind, slug)
-        if kind == "implementation-review":
+        if kind == "review-changes":
             (run_dir / "requirements.md").write_text("R1: 変更後も既存契約を保つ\n", encoding="utf-8")
-        elif kind == "architecture-alignment-review":
+        elif kind == "review-architecture":
             (run_dir / "constraints.md").write_text("依存は内向きに保つ\n", encoding="utf-8")
         (self.project / "src/app.py").write_text("value = 2\n", encoding="utf-8")
         (self.project / "src/new.py").write_text("print('new')\n", encoding="utf-8")
@@ -187,7 +187,7 @@ class AntigravityReviews(unittest.TestCase):
         os.utime(index, (stamp, stamp))
         source.write_text("value = 3\n")
         os.utime(source, (stamp, stamp))
-        folder = self.new_run("implementation-review", "same-size")
+        folder = self.new_run("review-changes", "same-size")
         run(sys.executable, "-I", "-S", "-B", self.runner, "prepare", folder,
             "--cd", self.project, "--uncommitted", env=self.env)
         self.assertIn("+value = 3", (folder / "prompt.md").read_text())
@@ -200,7 +200,7 @@ class AntigravityReviews(unittest.TestCase):
         self.git("commit", "-qm", "reference")
         self.git("rm", "-rq", "lib")
         self.git("commit", "-qm", "remove")
-        folder = self.new_run("architecture-alignment-review", "historical")
+        folder = self.new_run("review-architecture", "historical")
         run(sys.executable, "-I", "-S", "-B", self.runner, "prepare", folder,
             "--cd", self.project, "--commit", "HEAD^", "--reference", "lib/base.py", env=self.env)
         prompt = (folder / "prompt.md").read_text()
@@ -211,7 +211,7 @@ class AntigravityReviews(unittest.TestCase):
         self.git("mv", "src/app.py", "src/renamed.py")
         (self.project / "src/AGENTS.md").write_text("Nested layout rule.\n")
         (self.project / "src/large.txt").write_text("large candidate line\n" * 30000)
-        run_dir = self.new_run("implementation-review", "whole")
+        run_dir = self.new_run("review-changes", "whole")
         run(sys.executable, "-I", "-S", "-B", self.runner, "prepare", run_dir,
             "--cd", self.project, "--uncommitted", env=self.env)
         record = json.loads((run_dir / "run.json").read_text())
@@ -228,7 +228,7 @@ class AntigravityReviews(unittest.TestCase):
 
     def test_malformed_provider_results_leave_other_reviewers_intact(self):
         self.configure(plan=["carbon", "fable", "astra"])
-        folder = self.new_run("plan-review", "null-answers")
+        folder = self.new_run("review-plan", "null-answers")
         run(sys.executable, "-I", "-S", "-B", self.runner, "prepare", folder,
             "--cd", self.project, env=self.env)
         self.write_cli("agy", AGY_STUB.replace('"init":{"model":model,"cwd":os.getcwd(),"tools":[]}', '"init":None'))
@@ -242,7 +242,7 @@ class AntigravityReviews(unittest.TestCase):
 
     def test_plan_review_uses_same_input_and_aggregates_exact_models(self):
         self.configure(plan=["carbon", "fable", "astra"])
-        run_dir = self.new_run("plan-review", "design")
+        run_dir = self.new_run("review-plan", "design")
         (run_dir / "requirements.md").write_text("R1: 読み取り専用\n", encoding="utf-8")
         (run_dir / "design.md").write_text("レビュー資料のみに判断を限定する。\n", encoding="utf-8")
         run(sys.executable, "-I", "-S", "-B", self.runner, "prepare", run_dir,
@@ -355,7 +355,7 @@ class AntigravityReviews(unittest.TestCase):
         self.assertEqual(diff_status["sol"]["effective_effort"], "xhigh")
 
     def test_approved_candidate_tree_mismatch_is_rejected(self):
-        run_dir = self.new_run("implementation-review", "mismatch")
+        run_dir = self.new_run("review-changes", "mismatch")
         (run_dir / "requirements.md").write_text("R1: check\n", encoding="utf-8")
         (self.project / "src/app.py").write_text("value = 9\n", encoding="utf-8")
         stale_tree = self.candidate_tree()
@@ -376,7 +376,7 @@ class AntigravityReviews(unittest.TestCase):
         self.assertNotIn("MUST_NOT_APPEAR_8fb18e", prompt)
 
     def test_claude_configuration_error_is_not_retried(self):
-        run_dir = self.new_run("plan-review", "fable-failure", "--team", "fable")
+        run_dir = self.new_run("review-plan", "fable-failure", "--team", "fable")
         (run_dir / "requirements.md").write_text("R1: 依頼\n", encoding="utf-8")
         (run_dir / "design.md").write_text("設計\n", encoding="utf-8")
         run(sys.executable, "-I", "-S", "-B", self.runner, "prepare", run_dir,
@@ -400,7 +400,7 @@ class AntigravityReviews(unittest.TestCase):
         (self.project / "src/app.py").write_text("value = 2\n", encoding="utf-8")
         self.git("add", "src/app.py")
         (self.project / "src/app.py").write_text("value = 3\n", encoding="utf-8")
-        run_dir = self.new_run("implementation-review", "glob-and-staged")
+        run_dir = self.new_run("review-changes", "glob-and-staged")
         (run_dir / "requirements.md").write_text("R1: glob パスと staged 差分を保持\n", encoding="utf-8")
         run(sys.executable, "-I", "-S", "-B", self.runner, "prepare", run_dir,
             "--cd", self.project, "--uncommitted", env=self.env)
@@ -412,7 +412,7 @@ class AntigravityReviews(unittest.TestCase):
         self.assertIn("+value = 3", prompt)
 
         # 3. 差分レビューの再レビュー上限（最大 1 回）・fixes.md 未記入（CRLF 含む）拒否・無変更 followup 拒否
-        followup1 = self.new_run("implementation-review", "glob-r1", "--followup", run_dir, "--team", "neon")
+        followup1 = self.new_run("review-changes", "glob-r1", "--followup", run_dir, "--team", "neon")
         (followup1 / "fixes.md").write_bytes((followup1 / "fixes.md").read_bytes().replace(b"\n", b"\r\n"))
         unmodified = run(sys.executable, "-I", "-S", "-B", self.runner, "prepare", followup1,
                          "--cd", self.project, env=self.env, check=False)
@@ -425,25 +425,25 @@ class AntigravityReviews(unittest.TestCase):
         self.assertEqual(no_fix_diff.returncode, 2)
         self.assertIn("差分がありません", no_fix_diff.stderr)
         too_deep = run(sys.executable, "-I", "-S", "-B", self.runner, "new-run", "--product", "antigravity",
-                       "implementation-review", "glob-r2", "--followup", followup1,
+                       "review-changes", "glob-r2", "--followup", followup1,
                        cwd=self.project, env=self.env, check=False)
         self.assertEqual(too_deep.returncode, 2)
         self.assertIn("上限", too_deep.stderr)
 
-        # 4. 初回コミット前（unborn HEAD）のリポジトリでも plan-review が準備できる
+        # 4. 初回コミット前（unborn HEAD）のリポジトリでも review-plan が準備できる
         unborn = self.base / "unborn-repo"
         unborn.mkdir()
         run("git", "-C", unborn, "init", "-q")
         (unborn / "AGENTS.md").write_text("Unborn repo rule.\n", encoding="utf-8")
-        plan_dir = self.new_run("plan-review", "unborn-plan")
+        plan_dir = self.new_run("review-plan", "unborn-plan")
         (plan_dir / "requirements.md").write_text("R1: 初期設計\n", encoding="utf-8")
         (plan_dir / "design.md").write_text("設計案\n", encoding="utf-8")
         run(sys.executable, "-I", "-S", "-B", self.runner, "prepare", plan_dir,
             "--cd", unborn, env=self.env)
         self.assertIn("Unborn repo rule.", (plan_dir / "prompt.md").read_text(encoding="utf-8"))
 
-        # 5. plan-review の followup で design.md に差分がなければ拒否される
-        plan_r1 = self.new_run("plan-review", "unborn-plan-r1", "--followup", plan_dir)
+        # 5. review-plan の followup で design.md に差分がなければ拒否される
+        plan_r1 = self.new_run("review-plan", "unborn-plan-r1", "--followup", plan_dir)
         (plan_r1 / "fixes.md").write_text("F1: 確認\n", encoding="utf-8")
         no_diff = run(sys.executable, "-I", "-S", "-B", self.runner, "prepare", plan_r1,
                       "--cd", unborn, env=self.env, check=False)

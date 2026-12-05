@@ -1,0 +1,6 @@
+interface:
+  short_description: "[--team <担当>] [--base <ref> | --commit <sha> | --uncommitted] 実装の差分をレビューする"
+  default_prompt: "$review-changes を使って、この差分の不具合や回帰をレビューしてください。"
+
+policy:
+  allow_implicit_invocation: true

@@ -53,7 +53,7 @@ def main():
         else:
             state = checks[provider]
         print(f"- {name} ({provider}, {model}): {state}")
-    print("実際の応答は omni-review-config で確認できます。")
+    print("実際の応答は review-config で確認できます。")
 
 
 if __name__ == "__main__":
