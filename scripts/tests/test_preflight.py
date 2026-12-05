@@ -40,6 +40,7 @@ class PreflightTests(unittest.TestCase):
             "codex\tcodex-runtime\t-\t.agents\tskills\tCODEX_HOME\t.codex\tagents\n"
             "antigravity\tantigravity\t-\t.gemini\tconfig/skills\t-\t.gemini\tconfig/agents\n",
         )
+        self.write("dist/cli-targets.txt", "antigravity\ncodex\n")
         self._install_target("claude-code")
         self._install_target("codex")
         self._install_target("antigravity")

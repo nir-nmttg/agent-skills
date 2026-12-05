@@ -15,6 +15,10 @@ disable-model-invocation: true
 
 ## Antigravity での実行
 
-現在の会話と、そこから委任したと確認できる作業の結果を読む。対象の Git checkout を作業ディレクトリとして、このスキルのディレクトリを基準に `scripts/git-pr-state.sh` を Bash で実行し、取得できた Git・PR の状態と照合して Root が次の行動を一つ提案する。
+現在の会話と、そこから委任したと確認できる作業の結果を読む。対象の Git checkout を作業ディレクトリとして `agent-skills git-pr-state` を実行し、取得できた Git・PR の状態と照合して Root が次の行動を一つ提案する。
 
-以下はネットワーク・認証・ホーム配下の設定・Git 一時領域へのアクセスが必要なため、サンドボックス外（ホスト）で実行する: `scripts/git-pr-state.sh`
+```bash
+agent-skills git-pr-state
+```
+
+以下はネットワーク・認証・ホーム配下の設定・Git 一時領域へのアクセスが必要なため、サンドボックス外（ホスト）で実行する: `agent-skills git-pr-state`

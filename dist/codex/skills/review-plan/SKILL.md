@@ -14,23 +14,23 @@ description: "複数の選択肢や前提判断を含む設計案・実装計画
 
 ## Codex での実行
 
-未設定時の担当は Astra。`$configure-reviews` で設計用担当を保存していればその組み合わせを使う。その回だけ担当を指定する場合は `--team`（複数可）を渡す。スクリプトはこのスキルのディレクトリを基準に `scripts/review.py` を実行する。
+未設定時の担当は Astra。`$configure-reviews` で設計用担当を保存していればその組み合わせを使う。その回だけ担当を指定する場合は `--team`（複数可）を渡す。
 
 ```bash
-python3 -I -S -B scripts/review.py new-run --product codex review-plan <slug> [--team <担当>]
+agent-skills review new-run --product codex review-plan <slug> [--team <担当>]
 ```
 
 実行フォルダの `requirements.md` に要件と制約、`design.md` に設計案・根拠・未確認の前提を書く。既存の設計やコードと比較する資料は `--reference` で添える。
 
 ```bash
-python3 -I -S -B scripts/review.py prepare <実行フォルダ> [--cd <dir>] [--reference <参照ファイル>]
+agent-skills review prepare <実行フォルダ> [--cd <dir>] [--reference <参照ファイル>]
 ```
 
 `prompt.md` の共有範囲と `run.json` の担当を確認し、[起動・記録と再レビュー](references/review-workflow.md)・[担当と経路](references/reviewers.md) に沿って自社担当（サブエージェント）と外部 CLI 担当を並列起動する。外部 CLI 担当の実行と自社担当の記録には次を使う。
 
 ```bash
-python3 -I -S -B scripts/review.py run <実行フォルダ> [--only <担当>] [--effort <level>]
-python3 -I -S -B scripts/review.py record <実行フォルダ> <自社担当> [--effort <level>]
+agent-skills review run <実行フォルダ> [--only <担当>] [--effort <level>]
+agent-skills review record <実行フォルダ> <自社担当> [--effort <level>]
 ```
 
-以下はネットワーク・認証・ホーム配下の設定・Git 一時領域へのアクセスが必要なため、サンドボックス外（ホスト）で実行する: `scripts/review.py`
+以下はネットワーク・認証・ホーム配下の設定・Git 一時領域へのアクセスが必要なため、サンドボックス外（ホスト）で実行する: `agent-skills review`

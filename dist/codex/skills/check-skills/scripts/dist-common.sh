@@ -12,9 +12,9 @@ dist_lock_checkout() {
   }
   [[ ${AGENT_SKILLS_LINK_ALL_PRODUCTS:-} != 1 ]] || lock_env+=("AGENT_SKILLS_LINK_ALL_PRODUCTS=1")
   if command -v flock >/dev/null; then
-    exec flock -n "$root/.agent-skills-root" env "${lock_env[@]}" bash "$script" "$@"
+    exec flock -n "$root/.agent-skills-root" env "${lock_env[@]}" "${AGENT_SKILLS_BASH:-bash}" "$script" "$@"
   elif command -v lockf >/dev/null; then
-    exec lockf -k -t 0 "$root/.agent-skills-root" env "${lock_env[@]}" bash "$script" "$@"
+    exec lockf -k -t 0 "$root/.agent-skills-root" env "${lock_env[@]}" "${AGENT_SKILLS_BASH:-bash}" "$script" "$@"
   fi
   return 0
 }
@@ -191,10 +191,14 @@ dist_package_ready() {
 # 公開ディレクトリの checker と、そこから読み込むファイルを実行前に照合する。
 dist_preflight_script() {
   local root=$1 id=$2 unit="dist/$2/skills/check-skills/scripts" file
+  local required=(check.sh repo-root.sh dist-common.sh)
+  if dist_is_cli_target "$root" "$id"; then
+    required+=(runtime-install.py)
+  fi
   if [[ $(cd -P "$root/$unit" 2>/dev/null && pwd) != "$root/$unit" ]]; then
     echo "導入確認に使える実ディレクトリがありません: $unit" >&2; return 1
   fi
-  for file in check.sh repo-root.sh dist-common.sh; do
+  for file in "${required[@]}"; do
     if [[ ! -f $root/$unit/$file || ! -r $root/$unit/$file || -L $root/$unit/$file ]] ||
       ! dist_is_tracked "$unit/$file" ||
       ! grep -Fqx -- "skills/check-skills/scripts/$file" "$root/dist/$id/files.txt"; then
@@ -202,4 +206,91 @@ dist_preflight_script() {
     fi
   done
   printf '%s/%s/check.sh' "$root" "$unit"
+}
+
+# CLI 移行対象製品一覧（dist/cli-targets.txt）を読み取る。
+dist_cli_targets() {
+  local root=$1 file="$1/dist/cli-targets.txt" line
+  [[ -f $file && -r $file && ! -L $file ]] || return 1
+  dist_is_tracked "dist/cli-targets.txt" || return 1
+  while IFS= read -r line || [[ -n $line ]]; do
+    [[ -n $line ]] || continue
+    dist_safe_id "$line" || { echo "エラー: dist/cli-targets.txt に不正な製品 ID があります: $line" >&2; return 1; }
+    printf '%s\n' "$line"
+  done < "$file"
+}
+
+dist_is_cli_target() {
+  local root=$1 id=$2 targets
+  targets=$(dist_cli_targets "$root" 2>/dev/null) || return 1
+  grep -qxF -- "$id" <<<"$targets"
+}
+
+# ランタイムと入口バイナリの配置先を解決する（HOME 未設定時は失敗を返す）。
+dist_runtime_root() {
+  if [[ -n ${XDG_DATA_HOME:-} ]]; then
+    printf '%s/agent-skills/runtime' "${XDG_DATA_HOME%/}"
+  elif [[ -n ${HOME:-} ]]; then
+    printf '%s/.local/share/agent-skills/runtime' "${HOME%/}"
+  else
+    return 1
+  fi
+}
+
+dist_bin_dir() {
+  if [[ -n ${AGENT_SKILLS_BIN_DIR:-} ]]; then
+    printf '%s' "${AGENT_SKILLS_BIN_DIR%/}"
+  elif [[ -n ${HOME:-} ]]; then
+    printf '%s/.local/bin' "${HOME%/}"
+  else
+    return 1
+  fi
+}
+
+# オフラインで既定ブランチを解決する（グローバル init.defaultBranch には依存しない）。
+dist_default_branch_offline() {
+  local root=$1 branch=""
+  if branch=$(git -C "$root" symbolic-ref --short -q refs/remotes/origin/HEAD 2>/dev/null) && [[ -n $branch ]]; then
+    branch=${branch#origin/}
+  elif branch=$(git -C "$root" config --local --get init.defaultBranch 2>/dev/null) && [[ -n $branch ]]; then
+    :
+  elif git -C "$root" show-ref --verify --quiet refs/remotes/origin/main 2>/dev/null; then
+    branch=main
+  else
+    branch=main
+  fi
+  printf '%s' "$branch"
+}
+
+# 手動で変更検出を外したパスと、sparse checkout が展開していないパスを区別する。
+dist_index_flags_ready() {
+  local root=$1 entry path included_bytes tmp_list
+  shift
+  local skipped=()
+  local ls_cmd=(git -C "$root" -c sparse.expectFilesOutsideOfPatterns=true ls-files -v -z)
+  if (( $# > 0 )); then
+    ls_cmd+=(-- "$@")
+  fi
+  tmp_list=$(mktemp "${TMPDIR:-/tmp}/agent-skills-lsfiles.XXXXXX") || return 1
+  if ! "${ls_cmd[@]}" >"$tmp_list"; then
+    rm -f "$tmp_list"
+    return 1
+  fi
+  while IFS= read -r -d '' entry; do
+    case "$entry" in
+      [abcdefghijklmnopqrstuvwxyz]' '*) rm -f "$tmp_list"; return 1 ;;
+      'S '*)
+        path=${entry:2}
+        if [[ -e "$root/$path" || -L "$root/$path" ]]; then
+          rm -f "$tmp_list"
+          return 1
+        fi
+        skipped+=("$path") ;;
+    esac
+  done < "$tmp_list"
+  rm -f "$tmp_list"
+  (( ${#skipped[@]} )) || return 0
+  [[ "$(git -C "$root" config --bool core.sparseCheckout 2>/dev/null || true)" == true ]] || return 1
+  included_bytes=$(printf '%s\0' "${skipped[@]}" | git -C "$root" sparse-checkout check-rules -z | wc -c) || return 1
+  (( included_bytes == 0 ))
 }

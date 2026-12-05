@@ -1,10 +1,10 @@
 ## Antigravity での実行
 
-このスキルのディレクトリを基準に実行する。
+専用 CLI `agent-skills` を使って実行する。
 
 ```bash
-python3 -I -S -B scripts/omni_review.py show antigravity
-python3 -I -S -B scripts/probe.py antigravity --effort <現在のRootの推論レベル>
-python3 -I -S -B scripts/omni_review.py save antigravity --plan <設計担当名...> --diff <差分担当名...>
-python3 -I -S -B scripts/omni_review.py reset antigravity
+agent-skills configure-reviews show antigravity
+agent-skills probe-reviews antigravity --effort <現在のRootの推論レベル>
+agent-skills configure-reviews save antigravity --plan <設計担当名...> --diff <差分担当名...>
+agent-skills configure-reviews reset antigravity
 ```

@@ -1,0 +1,2 @@
+#!@BASH_BIN@ -p
+exec @PYTHON_BIN_QUOTED@ -I -S -B -- @DISPATCH_PATH_QUOTED@ "$@"

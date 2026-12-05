@@ -23,6 +23,7 @@ from git_state import (
     git as run_git,
     repo_instructions,
     repository,
+    resolve_skills_root,
     rev as git_rev,
     skills_checkout,
     snapshot,
@@ -172,7 +173,11 @@ def prompt_template(kind: str, followup: bool) -> str:
     candidates_dirs = []
     if HERE.parent.name == kind:
         candidates_dirs.append(HERE.parent / "assets")
-    candidates_dirs.append(skills_checkout() / "skills" / kind / "assets")
+    elif len(HERE.parents) >= 2 and HERE.parents[1].name == "skills" and HERE.parent.name in KINDS:
+        candidates_dirs.append(HERE.parents[1] / kind / "assets")
+    root, is_direct = resolve_skills_root(HERE)
+    if is_direct:
+        candidates_dirs.append(root / "skills" / kind / "assets")
     for base in candidates_dirs:
         candidate = base / filename
         if candidate.is_file() and not candidate.is_symlink():

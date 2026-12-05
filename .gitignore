@@ -1,2 +1,6 @@
 # スキルの実行結果（レポートなど）
 /artifacts/
+
+# Python バイトコードキャッシュ
+__pycache__/
+*.py[cod]

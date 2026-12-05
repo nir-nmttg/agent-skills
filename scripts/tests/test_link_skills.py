@@ -27,7 +27,15 @@ class ProductLinkTests(unittest.TestCase):
 
         scripts = self.root / "scripts"
         scripts.mkdir()
-        for name in ("link-skills.sh", "dist-common.sh", "configure-rules.py", "update-skills.sh"):
+        for name in (
+            "link-skills.sh",
+            "dist-common.sh",
+            "configure-rules.py",
+            "update-skills.sh",
+            "agent-skills.in",
+            "agent-skills-dispatch.py",
+            "runtime-install.py",
+        ):
             shutil.copy2(REPO_ROOT / "scripts" / name, scripts / name)
         (self.root / ".agent-skills-root").write_text("root marker\n", encoding="utf-8")
         (self.root / "dist").mkdir()
@@ -37,6 +45,7 @@ class ProductLinkTests(unittest.TestCase):
             "codex\tcodex\t-\t.agents\tskills\tCODEX_HOME\t.codex\tagents\n"
             "antigravity\tantigravity\t-\t.gemini\tconfig/skills\t-\t.gemini\tconfig/agents\n",
         )
+        self.write("dist/cli-targets.txt", "antigravity\ncodex\n")
 
         self.skill("claude-code", "report-in-japanese")
         self.skill("claude-code", "delegate-exploration")
@@ -71,7 +80,7 @@ class ProductLinkTests(unittest.TestCase):
             "skills/suggest-next-step/SKILL.md",
         ])
 
-        self.git("init", "-q")
+        self.git("init", "-q", "-b", "main")
         self.git("config", "user.name", "Product link tests")
         self.git("config", "user.email", "product-link-tests@example.test")
         self.git("add", "-A")
@@ -167,7 +176,7 @@ class ProductLinkTests(unittest.TestCase):
         no_lock_bin = self.base / "no-lock-bin"
         no_lock_bin.mkdir()
         for command in ("bash", "git", "grep", "dirname", "mkdir", "readlink", "ln", "mktemp",
-                        "find", "sort", "comm", "awk", "rm"):
+                        "find", "sort", "comm", "awk", "rm", "wc"):
             source = shutil.which(command)
             if not source:
                 self.skipTest(f"{command} がないためロックなしのリンクを確認できない")
@@ -191,6 +200,8 @@ class ProductLinkTests(unittest.TestCase):
     def test_registered_legacy_alias_does_not_change_the_no_argument_default(self) -> None:
         registry = self.root / "dist/targets.tsv"
         registry.write_text(registry.read_text().replace("antigravity\tantigravity\t", "antigravity\tlegacy\t"))
+        self.git("add", "dist/targets.tsv")
+        self.git("commit", "-qm", "rename alias to legacy")
 
         default_result = self.run_linker()
         self.assertEqual(default_result.returncode, 0, default_result.stderr)
@@ -407,7 +418,7 @@ class ProductLinkTests(unittest.TestCase):
         self.assertFalse((self.root / ".agent-skills-root").exists())
         self.assertNotEqual(self.run_linker("--codex").returncode, 0)
         self.git("sparse-checkout", "add", "/.agent-skills-root", "/.gitignore", "/scripts/",
-                 "/dist/targets.tsv", "/dist/codex/")
+                 "/dist/targets.tsv", "/dist/cli-targets.txt", "/dist/codex/")
         result = self.run_linker("--codex")
         self.assertEqual(result.returncode, 0, result.stderr)
         self.link_is(self.home / ".agents/skills/list-github-todos", self.root / "dist/codex/skills/list-github-todos")
