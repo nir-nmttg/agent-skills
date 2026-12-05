@@ -17,7 +17,8 @@ flowchart TB
         agent-skills は Claude Code・Codex・Antigravity に対応する。
         パッシブスキルの開発系は、開発の状況に応じて自動で使われ、探索・設計から実装、テスト・レビュー、日本語での報告までを支える。
         アクティブスキルは名前を指定して使う。
-        リファクタリング系は既存コードの整備、補助系は GitHub などの作業整理、雑務系は書類の改名などに使う。
+        リファクタリング系は既存コードの整備、導入系はスキル集の導入確認や更新、設定系はレビュー担当の設定などに使う。
+        補助系は次の作業の提案や GitHub の対応項目の確認、雑務系は書類の改名などに使う。
     }
     Claude["Claude Code"] --> Skills["agent-skills"]
     Codex["Codex"] --> Skills
@@ -28,6 +29,8 @@ flowchart TB
 
     Auto --> Dev["開発系"]
     Manual --> Refactor["リファクタリング系"]
+    Manual --> Setup["導入系"]
+    Manual --> Settings["設定系"]
     Manual --> Tasks["補助系"]
     Manual --> Files["雑務系"]
 ```
@@ -35,8 +38,8 @@ flowchart TB
 | 開発での役割 | Claude Code | Codex | Antigravity |
 | --- | --- | --- | --- |
 | コード探索・編集・ログ確認を委任 | Haiku（推論レベル `max`） | Luna（推論レベル `max`） | Hydrogen（Root と同じ推論レベル） |
-| 通常の設計レビュー | Fable | Astra | Carbon |
-| 通常の実装・設計適合レビュー | Opus | Sol | Neon |
+| 設計レビュー | Fable | Astra | Carbon |
+| 実装・設計適合レビュー | Opus | Sol | Neon |
 
 ## 導入と更新
 
@@ -47,30 +50,6 @@ flowchart TB
 ```bash
 scripts/link-skills.sh
 ```
-
-Antigravity を使う場合は、同じ checkout で次を実行する。
-
-```bash
-scripts/link-skills.sh --antigravity
-```
-
-Root にはセッションで選んだモデル（Neon、Carbon など）を使う。\
-アプリの標準 Orchestrator を使う場合は、**Settings → Models → Orchestrator Settings** で Planner に使いたいモデルを選び、Executor の Hydrogen と推論レベルをそろえる。\
-CLI v1.5.14 以降では `/model` の Orchestrator で設定できる。\
-[公式の CLI 導入手順](https://antigravity.google/docs/getting-started) に従って Google AI Ultra の個人アカウントでログインし、`agy models` で提供モデルを確認する。\
-通常のレビューは各製品の担当1人で実行する。
-
-### 複数モデルでレビューする
-
-Claude Code・Antigravity では `/omni-review-config`、Codex では `$omni-review-config` を一度実行する。\
-接続を確認できた担当から、設計用と差分用の組み合わせを選ぶ。\
-たとえば Codex に設計用の Astra と Fable、差分用の Sol と Opus を保存すると、その後は別のリポジトリや新しいチャットでも、自動・明示の両方でその担当がレビューする。
-
-設定は起動元ごとに `${XDG_CONFIG_HOME:-~/.config}/agent-skills/reviews/<製品>.json` へ保存する。\
-担当の変更や単体への復帰も同じスキルで行う。\
-更新後、未設定の製品で新しく始めるレビューは上の表の単体構成になる。\
-従来の組み合わせを使う場合も、このスキルで選択できる。\
-一括整備は各製品に定めた担当と完了条件で進める。
 
 ### 確認・更新する
 
@@ -84,9 +63,8 @@ Claude Code・Antigravity では `/omni-review-config`、Codex では `$omni-rev
 <details>
 <summary>すべての環境をまとめて更新する</summary>
 
-`skills-update` は共有の checkout を更新し、呼び出した環境のリンクを整えて導入状態を確認する。\
-同じ checkout をリンクしていれば、生成済みの本文の更新は各環境に反映される。\
-全製品のリンク作成・整理と導入確認をまとめて行うには次を実行する。
+同じ checkout にリンクしている環境では、配布物の更新が反映される。\
+全製品のリンクを整え、導入状態をまとめて確認する場合は次を実行する。
 
 ```bash
 bash scripts/update-skills.sh --all
@@ -94,7 +72,7 @@ bash scripts/update-skills.sh --all
 
 </details>
 
-### 導入オプションと前提
+### 導入オプション
 
 <details>
 <summary>導入する製品を選ぶ</summary>
@@ -131,25 +109,6 @@ git sparse-checkout add '/.agent-skills-root' '/.gitignore' '/scripts/' '/dist/t
 </details>
 
 <details>
-<summary>1M コンテキストを設定する</summary>
-
-Python 3.11 以降が使える環境で実行する。\
-片方だけ設定する場合は `--claude` または `--codex` を併用する。
-
-```bash
-scripts/link-skills.sh --context-1m
-```
-
-| 環境 | 設定ファイル | 設定値 |
-| --- | --- | --- |
-| Claude Code | `~/.claude/settings.json` | 自動圧縮ウィンドウの既定値は 100 万トークン |
-| Codex | `~/.codex/config.toml` | コンテキスト枠は 100 万トークン、自動圧縮のしきい値は 90 万トークン |
-
-実際に使える枠はモデルに依存し、Claude Code のモデル別設定や管理設定があれば優先される。
-
-</details>
-
-<details>
 <summary>スキルとサブエージェントのリンク先を確認する</summary>
 
 | 環境 | スキル | サブエージェント |
@@ -166,6 +125,37 @@ scripts/link-skills.sh --context-1m
 - スキルの追加・改名・削除後は再実行する。\
   反映されなければ、新しいセッションを始めるか Codex を再起動する。\
   Antigravity CLI のスキル一覧は `/skills reload` でも更新できる。
+
+</details>
+
+### 設定と前提
+
+<details>
+<summary>Antigravity のモデルを設定する</summary>
+
+Antigravity の Root にはセッションで選んだモデル（Neon、Carbon など）を使う。\
+アプリの標準 Orchestrator では **Settings → Models → Orchestrator Settings** で Planner を選び、Executor の Hydrogen と推論レベルをそろえる。\
+CLI v1.5.14 以降では `/model` の Orchestrator で設定できる。\
+[公式の CLI 導入手順](https://antigravity.google/docs/getting-started) に従って Google AI Ultra の個人アカウントでログインし、`agy models` で提供モデルを確認する。
+
+</details>
+
+<details>
+<summary>1M コンテキストを設定する</summary>
+
+Python 3.11 以降が使える環境で実行する。\
+片方だけ設定する場合は `--claude` または `--codex` を併用する。
+
+```bash
+scripts/link-skills.sh --context-1m
+```
+
+| 環境 | 設定ファイル | 設定値 |
+| --- | --- | --- |
+| Claude Code | `~/.claude/settings.json` | 自動圧縮ウィンドウの既定値は 100 万トークン |
+| Codex | `~/.codex/config.toml` | コンテキスト枠は 100 万トークン、自動圧縮のしきい値は 90 万トークン |
+
+実際に使える枠はモデルに依存し、Claude Code のモデル別設定や管理設定があれば優先される。
 
 </details>
 
@@ -235,13 +225,34 @@ scripts/link-skills.sh --context-1m
 | 5 | code-order-refactor | [Claude Code](dist/claude-code/skills/code-order-refactor/SKILL.md)・[Codex](dist/codex/skills/code-order-refactor/SKILL.md)・[Antigravity](dist/antigravity/skills/code-order-refactor/SKILL.md) | 挙動を保ちながら宣言を並べ替える |
 | 6 | docs-align-with-code | [Claude Code](dist/claude-code/skills/docs-align-with-code/SKILL.md)・[Codex](dist/codex/skills/docs-align-with-code/SKILL.md)・[Antigravity](dist/antigravity/skills/docs-align-with-code/SKILL.md) | 文書を現在の実装に合わせる |
 
-### 補助系
+### 導入系
 
 | スキル | エージェント | できること |
 | --- | --- | --- |
 | skills-preflight | [Claude Code](dist/claude-code/skills/skills-preflight/SKILL.md)・[Codex](dist/codex/skills/skills-preflight/SKILL.md)・[Antigravity](dist/antigravity/skills/skills-preflight/SKILL.md) | コマンド・認証・リンクなど、スキルを使う前提を確認する |
-| omni-review-config | [Claude Code](dist/claude-code/skills/omni-review-config/SKILL.md)・[Codex](dist/codex/skills/omni-review-config/SKILL.md)・[Antigravity](dist/antigravity/skills/omni-review-config/SKILL.md) | 使えるモデルを確認し、今後の設計・差分レビューの担当を保存する |
 | skills-update | [Claude Code](dist/claude-code/skills/skills-update/SKILL.md)・[Codex](dist/codex/skills/skills-update/SKILL.md)・[Antigravity](dist/antigravity/skills/skills-update/SKILL.md) | スキル集を更新し、呼び出した環境のリンクを整えて導入状態を確認する |
+
+### 設定系
+
+| スキル | エージェント | できること |
+| --- | --- | --- |
+| omni-review-config | [Claude Code](dist/claude-code/skills/omni-review-config/SKILL.md)・[Codex](dist/codex/skills/omni-review-config/SKILL.md)・[Antigravity](dist/antigravity/skills/omni-review-config/SKILL.md) | 使えるモデルを確認し、今後の設計・差分レビューの担当を保存する |
+
+<details>
+<summary>複数モデルでレビューする</summary>
+
+既定のレビュー担当は [できること](#できること) の表のとおりで、製品ごとに 1 人がレビューする。\
+複数モデルを使うには、Claude Code・Antigravity では `/omni-review-config`、Codex では `$omni-review-config` を実行し、接続を確認できた担当から設計用と差分用の組み合わせを選ぶ。\
+設定は `${XDG_CONFIG_HOME:-~/.config}/agent-skills/reviews/<製品>.json` に保存され、別のリポジトリや新しいチャットでも、自動・明示の両方のレビューに適用される。\
+担当の変更や 1 人に戻す操作も同じスキルで行う。\
+一括整備は各製品に定めた担当と完了条件で進める。
+
+</details>
+
+### 補助系
+
+| スキル | エージェント | できること |
+| --- | --- | --- |
 | whats-next | [Claude Code](dist/claude-code/skills/whats-next/SKILL.md)・[Codex](dist/codex/skills/whats-next/SKILL.md)・[Antigravity](dist/antigravity/skills/whats-next/SKILL.md) | 進捗から次の作業を一つ提案する |
 | gh-todo | [Claude Code](dist/claude-code/skills/gh-todo/SKILL.md)・[Codex](dist/codex/skills/gh-todo/SKILL.md)・[Antigravity](dist/antigravity/skills/gh-todo/SKILL.md) | 自分が対応する GitHub の Issue・PR・メンションを一覧にする |
 
