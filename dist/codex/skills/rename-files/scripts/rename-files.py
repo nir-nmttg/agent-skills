@@ -128,7 +128,7 @@ def validate_target(value, source):
         raise PlanError("target は元の拡張子を大文字・小文字も含めて維持してください: {!r}".format(source))
     stem = value[:-len(suffix)] if suffix else value
     match = re.fullmatch(r"([0-9]{4}-[0-9]{2}-[0-9]{2})_(.+)", stem)
-    if match is None or not match.group(2).strip():
+    if match is None:
         raise PlanError("target は YYYY-MM-DD_名称 と元の拡張子で指定してください: {!r}".format(source))
     try:
         datetime.date.fromisoformat(match.group(1))

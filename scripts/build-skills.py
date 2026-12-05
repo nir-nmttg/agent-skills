@@ -271,8 +271,6 @@ def render_execution(body, name, target_config, target, kind, execution, host_cm
     slots = lines.count(SLOT)
     if slots != int(execution.is_file()) or body.count(SLOT) != slots:
         raise ValueError(f"{name}/{target.name}: 実行章と原稿の {SLOT} を1対1で指定してください")
-    if host_cmds and not slots:
-        raise ValueError(f"{name}/{target.name}: host_commands を使うスキルには {SLOT} が必要です")
     if not slots:
         return body
     if lines[-1] != SLOT:

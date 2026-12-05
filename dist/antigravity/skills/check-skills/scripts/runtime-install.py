@@ -37,14 +37,6 @@ GEN_DIR_RE = re.compile(r"^g\d{6}-\d{14}-[0-9a-f]{8}$")
 STAGE_OR_CUR_RE = re.compile(r"^\.(?:stage|current)\.(\d+)\.[0-9a-f]{8}$")
 
 
-def is_within(path: Path, ancestor: Path) -> bool:
-    try:
-        path.relative_to(ancestor)
-        return True
-    except ValueError:
-        return False
-
-
 def nearest_git_root(cwd: Path) -> Path | None:
     for candidate in (cwd, *cwd.parents):
         if (candidate / ".git").exists():
@@ -58,7 +50,7 @@ def _is_broad_root(candidate: Path) -> bool:
     try:
         home = Path.home()
         home_resolved = home.resolve()
-        if is_within(home, candidate) or is_within(home_resolved, candidate):
+        if home.is_relative_to(candidate) or home_resolved.is_relative_to(candidate):
             return True
     except (OSError, RuntimeError):
         pass
@@ -108,7 +100,7 @@ def is_safe_exec_dir(raw_dir: str, *, check_workspace: bool = True) -> bool:
         return False
     if check_workspace:
         for root in forbidden_workspace_roots():
-            if is_within(candidate, root) or is_within(resolved, root):
+            if candidate.is_relative_to(root) or resolved.is_relative_to(root):
                 return False
     return True
 
@@ -251,7 +243,7 @@ def validated_manifest_paths(product_dir: Path) -> list[str]:
         if candidate.is_symlink() or not candidate.is_file():
             raise ValueError(f"配布ファイルがありません: {product_dir}/{rel}")
         resolved = candidate.resolve()
-        if not is_within(resolved, root_resolved):
+        if not resolved.is_relative_to(root_resolved):
             raise ValueError(f"配布ディレクトリ外を参照しています: {rel}")
     return rel_paths
 
@@ -329,8 +321,6 @@ def load_generation_state(gen_dir: Path) -> tuple[Path | None, dict]:
 
 def load_current_state(runtime_root: Path) -> tuple[Path | None, Path | None, dict]:
     current_link = runtime_root / "current"
-    if not current_link.exists() and not current_link.is_symlink():
-        return None, None, {}
     if not current_link.is_dir():
         return None, None, {}
     current_dir = current_link.resolve()
@@ -791,7 +781,7 @@ def _own_snapshot_generation_dir(runtime_root: Path) -> Path | None:
         rr_resolved = runtime_root.resolve()
     except OSError:
         return None
-    if not is_within(self_path, rr_resolved):
+    if not self_path.is_relative_to(rr_resolved):
         return None
     rel = self_path.relative_to(rr_resolved)
     if rel.parts and GEN_DIR_RE.fullmatch(rel.parts[0]):

@@ -254,8 +254,6 @@ dist_default_branch_offline() {
     branch=${branch#origin/}
   elif branch=$(git -C "$root" config --local --get init.defaultBranch 2>/dev/null) && [[ -n $branch ]]; then
     :
-  elif git -C "$root" show-ref --verify --quiet refs/remotes/origin/main 2>/dev/null; then
-    branch=main
   else
     branch=main
   fi

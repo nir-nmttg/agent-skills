@@ -124,14 +124,6 @@ DANGEROUS_ENV_PREFIXES = (
 )
 
 
-def is_within(path: Path, ancestor: Path) -> bool:
-    try:
-        path.relative_to(ancestor)
-        return True
-    except ValueError:
-        return False
-
-
 def nearest_git_root(cwd: Path) -> Path | None:
     for candidate in (cwd, *cwd.parents):
         if (candidate / ".git").exists():
@@ -146,7 +138,7 @@ def _is_broad_root(candidate: Path) -> bool:
     try:
         home = Path.home()
         home_resolved = home.resolve()
-        if is_within(home, candidate) or is_within(home_resolved, candidate):
+        if home.is_relative_to(candidate) or home_resolved.is_relative_to(candidate):
             return True
     except (OSError, RuntimeError):
         pass
@@ -201,7 +193,7 @@ def is_safe_path_dir(
         return False
     if check_workspace:
         for root in forbidden_roots:
-            if is_within(candidate, root) or is_within(resolved, root):
+            if candidate.is_relative_to(root) or resolved.is_relative_to(root):
                 return False
     return True
 
@@ -287,7 +279,7 @@ def resolve_snapshot_script(product_root: Path, subcommand: str, rel_path: str) 
         if has_symlink or not cursor.is_file():
             continue
         resolved = cursor.resolve()
-        if is_within(resolved, product_root):
+        if resolved.is_relative_to(product_root):
             return resolved
     return None
 
@@ -400,7 +392,7 @@ def main(argv: list[str]) -> int:
         print(f"エラー: スナップショット内の製品ディレクトリが不正です: dist/{target_product}", file=sys.stderr)
         return 1
     product_root = raw_product_root.resolve()
-    if not is_within(product_root, runtime_dir):
+    if not product_root.is_relative_to(runtime_dir):
         print(f"エラー: スナップショット外を参照しています: dist/{target_product}", file=sys.stderr)
         return 1
     target_path = resolve_snapshot_script(product_root, subcommand, rel_path)

@@ -94,12 +94,8 @@ def _is_broad_root(candidate: Path) -> bool:
     try:
         home = Path.home()
         home_resolved = home.resolve()
-        for target in (home, home_resolved):
-            try:
-                target.relative_to(candidate)
-                return True
-            except ValueError:
-                pass
+        if home.is_relative_to(candidate) or home_resolved.is_relative_to(candidate):
+            return True
     except (OSError, RuntimeError):
         pass
     return False
@@ -140,12 +136,8 @@ def _is_safe_fallback_dir(directory: Path) -> bool:
                         pass
                     break
         for root in roots:
-            for target in (directory, resolved):
-                try:
-                    target.relative_to(root)
-                    return False
-                except ValueError:
-                    pass
+            if directory.is_relative_to(root) or resolved.is_relative_to(root):
+                return False
     except OSError:
         pass
     return True
