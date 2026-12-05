@@ -36,3 +36,9 @@ while IFS=$'\t' read -r id kind name; do
   printf '| %s | %s | %s | %s |\n' "$kind" "$name" "$definition" "$link"
 done <<< "$entries"
 printf '\nリンクを反映する場合はメイン checkout で `scripts/link-skills.sh --%s` を実行してください。\n' "$DIST_ALIAS"
+
+if python3 -I -S -c 'import sys; sys.exit(sys.version_info < (3, 9))' 2>/dev/null; then
+  python3 -I -S -B "$script_dir/check-review.py" codex
+else
+  echo 'レビュー担当の確認には Python 3.9 以降が必要です。'
+fi

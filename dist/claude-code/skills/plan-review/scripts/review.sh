@@ -1,15 +1,5 @@
 #!/usr/bin/env bash
-# prepare.sh で作った prompt.md を Codex CLI（既定は GPT-6.2 Astra）に読み取り専用でレビューさせ、review.md に保存する。
-# Codex の呼び出しは同梱の run-codex-review.sh に任せ、見出しだけを差し替える。
-#
-# 使い方: review.sh [--model <id>] --effort <low|medium|high|xhigh|max> <実行フォルダ>
-#   引数の意味は implementation-review の review.sh と同じ
+# 外部レビュー担当を起動する互換入口。fable / opus は Claude Code の Agent ツールから起動する。
 set -euo pipefail
-
-# ~/.claude/skills のシンボリックリンク経由で呼ばれても、リンク先のリポジトリのスクリプトを使う
-here=$(cd -P "$(dirname "$0")" && pwd)
-base=$here/run-codex-review.sh
-[[ -f $base ]] || { echo "エラー: 同梱のレビュースクリプトが見つかりません（${base}）" >&2; exit 1; }
-
-IMPLEMENTATION_CROSS_REVIEW_TITLE="Codex の設計レビュー" \
-  exec bash "$base" "$@"
+here=$(cd -P "$(dirname "${BASH_SOURCE[0]}")" && pwd)
+exec bash "$here/run-review-provider.sh" plan-review "$@"

@@ -1,4 +1,3 @@
-description = "配置・責務・依存の向きを Neon・Opus・Sol が独立して確認する。"
 target_scripts = ["review.py"]
 target_references = ["workflow.md", "reviewers.md"]
-shared_scripts = ["git_state.py"]
+shared_scripts = ["git_state.py", "omni_review.py", "review_providers.py"]

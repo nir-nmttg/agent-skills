@@ -148,13 +148,8 @@ PY
   echo 'モデルの実行権限・実行環境・本体 workflow の動作は未確認です。モデル実行やレビューは行っていません。'
 fi
 
-printf '\n| CLI 認証 | 状態 |\n| --- | --- |\n'
-if command -v codex >/dev/null 2>&1; then
-  if codex login status >/dev/null 2>&1; then codex_auth='✅ ログイン状態を確認'
-  else codex_auth='⚠️ 未ログインまたは確認できない'; fi
-else codex_auth='未確認（CLI が見つからない）'; fi
-if command -v claude >/dev/null 2>&1; then
-  if claude auth status >/dev/null 2>&1; then claude_auth='✅ ログイン状態を確認'
-  else claude_auth='⚠️ 未ログインまたは確認できない'; fi
-else claude_auth='未確認（CLI が見つからない）'; fi
-printf '| Codex | %s |\n| Claude Code | %s |\n' "$codex_auth" "$claude_auth"
+if python3 -I -S -c 'import sys; sys.exit(sys.version_info < (3, 9))' 2>/dev/null; then
+  python3 -I -S -B "$script_dir/check-review.py" antigravity
+else
+  echo 'レビュー担当の確認には Python 3.9 以降が必要です。'
+fi

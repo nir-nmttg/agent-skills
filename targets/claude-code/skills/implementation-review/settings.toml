@@ -1,7 +1,6 @@
-description = "動作や説明の意味が変わる差分を、完了報告・コミット・PR の前に Sol と Opus が独立してレビューする。"
-argument-hint = "[--only astra|sol|fable|opus] [--base <ref> | --commit <sha> | --uncommitted] [補足]"
+argument-hint = "[--only fable|opus|astra|sol|neon | --team <reviewer> ...] [--base <ref> | --commit <sha> | --uncommitted] [補足]"
 allowed-tools = "Bash(bash *implementation-review/scripts/new-run.sh*), Bash(bash *implementation-review/scripts/prepare.sh*), Bash(bash *implementation-review/scripts/review.sh*), Read, Grep, Glob, Write(//**/artifacts/implementation-review/claude/**), Edit(//**/artifacts/implementation-review/claude/**)"
-shared_scripts = ["repo-root.sh"]
+shared_scripts = ["repo-root.sh", "omni_review.py", "review_providers.py"]
 agents = ["opus-reviewer.md", "fable-reviewer.md"]
-target_scripts = ["lib.sh", "run-codex-review.sh"]
-target_references = ["workflow.md"]
+target_scripts = ["lib.sh", "review_team.py", "run-review-provider.sh", "run-codex-review.sh"]
+target_references = ["workflow.md", "reviewers.md"]

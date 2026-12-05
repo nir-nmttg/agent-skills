@@ -1,6 +1,6 @@
 ## Antigravityでの開始・再開と進捗記録
 
-選択中の Rootが各工程の証拠を集め、候補を採用するか決める。採用した候補の編集と工程の確認は Gemini 4 Hydrogen に任せ、Rootと同じ推論レベルを指定する。変更がある工程は、独立した3人の実装レビューを通した後に工程単位でコミットする。
+選択中の Rootが各工程の証拠を集め、候補を採用するか決める。採用した候補の編集と工程の確認は Gemini 4 Hydrogen に任せ、Rootと同じ推論レベルを指定する。変更がある工程は`neon`・`opus`・`sol` の3人による実装レビューを通した後、工程単位でコミットする。
 
 CLIの現在の会話で `/model` と `/effort` を確認し、選択中の Root モデルとその推論レベルを記録する。標準OrchestratorでPlanner が選択中の Root、Executor が Hydrogen で、両方の推論レベルが一致すると確かめられる場合は、既存のhandoffに各工程のHydrogen編集・確認を任せる。この場合は別の `agy` やrunnerを起動しない。CLI v1.5.14以降は `/model` のOrchestrator行からTabでExecutorとeffortを確認できる。アプリでは Model selector と Settings > Models > Orchestrator Settings を確認する。標準 Orchestrator を使わない Rootでは `run_hydrogen.py` が `agy models` の完全variantを検査し、`init.model` と完了statusも照合する。モデル、effort、ログイン状態を確認できない場合は推測せず、Hydrogen委任の未完了として記録する。Rootが続ける場合はRootによる代行と明記する。
 
@@ -34,7 +34,7 @@ python3 -I -S -B <このスキル>/scripts/workflow.py baseline <実行フォル
    ```bash
    python3 -I -S -B <このスキル>/scripts/workflow.py begin <実行フォルダ> <工程番号>
    ```
-2. Rootがコードや資料を読み、候補ごとに根拠の場所、現在の動作、改善内容を確認して採用・不採用を決める。採用理由と不採用の理由を `progress.json` の工程 `note` に残す。作り方に選択があれば plan-review の条件に従う。
+2. Rootがコードや資料を読み、候補ごとに根拠の場所、現在の動作、改善内容を確認して採用・不採用を決める。採用理由と不採用の理由を `progress.json` の工程 `note` に残す。作り方に選択があれば plan-review の条件に従う。設計レビューを行う工程は `new-run plan-review <slug> --team carbon --team fable --team astra` を使う。
 3. 一工程につき一つのレビュー可能なcandidateとコミットを計画する。変更範囲が大きすぎる場合は、編集前にまとまりのよい小さな候補へ範囲を絞るか、既存の別工程・別runへ作業を分ける。複数candidateや複数コミットを一工程の進捗に追加しない。採用した変更だけをHydrogenに依頼し、短い編集や短いテストも同じRoot effortを使う。指示に工程範囲、完了条件、担当ファイル、確認方法を書く。Hydrogenには工程の役割を越えた変更をさせない。標準Orchestratorを使わない場合は工程ごとの依頼を `step-<番号>.prompt.md` に書いてrunnerへ渡す。
 
    ```bash
@@ -46,15 +46,15 @@ python3 -I -S -B <このスキル>/scripts/workflow.py baseline <実行フォル
    {"tree": "<候補のツリーID>", "checks": {"unit": {"status": "passed"}}}
    ```
 
-5. 一つのcandidateに対して、一つの実装レビューrunで独立した `neon`・`opus`・`sol` の3人を実行する。レビューには一つのSHA-256入力を渡し、`candidate.tree` と工程開始時の `start_head` を指定する。レビューは必ずcandidate全体を対象にし、`--path`で部分に分割しない。statusは各review runの `status.json` に保存され、`ready`でその一つを指定する。3人の結果、入力ハッシュ、source repository/head、diff base、candidate tree、candidate filesがすべて工程記録に一致する場合だけ通る。Root自身の確認は3人の一人として数えない。
+5. 一つのcandidateに対して、一つの実装レビューrunで`neon`・`opus`・`sol` の3人を実行する。レビューには一つのSHA-256入力を渡し、`candidate.tree` と工程開始時の `start_head` を指定する。レビューは必ずcandidate全体を対象にし、`--path`で部分に分割しない。statusは各review runの `status.json` に保存され、`ready`でその一つを指定する。3人の結果、入力ハッシュ、source repository/head、diff base、candidate tree、candidate filesがすべて工程記録に一致する場合だけ通る。Root自身の確認は3人の一人として数えない。
 
    ```bash
-   python3 -I -S -B <implementation-reviewの実体>/scripts/review.py new-run implementation-review step-<工程番号>
+   python3 -I -S -B <implementation-reviewの実体>/scripts/review.py new-run implementation-review step-<工程番号> --team neon --team opus --team sol
    python3 -I -S -B <implementation-reviewの実体>/scripts/review.py prepare <レビュー実行フォルダ> --cd <対象リポジトリ> --uncommitted --source-head <工程のstart_head> --candidate-tree <candidate.tree>
    python3 -I -S -B <implementation-reviewの実体>/scripts/review.py run <レビュー実行フォルダ> --effort <Rootの推論レベル>
    ```
 
-   `<レビュー実行フォルダ>/status.json` を保存する。指摘を修正してcandidateが変わった場合、前の記録は使えないので最終candidateのtree/HEADで新しいレビューrunを作り直す。一般の `implementation-review` の単独修正確認では担当1体を使う場合があるが、一括整備のコミット条件はcandidate全体に対する3人全員のレビュー完了となる。レビュー担当の一人でも未完了・失敗ならコミットせず、同じcandidateのrunを再開する。
+   `<レビュー実行フォルダ>/status.json` を保存する。指摘を修正してcandidateが変わった場合、前の記録は使えないので最終candidateのtree/HEADで新しいレビューrunを作り直す。`--team` で固定した3人のうち一人でも未完了・失敗ならコミットせず、同じcandidateのrunを再開する。必要なら `run --only <未完了の担当>` に絞り、その時点での欠員だけを起動する。
 
 6. `ready` で変更後の検証結果とレビュー記録を照合する。必要な確認が欠ける、新しい失敗がある、レビュー対象tree/pathがcandidate全体と一致しないときはコミットを保留する。変更不要の工程は確認結果と根拠を記録し、コミットしない。
 

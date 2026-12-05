@@ -68,6 +68,20 @@ add() {
   [[ $state == ok || -z $fix ]] || fixes+=("- **$item**: $fix")
 }
 
+# 設定済みの担当から Codex の認証が必要なスキルを判定する。
+review_team() {
+  local skill=$1
+  has python3 && [[ -f $script_dir/omni_review.py ]] || return 1
+  python3 -I -S -B "$script_dir/omni_review.py" team claude-code "$skill" 2>/dev/null
+}
+plan_reviewers=$(review_team plan-review) || plan_reviewers=""
+implementation_reviewers=$(review_team implementation-review) || implementation_reviewers=""
+architecture_reviewers=$(review_team architecture-alignment-review) || architecture_reviewers=""
+if [[ -z $plan_reviewers || -z $implementation_reviewers || -z $architecture_reviewers ]]; then
+  add review-config ng "クロスレビュー担当の設定" "読み取れません" "plan-review, implementation-review, architecture-alignment-review" \
+    "\`omni_review.py show claude-code\` で設定と JSON の形式を確認する"
+fi
+
 # --- コマンド -----------------------------------------------------------------
 
 # check_cmd <コマンド> <使うスキル> <インストール方法> <Homebrew のパッケージ（cask は cask:名前）> [バージョンを出すコマンド...]
@@ -87,12 +101,19 @@ check_cmd() {
   fi
 }
 
-# Claude の担当（Fable か Opus）だけなら Codex なしで動くので、クロスレビューは Codex の担当の分だけ Codex を使う
-codex_users="implementation-review（Sol・Astra）・plan-review（Astra）・architecture-alignment-review（Sol）・codebase-cleanup-workflow（Sol・Astra）"
+# Claude のクロスレビュー担当は check-review.py が設定と選択中の経路を診断する。
+
+codex_users="codebase-cleanup-workflow（Sol）、設定で GPT を選んだレビュー"
 
 check_cmd git "ほぼすべて" "\`xcode-select --install\`（または \`brew install git\`）" git git --version
-check_cmd jq "delegate-implementation, クロスレビューの Codex の担当" "\`brew install jq\`" jq jq --version
-check_cmd codex "$codex_users" "\`brew install --cask codex\` のあと \`codex login\`" cask:codex codex --version
+check_cmd jq "delegate-implementation" "\`brew install jq\`" jq jq --version
+needs_gpt=false
+case " $plan_reviewers $implementation_reviewers $architecture_reviewers " in
+  *" astra "* | *" sol "*) needs_gpt=true ;;
+esac
+if $needs_gpt; then
+  check_cmd codex "$codex_users" "\`brew install --cask codex\` のあと \`codex login\`" cask:codex codex --version
+fi
 check_cmd perl "delegate-implementation, plan-review, architecture-alignment-review, implementation-review, codebase-cleanup-workflow" "\`brew install perl\`（macOS には標準で入っている）" perl perl -e 'print "perl $^V\n"'
 check_cmd gh "gh-todo" "\`brew install gh\` のあと \`gh auth login\`" gh gh --version
 
@@ -111,12 +132,22 @@ fi
 
 # --- ログイン -----------------------------------------------------------------
 
-if has codex; then
+if $needs_gpt && has codex; then
   if out=$(codex login status 2>&1); then
     add codex-login ok "Codex のログイン" "$(echo "$out" | head -1)" "$codex_users"
   else
     add codex-login ng "Codex のログイン" "未ログイン" "$codex_users" "\`codex login\`"
   fi
+fi
+
+echo
+echo "## クロスレビューの担当と利用経路"
+echo
+review_diagnostics="$script_dir/check-review.py"
+if [[ -f $review_diagnostics && ! -L $review_diagnostics ]]; then
+  python3 -I -S -B "$review_diagnostics" claude-code 2>&1 || echo "レビュー担当の診断を完了できませんでした。表示されたエラーを確認してください。"
+else
+  echo "\`check-review.py\` が見つからないため、設定済み担当の経路は未確認です。"
 fi
 
 if has gh; then
@@ -179,15 +210,29 @@ fi
 
 # --- スキルごとの使える / 使えない ---------------------------------------------
 
+has_codex_reviewer() {
+  case " $1 " in
+    *" astra "* | *" sol "*) return 0 ;;
+    *) return 1 ;;
+  esac
+}
+
 skill_needs() {
   case $1 in
-    plan-review) echo "perl agents-link" ;;
-    implementation-review) echo "git perl agents-link" ;;
-    architecture-alignment-review) echo "git perl agents-link" ;;
+    plan-review | implementation-review | architecture-alignment-review)
+      case $1 in
+        plan-review) selected=$plan_reviewers; needs="python3 perl" ;;
+        implementation-review) selected=$implementation_reviewers; needs="python3 git perl" ;;
+        architecture-alignment-review) selected=$architecture_reviewers; needs="python3 git perl" ;;
+      esac
+      case " $selected " in *" opus "* | *" fable "*) needs+=" agents-link" ;; esac
+      has_codex_reviewer "$selected" && needs+=" codex codex-login"
+      [[ -n $selected ]] || needs+=" review-config"
+      echo "$needs" ;;
     delegate-implementation) echo "git jq perl agents-link" ;;
     delegate-verification) echo "git agents-link" ;;
     delegate-exploration) echo "agents-link" ;;
-    codebase-cleanup-workflow) echo "git perl agents-link" ;;
+    codebase-cleanup-workflow) echo "git perl agents-link codex codex-login" ;;
     gh-todo) echo "gh gh-login" ;;
     rename-files-by-content) echo "python3" ;;
     skills-update) echo "git" ;;
@@ -195,17 +240,9 @@ skill_needs() {
   esac
 }
 
-# Codex の担当（Astra か Sol）を動かすのに必要なものがそろっているか
-codex_ready() {
-  local m
-  for m in ${missing[@]+"${missing[@]}"}; do
-    [[ $m == jq || $m == codex || $m == codex-login ]] && return 1
-  done
-  return 0
-}
-
 ready=()
 blocked=()
+conditional=()
 unlinked=()
 for skill in "$skills_dir"/*/; do
   skill=${skill%/}
@@ -226,12 +263,10 @@ for skill in "$skills_dir"/*/; do
   done
   if ((${#lack[@]} > 0)); then
     blocked+=("${name}（${lack[*]}）")
-  elif [[ $name == architecture-alignment-review ]] && ! codex_ready; then
-    ready+=("${name}（Opus のみ）")
-  elif [[ $name == implementation-review || $name == codebase-cleanup-workflow ]] && ! codex_ready; then
-    ready+=("${name}（Opus か Fable のみ）")
-  elif [[ $name == plan-review ]] && ! codex_ready; then
-    ready+=("${name}（Fable のみ）")
+  elif [[ $name == codebase-cleanup-workflow ]] && ! $needs_gpt; then
+    conditional+=("$name（実行時に Sol 用の Codex CLI とログインを確認）")
+  elif [[ $name == *-review ]] && [[ " $(review_team "$name") " == *" carbon "* || " $(review_team "$name") " == *" neon "* ]]; then
+    conditional+=("$name（上の担当別モデル診断を参照）")
   else
     ready+=("$name")
   fi
@@ -263,6 +298,7 @@ echo "| --- | --- | --- | --- |"
 printf '%s\n' "${rows[@]}"
 echo
 echo "- 確認した前提を満たす: ${ready[*]:-なし}"
+((${#conditional[@]} == 0)) || echo "- 条件付き: ${conditional[*]}"
 ((${#blocked[@]} == 0)) || echo "- 不足あり: ${blocked[*]}"
 if ((${#fixes[@]} > 0)); then
   echo

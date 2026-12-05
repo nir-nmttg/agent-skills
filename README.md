@@ -35,7 +35,8 @@ flowchart TB
 | 開発での役割 | Claude Code | Codex | Antigravity |
 | --- | --- | --- | --- |
 | コード探索・編集・ログ確認を委任 | Haiku（推論レベル `max`） | Luna（推論レベル `max`） | Hydrogen（Root と同じ推論レベル） |
-| 設計・実装を独立レビュー | Claude と Codex の組み合わせ | Codex のモデル同士で完結 | 設計は Carbon・Fable・Astra、実装と設計適合は Neon・Opus・Sol |
+| 通常の設計レビュー | Fable | Astra | Carbon |
+| 通常の実装・設計適合レビュー | Opus | Sol | Neon |
 
 ## 導入と更新
 
@@ -57,8 +58,19 @@ Root にはセッションで選んだモデル（Neon、Carbon など）を使�
 アプリの標準 Orchestrator を使う場合は、**Settings → Models → Orchestrator Settings** で Planner に使いたいモデルを選び、Executor の Hydrogen と推論レベルをそろえる。\
 CLI v1.5.14 以降では `/model` の Orchestrator で設定できる。\
 [公式の CLI 導入手順](https://antigravity.google/docs/getting-started) に従って Google AI Ultra の個人アカウントでログインし、`agy models` で提供モデルを確認する。\
-設計レビューの Fable は Claude Code CLI、設計・実装レビューの Astra・Sol は Codex CLI の各ログインを使う。\
-初回は3人が同じ入力を並列に確認し、失敗した担当は同じ実行記録で個別に再実行できる。
+通常のレビューは各製品の担当1人で実行する。
+
+### 複数モデルでレビューする
+
+Claude Code・Antigravity では `/omni-review-config`、Codex では `$omni-review-config` を一度実行する。\
+接続を確認できた担当から、設計用と差分用の組み合わせを選ぶ。\
+たとえば Codex に設計用の Astra と Fable、差分用の Sol と Opus を保存すると、その後は別のリポジトリや新しいチャットでも、自動・明示の両方でその担当がレビューする。
+
+設定は起動元ごとに `${XDG_CONFIG_HOME:-~/.config}/agent-skills/reviews/<製品>.json` へ保存する。\
+担当の変更や単体への復帰も同じスキルで行う。\
+更新後、未設定の製品で新しく始めるレビューは上の表の単体構成になる。\
+従来の組み合わせを使う場合も、このスキルで選択できる。\
+一括整備は各製品に定めた担当と完了条件で進める。
 
 ### 確認・更新する
 
@@ -164,12 +176,12 @@ scripts/link-skills.sh --context-1m
 
 | 前提 | 使う場面 |
 | --- | --- |
-| `codex` のログイン | Claude Code・Antigravity の GPT 担当、Codex のレビュー |
-| Google AI Ultra とログイン済みの `agy` | Antigravity の Neon・Hydrogen・Carbon・Opus の利用 |
-| Fable を利用できる Claude Code CLI とログイン | Antigravity の設計レビュー |
+| `codex` のログイン | Codex の通常レビュー |
+| Google AI Ultra とログイン済みの `agy` | Antigravity の Neon・Hydrogen・Carbon の利用 |
+| Fable・Opus を利用できる Claude Code | Claude Code の通常レビュー |
 | `perl` | Claude Code のクロスレビュー、実装の委任、一括整備 |
-| `jq` | Claude Code のクロスレビューの Codex 担当、Haiku への実装委任 |
-| Git と Python 3.9 以降 | Codex・Antigravity のレビューと実装・確認の委任 |
+| `jq` | Claude Code の Haiku への実装委任 |
+| Git と Python 3.9 以降 | 3製品のレビュー、Codex・Antigravity の実装・確認の委任 |
 | GPT-6 Luna を指定できるサブエージェント | Codex の探索・実装・確認の委任 |
 | メインが auto モードと確認できる | Claude Code で実装を Haiku に委任するとき |
 
@@ -177,6 +189,7 @@ scripts/link-skills.sh --context-1m
 
 | 前提 | 使う場面 |
 | --- | --- |
+| 追加する担当の CLI・認証 | Omni レビューの接続確認と実行（GPT は Codex、Carbon・Neon は `agy`、他製品から使う Fable・Opus は Claude Code CLI、Antigravity の Opus は `agy`） |
 | Python 3.11 以降 | `--context-1m` での設定、原稿からの配布物生成・照合 |
 | `gh` のログイン | gh-todo、whats-next の PR 確認、CI のログ確認 |
 | 現在の会話名を読み書きできるデスクトップ環境 | session-status-emoji |
@@ -203,7 +216,7 @@ scripts/link-skills.sh --context-1m
 | delegate-verification | [Claude Code](dist/claude-code/skills/delegate-verification/SKILL.md)・[Codex](dist/codex/skills/delegate-verification/SKILL.md)・[Antigravity](dist/antigravity/skills/delegate-verification/SKILL.md) | テスト・lint・CI 出力の確認を任せる。 | テストの実行、長い出力や失敗の切り分け |
 | architecture-alignment-review | [Claude Code](dist/claude-code/skills/architecture-alignment-review/SKILL.md)・[Codex](dist/codex/skills/architecture-alignment-review/SKILL.md)・[Antigravity](dist/antigravity/skills/architecture-alignment-review/SKILL.md) | 差分の配置・責務・依存が既存設計に沿うか確認する。 | 構造上の判断を含む変更のテスト後 |
 | ui-behavior-check | [Claude Code](dist/claude-code/skills/ui-behavior-check/SKILL.md)・[Codex](dist/codex/skills/ui-behavior-check/SKILL.md)・[Antigravity](dist/antigravity/skills/ui-behavior-check/SKILL.md) | ブラウザで画面の表示や操作を確かめる。 | Web アプリの画面や操作が変わるとき |
-| implementation-review | [Claude Code](dist/claude-code/skills/implementation-review/SKILL.md)・[Codex](dist/codex/skills/implementation-review/SKILL.md)・[Antigravity](dist/antigravity/skills/implementation-review/SKILL.md) | 複数のモデルが同じ差分を独立して読み、不具合や回帰を確認する。 | 動作や説明の意味が変わる変更の完了報告・コミット・PR の前 |
+| implementation-review | [Claude Code](dist/claude-code/skills/implementation-review/SKILL.md)・[Codex](dist/codex/skills/implementation-review/SKILL.md)・[Antigravity](dist/antigravity/skills/implementation-review/SKILL.md) | 設定した担当が差分を独立して読み、不具合や回帰を確認する。 | 動作や説明の意味が変わる変更の完了報告・コミット・PR の前 |
 | japanese-report | [Claude Code](dist/claude-code/skills/japanese-report/SKILL.md)・[Codex](dist/codex/skills/japanese-report/SKILL.md)・[Antigravity](dist/antigravity/skills/japanese-report/SKILL.md) | 前提・変更前後・確認結果を日本語で伝える。 | 報告・進捗・質問を書くとき |
 
 ## アクティブスキル
@@ -227,6 +240,7 @@ scripts/link-skills.sh --context-1m
 | スキル | エージェント | できること |
 | --- | --- | --- |
 | skills-preflight | [Claude Code](dist/claude-code/skills/skills-preflight/SKILL.md)・[Codex](dist/codex/skills/skills-preflight/SKILL.md)・[Antigravity](dist/antigravity/skills/skills-preflight/SKILL.md) | コマンド・認証・リンクなど、スキルを使う前提を確認する |
+| omni-review-config | [Claude Code](dist/claude-code/skills/omni-review-config/SKILL.md)・[Codex](dist/codex/skills/omni-review-config/SKILL.md)・[Antigravity](dist/antigravity/skills/omni-review-config/SKILL.md) | 使えるモデルを確認し、今後の設計・差分レビューの担当を保存する |
 | skills-update | [Claude Code](dist/claude-code/skills/skills-update/SKILL.md)・[Codex](dist/codex/skills/skills-update/SKILL.md)・[Antigravity](dist/antigravity/skills/skills-update/SKILL.md) | スキル集を更新し、呼び出した環境のリンクを整えて導入状態を確認する |
 | whats-next | [Claude Code](dist/claude-code/skills/whats-next/SKILL.md)・[Codex](dist/codex/skills/whats-next/SKILL.md)・[Antigravity](dist/antigravity/skills/whats-next/SKILL.md) | 進捗から次の作業を一つ提案する |
 | gh-todo | [Claude Code](dist/claude-code/skills/gh-todo/SKILL.md)・[Codex](dist/codex/skills/gh-todo/SKILL.md)・[Antigravity](dist/antigravity/skills/gh-todo/SKILL.md) | 自分が対応する GitHub の Issue・PR・メンションを一覧にする |

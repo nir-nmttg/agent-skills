@@ -1,13 +1,16 @@
 ## Antigravity で実行する
 
-実行フォルダを作り、`constraints.md` にユーザーが決めた配置・責務・依存の制約を書きます。`prepare` は差分と変更後のテキストファイルを固定入力へ含めます。
+担当は保存した組み合わせを使う。未設定時は Neon が担当する。
 
 ```bash
 python3 -I -S -B <review.py> new-run architecture-alignment-review <slug>
-python3 -I -S -B <review.py> prepare <実行フォルダ> [--cd <checkout>] [--base <ref> | --commit <sha> | --uncommitted] [--path <相対パス>] [--reference <参照ファイル>]
-python3 -I -S -B <review.py> run <実行フォルダ> [--only neon|opus|sol] --effort <現在の Root の推論レベル>
 ```
 
-構造上の判断がない場合、または同じ観点をすでに確認済みの場合は起動を省きます。既存の責務や依存と比較するコード・設計文書を `--reference` で渡し、実行前に `prompt.md` 内で根拠を読めることを確認してください。比較対象がない場合は未確認の範囲を記録します。レビュー中は対象 checkout を変更しないでください。
+配置・責務・依存について決定済みの制約を `constraints.md` に書く。既存の設計と比較するためのコードや文書を `--reference` で添える。
 
-担当、利用条件、同一入力・権限の扱いは `references/workflow.md` と `references/reviewers.md` に従います。
+```bash
+python3 -I -S -B <review.py> prepare <実行フォルダ> [--cd <dir>] [--base <ref> | --commit <sha> | --uncommitted] [--path <相対パス>] [--reference <参照ファイル>]
+python3 -I -S -B <review.py> run <実行フォルダ> [--only <担当>] [--effort <Rootの推論レベル>]
+```
+
+`run` の前に、選んだ担当へ共有する範囲を `prompt.md` で確認する。GPT 担当には Root の推論レベルを渡す。[実行結果と再レビュー](references/workflow.md)・[担当と認証](references/reviewers.md) を参照する。

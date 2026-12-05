@@ -1,4 +1,5 @@
 #!/usr/bin/env bash
-# 許可ツールに登録された入口から共用ランナーを呼ぶ。
+# 外部レビュー担当を起動する互換入口。fable / opus は Claude Code の Agent ツールから起動する。
 set -euo pipefail
-exec bash "$(dirname "${BASH_SOURCE[0]}")/run-codex-review.sh" "$@"
+here=$(cd -P "$(dirname "${BASH_SOURCE[0]}")" && pwd)
+exec bash "$here/run-review-provider.sh" implementation-review "$@"

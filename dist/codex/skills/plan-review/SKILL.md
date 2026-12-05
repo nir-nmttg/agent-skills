@@ -1,6 +1,6 @@
 ---
 name: plan-review
-description: "設計案や実装計画を Codex の Astra と Sol に独立してレビューさせ、要件漏れや前提・検証方法の問題を確かめる。設計上の判断を含む計画を提示・実装する前に使う。"
+description: "設計案や実装計画に複数の選択肢や前提判断があるとき、独立したレビューで要件と根拠を確かめる。"
 ---
 
 # 設計や実装計画をレビューする
@@ -12,10 +12,13 @@ description: "設計案や実装計画を Codex の Astra と Sol に独立し�
 3. 要件ごとの意見が食い違う場合は、該当箇所と根拠を照らして判断する。採否は [レビュー指摘の採否](references/review-judgment.md)、再レビューは [再レビューの要否と範囲](references/review-followup.md) に従う。
 4. 計画を作成中なら採用した指摘を案に反映する。レビューだけの依頼では原文を保ち、指摘と変更案を返す。
 
-## Codex の実行先と選択フラグ
+## Codex で実行する
 
-共通の review runner は `references/run.md` に記載された手順で使う。準備時に `--cd <dir>` で対象 checkout を指定できる。レビュー名を `plan-review`、既定の独立レビュアーを Astra と Sol にする。
+未設定時の担当は Astra。`$omni-review-config` で設計用の担当を保存してあれば、その組み合わせで実行する。
 
-```text
---only astra|sol
+```bash
+python3 -I -S -B <review.py> prepare plan-review <入力ファイル> [--cd <dir>]
+python3 -I -S -B <review.py> run <実行フォルダ> [--only <担当>] [--effort <level>]
 ```
+
+実行前に固定した入力と担当を確認し、[起動・再試行の手順](references/run.md) に従う。

@@ -1,7 +1,10 @@
-## Codex の実行先と選択フラグ
+## Codex で実行する
 
-共通の review runner は `references/run.md` に記載された手順で使う。準備時に `--cd <dir>` で対象 checkout を指定できる。レビュー名を `plan-review`、既定の独立レビュアーを Astra と Sol にする。
+未設定時の担当は Astra。`$omni-review-config` で設計用の担当を保存してあれば、その組み合わせで実行する。
 
-```text
---only astra|sol
+```bash
+python3 -I -S -B <review.py> prepare plan-review <入力ファイル> [--cd <dir>]
+python3 -I -S -B <review.py> run <実行フォルダ> [--only <担当>] [--effort <level>]
 ```
+
+実行前に固定した入力と担当を確認し、[起動・再試行の手順](references/run.md) に従う。

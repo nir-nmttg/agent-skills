@@ -74,12 +74,11 @@ class PreflightTests(unittest.TestCase):
 
         preflight_scripts = self.repo / f"dist/{target}/skills/skills-preflight/scripts"
         preflight_scripts.mkdir(parents=True, exist_ok=True)
-        native_check = ROOT / "targets" / target / "skills/skills-preflight/scripts/check.sh"
-        shutil.copy2(native_check, preflight_scripts / "check.sh")
-        for name in ("repo-root.sh", "dist-common.sh"):
-            shutil.copy2(ROOT / "scripts" / name, preflight_scripts / name)
-            file_rows.append(f"skills/skills-preflight/scripts/{name}")
-        file_rows.append("skills/skills-preflight/scripts/check.sh")
+        published = ROOT / "dist" / target / "skills/skills-preflight/scripts"
+        for script in published.iterdir():
+            if script.is_file():
+                shutil.copy2(script, preflight_scripts / script.name)
+                file_rows.append(f"skills/skills-preflight/scripts/{script.name}")
 
         update_scripts = self.repo / f"dist/{target}/skills/skills-update/scripts"
         update_scripts.mkdir(parents=True, exist_ok=True)
@@ -116,6 +115,7 @@ class PreflightTests(unittest.TestCase):
 
     def _install_command_stubs(self) -> None:
         stubs = {
+            "claude": '#!/bin/sh\n[ "$1" = auth ] && [ "$2" = status ]\n',
             "jq": '#!/bin/sh\necho "jq test"\n',
             "codex": '#!/bin/sh\nif [ "$1" = login ]; then exit 1; fi\necho "codex test"\n',
             "perl": '#!/bin/sh\necho "perl test"\n',
@@ -139,6 +139,7 @@ class PreflightTests(unittest.TestCase):
         env = os.environ.copy()
         env.update({
             "HOME": str(self.home),
+            "XDG_CONFIG_HOME": str(self.home / ".config"),
             "CLAUDE_CONFIG_DIR": str(self.claude_config),
             "CODEX_HOME": str(self.codex_home),
             "AGY_SKILLS_JSON": json.dumps({
@@ -214,10 +215,21 @@ class PreflightTests(unittest.TestCase):
         self.assertIn("Hydrogen 1", output)
         self.assertIn("採用元・呼び出し区分が一致", output)
         self.assertIn("実行権限・実行環境・本体 workflow の動作は未確認", output)
-        self.assertIn("Codex", output)
-        self.assertIn("Claude Code", output)
+        self.assertIn("carbon", output.lower())
+        self.assertIn("neon", output.lower())
         self.assertNotIn("diagnostic on stderr", output)
         self.assertIn('{"disableSlashCommands":false}', self.agy_args_capture.read_text(encoding="utf-8"))
+
+    def test_preflight_reads_saved_reviewers_for_each_product(self) -> None:
+        config_dir = self.home / ".config/agent-skills/reviews"
+        config_dir.mkdir(parents=True)
+        for product in ("claude-code", "codex", "antigravity"):
+            with self.subTest(product=product):
+                (config_dir / f"{product}.json").write_text(json.dumps(
+                    {"version": 1, "plan": ["fable", "astra"], "diff": ["neon", "sol"]}))
+                output = self.check(product).lower()
+                for name in ("fable", "astra", "neon", "sol"):
+                    self.assertIn(name, output)
 
     def test_antigravity_skills_query_is_skipped_before_cli_1514(self) -> None:
         output = self.check("antigravity", {"AGY_VERSION": "1.5.13"})
