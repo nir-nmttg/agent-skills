@@ -37,7 +37,7 @@ class Distribution(unittest.TestCase):
 
     def test_common_and_native_edits(self):
         self.build("--check")
-        name = "code-order-refactor"
+        name = "refactor-order"
         source = self.repo / "skills" / name / "definition.md"
         source.write_text(source.read_text() + "\n共通の確認項目。\n")
         differences = self.build("--check", check=False)
@@ -72,7 +72,7 @@ class Distribution(unittest.TestCase):
         self.assertEqual(personal.read_text(), "個人メモ")
 
     def test_new_output_does_not_overwrite_a_personal_file(self):
-        path = Path("skills/code-order-refactor/assets/example.md")
+        path = Path("skills/refactor-order/assets/example.md")
         personal = self.dist / "codex" / path
         personal.parent.mkdir(parents=True)
         personal.write_text("利用者のファイル")
@@ -84,7 +84,7 @@ class Distribution(unittest.TestCase):
         self.assertFalse((self.dist / "claude-code" / path).exists())
 
     def test_interrupted_publish_can_be_rerun(self):
-        definition = self.repo / "skills/code-order-refactor/definition.md"
+        definition = self.repo / "skills/refactor-order/definition.md"
         definition.write_text(definition.read_text() + "\n共通の変更。\n")
         interrupt = (
             "import os, runpy, sys\n"
@@ -104,9 +104,9 @@ class Distribution(unittest.TestCase):
         self.assertNotEqual(self.build("--write", check=False).returncode, 0)
         self.assertEqual((self.dist / "codex/files.txt").read_bytes(), before)
 
-    def test_context_option_is_reserved_as_a_product_alias(self):
+    def test_reserved_option_is_rejected_as_a_product_alias(self):
         target = self.repo / "targets/codex/target.toml"
-        target.write_text(target.read_text().replace('alias = "codex"', 'alias = "context-1m"'))
+        target.write_text(target.read_text().replace('alias = "codex"', 'alias = "rules"'))
 
         result = self.build("--check", check=False)
         self.assertNotEqual(result.returncode, 0)
@@ -115,13 +115,13 @@ class Distribution(unittest.TestCase):
     def test_plan_review_packages_the_runner_for_each_client(self):
         for target in ("claude-code", "codex", "antigravity"):
             profile = self.repo / "targets" / target / "target.toml"
-            profile.write_text('include_skills = ["plan-review"]\n' + profile.read_text())
+            profile.write_text('include_skills = ["review-plan"]\n' + profile.read_text())
         self.build("--write")
         env = {**os.environ, "XDG_CONFIG_HOME": str(self.workspace / "config")}
         for target in ("claude-code", "codex", "antigravity"):
             skills = self.dist / target / "skills"
-            self.assertEqual([entry.name for entry in skills.iterdir()], ["plan-review"])
-            package = skills / "plan-review"
+            self.assertEqual([entry.name for entry in skills.iterdir()], ["review-plan"])
+            package = skills / "review-plan"
             if target == "codex":
                 for agent in ("astra-reviewer.toml", "sol-reviewer.toml", "terra-reviewer.toml"):
                     self.assertTrue((self.dist / target / "agents" / agent).is_file())
@@ -132,9 +132,9 @@ class Distribution(unittest.TestCase):
             self.assertTrue((package / "assets/followup-prompt.md").is_file())
             self.assertFalse((self.dist / target / "rules/agent-skills.md").exists())
             created = run(sys.executable, "-I", "-S", "-B", package / "scripts/review.py",
-                          "new-run", "--product", target, "plan-review", "smoke", cwd=self.workspace, env=env)
+                          "new-run", "--product", target, "review-plan", "smoke", cwd=self.workspace, env=env)
             folder = Path(created.stdout.strip())
-            self.assertEqual(folder.parent, self.repo / f"artifacts/plan-review/{target}")
+            self.assertEqual(folder.parent, self.repo / f"artifacts/review-plan/{target}")
             (folder / "requirements.md").write_text("R1: 配布する\n")
             (folder / "design.md").write_text("単体で準備する\n")
             run(sys.executable, "-I", "-S", "-B", package / "scripts/review.py",
@@ -191,17 +191,17 @@ class Distribution(unittest.TestCase):
 
         # 6. host_execution_note の自動差し込み（Codex / Antigravity のみ）と重複・不在・パストラバーサル拒否
         for target in ("codex", "antigravity"):
-            review_skill = (self.dist / target / "skills/implementation-review/SKILL.md").read_text()
+            review_skill = (self.dist / target / "skills/review-changes/SKILL.md").read_text()
             self.assertIn("サンドボックス外（ホスト）で実行する", review_skill)
             self.assertIn("`scripts/review.py`", review_skill)
-        claude_review = (self.dist / "claude-code/skills/implementation-review/SKILL.md").read_text()
+        claude_review = (self.dist / "claude-code/skills/review-changes/SKILL.md").read_text()
         self.assertNotIn("サンドボックス外（ホスト）で実行する", claude_review)
         ag_delegate = (self.dist / "antigravity/skills/delegate-implementation/SKILL.md").read_text()
         self.assertIn("`scripts/worktree.py`", ag_delegate)
         self.assertIn("`scripts/run_hydrogen.py`", ag_delegate)
 
         # host_commands の負の検証（重複・存在しないスクリプト・パストラバーサル・{{execution}} なし）
-        impl_settings = self.repo / "targets/antigravity/skills/implementation-review/settings.toml"
+        impl_settings = self.repo / "targets/antigravity/skills/review-changes/settings.toml"
         orig_impl_settings = impl_settings.read_text()
         for snippet, expected_err in (
             ('\nhost_commands = ["scripts/review.py"]\n', "重複する host_commands"),
@@ -231,7 +231,7 @@ class Distribution(unittest.TestCase):
         self.assertNotEqual(self.build("--check", check=False).returncode, 0)
         rules_file.write_text(orig_rules + "\n- `demo`\n")
         self.assertNotEqual(self.build("--check", check=False).returncode, 0)
-        rules_file.write_text(orig_rules.replace("`plan-review`", "設計レビュー"))
+        rules_file.write_text(orig_rules.replace("`review-plan`", "設計レビュー"))
         self.assertNotEqual(self.build("--check", check=False).returncode, 0)
         rules_file.write_text(orig_rules)
 
@@ -294,14 +294,14 @@ class Distribution(unittest.TestCase):
         original.write_text("2025年1月2日 請求書")
         for client in ("codex", "claude-code", "antigravity"):
             with self.subTest(client=client):
-                link = self.workspace / client / "rename-files-by-content"
+                link = self.workspace / client / "rename-files"
                 link.parent.mkdir()
-                link.symlink_to(self.dist / client / "skills/rename-files-by-content")
+                link.symlink_to(self.dist / client / "skills/rename-files")
                 scripts = link / "scripts"
                 new_run = ["bash", scripts / "new-rename-files-run.sh"]
-                rename = [sys.executable, scripts / "rename-files-by-content.py"]
+                rename = [sys.executable, scripts / "rename-files.py"]
                 folder = Path(run(*new_run, cwd=target).stdout.strip())
-                self.assertEqual(folder.parent, self.repo / "artifacts/rename-files-by-content")
+                self.assertEqual(folder.parent, self.repo / "artifacts/rename-files")
                 plan = json.loads(run(*rename, "inventory", target, cwd=target).stdout)
                 self.assertEqual([entry["source"] for entry in plan["files"]], ["original.txt"])
                 plan["files"][0].update(target="2025-01-02_請求書.txt", reason="本文の日付と件名")
@@ -333,14 +333,14 @@ class Distribution(unittest.TestCase):
         run("git", "init", "-q", cwd=project)
         run("git", "-c", "user.name=test", "-c", "user.email=test@example.invalid",
             "-c", "commit.gpgSign=false", "commit", "-q", "--allow-empty", "-m", "initial", cwd=project)
-        link = self.workspace / "codebase-cleanup-workflow"
-        link.symlink_to(self.dist / "codex/skills/codebase-cleanup-workflow")
+        link = self.workspace / "refactor-workflow"
+        link.symlink_to(self.dist / "codex/skills/refactor-workflow")
         output = run(sys.executable, "-I", "-S", "-B", link / "scripts/workflow.py",
                      "start", "--product", "codex", "--steps", "5", "smoke", cwd=project)
-        runs = list((self.repo / "artifacts/codebase-cleanup-workflow/codex").glob("*/progress.json"))
+        runs = list((self.repo / "artifacts/refactor-workflow/codex").glob("*/progress.json"))
         self.assertEqual(len(runs), 1, output.stdout)
-        self.assertEqual(json.loads(runs[0].read_text())["steps"]["5"]["name"], "code-order-refactor")
-        step = link.resolve().parent / "code-order-refactor"
+        self.assertEqual(json.loads(runs[0].read_text())["steps"]["5"]["name"], "refactor-order")
+        step = link.resolve().parent / "refactor-order"
         self.assertTrue((step / "SKILL.md").is_file())
         self.assertTrue((step / "references/refactoring.md").is_file())
         command = [sys.executable, "-I", "-S", "-B", link / "scripts/workflow.py"]

@@ -2,13 +2,12 @@
 # 生成済みの製品を一括でリンクする。生成・依存解決は保守側で済ませる。
 set -euo pipefail
 
-usage='使い方: scripts/link-skills.sh [--all | --claude | --codex | --antigravity | --登録別名] [--context-1m] [--rules]'
+usage='使い方: scripts/link-skills.sh [--all | --claude | --codex | --antigravity | --登録別名] [--rules]'
 if (( $# == 1 )) && [[ $1 == -h || $1 == --help ]]; then echo "$usage"; exit 0; fi
 usage_error() { echo "$usage" >&2; exit 2; }
-selection= context_1m=false sync_rules=false
+selection= sync_rules=false
 for option in "$@"; do
   case $option in
-    --context-1m) $context_1m && usage_error; context_1m=true ;;
     --rules) $sync_rules && usage_error; sync_rules=true ;;
     --help) usage_error ;;
     --?*) [[ -z $selection ]] || usage_error; selection=${option#--} ;;
@@ -58,7 +57,6 @@ fi
 # 全対象の配布物と導入先を確かめてから、最初のリンクを変更する。
 plan=$(mktemp "${TMPDIR:-/tmp}/agent-skills-links.XXXXXX")
 trap 'rm -f "$plan"' EXIT
-codex_config= claude_settings=
 selected_product() {
   local id=$1 alias=$2
   [[ $selection == all || $selection == "$alias" ||
@@ -66,10 +64,6 @@ selected_product() {
 }
 prepare_product() {
   local id=$1 alias=$2
-  if $context_1m && [[ $alias == context-1m ]]; then
-    echo '製品の別名 context-1m が導入オプションと重複しています。' >&2
-    return 1
-  fi
   if $sync_rules && [[ $alias == rules ]]; then
     echo '製品の別名 rules が導入オプションと重複しています。' >&2
     return 1
@@ -82,12 +76,6 @@ prepare_product() {
     dist_destination "$9" "${10}" "${11}" >/dev/null || {
       echo "$alias のルール導入先に HOME または設定ディレクトリが必要です。" >&2; return 1
     }
-  fi
-  if $context_1m; then
-    case $id in
-      codex) codex_config=$(dist_destination "$6" "$7" config.toml) || return 1 ;;
-      claude-code) claude_settings=$(dist_destination "$6" "$7" settings.json) || return 1 ;;
-    esac
   fi
   dist_package_ready "$root" "$id" >> "$plan"
 }
@@ -112,31 +100,6 @@ if $sync_rules; then
     fi
   }
   dist_targets "$registry" check_marker_rules || exit 1
-fi
-
-context_python=
-if $context_1m; then
-  if [[ -z $codex_config && -z $claude_settings ]]; then
-    echo '--context-1m は Codex と Claude Code の導入で使えます。' >&2
-    exit 2
-  fi
-  context_script="$root/scripts/configure-context.py"
-  if [[ ! -f $context_script || ! -r $context_script || -L $context_script ]] ||
-    ! dist_is_tracked scripts/configure-context.py; then
-    echo "導入に必要なファイルがありません: $context_script" >&2
-    exit 1
-  fi
-  for candidate in python3 python3.14 python3.13 python3.12 python3.11; do
-    if "$candidate" -I -S -B -c 'import tomllib' >/dev/null 2>&1; then
-      context_python=$candidate
-      break
-    fi
-  done
-  if [[ -z $context_python ]]; then
-    echo 'コンテキストを設定するには Python 3.11 以降が必要です。' >&2
-    exit 1
-  fi
-  "$context_python" -I -S -B "$context_script" --check -- "$codex_config" "$claude_settings" || exit 1
 fi
 
 link_one() {
@@ -232,6 +195,3 @@ install_product() {
   fi
 }
 dist_targets "$registry" install_product || exit 1
-if [[ -n $context_python ]]; then
-  "$context_python" -I -S -B "$context_script" -- "$codex_config" "$claude_settings" || exit 1
-fi

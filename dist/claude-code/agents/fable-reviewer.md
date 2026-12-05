@@ -1,6 +1,6 @@
 ---
 name: fable-reviewer
-description: plan-review・implementation-review・architecture-alignment-review の読み取り専用レビューと omni-review-config の接続確認を担当する
+description: review-plan・review-changes・review-architecture の読み取り専用レビューと review-config の接続確認を担当する
 model: claude-fable-5-2
 effort: high
 tools: Read, Grep, Glob

@@ -1,4 +1,0 @@
-short_description = "[--team <担当>] [--base <ref> | --commit <sha> | --uncommitted] 実装の差分をレビューする"
-default_prompt = "$implementation-review を使って、この差分の不具合や回帰をレビューしてください。"
-target_references = ["review-workflow.md", "reviewers.md"]
-agents = ["astra-reviewer.toml", "sol-reviewer.toml", "terra-reviewer.toml"]

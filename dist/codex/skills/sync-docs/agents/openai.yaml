@@ -1,0 +1,6 @@
+interface:
+  short_description: "[対象のパス・範囲] 利用・開発・運用文書を実装に合わせる"
+  default_prompt: "$sync-docs を使って、現在の振る舞いと必要な制限が伝わるように文書を整えてください。"
+
+policy:
+  allow_implicit_invocation: false

@@ -283,6 +283,40 @@ class PreflightTests(unittest.TestCase):
                 self.assertEqual(result.returncode, 0, result.stderr)
                 self.assertEqual(self.update_capture.read_text(encoding="utf-8").strip(), f"--{alias}")
 
+    def test_claude_preflight_classifies_review_skills_without_matching_review_config(self) -> None:
+        extra = ("review-plan", "review-changes", "review-architecture", "refactor-workflow", "review-config")
+        skills_base = self._skills_destination("claude-code")
+        manifest = self.repo / "dist/claude-code/files.txt"
+        rows = manifest.read_text(encoding="utf-8").splitlines()
+        for name in extra:
+            self.write(f"dist/claude-code/skills/{name}/SKILL.md", f"# {name}\n")
+            rows.append(f"skills/{name}/SKILL.md")
+            (skills_base / name).symlink_to(self.repo / f"dist/claude-code/skills/{name}")
+        manifest.write_text("\n".join(rows) + "\n", encoding="utf-8")
+        subprocess.run(["git", "add", "-A"], cwd=self.repo, check=True)
+        subprocess.run(["git", "commit", "-qm", "add review skills"], cwd=self.repo, check=True)
+
+        config_path = self.home / ".config/agent-skills/reviews/claude-code.json"
+        config_path.parent.mkdir(parents=True, exist_ok=True)
+        config_path.write_text(json.dumps({"version": 1, "plan": ["carbon"], "diff": ["neon"]}), encoding="utf-8")
+
+        output = self.check("claude-code")
+        ready_line = next(line for line in output.splitlines() if line.startswith("- 確認した前提を満たす:"))
+        cond_line = next(line for line in output.splitlines() if line.startswith("- 条件付き:"))
+        self.assertIn("review-config", ready_line)
+        self.assertNotIn("review-config", cond_line)
+        for name in ("review-plan", "review-changes", "review-architecture", "refactor-workflow"):
+            self.assertIn(name, cond_line)
+
+        config_path.write_text("{broken json", encoding="utf-8")
+        broken_output = self.check("claude-code")
+        broken_ready = next(line for line in broken_output.splitlines() if line.startswith("- 確認した前提を満たす:"))
+        broken_blocked = next(line for line in broken_output.splitlines() if line.startswith("- 不足あり:"))
+        self.assertIn("review-config", broken_ready)
+        self.assertNotIn("review-config", broken_blocked)
+        for name in ("review-plan", "review-changes", "review-architecture", "refactor-workflow"):
+            self.assertIn(f"{name}（review-settings）", broken_blocked)
+
 
 if __name__ == "__main__":
     unittest.main()

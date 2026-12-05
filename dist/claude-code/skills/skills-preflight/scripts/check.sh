@@ -74,11 +74,11 @@ review_team() {
   has python3 && [[ -f $script_dir/omni_review.py ]] || return 1
   python3 -I -S -B "$script_dir/omni_review.py" team claude-code "$skill" 2>/dev/null
 }
-plan_reviewers=$(review_team plan-review) || plan_reviewers=""
-implementation_reviewers=$(review_team implementation-review) || implementation_reviewers=""
-architecture_reviewers=$(review_team architecture-alignment-review) || architecture_reviewers=""
+plan_reviewers=$(review_team review-plan) || plan_reviewers=""
+implementation_reviewers=$(review_team review-changes) || implementation_reviewers=""
+architecture_reviewers=$(review_team review-architecture) || architecture_reviewers=""
 if [[ -z $plan_reviewers || -z $implementation_reviewers || -z $architecture_reviewers ]]; then
-  add review-config ng "クロスレビュー担当の設定" "読み取れません" "plan-review, implementation-review, architecture-alignment-review" \
+  add review-settings ng "クロスレビュー担当の設定" "読み取れません" "review-plan, review-changes, review-architecture" \
     "\`omni_review.py show claude-code\` で設定と JSON の形式を確認する"
 fi
 
@@ -118,9 +118,9 @@ check_cmd perl "delegate-implementation" "\`brew install perl\`（macOS には�
 check_cmd gh "gh-todo" "\`brew install gh\` のあと \`gh auth login\`" gh gh --version
 
 if has python3 && ! python3 -I -S -c 'import sys; sys.exit(sys.version_info < (3, 9))' >/dev/null 2>&1; then
-  add python3 ng '`python3`' "3.9 以降が必要です" "レビュー、委任、一括整備、rename-files-by-content" "Python 3.9 以降の python3 を PATH に通してください"
+  add python3 ng '`python3`' "3.9 以降が必要です" "レビュー、委任、一括整備、rename-files" "Python 3.9 以降の python3 を PATH に通してください"
 else
-  check_cmd python3 "レビュー、委任、一括整備、rename-files-by-content" "\`brew install python\`" python python3 --version
+  check_cmd python3 "レビュー、委任、一括整備、rename-files" "\`brew install python\`" python python3 --version
 fi
 
 # インストール方法は Homebrew 前提なので、足りないコマンドがあって Homebrew も無ければ先に入れてもらう
@@ -162,7 +162,7 @@ fi
 # --- サブエージェントのリンク（agent_users のスキルに必須） ---------
 
 agents_dir="$claude_agents_dir"
-agent_users="delegate-exploration, delegate-implementation, delegate-verification, plan-review, architecture-alignment-review, implementation-review, codebase-cleanup-workflow"
+agent_users="delegate-exploration, delegate-implementation, delegate-verification, review-plan, review-architecture, review-changes, refactor-workflow"
 unlinked_agents=()
 occupied_links=()
 can_link=false
@@ -219,26 +219,26 @@ has_codex_reviewer() {
 
 skill_needs() {
   case $1 in
-    plan-review | implementation-review | architecture-alignment-review)
+    review-plan | review-changes | review-architecture)
       case $1 in
-        plan-review) selected=$plan_reviewers; needs="python3" ;;
-        implementation-review) selected=$implementation_reviewers; needs="python3 git" ;;
-        architecture-alignment-review) selected=$architecture_reviewers; needs="python3 git" ;;
+        review-plan) selected=$plan_reviewers; needs="python3" ;;
+        review-changes) selected=$implementation_reviewers; needs="python3 git" ;;
+        review-architecture) selected=$architecture_reviewers; needs="python3 git" ;;
       esac
       case " $selected " in *" opus "* | *" fable "*) needs+=" agents-link" ;; esac
       has_codex_reviewer "$selected" && needs+=" codex codex-login"
-      [[ -n $selected ]] || needs+=" review-config"
+      [[ -n $selected ]] || needs+=" review-settings"
       echo "$needs" ;;
     delegate-implementation) echo "git python3 jq perl agents-link" ;;
     delegate-verification) echo "git python3 agents-link" ;;
     delegate-exploration) echo "agents-link" ;;
-    codebase-cleanup-workflow)
+    refactor-workflow)
       needs="git python3 agents-link"
       has_codex_reviewer "$plan_reviewers $implementation_reviewers" && needs+=" codex codex-login"
-      [[ -n $plan_reviewers && -n $implementation_reviewers ]] || needs+=" review-config"
+      [[ -n $plan_reviewers && -n $implementation_reviewers ]] || needs+=" review-settings"
       echo "$needs" ;;
     gh-todo) echo "gh gh-login" ;;
-    rename-files-by-content) echo "python3" ;;
+    rename-files) echo "python3" ;;
     skills-update) echo "git" ;;
     *) echo "" ;;
   esac
@@ -267,10 +267,10 @@ for skill in "$skills_dir"/*/; do
   done
   if ((${#lack[@]} > 0)); then
     blocked+=("${name}（${lack[*]}）")
-  elif [[ $name == *-review ]] && [[ " $(review_team "$name") " == *" carbon "* || " $(review_team "$name") " == *" neon "* ]]; then
-    conditional+=("$name（上の担当別モデル診断を参照）")
-  elif [[ $name == codebase-cleanup-workflow ]] && [[ " $plan_reviewers $implementation_reviewers " == *" carbon "* || " $plan_reviewers $implementation_reviewers " == *" neon "* ]]; then
-    conditional+=("$name（上の担当別モデル診断を参照）")
+  elif [[ $name == review-plan || $name == review-changes || $name == review-architecture ]] && [[ " $(review_team "$name") " == *" carbon "* || " $(review_team "$name") " == *" neon "* ]]; then
+    conditional+=("${name}（上の担当別モデル診断を参照）")
+  elif [[ $name == refactor-workflow ]] && [[ " $plan_reviewers $implementation_reviewers " == *" carbon "* || " $plan_reviewers $implementation_reviewers " == *" neon "* ]]; then
+    conditional+=("${name}（上の担当別モデル診断を参照）")
   else
     ready+=("$name")
   fi

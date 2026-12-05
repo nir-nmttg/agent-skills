@@ -19,7 +19,7 @@ def reviewers(product, kind):
     saved = json.loads(os.environ.get("FAKE_REVIEWERS", "{}"))
     if kind in saved:
         return saved[kind]
-    return ["astra"] if kind == "plan-review" else ["sol"]
+    return ["astra"] if kind == "review-plan" else ["sol"]
 def candidates(product, kind):
     return ["astra", "sol", "terra", "opus", "carbon", "neon", "fable"]
 '''
@@ -108,7 +108,7 @@ class CodexReviewRunnerTests(unittest.TestCase):
         shutil.copy2(ROOT / "scripts/git_state.py", self.script_dir / "git_state.py")
         (self.script_dir / "omni_review.py").write_text(OMNI_STUB, encoding="utf-8")
         (self.script_dir / "review_providers.py").write_text(PROVIDERS_STUB, encoding="utf-8")
-        for kind in ("plan-review", "implementation-review", "architecture-alignment-review"):
+        for kind in ("review-plan", "review-changes", "review-architecture"):
             shutil.copytree(ROOT / "skills" / kind / "assets", self.skills / "skills" / kind / "assets")
         self.runner = self.script_dir / "review.py"
 
@@ -137,7 +137,7 @@ class CodexReviewRunnerTests(unittest.TestCase):
         return Path(result.stdout.strip())
 
     def prepare_diff(self, slug="diff", new_args=(), prep_args=("--uncommitted",)):
-        run_dir = self.new_run("implementation-review", slug, *new_args)
+        run_dir = self.new_run("review-changes", slug, *new_args)
         (run_dir / "requirements.md").write_text("R1: value should be handled safely.\n", encoding="utf-8")
         run(PYTHON, "-I", "-S", "-B", self.runner, "prepare", run_dir, "--cd", self.repo, *prep_args,
             cwd=self.repo, env=self.env)
@@ -152,12 +152,12 @@ class CodexReviewRunnerTests(unittest.TestCase):
                    cwd=self.repo, env=env or self.env, check=check, input_text=input_text)
 
     def test_saved_defaults_are_astra_for_plan_and_sol_for_diff(self):
-        plan_dir = self.new_run("plan-review", "default-plan")
-        self.assertEqual(plan_dir.parent, self.skills / "artifacts/plan-review/codex")
+        plan_dir = self.new_run("review-plan", "default-plan")
+        self.assertEqual(plan_dir.parent, self.skills / "artifacts/review-plan/codex")
         self.assertEqual(json.loads((plan_dir / "run.json").read_text(encoding="utf-8"))["reviewers"], ["astra"])
 
         diff_dir = self.prepare_diff("default-diff")
-        self.assertEqual(diff_dir.parent, self.skills / "artifacts/implementation-review/codex")
+        self.assertEqual(diff_dir.parent, self.skills / "artifacts/review-changes/codex")
         self.assertEqual(json.loads((diff_dir / "run.json").read_text(encoding="utf-8"))["reviewers"], ["sol"])
 
     def test_native_reviewers_are_rejected_by_run_and_recorded_via_record(self):
@@ -198,7 +198,7 @@ class CodexReviewRunnerTests(unittest.TestCase):
         self.assertEqual((run_dir / "terra/answer.md").read_text(encoding="utf-8"), "terra review via stdin\n")
 
         # team_fixed 済みの run に対して prepare --team で担当を上書きできない
-        fixed_run = self.new_run("implementation-review", "fixed-prepare", "--team", "sol")
+        fixed_run = self.new_run("review-changes", "fixed-prepare", "--team", "sol")
         (fixed_run / "requirements.md").write_text("R1: 固定担当\n", encoding="utf-8")
         override = run(PYTHON, "-I", "-S", "-B", self.runner, "prepare", fixed_run, "--cd", self.repo,
                        "--uncommitted", "--team", "terra", cwd=self.repo, env=self.env, check=False)
@@ -206,12 +206,12 @@ class CodexReviewRunnerTests(unittest.TestCase):
         self.assertIn("固定済み", override.stderr)
 
     def test_mixed_team_merges_external_cli_run_and_native_agent_record(self):
-        self.env["FAKE_REVIEWERS"] = json.dumps({"implementation-review": ["sol", "opus", "carbon"]})
+        self.env["FAKE_REVIEWERS"] = json.dumps({"review-changes": ["sol", "opus", "carbon"]})
         run_dir = self.prepare_diff("mixed")
         self.assertEqual(json.loads((run_dir / "run.json").read_text(encoding="utf-8"))["reviewers"], ["sol", "opus", "carbon"])
 
         # 保存設定が変わっても準備済みチームは固定される。外部担当のみ run で実行する。
-        self.env["FAKE_REVIEWERS"] = json.dumps({"implementation-review": ["sol"]})
+        self.env["FAKE_REVIEWERS"] = json.dumps({"review-changes": ["sol"]})
         failing = dict(self.env, FAKE_FAIL_REVIEWERS="carbon")
         result = self.review(run_dir, env=failing, check=False)
         self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
@@ -252,11 +252,11 @@ class CodexReviewRunnerTests(unittest.TestCase):
 
     def test_followup_generates_design_diff_and_fix_diff_with_followup_prompt(self):
         # 設計レビューの followup: design.diff と followup-prompt.md が入る
-        plan = self.new_run("plan-review", "plan-1")
+        plan = self.new_run("review-plan", "plan-1")
         (plan / "requirements.md").write_text("R1: 安全性\n", encoding="utf-8")
         (plan / "design.md").write_text("案A: 初版\n", encoding="utf-8")
         run(PYTHON, "-I", "-S", "-B", self.runner, "prepare", plan, "--cd", self.repo, cwd=self.repo, env=self.env)
-        plan_r2 = self.new_run("plan-review", "plan-r1", "--followup", plan, "--team", "astra")
+        plan_r2 = self.new_run("review-plan", "plan-r1", "--followup", plan, "--team", "astra")
         (plan_r2 / "design.md").write_text("案A: 修正版\n", encoding="utf-8")
         (plan_r2 / "fixes.md").write_text("F1: 境界条件を追加\n", encoding="utf-8")
         run(PYTHON, "-I", "-S", "-B", self.runner, "prepare", plan_r2, "--cd", self.repo, cwd=self.repo, env=self.env)
@@ -268,7 +268,7 @@ class CodexReviewRunnerTests(unittest.TestCase):
         # 実装レビューの followup: 前回スナップショットからの修正差分が自動抽出される
         first = self.prepare_diff("impl-1")
         (self.repo / "src/sample.py").write_text("value = 3\n", encoding="utf-8")
-        fix_run = self.new_run("implementation-review", "impl-r1", "--followup", first, "--team", "sol")
+        fix_run = self.new_run("review-changes", "impl-r1", "--followup", first, "--team", "sol")
         (fix_run / "fixes.md").write_text("F1: value を 3 に修正\n", encoding="utf-8")
         run(PYTHON, "-I", "-S", "-B", self.runner, "prepare", fix_run, "--cd", self.repo, cwd=self.repo, env=self.env)
         fix_prompt = (fix_run / "prompt.md").read_text(encoding="utf-8")
@@ -278,7 +278,7 @@ class CodexReviewRunnerTests(unittest.TestCase):
         self.assertIn("+value = 3", fix_prompt)
 
     def test_non_codex_reviewers_also_require_root_effort_and_persist_results(self):
-        self.env["FAKE_REVIEWERS"] = json.dumps({"implementation-review": ["fable", "carbon"]})
+        self.env["FAKE_REVIEWERS"] = json.dumps({"review-changes": ["fable", "carbon"]})
         run_dir = self.prepare_diff("external-effort")
         without_effort = dict(self.env, FAKE_EFFORT="")
         rejected = self.review(run_dir, env=without_effort, check=False)

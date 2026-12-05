@@ -1,0 +1,6 @@
+interface:
+  short_description: "[対象のパス・範囲] 必要な契約を守り過剰な実装を取り除く"
+  default_prompt: "$refactor-simplify を使って、既存の契約を保ちながら不要な複雑さを取り除いてください。"
+
+policy:
+  allow_implicit_invocation: false

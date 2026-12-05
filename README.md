@@ -53,7 +53,8 @@ scripts/link-skills.sh
 | 導入直後に動作を確認する | `/skills-preflight` | `$skills-preflight` | `/skills-preflight` |
 | 導入済みのスキルを更新する | `/skills-update` | `$skills-update` | `/skills-update` |
 
-実行中の委任やレビューを終えてから更新する。
+実行中の委任・レビュー・一括整備（再レビューや工程確定を含む）を終えてから更新する。\
+スキルの改名や削除を含む更新後や、複数の製品で同じ checkout を共有している場合は、下の「すべての環境をまとめて更新する」か `scripts/link-skills.sh --all`（Codex で既存の `~/.codex/AGENTS.md` を使う場合は `--rules` を併用）で全製品のリンクとルールを揃える。
 
 <details>
 <summary>すべての環境をまとめて更新する</summary>
@@ -114,8 +115,7 @@ git sparse-checkout add '/.agent-skills-root' '/.gitignore' '/scripts/' '/dist/t
 
 - `CLAUDE_CONFIG_DIR` は Claude Code のスキル・サブエージェント・共通ルールのリンク先を指定する。\
   `CODEX_HOME` は Codex のサブエージェント・共通ルール（`AGENTS.md`）の配置先を指定する。\
-  既存の `~/.codex/AGENTS.md` がある場合は `--rules` を付けて実行するとマーカー区間だけを追記・更新する。\
-  `--context-1m` を使う場合は、設定ファイルも指定したディレクトリに置く。
+  既存の `~/.codex/AGENTS.md` がある場合は `--rules` を付けて実行するとマーカー区間だけを追記・更新する。
 - Git checkout では追跡済みの製品ファイル、アーカイブでは同梱の `files.txt` をもとに、配布物が揃っていることを確かめてリンクする。\
   同名のファイルや管理外のリンクはそのまま保つ。
 - スキルの追加・改名・削除後は再実行する。\
@@ -137,25 +137,6 @@ CLI v1.5.14 以降では `/model` の Orchestrator で設定できる。\
 </details>
 
 <details>
-<summary>1M コンテキストを設定する</summary>
-
-Python 3.11 以降が使える環境で実行する。\
-片方だけ設定する場合は `--claude` または `--codex` を併用する。
-
-```bash
-scripts/link-skills.sh --context-1m
-```
-
-| 環境 | 設定ファイル | 設定値 |
-| --- | --- | --- |
-| Claude Code | `~/.claude/settings.json` | 自動圧縮ウィンドウの既定値は 100 万トークン |
-| Codex | `~/.codex/config.toml` | コンテキスト枠は 100 万トークン、自動圧縮のしきい値は 90 万トークン |
-
-実際に使える枠はモデルに依存し、Claude Code のモデル別設定や管理設定があれば優先される。
-
-</details>
-
-<details>
 <summary>使う機能ごとの前提を確認する</summary>
 
 #### 自動のレビュー・委任で使う前提
@@ -163,7 +144,7 @@ scripts/link-skills.sh --context-1m
 | 前提 | 使う場面 |
 | --- | --- |
 | Astra・Sol・Terra・Luna を指定できるサブエージェント | Codex の通常レビューと探索・実装・確認の委任 |
-| Google AI Ultra とログイン済みの `agy` | Antigravity の Neon・Hydrogen・Carbon の利用 |
+| Google AI Ultra とログイン済みの `agy`（`--disable-slash-commands` は v1.1.9 以降、`/skills` 確認・Orchestrator 設定は v1.5.14 以降、現行動作は v1.5.24 で確認） | Antigravity の Neon・Hydrogen・Carbon の利用 |
 | Fable・Opus を利用できる Claude Code | Claude Code の通常レビュー |
 | `perl`・`jq` | Claude Code の Haiku への実装委任（`guard.sh`・`locked.sh`） |
 | Git と Python 3.9 以降 | 3 製品のレビュー、実装・確認の委任、一括整備 |
@@ -173,14 +154,14 @@ scripts/link-skills.sh --context-1m
 
 | 前提 | 使う場面 |
 | --- | --- |
-| 追加する担当の CLI・認証 | Omni レビューの接続確認と実行（他製品から使う GPT は Codex CLI、Carbon・Neon は `agy`、他製品から使う Fable・Opus は Claude Code CLI） |
-| Python 3.11 以降 | `--context-1m` での設定、原稿からの配布物生成・照合 |
+| 追加する担当の CLI・認証 | 複数モデルでのレビューの接続確認と実行（他製品から使う GPT は Codex CLI、Carbon・Neon は `agy`、他製品から使う Fable・Opus は Claude Code CLI） |
+| Python 3.11 以降 | 原稿からの配布物生成・照合 |
 | `gh` のログイン | gh-todo、whats-next の PR 確認、CI のログ確認 |
 | 現在の会話名を読み書きできるデスクトップ環境 | session-status-emoji |
-| 操作可能なブラウザ（Antigravity CLI は Chrome） | ui-behavior-check |
-| Python 3.9 以降 | rename-files-by-content、`--rules` でのルール同期 |
-| macOS・Linux（WSL を含む） | 3 製品の delegate-implementation の worktree 補助と codebase-cleanup-workflow |
-| 未コミットの変更がない Git 作業ツリー | codebase-cleanup-workflow |
+| 操作可能なブラウザ（Antigravity CLI は Chrome） | verify-web-ui |
+| Python 3.9 以降 | rename-files、`--rules` でのルール同期 |
+| macOS・Linux（WSL を含む） | 3 製品の delegate-implementation の worktree 補助と refactor-workflow |
+| 未コミットの変更がない Git 作業ツリー | refactor-workflow |
 | `git sparse-checkout check-rules` | 一部のディレクトリだけを展開したスキル集での単独更新 |
 
 </details>
@@ -195,12 +176,12 @@ scripts/link-skills.sh --context-1m
 | --- | --- | --- | --- |
 | session-status-emoji | [Claude Code](dist/claude-code/skills/session-status-emoji/SKILL.md)・[Codex](dist/codex/skills/session-status-emoji/SKILL.md)・[Antigravity](dist/antigravity/skills/session-status-emoji/SKILL.md) | セッション名やチャット名に作業段階を表示する | デスクトップでの初回・段階変更・ターン終了 |
 | delegate-exploration | [Claude Code](dist/claude-code/skills/delegate-exploration/SKILL.md)・[Codex](dist/codex/skills/delegate-exploration/SKILL.md)・[Antigravity](dist/antigravity/skills/delegate-exploration/SKILL.md) | コードの定義・呼び出し元・既存パターンの探索を任せる | 検索範囲が広いとき |
-| plan-review | [Claude Code](dist/claude-code/skills/plan-review/SKILL.md)・[Codex](dist/codex/skills/plan-review/SKILL.md)・[Antigravity](dist/antigravity/skills/plan-review/SKILL.md) | 設計案の要件・前提・確認方法を独立してレビューする | 設計判断を含む計画の提示前・実装前 |
+| review-plan | [Claude Code](dist/claude-code/skills/review-plan/SKILL.md)・[Codex](dist/codex/skills/review-plan/SKILL.md)・[Antigravity](dist/antigravity/skills/review-plan/SKILL.md) | 設計案の要件・前提・確認方法を独立してレビューする | 設計判断を含む計画の提示前・実装前 |
 | delegate-implementation | [Claude Code](dist/claude-code/skills/delegate-implementation/SKILL.md)・[Codex](dist/codex/skills/delegate-implementation/SKILL.md)・[Antigravity](dist/antigravity/skills/delegate-implementation/SKILL.md) | コードや文書の編集を任せる | 要件と確認方法が明確な編集 |
 | delegate-verification | [Claude Code](dist/claude-code/skills/delegate-verification/SKILL.md)・[Codex](dist/codex/skills/delegate-verification/SKILL.md)・[Antigravity](dist/antigravity/skills/delegate-verification/SKILL.md) | テスト・lint・CI 出力の確認を任せる | テストの実行、長い出力や失敗の切り分け |
-| architecture-alignment-review | [Claude Code](dist/claude-code/skills/architecture-alignment-review/SKILL.md)・[Codex](dist/codex/skills/architecture-alignment-review/SKILL.md)・[Antigravity](dist/antigravity/skills/architecture-alignment-review/SKILL.md) | 差分の配置・責務・依存が既存設計に沿うか確認する | 構造上の判断を含む変更のテスト後 |
-| ui-behavior-check | [Claude Code](dist/claude-code/skills/ui-behavior-check/SKILL.md)・[Codex](dist/codex/skills/ui-behavior-check/SKILL.md)・[Antigravity](dist/antigravity/skills/ui-behavior-check/SKILL.md) | ブラウザで画面の表示や操作を確かめる | Web アプリの画面や操作が変わるとき |
-| implementation-review | [Claude Code](dist/claude-code/skills/implementation-review/SKILL.md)・[Codex](dist/codex/skills/implementation-review/SKILL.md)・[Antigravity](dist/antigravity/skills/implementation-review/SKILL.md) | 設定した担当が差分を独立して読み、不具合や回帰を確認する | 動作や説明の意味が変わる変更の完了報告・コミット・PR の前 |
+| review-architecture | [Claude Code](dist/claude-code/skills/review-architecture/SKILL.md)・[Codex](dist/codex/skills/review-architecture/SKILL.md)・[Antigravity](dist/antigravity/skills/review-architecture/SKILL.md) | 差分の配置・責務・依存が既存設計に沿うか確認する | 構造上の判断を含む変更のテスト後 |
+| verify-web-ui | [Claude Code](dist/claude-code/skills/verify-web-ui/SKILL.md)・[Codex](dist/codex/skills/verify-web-ui/SKILL.md)・[Antigravity](dist/antigravity/skills/verify-web-ui/SKILL.md) | ブラウザで画面の表示や操作を確かめる | Web アプリの画面や操作が変わるとき |
+| review-changes | [Claude Code](dist/claude-code/skills/review-changes/SKILL.md)・[Codex](dist/codex/skills/review-changes/SKILL.md)・[Antigravity](dist/antigravity/skills/review-changes/SKILL.md) | 設定した担当が差分を独立して読み、不具合や回帰を確認する | 動作や説明の意味が変わる変更の完了報告・コミット・PR の前 |
 | japanese-report | [Claude Code](dist/claude-code/skills/japanese-report/SKILL.md)・[Codex](dist/codex/skills/japanese-report/SKILL.md)・[Antigravity](dist/antigravity/skills/japanese-report/SKILL.md) | 前提・変更前後・確認結果を日本語で伝える | 報告・進捗・質問を書くとき |
 
 ## アクティブスキル
@@ -211,13 +192,13 @@ scripts/link-skills.sh --context-1m
 
 | 工程 | スキル | エージェント | できること |
 | --- | --- | --- | --- |
-| 1〜6 | codebase-cleanup-workflow | [Claude Code](dist/claude-code/skills/codebase-cleanup-workflow/SKILL.md)・[Codex](dist/codex/skills/codebase-cleanup-workflow/SKILL.md)・[Antigravity](dist/antigravity/skills/codebase-cleanup-workflow/SKILL.md) | 6 工程を順に実施し、検証・レビュー・コミットを記録する |
-| 1 | architecture-alignment-refactor | [Claude Code](dist/claude-code/skills/architecture-alignment-refactor/SKILL.md)・[Codex](dist/codex/skills/architecture-alignment-refactor/SKILL.md)・[Antigravity](dist/antigravity/skills/architecture-alignment-refactor/SKILL.md) | 既存の設計方針から外れた責務や依存を直す |
-| 2 | overengineering-refactor | [Claude Code](dist/claude-code/skills/overengineering-refactor/SKILL.md)・[Codex](dist/codex/skills/overengineering-refactor/SKILL.md)・[Antigravity](dist/antigravity/skills/overengineering-refactor/SKILL.md) | 過剰な抽象化や未使用コードを取り除く |
-| 3 | code-structure-refactor | [Claude Code](dist/claude-code/skills/code-structure-refactor/SKILL.md)・[Codex](dist/codex/skills/code-structure-refactor/SKILL.md)・[Antigravity](dist/antigravity/skills/code-structure-refactor/SKILL.md) | 責務の混在や重複を整理する |
-| 4 | test-suite-refactor | [Claude Code](dist/claude-code/skills/test-suite-refactor/SKILL.md)・[Codex](dist/codex/skills/test-suite-refactor/SKILL.md)・[Antigravity](dist/antigravity/skills/test-suite-refactor/SKILL.md) | 検出力を保ちながらテストを整理する |
-| 5 | code-order-refactor | [Claude Code](dist/claude-code/skills/code-order-refactor/SKILL.md)・[Codex](dist/codex/skills/code-order-refactor/SKILL.md)・[Antigravity](dist/antigravity/skills/code-order-refactor/SKILL.md) | 挙動を保ちながら宣言を並べ替える |
-| 6 | docs-align-with-code | [Claude Code](dist/claude-code/skills/docs-align-with-code/SKILL.md)・[Codex](dist/codex/skills/docs-align-with-code/SKILL.md)・[Antigravity](dist/antigravity/skills/docs-align-with-code/SKILL.md) | 文書を現在の実装に合わせる |
+| 1〜6 | refactor-workflow | [Claude Code](dist/claude-code/skills/refactor-workflow/SKILL.md)・[Codex](dist/codex/skills/refactor-workflow/SKILL.md)・[Antigravity](dist/antigravity/skills/refactor-workflow/SKILL.md) | 6 工程を順に実施し、検証・レビュー・コミットを記録する |
+| 1 | refactor-architecture | [Claude Code](dist/claude-code/skills/refactor-architecture/SKILL.md)・[Codex](dist/codex/skills/refactor-architecture/SKILL.md)・[Antigravity](dist/antigravity/skills/refactor-architecture/SKILL.md) | 既存の設計方針から外れた責務や依存を直す |
+| 2 | refactor-simplify | [Claude Code](dist/claude-code/skills/refactor-simplify/SKILL.md)・[Codex](dist/codex/skills/refactor-simplify/SKILL.md)・[Antigravity](dist/antigravity/skills/refactor-simplify/SKILL.md) | 過剰な抽象化や未使用コードを取り除く |
+| 3 | refactor-structure | [Claude Code](dist/claude-code/skills/refactor-structure/SKILL.md)・[Codex](dist/codex/skills/refactor-structure/SKILL.md)・[Antigravity](dist/antigravity/skills/refactor-structure/SKILL.md) | 責務の混在や重複を整理する |
+| 4 | refactor-tests | [Claude Code](dist/claude-code/skills/refactor-tests/SKILL.md)・[Codex](dist/codex/skills/refactor-tests/SKILL.md)・[Antigravity](dist/antigravity/skills/refactor-tests/SKILL.md) | 検出力を保ちながらテストを整理する |
+| 5 | refactor-order | [Claude Code](dist/claude-code/skills/refactor-order/SKILL.md)・[Codex](dist/codex/skills/refactor-order/SKILL.md)・[Antigravity](dist/antigravity/skills/refactor-order/SKILL.md) | 挙動を保ちながら宣言を並べ替える |
+| 6 | sync-docs | [Claude Code](dist/claude-code/skills/sync-docs/SKILL.md)・[Codex](dist/codex/skills/sync-docs/SKILL.md)・[Antigravity](dist/antigravity/skills/sync-docs/SKILL.md) | 文書を現在の実装に合わせる |
 
 ### 導入系
 
@@ -230,14 +211,14 @@ scripts/link-skills.sh --context-1m
 
 | スキル | エージェント | できること |
 | --- | --- | --- |
-| omni-review-config | [Claude Code](dist/claude-code/skills/omni-review-config/SKILL.md)・[Codex](dist/codex/skills/omni-review-config/SKILL.md)・[Antigravity](dist/antigravity/skills/omni-review-config/SKILL.md) | 使えるモデルを確認し、今後の設計・差分レビューの担当を保存する |
+| review-config | [Claude Code](dist/claude-code/skills/review-config/SKILL.md)・[Codex](dist/codex/skills/review-config/SKILL.md)・[Antigravity](dist/antigravity/skills/review-config/SKILL.md) | 使えるモデルを確認し、今後の設計・差分レビューの担当を保存する |
 
 <details>
 <summary>複数モデルでレビューする</summary>
 
 既定のレビュー担当は [できること](#できること) の表のとおりで、製品ごとに 1 人がレビューする。\
 レビューの推論レベルはどの環境でも Root に合わせ、対象モデルの上限を超える場合だけそのモデルの上限で実行する。\
-複数モデルを使うには、Claude Code・Antigravity では `/omni-review-config`、Codex では `$omni-review-config` を実行し、接続を確認できた担当から設計用と差分用の組み合わせを選ぶ。\
+複数モデルを使うには、Claude Code・Antigravity では `/review-config`、Codex では `$review-config` を実行し、接続を確認できた担当から設計用と差分用の組み合わせを選ぶ。\
 設定は `${XDG_CONFIG_HOME:-~/.config}/agent-skills/reviews/<製品>.json` に保存され、別のリポジトリや新しいチャットでも、自動・明示のレビューと一括整備の両方に適用される。\
 担当の変更や 1 人に戻す操作も同じスキルで行う。
 
@@ -254,7 +235,7 @@ scripts/link-skills.sh --context-1m
 
 | スキル | エージェント | できること |
 | --- | --- | --- |
-| rename-files-by-content | [Claude Code](dist/claude-code/skills/rename-files-by-content/SKILL.md)・[Codex](dist/codex/skills/rename-files-by-content/SKILL.md)・[Antigravity](dist/antigravity/skills/rename-files-by-content/SKILL.md) | 内容に合わせてファイルを `YYYY-MM-DD_名前.拡張子` に改名する |
+| rename-files | [Claude Code](dist/claude-code/skills/rename-files/SKILL.md)・[Codex](dist/codex/skills/rename-files/SKILL.md)・[Antigravity](dist/antigravity/skills/rename-files/SKILL.md) | 内容に合わせてファイルを `YYYY-MM-DD_名前.拡張子` に改名する |
 
 ## スキルを変更する
 

@@ -1,0 +1,6 @@
+interface:
+  short_description: "[対象のパス・範囲] 順序に依存する挙動を守って宣言を移動する"
+  default_prompt: "$refactor-order を使って、評価順と振る舞いを保ちながら宣言の並びを整えてください。"
+
+policy:
+  allow_implicit_invocation: false

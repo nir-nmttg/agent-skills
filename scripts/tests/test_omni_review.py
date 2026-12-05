@@ -9,7 +9,7 @@ from tempfile import TemporaryDirectory
 import unittest
 
 ROOT = Path(__file__).resolve().parents[2]
-NAME = "omni-review-config"
+NAME = "review-config"
 
 
 class OmniSetup(unittest.TestCase):
@@ -36,26 +36,26 @@ class OmniSetup(unittest.TestCase):
     def test_persist_change_cancel_and_reset_for_one_product(self):
         for product, team in (("codex", ("astra", "sol")), ("antigravity", ("carbon", "neon")),
                               ("claude-code", ("fable", "opus"))):
-            for kind, expected in zip(("plan-review", "implementation-review"), team):
+            for kind, expected in zip(("review-plan", "review-changes"), team):
                 self.assertEqual(self.config(product, "team", kind), expected)
         self.config("codex", "save", "--plan", "astra", "fable", "--diff", "sol", "opus")
-        self.assertEqual(self.config("codex", "team", "plan-review"), "astra fable")
-        self.assertEqual(self.config("codex", "team", "architecture-alignment-review"), "sol opus")
+        self.assertEqual(self.config("codex", "team", "review-plan"), "astra fable")
+        self.assertEqual(self.config("codex", "team", "review-architecture"), "sol opus")
         self.config("codex", "save", "--plan", "astra", "--diff", "unknown", ok=False)
-        self.assertEqual(self.config("codex", "team", "implementation-review"), "sol opus")
-        self.assertEqual(self.config("claude-code", "team", "plan-review"), "fable")
+        self.assertEqual(self.config("codex", "team", "review-changes"), "sol opus")
+        self.assertEqual(self.config("claude-code", "team", "review-plan"), "fable")
         path = self.root / "config/agent-skills/reviews/codex.json"
         path.write_text("{")
         self.config("codex", "show", ok=False)
         self.config("codex", "reset")
         self.assertFalse(path.exists())
-        self.assertEqual(self.config("codex", "team", "plan-review"), "astra")
+        self.assertEqual(self.config("codex", "team", "review-plan"), "astra")
 
     def test_claude_diff_and_fix_include_selected_sources(self):
         project = self.root / "project"
         project.mkdir()
         env = {**os.environ, "XDG_CONFIG_HOME": self.env["XDG_CONFIG_HOME"]}
-        review = ROOT / "dist/claude-code/skills/implementation-review/scripts/review.py"
+        review = ROOT / "dist/claude-code/skills/review-changes/scripts/review.py"
 
         def run(*args):
             result = subprocess.run(args, cwd=project, env=env, capture_output=True, text=True)
@@ -64,7 +64,7 @@ class OmniSetup(unittest.TestCase):
 
         def start(slug, *options):
             output = run(sys.executable, "-I", "-S", "-B", str(review),
-                         "new-run", "--product", "claude-code", "implementation-review", slug, *options)
+                         "new-run", "--product", "claude-code", "review-changes", slug, *options)
             folder = Path(output.strip())
             self.addCleanup(lambda p=folder: shutil.rmtree(p, ignore_errors=True))
             return folder
@@ -104,7 +104,7 @@ class OmniSetup(unittest.TestCase):
     def test_claude_mixed_team_combines_external_run_and_native_record(self):
         project = self.root / "project-mixed"
         project.mkdir()
-        review = ROOT / "dist/claude-code/skills/implementation-review/scripts/review.py"
+        review = ROOT / "dist/claude-code/skills/review-changes/scripts/review.py"
         cli = self.root / "codex"
         cli.write_text(
             f"#!{sys.executable}\nimport json, pathlib, sys\n"
@@ -126,7 +126,7 @@ class OmniSetup(unittest.TestCase):
         (project / "a.py").write_text("x = 1\n")
         self.config("claude-code", "save", "--plan", "fable", "--diff", "opus", "sol")
         folder = Path(run(sys.executable, "-I", "-S", "-B", str(review),
-                          "new-run", "--product", "claude-code", "implementation-review", "mixed").strip())
+                          "new-run", "--product", "claude-code", "review-changes", "mixed").strip())
         self.addCleanup(lambda p=folder: shutil.rmtree(p, ignore_errors=True))
         (folder / "requirements.md").write_text("R1: 混合チーム確認\n")
         run(sys.executable, "-I", "-S", "-B", str(review), "prepare", str(folder),
@@ -302,3 +302,32 @@ class OmniSetup(unittest.TestCase):
         self.assertEqual(errored["opus"]["status"], "failed")
         self.assertEqual(errored["opus"]["error_kind"], "execution_error")
         self.assertNotIn("login_command", errored["opus"])
+
+        # 4) probe.py 経由の agy 呼び出しで --disable-slash-commands・制約ヘッダ・denied_actions 診断が全製品 dist に反映される
+        agy.write_text(
+            f"#!{sys.executable}\n"
+            "import json, sys\n"
+            "if sys.argv[1:] == ['models']:\n"
+            "    print('gemini-4-carbon-high\\ngemini-4-neon-high')\n"
+            "    raise SystemExit(0)\n"
+            "assert '--disable-slash-commands' in sys.argv, sys.argv\n"
+            "assert '--mode' not in sys.argv, sys.argv\n"
+            "payload = json.loads(sys.stdin.readline())\n"
+            "assert payload['message']['content'].startswith('[AGENT_SKILLS_WORKER_MODE]\\n')\n"
+            "model = sys.argv[sys.argv.index('--model') + 1]\n"
+            "print(json.dumps({'event': 'init', 'init': {'model': model}}))\n"
+            "if 'carbon' in model:\n"
+            "    print(json.dumps({'event': 'result', 'result': {'status': 'SUCCESS', 'response': '', 'denied_actions': [{'action': 'read_file', 'display_name': 'ReadFile'}]}}))\n"
+            "    sys.stderr.write('headless auto-denied\\n')\n"
+            "else:\n"
+            "    print(json.dumps({'event': 'result', 'result': {'status': 'SUCCESS', 'response': 'OMNI_REVIEW_OK'}}))\n")
+        agy.chmod(0o755)
+        for product in ("claude-code", "codex", "antigravity"):
+            with self.subTest(product=product):
+                probed = {r["reviewer"]: r for r in map(json.loads, self.cli(
+                    product, "probe.py", product, "--effort", "high").splitlines())}
+                self.assertEqual(probed["carbon"]["status"], "failed")
+                self.assertEqual(probed["carbon"]["error_kind"], "execution_error")
+                self.assertIn("denied_actions: read_file(ReadFile)", probed["carbon"]["reason"])
+                self.assertIn("headless auto-denied", probed["carbon"]["reason"])
+                self.assertEqual(probed["neon"]["status"], "completed")

@@ -1,6 +1,0 @@
-interface:
-  short_description: "[--team <担当>] [--base <ref> | --commit <sha> | --uncommitted] 既存設計への適合を確認する"
-  default_prompt: "$architecture-alignment-review を使って、この差分が既存の設計に沿うか確認してください。"
-
-policy:
-  allow_implicit_invocation: true

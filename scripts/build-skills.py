@@ -255,7 +255,7 @@ def validate_links(output):
 
 def registry():
     result = {}
-    aliases = {"all", "context-1m", "rules"}
+    aliases = {"all", "rules"}
     for config in sorted((ROOT / "targets").glob("*/target.toml")):
         target = read_toml(config)
         key, alias = target["id"], target["alias"]

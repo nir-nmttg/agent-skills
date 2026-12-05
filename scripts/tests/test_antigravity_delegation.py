@@ -3,6 +3,7 @@ import json
 import os
 from pathlib import Path
 import shutil
+import stat
 import subprocess
 import sys
 from tempfile import TemporaryDirectory
@@ -27,7 +28,7 @@ class AntigravityDelegation(unittest.TestCase):
         expected = {
             "delegate-implementation": {"git_state.py", "worktree.py"},
             "delegate-verification": {"git_state.py", "changes.py"},
-            "codebase-cleanup-workflow": {"git_state.py", "omni_review.py", "workflow.py"},
+            "refactor-workflow": {"git_state.py", "omni_review.py", "workflow.py"},
         }
         for skill, scripts in expected.items():
             meta = tomllib.loads((ROOT / f"skills/{skill}/definition.md").read_text().split("+++\n", 2)[1])
@@ -51,20 +52,29 @@ class AntigravityDelegation(unittest.TestCase):
         self.assertIn("標準 Orchestrator", hydrogen_doc)
         self.assertIn("二重起動しない", hydrogen_doc)
         self.assertIn("gemini-4-hydrogen-<Rootのeffort>", hydrogen_doc)
-        for skill in ("delegate-implementation", "delegate-exploration", "delegate-verification", "codebase-cleanup-workflow"):
+        for skill, expected_role in (
+            ("delegate-implementation", "implement"),
+            ("delegate-exploration", "explore"),
+            ("delegate-verification", "verify"),
+            ("refactor-workflow", "implement"),
+        ):
             document = (ROOT / f"targets/antigravity/skills/{skill}/execution.md").read_text()
             self.assertTrue(document.startswith("## Antigravity での実行\n"))
             self.assertIn("scripts/run_hydrogen.py", document)
             self.assertIn("references/hydrogen.md", document)
+            self.assertIn(f"--role {expected_role}", document)
+            self.assertIn("denied_actions", document)
             self.assertIn("--root-model <選択中のRootモデル>", document)
             self.assertIn("--root-effort <Rootのeffort>", document)
-        exploration = (ROOT / "targets/antigravity/skills/delegate-exploration/execution.md").read_text()
-        self.assertIn("--mode plan", exploration)
-        self.assertIn("--deny-workspace-writes", exploration)
+            self.assertNotIn("--deny-workspace-writes", document)
         implementation = (ROOT / "targets/antigravity/skills/delegate-implementation/execution.md").read_text()
         self.assertIn("scripts/worktree.py prepare --product antigravity", implementation)
         self.assertIn("scripts/worktree.py diff", implementation)
         self.assertIn("scripts/worktree.py apply", implementation)
+        self.assertIn("recovery.md", implementation)
+        verification = (ROOT / "targets/antigravity/skills/delegate-verification/execution.md").read_text()
+        self.assertIn("/tmp", verification)
+        self.assertIn("$TMPDIR", verification)
 
     def write_fake_agy(self, path):
         path.write_text("""#!/usr/bin/env python3
@@ -72,12 +82,47 @@ import json
 import os
 from pathlib import Path
 import sys
+import time
+
 if sys.argv[1:] == ["models"]:
-    print(os.environ["FAKE_MODELS"])
-else:
-    Path(os.environ["FAKE_CAPTURE"]).write_text(json.dumps({"args": sys.argv[1:], "cwd": os.getcwd()}))
-    print(json.dumps({"event": "init", "init": {"model": os.environ["FAKE_INIT_MODEL"]}}))
-    print(json.dumps({"event": "result", "result": {"status": os.environ["FAKE_STATUS"], "response": os.environ["FAKE_RESPONSE"]}}))
+    if os.environ.get("FAKE_MODELS_SLEEP"):
+        time.sleep(float(os.environ["FAKE_MODELS_SLEEP"]))
+    if os.environ.get("FAKE_MODELS_BAD_UTF8"):
+        sys.stdout.buffer.write(b"\\xff\\xfe\\n" + os.environ["FAKE_MODELS"].encode("utf-8") + b"\\n")
+        sys.stdout.buffer.flush()
+    else:
+        print(os.environ["FAKE_MODELS"])
+    raise SystemExit(int(os.environ.get("FAKE_MODELS_EXIT", "0")))
+
+Path(os.environ["FAKE_CAPTURE"]).write_text(json.dumps({
+    "args": sys.argv[1:],
+    "cwd": os.getcwd(),
+    "git_optional_locks": os.environ.get("GIT_OPTIONAL_LOCKS"),
+}))
+if os.environ.get("FAKE_RUN_SLEEP"):
+    time.sleep(float(os.environ["FAKE_RUN_SLEEP"]))
+if os.environ.get("FAKE_STDERR"):
+    sys.stderr.buffer.write(os.environ["FAKE_STDERR"].encode("utf-8"))
+if os.environ.get("FAKE_STDERR_BAD_UTF8"):
+    sys.stderr.buffer.write(b"\\xff\\xfebad-utf8\\n")
+sys.stderr.buffer.flush()
+if os.environ.get("FAKE_STDOUT_BAD_UTF8"):
+    sys.stdout.buffer.write(b"\\xff\\xfe\\n")
+if not os.environ.get("FAKE_OMIT_INIT"):
+    sys.stdout.buffer.write((json.dumps({"event": "init", "init": {"model": os.environ["FAKE_INIT_MODEL"]}}) + "\\n").encode("utf-8"))
+if os.environ.get("FAKE_EXTRA_EVENTS"):
+    for raw in json.loads(os.environ["FAKE_EXTRA_EVENTS"]):
+        sys.stdout.buffer.write((json.dumps(raw, ensure_ascii=False) + "\\n").encode("utf-8"))
+result_payload = {
+    "conversation_id": os.environ.get("FAKE_CONV_ID", "conv-1234"),
+    "status": os.environ["FAKE_STATUS"],
+    "response": os.environ["FAKE_RESPONSE"],
+}
+if os.environ.get("FAKE_DENIED_ACTIONS"):
+    result_payload["denied_actions"] = json.loads(os.environ["FAKE_DENIED_ACTIONS"])
+sys.stdout.buffer.write((json.dumps({"event": "result", "result": result_payload}, ensure_ascii=False) + "\\n").encode("utf-8"))
+sys.stdout.buffer.flush()
+raise SystemExit(int(os.environ.get("FAKE_EXIT", "0")))
 """)
         path.chmod(0o755)
 
@@ -87,11 +132,12 @@ else:
             project = root / "project"
             project.mkdir()
             prompt = root / "prompt.md"
-            prompt.write_text("Implement only the requested change.")
+            original_prompt = "Implement only the requested change."
+            prompt.write_text(original_prompt)
             fake_agy = root / "agy"
             self.write_fake_agy(fake_agy)
             capture = root / "capture.json"
-            env = {
+            base_env = {
                 **os.environ,
                 "FAKE_MODELS": "gemini-4-hydrogen-low\ngemini-4-hydrogen-medium\ngemini-4-hydrogen-high\ngemini-4-hydrogen-xhigh",
                 "FAKE_INIT_MODEL": "gemini-4-hydrogen-high",
@@ -100,52 +146,308 @@ else:
                 "FAKE_CAPTURE": str(capture),
             }
             runner = ROOT / "targets/antigravity/scripts/run_hydrogen.py"
-            result = run(sys.executable, "-I", "-S", "-B", runner, "run", "--agy", fake_agy,
-                         "--root-model", "gemini-4-neon", "--root-effort", "high", "--mode", "plan",
-                         "--deny-workspace-writes", "--cd", project, "--prompt-file", prompt, env=env)
-            self.assertEqual(result.stdout.strip(), "verified")
-            invocation = json.loads(capture.read_text())
-            self.assertEqual(invocation["cwd"], str(project.resolve()))
-            args = invocation["args"]
-            self.assertEqual(args[:4], ["--model", "gemini-4-hydrogen-high", "--sandbox", "--mode"])
-            self.assertEqual(args[4], "plan")
-            self.assertIn("--output-format", args)
-            self.assertEqual(args[args.index("--output-format") + 1], "stream-json")
-            self.assertEqual(args[-2:], ["-p", prompt.read_text()])
-            settings = json.loads(args[args.index("--settings") + 1])
-            self.assertEqual(settings["permissions"]["deny"], [f"write_file({project.resolve()})"])
 
-            for selected_root in ("gemini-4-carbon", "another-session-model"):
-                with self.subTest(selected_root=selected_root):
+            # --role 未指定・旧引数指定は終了コード 2 で拒否
+            for bad_args in (
+                ["--root-effort", "high", "--cd", project, "--prompt-file", prompt],
+                ["--role", "explore", "--mode", "plan", "--root-effort", "high", "--cd", project, "--prompt-file", prompt],
+                ["--role", "verify", "--deny-workspace-writes", "--root-effort", "high", "--cd", project, "--prompt-file", prompt],
+            ):
+                bad = run(sys.executable, "-I", "-S", "-B", runner, "run", "--agy", fake_agy, *bad_args, env=base_env, check=False)
+                self.assertEqual(bad.returncode, 2)
+
+            # 役割ごとの設定・ヘッダ注入・prompt.md 非書き換え・GIT_OPTIONAL_LOCKS=0
+            expected_denies = {
+                "explore": ["write_file(*)", "command(*)", "mcp(*)", "read_url(*)", "execute_url(*)", "download_url(*)"],
+                "verify": ["write_file(*)", "mcp(*)", "read_url(*)", "execute_url(*)", "download_url(*)"],
+                "implement": ["mcp(*)", "read_url(*)", "execute_url(*)", "download_url(*)"],
+            }
+            for role, deny_list in expected_denies.items():
+                with self.subTest(role=role):
                     result = run(sys.executable, "-I", "-S", "-B", runner, "run", "--agy", fake_agy,
-                                 "--root-model", selected_root, "--root-effort", "high", "--cd", project,
-                                 "--prompt-file", prompt, env=env)
-                    self.assertIn(selected_root, result.stderr)
-                    self.assertEqual(json.loads(capture.read_text())["args"][:2],
-                                     ["--model", "gemini-4-hydrogen-high"])
+                                 "--role", role, "--root-model", "gemini-4-neon", "--root-effort", "high",
+                                 "--cd", project, "--prompt-file", prompt, env=base_env)
+                    self.assertEqual(result.stdout.strip(), "verified")
+                    self.assertIn("Root: gemini-4-neon / effort: high / role: " + role, result.stderr)
+                    self.assertEqual(prompt.read_text(), original_prompt)
+                    invocation = json.loads(capture.read_text())
+                    self.assertEqual(invocation["cwd"], str(project.resolve()))
+                    self.assertEqual(invocation["git_optional_locks"], "0")
+                    args = invocation["args"]
+                    self.assertEqual(args[:4], ["--model", "gemini-4-hydrogen-high", "--sandbox", "--disable-slash-commands"])
+                    self.assertNotIn("--dangerously-skip-permissions", args)
+                    self.assertNotIn("--mode", args)
+                    self.assertEqual(args[args.index("--output-format") + 1], "stream-json")
+                    settings = json.loads(args[args.index("--settings") + 1])
+                    self.assertEqual(settings["toolPermission"], "proceed-in-sandbox")
+                    self.assertEqual(settings["permissions"]["deny"], deny_list)
+                    sent_prompt = args[args.index("-p") + 1]
+                    self.assertTrue(sent_prompt.startswith("[AGENT_SKILLS_WORKER_MODE]\n"))
+                    if role == "implement":
+                        self.assertIn("git mv", sent_prompt)
+                    else:
+                        self.assertNotIn("git mv", sent_prompt)
+                    self.assertTrue(sent_prompt.endswith(original_prompt))
 
-            env["FAKE_MODELS"] = "gemini-4-hydrogen-low\ngemini-4-hydrogen-medium\ngemini-4-hydrogen-high"
-            missing = run(sys.executable, "-I", "-S", "-B", runner, "run", "--agy", fake_agy,
-                          "--root-model", "gemini-4-neon", "--root-effort", "xhigh", "--cd", project,
-                          "--prompt-file", prompt, env=env, check=False)
-            self.assertNotEqual(missing.returncode, 0)
-            self.assertIn("同じeffortが利用できません", missing.stderr)
+            # ANSI カラー付き agy models 出力でもモデル照合が通る
+            ansi_ok = run(sys.executable, "-I", "-S", "-B", runner, "run", "--agy", fake_agy,
+                          "--role", "explore", "--root-effort", "high", "--cd", project,
+                          "--prompt-file", prompt,
+                          env={**base_env, "FAKE_MODELS": "\x1b[32mgemini-4-hydrogen-high\x1b[0m\n"})
+            self.assertEqual(ansi_ok.stdout.strip(), "verified")
 
-            env["FAKE_MODELS"] += "\ngemini-4-hydrogen-xhigh"
-            env["FAKE_INIT_MODEL"] = "gemini-4-hydrogen-high"
+            # Phase 0 実イベント形式: exit=0 / status=SUCCESS / response="" / denied_actions + 長いパス切り詰め + 生ログ保存
+            long_path = "/outside/" + ("dir/" * 60) + "target.txt"
+            denied_env = {
+                **base_env,
+                "FAKE_RESPONSE": "",
+                "FAKE_CONV_ID": "conv-denied-1",
+                "FAKE_DENIED_ACTIONS": json.dumps([{"action": "write_file", "display_name": "Edit"}]),
+                "FAKE_EXTRA_EVENTS": json.dumps([{
+                    "event": "step_update",
+                    "step_update": {
+                        "conversation_id": "conv-denied-1",
+                        "state": "ERROR",
+                        "step_type": "tool",
+                        "tool_name": "write_file",
+                        "tool_info": {
+                            "name": "write_file",
+                            "parameters": {"Path": long_path},
+                            "error": {"type": "TOOL_ERROR", "message": "user denied permission for write_file"},
+                        },
+                    },
+                }]),
+                "FAKE_STDERR": 'jetski: no output produced — a tool required the "write_file" permission that headless mode cannot prompt for, so it was auto-denied.\n',
+            }
+            denied_res = run(sys.executable, "-I", "-S", "-B", runner, "run", "--agy", fake_agy,
+                             "--role", "implement", "--root-effort", "high", "--cd", project,
+                             "--prompt-file", prompt, env=denied_env, check=False)
+            self.assertNotEqual(denied_res.returncode, 0)
+            self.assertIn("ツール権限が拒否されました", denied_res.stderr)
+            self.assertIn("conv-denied-1", denied_res.stderr)
+            self.assertIn("write_file(Edit)", denied_res.stderr)
+            self.assertIn("…", denied_res.stderr)
+            self.assertIn("生ログ:", denied_res.stderr)
+            log_dirs = list(root.glob("hydrogen-*"))
+            self.assertTrue(log_dirs)
+            self.assertEqual(stat.S_IMODE(log_dirs[0].stat().st_mode), 0o700)
+            self.assertEqual(stat.S_IMODE((log_dirs[0] / "stdout.jsonl").stat().st_mode), 0o600)
+            self.assertEqual(stat.S_IMODE((log_dirs[0] / "stderr.log").stat().st_mode), 0o600)
+
+            # 復元テスト: effort 不在（本実行未起動）・agy models 失敗/タイムアウト・SOFT_DENY・非 0 終了・OS tool-cache 非誤分類
+            capture.unlink(missing_ok=True)
+            missing_effort = run(sys.executable, "-I", "-S", "-B", runner, "run", "--agy", fake_agy,
+                                 "--role", "explore", "--root-effort", "xhigh", "--cd", project,
+                                 "--prompt-file", prompt,
+                                 env={**base_env, "FAKE_MODELS": "gemini-4-hydrogen-high\n"}, check=False)
+            self.assertEqual(missing_effort.returncode, 2)
+            self.assertIn("同じeffortが利用できません", missing_effort.stderr)
+            self.assertFalse(capture.exists())
+
+            models_fail = run(sys.executable, "-I", "-S", "-B", runner, "run", "--agy", fake_agy,
+                              "--role", "explore", "--root-effort", "high", "--cd", project,
+                              "--prompt-file", prompt, env={**base_env, "FAKE_MODELS_EXIT": "1"}, check=False)
+            self.assertEqual(models_fail.returncode, 2)
+            self.assertIn("agy modelsを確認できません", models_fail.stderr)
+
+            models_timeout = run(sys.executable, "-I", "-S", "-B", runner, "run", "--agy", fake_agy,
+                                 "--role", "explore", "--root-effort", "high", "--models-timeout", "1",
+                                 "--cd", project, "--prompt-file", prompt,
+                                 env={**base_env, "FAKE_MODELS_SLEEP": "3"}, check=False)
+            self.assertEqual(models_timeout.returncode, 2)
+            self.assertIn("タイムアウト", models_timeout.stderr)
+
+            soft_deny = run(sys.executable, "-I", "-S", "-B", runner, "run", "--agy", fake_agy,
+                            "--role", "verify", "--root-effort", "high", "--cd", project,
+                            "--prompt-file", prompt, env={**base_env, "FAKE_STATUS": "SOFT_DENY"}, check=False)
+            self.assertEqual(soft_deny.returncode, 1)
+            self.assertIn("委任が成功しませんでした", soft_deny.stderr)
+
+            nonzero_exit = run(sys.executable, "-I", "-S", "-B", runner, "run", "--agy", fake_agy,
+                               "--role", "verify", "--root-effort", "high", "--cd", project,
+                               "--prompt-file", prompt,
+                               env={**base_env, "FAKE_EXIT": "3", "FAKE_STDERR": "open /tmp/tool-cache: permission denied\n"},
+                               check=False)
+            self.assertEqual(nonzero_exit.returncode, 3)
+            self.assertIn("委任が成功しませんでした", nonzero_exit.stderr)
+            self.assertNotIn("ツール権限が拒否されました", nonzero_exit.stderr)
+
+            # モデル不一致と denied_actions が同時発生した場合はモデル不一致を優先
+            model_priority = run(sys.executable, "-I", "-S", "-B", runner, "run", "--agy", fake_agy,
+                                 "--role", "implement", "--root-effort", "xhigh", "--cd", project,
+                                 "--prompt-file", prompt, env=denied_env, check=False)
+            self.assertNotEqual(model_priority.returncode, 0)
+            self.assertIn("指定variantで起動できません", model_priority.stderr)
+
+            # 複数 init の先行モデル不一致と malformed_init、および --timeout 負値拒否を検知
+            multi_init = run(sys.executable, "-I", "-S", "-B", runner, "run", "--agy", fake_agy,
+                             "--role", "explore", "--root-effort", "high", "--cd", project,
+                             "--prompt-file", prompt,
+                             env={
+                                 **base_env,
+                                 "FAKE_INIT_MODEL": "gemini-4-hydrogen-low",
+                                 "FAKE_EXTRA_EVENTS": json.dumps([{"event": "init", "init": {"model": "gemini-4-hydrogen-high"}}]),
+                             },
+                             check=False)
+            self.assertNotEqual(multi_init.returncode, 0)
+            self.assertIn("指定variantで起動できません", multi_init.stderr)
+
+            malformed_init = run(sys.executable, "-I", "-S", "-B", runner, "run", "--agy", fake_agy,
+                                 "--role", "explore", "--root-effort", "high", "--cd", project,
+                                 "--prompt-file", prompt,
+                                 env={**base_env, "FAKE_EXTRA_EVENTS": json.dumps([{"event": "init", "init": None}])},
+                                 check=False)
+            self.assertNotEqual(malformed_init.returncode, 0)
+            self.assertIn("init形式異常", malformed_init.stderr)
+
+            neg_timeout = run(sys.executable, "-I", "-S", "-B", runner, "run", "--agy", fake_agy,
+                              "--role", "explore", "--root-effort", "high", "--timeout", "-1",
+                              "--cd", project, "--prompt-file", prompt, env=base_env, check=False)
+            self.assertEqual(neg_timeout.returncode, 2)
+
+            # permissions.deny ヒット（denied_actions なし・応答ありでも step_update の deny ルール一致で失敗扱い）
+            deny_rule_env = {
+                **base_env,
+                "FAKE_EXTRA_EVENTS": json.dumps([{
+                    "event": "step_update",
+                    "step_update": {
+                        "conversation_id": "conv-deny-rule",
+                        "state": "ERROR",
+                        "step_type": "tool",
+                        "tool_name": "write_file",
+                        "tool_info": {
+                            "name": "write_file",
+                            "parameters": {"Path": str(project / "new.txt")},
+                            "error": {"type": "TOOL_ERROR", "message": "Permission denied for write_file(...). Matches user-configured deny rule."},
+                        },
+                    },
+                }]),
+            }
+            deny_rule_res = run(sys.executable, "-I", "-S", "-B", runner, "run", "--agy", fake_agy,
+                                "--role", "explore", "--root-effort", "high", "--cd", project,
+                                "--prompt-file", prompt, env=deny_rule_env, check=False)
+            self.assertNotEqual(deny_rule_res.returncode, 0)
+            self.assertIn("ツール権限が拒否されました", deny_rule_res.stderr)
+
+            # stderr の auto-denied 検出 / 拒否なし空応答 / 不正 UTF-8 混入
+            stderr_denied = run(sys.executable, "-I", "-S", "-B", runner, "run", "--agy", fake_agy,
+                                "--role", "verify", "--root-effort", "high", "--cd", project,
+                                "--prompt-file", prompt,
+                                env={**base_env, "FAKE_STDERR": "tool call auto-denied by policy\n"}, check=False)
+            self.assertNotEqual(stderr_denied.returncode, 0)
+            self.assertIn("stderr 検出", stderr_denied.stderr)
+
+            empty_resp = run(sys.executable, "-I", "-S", "-B", runner, "run", "--agy", fake_agy,
+                             "--role", "verify", "--root-effort", "high", "--cd", project,
+                             "--prompt-file", prompt, env={**base_env, "FAKE_RESPONSE": "   "}, check=False)
+            self.assertNotEqual(empty_resp.returncode, 0)
+            self.assertIn("応答が空のため完了とみなしません", empty_resp.stderr)
+
+            bad_utf8 = run(sys.executable, "-I", "-S", "-B", runner, "run", "--agy", fake_agy,
+                           "--role", "explore", "--root-effort", "high", "--cd", project,
+                           "--prompt-file", prompt,
+                           env={**base_env, "FAKE_MODELS_BAD_UTF8": "1", "FAKE_STDOUT_BAD_UTF8": "1", "FAKE_STDERR_BAD_UTF8": "1"})
+            self.assertEqual(bad_utf8.stdout.strip(), "verified")
+
+            # モデル不一致・init 未取得・タイムアウト
             wrong_model = run(sys.executable, "-I", "-S", "-B", runner, "run", "--agy", fake_agy,
-                              "--root-model", "gemini-4-neon", "--root-effort", "xhigh", "--cd", project,
-                              "--prompt-file", prompt, env=env, check=False)
+                              "--role", "implement", "--root-effort", "xhigh", "--cd", project,
+                              "--prompt-file", prompt, env=base_env, check=False)
             self.assertNotEqual(wrong_model.returncode, 0)
             self.assertIn("指定variantで起動できません", wrong_model.stderr)
+            self.assertIn("生ログ:", wrong_model.stderr)
 
-            env["FAKE_INIT_MODEL"] = "gemini-4-hydrogen-xhigh"
-            env["FAKE_STATUS"] = "SOFT_DENY"
-            soft_denied = run(sys.executable, "-I", "-S", "-B", runner, "run", "--agy", fake_agy,
-                              "--root-model", "gemini-4-neon", "--root-effort", "xhigh", "--cd", project,
-                              "--prompt-file", prompt, env=env, check=False)
-            self.assertNotEqual(soft_denied.returncode, 0)
-            self.assertIn("委任が成功しませんでした", soft_denied.stderr)
+            no_init = run(sys.executable, "-I", "-S", "-B", runner, "run", "--agy", fake_agy,
+                          "--role", "implement", "--root-effort", "high", "--cd", project,
+                          "--prompt-file", prompt, env={**base_env, "FAKE_OMIT_INIT": "1"}, check=False)
+            self.assertNotEqual(no_init.returncode, 0)
+            self.assertIn("actual=取得不能", no_init.stderr)
+
+            timed_out = run(sys.executable, "-I", "-S", "-B", runner, "run", "--agy", fake_agy,
+                            "--role", "verify", "--root-effort", "high", "--timeout", "1",
+                            "--cd", project, "--prompt-file", prompt,
+                            env={**base_env, "FAKE_RUN_SLEEP": "3"}, check=False)
+            self.assertNotEqual(timed_out.returncode, 0)
+            self.assertIn("タイムアウト", timed_out.stderr)
+
+            # --log-dir 境界: --cd 内は終了コード 2 で拒否、--cd 外は成功時も保存、--cd 内 prompt は未保存
+            inside_prompt = project / "inside-prompt.md"
+            inside_prompt.write_text(original_prompt)
+            bad_logdir = run(sys.executable, "-I", "-S", "-B", runner, "run", "--agy", fake_agy,
+                             "--role", "explore", "--root-effort", "high", "--cd", project,
+                             "--prompt-file", prompt, "--log-dir", project / "logs", env=base_env, check=False)
+            self.assertEqual(bad_logdir.returncode, 2)
+            inside_fail = run(sys.executable, "-I", "-S", "-B", runner, "run", "--agy", fake_agy,
+                              "--role", "explore", "--root-effort", "high", "--cd", project,
+                              "--prompt-file", inside_prompt, env={**base_env, "FAKE_RESPONSE": ""}, check=False)
+            self.assertNotEqual(inside_fail.returncode, 0)
+            self.assertFalse(list(project.glob("hydrogen-*")))
+            self.assertIn("保存なし", inside_fail.stderr)
+            not_a_dir = root / "not-a-dir.txt"
+            not_a_dir.write_text("file")
+            file_logdir = run(sys.executable, "-I", "-S", "-B", runner, "run", "--agy", fake_agy,
+                              "--role", "explore", "--root-effort", "high", "--cd", project,
+                              "--prompt-file", prompt, "--log-dir", not_a_dir, env=base_env, check=False)
+            self.assertEqual(file_logdir.returncode, 2)
+            ext_logdir = root / "explicit-logs"
+            ok_logged = run(sys.executable, "-I", "-S", "-B", runner, "run", "--agy", fake_agy,
+                            "--role", "explore", "--root-effort", "high", "--cd", project,
+                            "--prompt-file", inside_prompt, "--log-dir", ext_logdir, env=base_env)
+            self.assertEqual(ok_logged.stdout.strip(), "verified")
+            self.assertTrue(list(ext_logdir.glob("hydrogen-*/stdout.jsonl")))
+            # 一般プロジェクトの artifacts/（.agent-skills-root なし）には自動保存せず --log-dir でも拒否
+            artifacts_dir = project / "artifacts/delegate-exploration/run-1"
+            artifacts_dir.mkdir(parents=True)
+            art_prompt = artifacts_dir / "prompt.md"
+            art_prompt.write_text(original_prompt)
+            non_root_art_fail = run(sys.executable, "-I", "-S", "-B", runner, "run", "--agy", fake_agy,
+                                    "--role", "explore", "--root-effort", "high", "--cd", project,
+                                    "--prompt-file", art_prompt, env={**base_env, "FAKE_RESPONSE": ""}, check=False)
+            self.assertNotEqual(non_root_art_fail.returncode, 0)
+            self.assertFalse(list(artifacts_dir.glob("hydrogen-*")))
+            non_root_logdir = run(sys.executable, "-I", "-S", "-B", runner, "run", "--agy", fake_agy,
+                                  "--role", "explore", "--root-effort", "high", "--cd", project,
+                                  "--prompt-file", art_prompt, "--log-dir", artifacts_dir, env=base_env, check=False)
+            self.assertEqual(non_root_logdir.returncode, 2)
+
+            # .agent-skills-root がある agent-skills リポジトリの artifacts/ 配下は既定・--log-dir とも保存可
+            (project / ".agent-skills-root").write_text("root\n")
+            art_fail = run(sys.executable, "-I", "-S", "-B", runner, "run", "--agy", fake_agy,
+                           "--role", "explore", "--root-effort", "high", "--cd", project,
+                           "--prompt-file", art_prompt, env={**base_env, "FAKE_RESPONSE": ""}, check=False)
+            self.assertNotEqual(art_fail.returncode, 0)
+            self.assertTrue(list(artifacts_dir.glob("hydrogen-*/stdout.jsonl")))
+            art_ok = run(sys.executable, "-I", "-S", "-B", runner, "run", "--agy", fake_agy,
+                         "--role", "explore", "--root-effort", "high", "--cd", project,
+                         "--prompt-file", art_prompt, "--log-dir", artifacts_dir, env=base_env)
+            self.assertEqual(art_ok.stdout.strip(), "verified")
+
+            # リンク worktree（.git がファイル）では作業ツリー内 artifacts/ 例外を無効化
+            (project / ".git").write_text("gitdir: /tmp/fake-gitdir\n")
+            wt_logdir = run(sys.executable, "-I", "-S", "-B", runner, "run", "--agy", fake_agy,
+                            "--role", "explore", "--root-effort", "high", "--cd", project,
+                            "--prompt-file", art_prompt, "--log-dir", artifacts_dir, env=base_env, check=False)
+            self.assertEqual(wt_logdir.returncode, 2)
+
+    def test_worker_marker_and_denial_contract_match_across_runners_and_rules(self):
+        import importlib.util
+        rh_spec = importlib.util.spec_from_file_location("run_hydrogen", ROOT / "targets/antigravity/scripts/run_hydrogen.py")
+        run_hydrogen = importlib.util.module_from_spec(rh_spec)
+        rh_spec.loader.exec_module(run_hydrogen)
+        rp_spec = importlib.util.spec_from_file_location("review_providers", ROOT / "scripts/review_providers.py")
+        review_providers = importlib.util.module_from_spec(rp_spec)
+        rp_spec.loader.exec_module(review_providers)
+
+        marker = run_hydrogen.WORKER_MARKER
+        self.assertEqual(review_providers.AGY_WORKER_HEADER.splitlines()[0], marker)
+        self.assertIn(marker, (ROOT / "rules/passive-skills.md").read_text(encoding="utf-8"))
+        self.assertEqual(run_hydrogen.STDERR_DENIAL_RE.pattern, review_providers.AGY_STDERR_DENIAL_RE.pattern)
+        self.assertEqual(run_hydrogen.STDERR_DENIAL_RE.flags, review_providers.AGY_STDERR_DENIAL_RE.flags)
+        sample_denied = [{"action": "write_file", "display_name": "Edit"}, {"action": "read_file"}, "raw"]
+        self.assertEqual(
+            run_hydrogen.format_denied_actions(sample_denied),
+            review_providers._format_denied_actions(sample_denied),
+        )
 
     def make_repo(self, parent):
         repo = parent / "project"
@@ -173,7 +475,7 @@ else:
                     record_dir.mkdir()
                     review = {
                         "product": client,
-                        "kind": "implementation-review",
+                        "kind": "review-changes",
                         "status": "completed",
                         "reviewers": team,
                         "source_repository": str(repo),
@@ -251,7 +553,7 @@ else:
             source_head = json.loads((run_dir / "progress.json").read_text())["head"]
             record = {
                 "product": "claude-code",
-                "kind": "implementation-review",
+                "kind": "review-changes",
                 "status": "completed",
                 "reviewers": ["opus", "sol"],
                 "source_repository": str(repo.resolve()),
@@ -328,7 +630,7 @@ else:
                 self.assertEqual(run_dir.parent.name, client)
                 self.assertEqual(state["product"], client)
                 self.assertEqual(list(state["steps"]), ["1", "3"])
-                self.assertTrue(state["branch"].startswith(f"{client}/codebase-cleanup/"))
+                self.assertTrue(state["branch"].startswith(f"{client}/refactor-workflow/"))
                 resumed = run(sys.executable, "-I", "-S", "-B", wf, "resume", run_dir, cwd=repo)
                 self.assertIn("progress.json", resumed.stdout)
                 self.assertEqual(json.loads((run_dir / "progress.json").read_text()), state)
@@ -385,6 +687,40 @@ else:
             self.assertEqual(run(sys.executable, "-I", "-S", "-B", ch, "check", root / "missing", cwd=repo, check=False).returncode, 2)
             run(sys.executable, "-I", "-S", "-B", ch, "snap", ch_run, cwd=repo)
             self.assertEqual(run(sys.executable, "-I", "-S", "-B", ch, "check", ch_run, cwd=repo).returncode, 0)
+
+    def test_worktree_applies_plain_mv_and_rm_without_git_write(self):
+        with TemporaryDirectory(prefix="worktree-mv-rm-") as temp:
+            root = Path(temp)
+            repo = self.make_repo(root)
+            (repo / "old_name.py").write_text("VALUE = 1\n")
+            (repo / "remove_me.py").write_text("DEAD = True\n")
+            run("git", "add", "old_name.py", "remove_me.py", cwd=repo)
+            run("git", "commit", "-qm", "seed files", cwd=repo)
+
+            skills = root / "agent-skills"
+            (skills / "scripts").mkdir(parents=True)
+            (skills / ".agent-skills-root").write_text("test\n")
+            for name in ("git_state.py", "worktree.py"):
+                shutil.copy2(ROOT / "scripts" / name, skills / "scripts" / name)
+
+            wt = skills / "scripts/worktree.py"
+            wt_run = Path(run(sys.executable, "-I", "-S", "-B", wt, "prepare", "--product", "antigravity",
+                              "--cd", repo, cwd=repo).stdout.strip())
+            # git mv / git rm を使わず通常の rename / unlink のみ行う
+            (wt_run / "worktree/old_name.py").rename(wt_run / "worktree/new_name.py")
+            (wt_run / "worktree/remove_me.py").unlink()
+
+            run(sys.executable, "-I", "-S", "-B", wt, "diff", wt_run, cwd=repo)
+            # 未反映の通常 cleanup はエラー終了コード 2 で worktree を消さない
+            self.assertEqual(run(sys.executable, "-I", "-S", "-B", wt, "cleanup", wt_run, cwd=repo, check=False).returncode, 2)
+            self.assertTrue((wt_run / "worktree/new_name.py").is_file())
+
+            run(sys.executable, "-I", "-S", "-B", wt, "apply", wt_run, cwd=repo)
+            self.assertFalse((repo / "old_name.py").exists())
+            self.assertFalse((repo / "remove_me.py").exists())
+            self.assertEqual((repo / "new_name.py").read_text(), "VALUE = 1\n")
+            run(sys.executable, "-I", "-S", "-B", wt, "cleanup", wt_run, cwd=repo)
+            self.assertFalse((wt_run / "worktree").exists())
 
 
 if __name__ == "__main__":
