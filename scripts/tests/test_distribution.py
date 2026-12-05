@@ -26,7 +26,7 @@ class Distribution(unittest.TestCase):
         self.addCleanup(self.temp.cleanup)
         self.workspace = Path(self.temp.name).resolve()
         self.repo = self.workspace / "skill sources"
-        for directory in ("skills", "targets", "scripts", "references"):
+        for directory in ("skills", "targets", "scripts", "references", "rules"):
             shutil.copytree(ROOT / directory, self.repo / directory)
         shutil.copy2(ROOT / ".agent-skills-root", self.repo)
         self.build("--write")
@@ -113,30 +113,127 @@ class Distribution(unittest.TestCase):
         self.assertIn("不正または重複した対象名", result.stderr)
 
     def test_plan_review_packages_the_runner_for_each_client(self):
-        for target in ("claude-code", "codex"):
+        for target in ("claude-code", "codex", "antigravity"):
             profile = self.repo / "targets" / target / "target.toml"
             profile.write_text('include_skills = ["plan-review"]\n' + profile.read_text())
         self.build("--write")
-        for target in ("claude-code", "codex"):
+        env = {**os.environ, "XDG_CONFIG_HOME": str(self.workspace / "config")}
+        for target in ("claude-code", "codex", "antigravity"):
             skills = self.dist / target / "skills"
             self.assertEqual([entry.name for entry in skills.iterdir()], ["plan-review"])
             package = skills / "plan-review"
             if target == "codex":
                 for agent in ("astra-reviewer.toml", "sol-reviewer.toml", "terra-reviewer.toml"):
                     self.assertTrue((self.dist / target / "agents" / agent).is_file())
-                source = self.workspace / "design.md"
-                source.write_text("要件と設計の確認")
-                result = run(sys.executable, "-I", "-S", "-B", package / "scripts/review.py",
-                             "prepare", "plan-review", source, "--cd", self.workspace)
-                self.assertTrue((Path(result.stdout.strip()) / "prompt.md").is_file())
-            else:
-                run("bash", package / "scripts/new-run.sh", "smoke", cwd=self.workspace,
-                    env={**os.environ, "XDG_CONFIG_HOME": str(self.workspace / "config")})
-                folder, = (self.repo / "artifacts/plan-review/claude").iterdir()
-                (folder / "requirements.md").write_text("R1: 配布する")
-                (folder / "design.md").write_text("単体で準備する")
-                run("bash", package / "scripts/prepare.sh", "--cd", self.workspace, folder)
-                self.assertTrue((folder / "prompt.md").is_file())
+            if target == "claude-code":
+                for agent in ("fable-reviewer.md", "opus-reviewer.md"):
+                    self.assertTrue((self.dist / target / "agents" / agent).is_file())
+            self.assertTrue((package / "assets/review-prompt.md").is_file())
+            self.assertTrue((package / "assets/followup-prompt.md").is_file())
+            self.assertFalse((self.dist / target / "rules/agent-skills.md").exists())
+            created = run(sys.executable, "-I", "-S", "-B", package / "scripts/review.py",
+                          "new-run", "--product", target, "plan-review", "smoke", cwd=self.workspace, env=env)
+            folder = Path(created.stdout.strip())
+            self.assertEqual(folder.parent, self.repo / f"artifacts/plan-review/{target}")
+            (folder / "requirements.md").write_text("R1: 配布する\n")
+            (folder / "design.md").write_text("単体で準備する\n")
+            run(sys.executable, "-I", "-S", "-B", package / "scripts/review.py",
+                "prepare", folder, "--cd", self.workspace, env=env)
+            prompt = (folder / "prompt.md").read_text()
+            self.assertIn("# 設計レビュー", prompt)
+            self.assertIn("単体で準備する", prompt)
+
+    def test_build_enforces_execution_conventions_and_no_duplicates(self):
+        # 1. 見出し規約違反
+        exec_file = self.repo / "targets/codex/skills/gh-todo/execution.md"
+        original = exec_file.read_text()
+        exec_file.write_text("## 誤った見出し\n\n内容\n")
+        bad_heading = self.build("--check", check=False)
+        self.assertNotEqual(bad_heading.returncode, 0)
+        self.assertIn("## Codex での実行", bad_heading.stderr)
+        exec_file.write_text(original)
+
+        # 2. 禁止プレースホルダ
+        exec_file.write_text("## Codex での実行\n\n`bash <このスキル>/scripts/github-todo.sh`\n")
+        bad_placeholder = self.build("--check", check=False)
+        self.assertNotEqual(bad_placeholder.returncode, 0)
+        self.assertIn("<このスキル>", bad_placeholder.stderr)
+        exec_file.write_text(original)
+
+        # 3. 末尾以外の {{execution}}
+        defn_file = self.repo / "skills/gh-todo/definition.md"
+        original_defn = defn_file.read_text()
+        defn_file.write_text(original_defn + "\n末尾の追加文。\n")
+        bad_slot = self.build("--check", check=False)
+        self.assertNotEqual(bad_slot.returncode, 0)
+        self.assertIn("末尾", bad_slot.stderr)
+        defn_file.write_text(original_defn)
+
+        # 4. definition.md と settings.toml の重複宣言
+        settings_file = self.repo / "targets/antigravity/skills/skills-update/settings.toml"
+        original_settings = settings_file.read_text()
+        settings_file.write_text(original_settings + '\nshared_scripts = ["repo-root.sh"]\n')
+        dup = self.build("--check", check=False)
+        self.assertNotEqual(dup.returncode, 0)
+        self.assertIn("重複する shared_scripts", dup.stderr)
+        settings_file.write_text(original_settings)
+
+        # 5. バッククォート references/ 参照と ./scripts/ 参照の拒否
+        bad_ref_file = self.repo / "skills/gh-todo/definition.md"
+        orig_gh = bad_ref_file.read_text()
+        bad_ref_file.write_text(orig_gh.replace("{{execution}}", "`references/foo.md`\n\n{{execution}}"))
+        self.assertNotEqual(self.build("--check", check=False).returncode, 0)
+        bad_ref_file.write_text(orig_gh)
+
+        exec_file.write_text("## Codex での実行\n\n`bash ./scripts/github-todo.sh`\n")
+        self.assertNotEqual(self.build("--check", check=False).returncode, 0)
+        exec_file.write_text(original)
+
+        # 6. host_execution_note の自動差し込み（Codex / Antigravity のみ）と重複・不在・パストラバーサル拒否
+        for target in ("codex", "antigravity"):
+            review_skill = (self.dist / target / "skills/implementation-review/SKILL.md").read_text()
+            self.assertIn("サンドボックス外（ホスト）で実行する", review_skill)
+            self.assertIn("`scripts/review.py`", review_skill)
+        claude_review = (self.dist / "claude-code/skills/implementation-review/SKILL.md").read_text()
+        self.assertNotIn("サンドボックス外（ホスト）で実行する", claude_review)
+        ag_delegate = (self.dist / "antigravity/skills/delegate-implementation/SKILL.md").read_text()
+        self.assertIn("`scripts/worktree.py`", ag_delegate)
+        self.assertIn("`scripts/run_hydrogen.py`", ag_delegate)
+
+        # host_commands の負の検証（重複・存在しないスクリプト・パストラバーサル・{{execution}} なし）
+        impl_settings = self.repo / "targets/antigravity/skills/implementation-review/settings.toml"
+        orig_impl_settings = impl_settings.read_text()
+        for snippet, expected_err in (
+            ('\nhost_commands = ["scripts/review.py"]\n', "重複する host_commands"),
+            ('\nhost_commands = ["scripts/missing.py"]\n', "host_commands の対象スクリプトが scripts/ 内にありません"),
+            ('\nhost_commands = ["scripts/../SKILL.md"]\n', "host_commands の対象スクリプトが scripts/ 内にありません"),
+        ):
+            impl_settings.write_text(orig_impl_settings + snippet)
+            res = self.build("--check", check=False)
+            self.assertNotEqual(res.returncode, 0, snippet)
+            self.assertIn(expected_err, res.stderr)
+            impl_settings.write_text(orig_impl_settings)
+
+        no_exec_def = self.repo / "skills/japanese-report/definition.md"
+        orig_no_exec = no_exec_def.read_text()
+        no_exec_def.write_text(orig_no_exec.replace('invocation = "auto"\n', 'invocation = "auto"\nhost_commands = ["scripts/x.sh"]\n'))
+        no_exec_res = self.build("--check", check=False)
+        self.assertNotEqual(no_exec_res.returncode, 0)
+        self.assertIn("{{execution}}", no_exec_res.stderr)
+        no_exec_def.write_text(orig_no_exec)
+
+        # 7. rules/passive-skills.md の自動検証（存在しないスキル・単一語スキル・auto 漏れを拒否）
+        for target in ("claude-code", "codex", "antigravity"):
+            self.assertTrue((self.dist / target / "rules/agent-skills.md").is_file())
+        rules_file = self.repo / "rules/passive-skills.md"
+        orig_rules = rules_file.read_text()
+        rules_file.write_text(orig_rules + "\n- `gh-todo`\n")
+        self.assertNotEqual(self.build("--check", check=False).returncode, 0)
+        rules_file.write_text(orig_rules + "\n- `demo`\n")
+        self.assertNotEqual(self.build("--check", check=False).returncode, 0)
+        rules_file.write_text(orig_rules.replace("`plan-review`", "設計レビュー"))
+        self.assertNotEqual(self.build("--check", check=False).returncode, 0)
+        rules_file.write_text(orig_rules)
 
     def test_published_catalog(self):
         readme = (ROOT / "README.md").read_text()
@@ -201,12 +298,8 @@ class Distribution(unittest.TestCase):
                 link.parent.mkdir()
                 link.symlink_to(self.dist / client / "skills/rename-files-by-content")
                 scripts = link / "scripts"
-                if client == "claude-code":
-                    shell = ["bash", scripts / "run.sh"]
-                    new_run, rename = [*shell, "new-run"], shell
-                else:
-                    new_run = ["bash", scripts / "new-rename-files-run.sh"]
-                    rename = [sys.executable, scripts / "rename-files-by-content.py"]
+                new_run = ["bash", scripts / "new-rename-files-run.sh"]
+                rename = [sys.executable, scripts / "rename-files-by-content.py"]
                 folder = Path(run(*new_run, cwd=target).stdout.strip())
                 self.assertEqual(folder.parent, self.repo / "artifacts/rename-files-by-content")
                 plan = json.loads(run(*rename, "inventory", target, cwd=target).stdout)
@@ -225,10 +318,9 @@ class Distribution(unittest.TestCase):
         program.write_text('#!/bin/sh\nif [ "$1" = auth ]; then exit "$AUTH_STATUS"; fi\nprintf "%s\\n" "$@"\n')
         program.chmod(0o755)
         env = {**os.environ, "PATH": str(self.workspace) + os.pathsep + os.environ["PATH"]}
-        for target, script in (("claude-code", "todo.sh"), ("codex", "github-todo.sh"),
-                               ("antigravity", "github-todo.sh")):
+        for target in ("claude-code", "codex", "antigravity"):
             with self.subTest(target=target):
-                entry = self.dist / target / "skills/gh-todo/scripts" / script
+                entry = self.dist / target / "skills/gh-todo/scripts/github-todo.sh"
                 query = run("bash", entry, "repo:example/test", env={**env, "AUTH_STATUS": "0"})
                 self.assertIn("repo:example/test", query.stdout)
                 failed = run("bash", entry, env={**env, "AUTH_STATUS": "1"}, check=False)
@@ -244,7 +336,7 @@ class Distribution(unittest.TestCase):
         link = self.workspace / "codebase-cleanup-workflow"
         link.symlink_to(self.dist / "codex/skills/codebase-cleanup-workflow")
         output = run(sys.executable, "-I", "-S", "-B", link / "scripts/workflow.py",
-                     "start", "--steps", "5", "smoke", cwd=project)
+                     "start", "--product", "codex", "--steps", "5", "smoke", cwd=project)
         runs = list((self.repo / "artifacts/codebase-cleanup-workflow/codex").glob("*/progress.json"))
         self.assertEqual(len(runs), 1, output.stdout)
         self.assertEqual(json.loads(runs[0].read_text())["steps"]["5"]["name"], "code-order-refactor")

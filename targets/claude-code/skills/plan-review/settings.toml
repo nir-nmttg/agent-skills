@@ -1,6 +1,4 @@
-argument-hint = "[--only fable|opus|astra|sol|carbon] [--cd <dir>] [設計書のパス] [補足]"
-allowed-tools = "Bash(bash *plan-review/scripts/new-run.sh*), Bash(bash *plan-review/scripts/prepare.sh*), Bash(bash *plan-review/scripts/review.sh*), Read, Grep, Glob, Write(//**/artifacts/plan-review/claude/**), Edit(//**/artifacts/plan-review/claude/**)"
-shared_scripts = ["repo-root.sh", "omni_review.py", "review_providers.py"]
-target_scripts = ["lib.sh", "review_team.py", "run-review-provider.sh", "run-codex-review.sh"]
-target_references = ["workflow.md", "reviewers.md"]
+argument-hint = "[--team <担当> ...] [--cd <dir>] [設計書のパス] [補足]"
+allowed-tools = "Bash(python3 -I -S -B *plan-review/scripts/review.py*), Read, Grep, Glob, Write(//**/artifacts/plan-review/claude-code/**), Edit(//**/artifacts/plan-review/claude-code/**)"
+target_references = ["review-workflow.md", "reviewers.md"]
 agents = ["opus-reviewer.md", "fable-reviewer.md"]

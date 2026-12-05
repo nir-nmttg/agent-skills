@@ -53,62 +53,94 @@ class OmniSetup(unittest.TestCase):
     def test_claude_diff_and_fix_include_selected_sources(self):
         project = self.root / "project"
         project.mkdir()
-        env = {**os.environ, "XDG_CONFIG_HOME": self.env["XDG_CONFIG_HOME"],
-               "IMPLEMENTATION_CROSS_REVIEW_DIR": str(self.root / "runs")}
-        scripts = ROOT / "dist/claude-code/skills/implementation-review/scripts"
+        env = {**os.environ, "XDG_CONFIG_HOME": self.env["XDG_CONFIG_HOME"]}
+        review = ROOT / "dist/claude-code/skills/implementation-review/scripts/review.py"
 
         def run(*args):
             result = subprocess.run(args, cwd=project, env=env, capture_output=True, text=True)
             self.assertEqual(result.returncode, 0, result.stderr)
             return result.stdout
 
-        def start(*options):
-            output = run("bash", scripts / "new-run.sh", *options)
-            line = next(line for line in output.splitlines() if line.startswith("実行フォルダ: "))
-            return Path(line.removeprefix("実行フォルダ: "))
+        def start(slug, *options):
+            output = run(sys.executable, "-I", "-S", "-B", str(review),
+                         "new-run", "--product", "claude-code", "implementation-review", slug, *options)
+            folder = Path(output.strip())
+            self.addCleanup(lambda p=folder: __import__("shutil").rmtree(p, ignore_errors=True))
+            return folder
 
         run("git", "init", "-q")
         run("git", "-c", "user.name=test", "-c", "user.email=test@example.invalid",
             "-c", "commit.gpgSign=false", "commit", "--allow-empty", "-qm", "base")
+        (project / "contract.md").write_text("比較対象の元の契約\n")
+        run("git", "add", "contract.md")
+        run("git", "-c", "user.name=test", "-c", "user.email=test@example.invalid",
+            "-c", "commit.gpgSign=false", "commit", "-qm", "add contract")
         source = project / "sample.txt"
         source.write_text("example content\n" * 15000 + "end-of-reviewed-input\n")
         initial = start("initial")
-        self.assertEqual(json.loads((initial / "reviewers.json").read_text())["reviewers"], ["opus"])
-        (initial / "requirements.md").write_text("R1: 全差分を確認する")
-        (initial / "references.md").write_text("比較対象の元の契約")
-        run("bash", scripts / "prepare.sh", "--uncommitted", initial)
+        self.assertEqual(json.loads((initial / "run.json").read_text())["reviewers"], ["opus"])
+        (initial / "requirements.md").write_text("R1: 全差分を確認する\n")
+        run(sys.executable, "-I", "-S", "-B", str(review), "prepare", str(initial),
+            "--cd", str(project), "--uncommitted", "--reference", "contract.md")
         prompt = (initial / "prompt.md").read_text()
         self.assertIn("+end-of-reviewed-input", prompt)
         self.assertIn("比較対象の元の契約", prompt)
-        self.config("claude-code", "save", "--plan", "astra", "--diff", "neon", "sol")
-        followup = start("--followup", initial, "--only", "opus", "fix")
-        self.assertEqual(json.loads((followup / "reviewers.json").read_text())["reviewers"], ["opus"])
-        source.write_text("修正後の内容\n")
-        (followup / "fixes.md").write_text("F1: 指摘箇所を修正")
-        run("bash", scripts / "prepare.sh", followup)
-        self.assertIn("修正後の内容", (followup / "prompt.md").read_text())
-        configured = start("next")
-        self.assertEqual(json.loads((configured / "reviewers.json").read_text())["reviewers"], ["neon", "sol"])
+        self.assertIn("# 実装レビュー", prompt)
 
-    def test_claude_prepared_cleanup_keeps_legacy_gpt_result(self):
-        package = ROOT / "dist/claude-code/skills/implementation-review/scripts"
-        old = self.root / "prepared"
-        old.mkdir()
-        (old / "prompt.md").write_text("既存候補を確認")
-        (old / "source.txt").write_text(str(self.root))
-        (old / "scope.txt").write_text("一括整備の候補")
+        self.config("claude-code", "save", "--plan", "astra", "--diff", "neon", "sol")
+        followup = start("fix", "--followup", str(initial), "--team", "opus")
+        self.assertEqual(json.loads((followup / "run.json").read_text())["reviewers"], ["opus"])
+        source.write_text("修正後の内容\n")
+        (followup / "fixes.md").write_text("F1: 指摘箇所を修正\n")
+        run(sys.executable, "-I", "-S", "-B", str(review), "prepare", str(followup), "--cd", str(project))
+        followup_prompt = (followup / "prompt.md").read_text()
+        self.assertIn("修正後の内容", followup_prompt)
+        self.assertIn("# 実装の修正確認", followup_prompt)
+
+        configured = start("next")
+        self.assertEqual(json.loads((configured / "run.json").read_text())["reviewers"], ["neon", "sol"])
+
+    def test_claude_mixed_team_combines_external_run_and_native_record(self):
+        project = self.root / "project-mixed"
+        project.mkdir()
+        review = ROOT / "dist/claude-code/skills/implementation-review/scripts/review.py"
         cli = self.root / "codex"
-        cli.write_text(f"#!{sys.executable}\nimport pathlib, sys\n"
-                       "assert sys.argv[sys.argv.index('--model')+1] == 'gpt-6.2-sol'\n"
-                       "pathlib.Path(sys.argv[sys.argv.index('--output-last-message')+1]).write_text('legacy answer')\n")
+        cli.write_text(
+            f"#!{sys.executable}\nimport json, pathlib, sys\n"
+            "assert sys.argv[sys.argv.index('--model') + 1] == 'gpt-6.2-sol'\n"
+            "pathlib.Path(sys.argv[sys.argv.index('--output-last-message') + 1]).write_text('sol answer\\n')\n"
+            "print(json.dumps({'type': 'turn.completed', 'model': 'gpt-6.2-sol'}))\n"
+        )
         cli.chmod(0o755)
         env = {**self.env, "PATH": str(self.root) + os.pathsep + os.environ["PATH"]}
-        for selector in (("--model", "gpt-6.2-sol"), ("--only", "sol")):
-            result = subprocess.run(["bash", package / "review.sh", *selector, "--effort", "high", old],
-                                    env=env, capture_output=True, text=True)
+
+        def run(*args):
+            result = subprocess.run(args, cwd=project, env=env, capture_output=True, text=True)
             self.assertEqual(result.returncode, 0, result.stderr)
-            self.assertEqual((old / "review.md").read_text(), "legacy answer")
-            self.assertFalse((old / "reviewers.json").exists())
+            return result.stdout
+
+        run("git", "init", "-q")
+        run("git", "-c", "user.name=test", "-c", "user.email=test@example.invalid",
+            "-c", "commit.gpgSign=false", "commit", "--allow-empty", "-qm", "base")
+        (project / "a.py").write_text("x = 1\n")
+        self.config("claude-code", "save", "--plan", "fable", "--diff", "opus", "sol")
+        folder = Path(run(sys.executable, "-I", "-S", "-B", str(review),
+                          "new-run", "--product", "claude-code", "implementation-review", "mixed").strip())
+        self.addCleanup(lambda p=folder: __import__("shutil").rmtree(p, ignore_errors=True))
+        (folder / "requirements.md").write_text("R1: 混合チーム確認\n")
+        run(sys.executable, "-I", "-S", "-B", str(review), "prepare", str(folder),
+            "--cd", str(project), "--uncommitted")
+        run(sys.executable, "-I", "-S", "-B", str(review), "run", str(folder), "--effort", "auto")
+        mid = json.loads((folder / "status.json").read_text())
+        self.assertEqual(mid["status"], "incomplete")
+        self.assertEqual({r["reviewer"]: r["status"] for r in mid["results"]}, {"opus": "pending", "sol": "completed"})
+
+        (folder / "opus").mkdir(exist_ok=True)
+        (folder / "opus/answer.md").write_text("opus answer\n")
+        run(sys.executable, "-I", "-S", "-B", str(review), "record", str(folder), "opus", "--effort", "auto")
+        done = json.loads((folder / "status.json").read_text())
+        self.assertEqual(done["status"], "completed")
+        self.assertEqual({r["reviewer"]: r["effective_effort"] for r in done["results"]}, {"opus": "high", "sol": "high"})
 
     def test_probe_uses_product_auth_and_fixed_prompt(self):
         command = self.root / "claude"

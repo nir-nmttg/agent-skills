@@ -1,6 +1,4 @@
-short_description = "[--only <担当>] [--cd <dir>] [設計書] 設計案を独立レビューする"
+short_description = "[--team <担当>] [--cd <dir>] [設計書] 設計案を独立レビューする"
 default_prompt = "$plan-review を使って、この設計案を提示する前にレビューしてください。"
-shared_scripts = ["git_state.py", "omni_review.py", "review_providers.py"]
-target_scripts = ["review.py"]
-target_references = ["run.md", "followup.md"]
+target_references = ["review-workflow.md", "reviewers.md"]
 agents = ["astra-reviewer.toml", "sol-reviewer.toml", "terra-reviewer.toml"]

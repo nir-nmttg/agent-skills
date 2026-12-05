@@ -1,3 +1,3 @@
-description = "Web の表示や操作が変わるときに、開発環境で組み込みブラウザを操作し、期待した挙動を確かめる。"
+description = "Web の表示・遷移・入力が変わる変更で、テスト後・実装レビュー前に必ず起動し、開発環境で組み込みブラウザを操作して挙動を確かめる。"
 argument-hint = "[確かめたいことや画面のパス]"
 allowed-tools = "mcp__Claude_Browser__preview_start, mcp__Claude_Browser__preview_stop, mcp__Claude_Browser__preview_list, mcp__Claude_Browser__tabs_close, mcp__Claude_Browser__preview_logs, mcp__Claude_Browser__read_page, mcp__Claude_Browser__get_page_text, mcp__Claude_Browser__find, mcp__Claude_Browser__read_console_messages, mcp__Claude_Browser__read_network_requests, mcp__Claude_Browser__tabs_context, Read, Grep, Glob"

@@ -1,6 +1,4 @@
-argument-hint = "[--only fable|opus|astra|sol|neon | --team <reviewer> ...] [--base <ref> | --commit <sha> | --uncommitted] [補足]"
-allowed-tools = "Bash(bash *implementation-review/scripts/new-run.sh*), Bash(bash *implementation-review/scripts/prepare.sh*), Bash(bash *implementation-review/scripts/review.sh*), Read, Grep, Glob, Write(//**/artifacts/implementation-review/claude/**), Edit(//**/artifacts/implementation-review/claude/**)"
-shared_scripts = ["repo-root.sh", "omni_review.py", "review_providers.py"]
+argument-hint = "[--team <担当> ...] [--base <ref> | --commit <sha> | --uncommitted] [補足]"
+allowed-tools = "Bash(python3 -I -S -B *implementation-review/scripts/review.py*), Read, Grep, Glob, Write(//**/artifacts/implementation-review/claude-code/**), Edit(//**/artifacts/implementation-review/claude-code/**)"
+target_references = ["review-workflow.md", "reviewers.md"]
 agents = ["opus-reviewer.md", "fable-reviewer.md"]
-target_scripts = ["lib.sh", "review_team.py", "run-review-provider.sh", "run-codex-review.sh"]
-target_references = ["workflow.md", "reviewers.md"]

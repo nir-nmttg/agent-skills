@@ -30,11 +30,12 @@ class AntigravityReviews(unittest.TestCase):
         self.skills = self.base / "skills checkout"
         self.skills.mkdir()
         (self.skills / ".agent-skills-root").write_text("test\n", encoding="utf-8")
-        runner_dir = self.skills / "targets/antigravity/scripts"
+        runner_dir = self.skills / "scripts"
         runner_dir.mkdir(parents=True)
-        shutil.copy2(SOURCE_ROOT / "targets/antigravity/scripts/review.py", runner_dir / "review.py")
-        for name in ("git_state.py", "omni_review.py", "review_providers.py"):
+        for name in ("review.py", "git_state.py", "omni_review.py", "review_providers.py"):
             shutil.copy2(SOURCE_ROOT / "scripts" / name, runner_dir / name)
+        for kind in ("plan-review", "implementation-review", "architecture-alignment-review"):
+            shutil.copytree(SOURCE_ROOT / "skills" / kind / "assets", self.skills / "skills" / kind / "assets")
         self.runner = runner_dir / "review.py"
         self.project = self.base / "sample project"
         self.project.mkdir()
@@ -80,9 +81,9 @@ class AntigravityReviews(unittest.TestCase):
         path.write_text(content, encoding="utf-8")
         path.chmod(0o755)
 
-    def new_run(self, kind, slug):
-        result = run(sys.executable, "-I", "-S", "-B", self.runner, "new-run", kind, slug,
-                     cwd=self.project, env=self.env)
+    def new_run(self, kind, slug, *extra):
+        result = run(sys.executable, "-I", "-S", "-B", self.runner, "new-run", "--product", "antigravity", kind, slug,
+                     *extra, cwd=self.project, env=self.env)
         return Path(result.stdout.strip())
 
     def prepare_plan(self, slug):
@@ -99,20 +100,34 @@ class AntigravityReviews(unittest.TestCase):
         self.assertEqual(json.loads((plan / "run.json").read_text())["reviewers"], ["carbon"])
         self.assertEqual(json.loads((diff / "run.json").read_text())["reviewers"], ["neon"])
 
+        # new-run --team で 1 名に固定した実行は完了・followup ともその 1 名を引き継ぐ
         self.configure(plan=["carbon", "fable", "astra"])
-        first = self.prepare_plan("one-reviewer")
+        first = self.new_run("plan-review", "one-reviewer", "--team", "carbon")
+        (first / "requirements.md").write_text("R1: 固定 roster を確認する\n", encoding="utf-8")
+        (first / "design.md").write_text("同じ入力を使う。\n", encoding="utf-8")
+        run(sys.executable, "-I", "-S", "-B", self.runner, "prepare", first,
+            "--cd", self.project, env=self.env)
         self.env["FAKE_AGY_MODELS"] = "gemini-4-carbon-high"
-        result = run(sys.executable, "-I", "-S", "-B", self.runner, "run", first, "--only", "carbon",
-                     "--effort", "high", cwd=self.project, env=self.env)
+        run(sys.executable, "-I", "-S", "-B", self.runner, "run", first, "--only", "carbon",
+            "--effort", "high", cwd=self.project, env=self.env)
         status = json.loads((first / "status.json").read_text())
         self.assertEqual(status["status"], "completed")
         self.assertEqual(status["reviewers"], ["carbon"])
         self.assertEqual([row["reviewer"] for row in status["results"]], ["carbon"])
         self.assertEqual(json.loads((first / "run.json").read_text())["reviewers"], ["carbon"])
 
-        followup = Path(run(sys.executable, "-I", "-S", "-B", self.runner, "new-run", "plan-review",
-                            "followup", "--from", first, cwd=self.project, env=self.env).stdout.strip())
+        followup = self.new_run("plan-review", "followup", "--followup", first)
         self.assertEqual(json.loads((followup / "run.json").read_text())["reviewers"], ["carbon"])
+
+        # 3 名で準備した通常実行は run --only で部分実行しても roster を縮小しない
+        three = self.prepare_plan("three-reviewers")
+        partial = run(sys.executable, "-I", "-S", "-B", self.runner, "run", three, "--only", "carbon",
+                      "--effort", "high", cwd=self.project, env=self.env, check=False)
+        self.assertEqual(partial.returncode, 1)
+        partial_status = json.loads((three / "status.json").read_text())
+        self.assertEqual(partial_status["status"], "incomplete")
+        self.assertEqual(partial_status["reviewers"], ["carbon", "fable", "astra"])
+        self.assertEqual(json.loads((three / "run.json").read_text())["reviewers"], ["carbon", "fable", "astra"])
 
     def test_workflow_team_is_not_shrunk_by_initial_only(self):
         self.configure(diff=["neon", "opus", "sol"])
@@ -206,7 +221,10 @@ class AntigravityReviews(unittest.TestCase):
         prompt = (run_dir / "prompt.md").read_text()
         self.assertIn("project-instructions/src/AGENTS.md", prompt)
         self.assertGreater(len(prompt.encode()), 512_000)
-        self.assertNotIn('"path": "source/src/large.txt"', prompt)
+        self.assertNotIn("### source/src/large.txt", prompt)
+        # prompt.md が 1 行の巨大 JSON 文字列ではなく複数行 Markdown で出力されること
+        self.assertIn("<review-metadata>", prompt)
+        self.assertLess(max(len(line) for line in prompt.splitlines()), 1000)
 
     def test_malformed_provider_results_leave_other_reviewers_intact(self):
         self.configure(plan=["carbon", "fable", "astra"])
@@ -358,7 +376,7 @@ class AntigravityReviews(unittest.TestCase):
         self.assertNotIn("MUST_NOT_APPEAR_8fb18e", prompt)
 
     def test_claude_configuration_error_is_not_retried(self):
-        run_dir = self.new_run("plan-review", "fable-failure")
+        run_dir = self.new_run("plan-review", "fable-failure", "--team", "fable")
         (run_dir / "requirements.md").write_text("R1: 依頼\n", encoding="utf-8")
         (run_dir / "design.md").write_text("設計\n", encoding="utf-8")
         run(sys.executable, "-I", "-S", "-B", self.runner, "prepare", run_dir,
@@ -371,6 +389,66 @@ class AntigravityReviews(unittest.TestCase):
         fable = next(item for item in status["results"] if item["reviewer"] == "fable")
         self.assertEqual(fable["status"], "failed")
         self.assertIn("Invalid MCP configuration", fable["reason"])
+
+    def test_glob_path_staged_diff_unborn_head_and_followup_guards(self):
+        # 1. glob 文字（[id]）を含むファイルと親ディレクトリの AGENTS.md が欠落せず取得される
+        route_dir = self.project / "src/app/users/[id]"
+        route_dir.mkdir(parents=True)
+        (route_dir / "page.tsx").write_text("export default function Page() { return 'id'; }\n", encoding="utf-8")
+        (route_dir / "AGENTS.md").write_text("Dynamic route rule.\n", encoding="utf-8")
+        # 2. staged と working tree が異なるとき staged-diff.patch も添付される
+        (self.project / "src/app.py").write_text("value = 2\n", encoding="utf-8")
+        self.git("add", "src/app.py")
+        (self.project / "src/app.py").write_text("value = 3\n", encoding="utf-8")
+        run_dir = self.new_run("implementation-review", "glob-and-staged")
+        (run_dir / "requirements.md").write_text("R1: glob パスと staged 差分を保持\n", encoding="utf-8")
+        run(sys.executable, "-I", "-S", "-B", self.runner, "prepare", run_dir,
+            "--cd", self.project, "--uncommitted", env=self.env)
+        prompt = (run_dir / "prompt.md").read_text(encoding="utf-8")
+        self.assertIn("### source/src/app/users/[id]/page.tsx", prompt)
+        self.assertIn("Dynamic route rule.", prompt)
+        self.assertIn("### staged-diff.patch", prompt)
+        self.assertIn("+value = 2", prompt)
+        self.assertIn("+value = 3", prompt)
+
+        # 3. 差分レビューの再レビュー上限（最大 1 回）・fixes.md 未記入（CRLF 含む）拒否・無変更 followup 拒否
+        followup1 = self.new_run("implementation-review", "glob-r1", "--followup", run_dir, "--team", "neon")
+        (followup1 / "fixes.md").write_bytes((followup1 / "fixes.md").read_bytes().replace(b"\n", b"\r\n"))
+        unmodified = run(sys.executable, "-I", "-S", "-B", self.runner, "prepare", followup1,
+                         "--cd", self.project, env=self.env, check=False)
+        self.assertEqual(unmodified.returncode, 2)
+        self.assertIn("fixes.md", unmodified.stderr)
+        # staged と working tree が異なったまま実修正がない followup は空差分として拒否される
+        (followup1 / "fixes.md").write_text("F1: 変更なしテスト\n", encoding="utf-8")
+        no_fix_diff = run(sys.executable, "-I", "-S", "-B", self.runner, "prepare", followup1,
+                          "--cd", self.project, env=self.env, check=False)
+        self.assertEqual(no_fix_diff.returncode, 2)
+        self.assertIn("差分がありません", no_fix_diff.stderr)
+        too_deep = run(sys.executable, "-I", "-S", "-B", self.runner, "new-run", "--product", "antigravity",
+                       "implementation-review", "glob-r2", "--followup", followup1,
+                       cwd=self.project, env=self.env, check=False)
+        self.assertEqual(too_deep.returncode, 2)
+        self.assertIn("上限", too_deep.stderr)
+
+        # 4. 初回コミット前（unborn HEAD）のリポジトリでも plan-review が準備できる
+        unborn = self.base / "unborn-repo"
+        unborn.mkdir()
+        run("git", "-C", unborn, "init", "-q")
+        (unborn / "AGENTS.md").write_text("Unborn repo rule.\n", encoding="utf-8")
+        plan_dir = self.new_run("plan-review", "unborn-plan")
+        (plan_dir / "requirements.md").write_text("R1: 初期設計\n", encoding="utf-8")
+        (plan_dir / "design.md").write_text("設計案\n", encoding="utf-8")
+        run(sys.executable, "-I", "-S", "-B", self.runner, "prepare", plan_dir,
+            "--cd", unborn, env=self.env)
+        self.assertIn("Unborn repo rule.", (plan_dir / "prompt.md").read_text(encoding="utf-8"))
+
+        # 5. plan-review の followup で design.md に差分がなければ拒否される
+        plan_r1 = self.new_run("plan-review", "unborn-plan-r1", "--followup", plan_dir)
+        (plan_r1 / "fixes.md").write_text("F1: 確認\n", encoding="utf-8")
+        no_diff = run(sys.executable, "-I", "-S", "-B", self.runner, "prepare", plan_r1,
+                      "--cd", unborn, env=self.env, check=False)
+        self.assertEqual(no_diff.returncode, 2)
+        self.assertIn("差分がありません", no_diff.stderr)
 
 
 AGY_STUB = r'''#!/usr/bin/env python3

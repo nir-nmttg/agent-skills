@@ -13,16 +13,10 @@ from tempfile import mkdtemp
 
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE))
-from git_state import skills_checkout, git, repository, rev, snapshot
+from git_state import PRODUCTS, git, repository, rev, skills_checkout, snapshot
+from omni_review import candidates as review_candidates, reviewers as configured_reviewers
 
 RUN_ROOT = skills_checkout() / "artifacts" / "codebase-cleanup-workflow"
-CLIENTS = {"codex", "antigravity"}
-
-
-def runs_for(client):
-    if client not in CLIENTS:
-        raise ValueError(f"未対応の製品です: {client}")
-    return RUN_ROOT / client
 STEPS = (
     "architecture-alignment-refactor",
     "overengineering-refactor",
@@ -31,6 +25,12 @@ STEPS = (
     "code-order-refactor",
     "docs-align-with-code",
 )
+
+
+def runs_for(product):
+    if product not in PRODUCTS:
+        raise ValueError(f"未対応の製品です: {product}")
+    return RUN_ROOT / product
 
 
 def read_json(path):
@@ -86,14 +86,20 @@ def start(args):
     repo = repository(args.cd)
     require_clean(repo)
     head = rev(repo, "HEAD")
-    runs_for(args.client).mkdir(parents=True, exist_ok=True)
+    runs_for(args.product).mkdir(parents=True, exist_ok=True)
     stamp = datetime.now().strftime("%Y%m%d-%H%M%S")
-    run = Path(mkdtemp(prefix=f"{stamp}-{args.slug}.", dir=runs_for(args.client)))
-    name = f"{args.client}/codebase-cleanup/{run.name}"
+    run = Path(mkdtemp(prefix=f"{stamp}-{args.slug}.", dir=runs_for(args.product)))
+    name = f"{args.product}/codebase-cleanup/{run.name}"
     state = {
-        "repo": str(repo), "git_common_dir": str(common_dir(repo)), "client": args.client,
-        "source_branch": current_branch(repo), "branch": name, "start_head": head, "head": head,
-        "baseline": None, "active": None,
+        "repo": str(repo),
+        "git_common_dir": str(common_dir(repo)),
+        "product": args.product,
+        "source_branch": current_branch(repo),
+        "branch": name,
+        "start_head": head,
+        "head": head,
+        "baseline": None,
+        "active": None,
         "steps": {str(number): {"name": STEPS[number - 1], "status": "未着手"} for number in args.steps},
     }
     save(run, state)
@@ -126,7 +132,7 @@ def active_step(state):
 
 def record_commit(run, state, step, head):
     step.pop("ready")
-    step["status"] = "完了（未レビュー）" if step["review"] == "unavailable" else "完了"
+    step["status"] = "完了"
     step["commit"] = head
     state.update(head=head, active=None)
     save(run, state)
@@ -195,8 +201,18 @@ def begin(args, repo, state):
     if next_step != str(args.step):
         raise ValueError(f"次に選べる工程は {next_step or 'ありません'}")
     required_checks = list(dict.fromkeys(args.check if args.check is not None else state["baseline"]))
+    if args.team:
+        expected_reviewers = list(dict.fromkeys(args.team))
+        allowed = set(review_candidates(state["product"], "implementation-review"))
+        if not set(expected_reviewers) <= allowed:
+            raise ValueError("指定されたレビュー担当が許可された候補と一致しません")
+    else:
+        expected_reviewers = configured_reviewers(state["product"], "implementation-review")
     state["steps"][next_step].update(
-        status="作業中", start_head=state["head"], required_checks=required_checks,
+        status="作業中",
+        start_head=state["head"],
+        required_checks=required_checks,
+        expected_reviewers=expected_reviewers,
     )
     state["active"] = next_step
     save(args.run_dir, state)
@@ -239,66 +255,62 @@ def candidate(args, repo, state):
     print(step["candidate"]["tree"])
 
 
-def check_review(record, client, repo, head, approved):
-    report = record.resolve(strict=True)
-    if client == "antigravity":
-        if not report.is_file() or report.name != "status.json":
-            raise ValueError("Antigravityでは3人のレビューstatus.jsonを指定してください")
-        review = read_json(report)
-        expected = {
-            "kind": "implementation-review", "status": "completed",
-            "source_repository": str(repo), "source_head": head, "diff_base": head,
-            "target_commit": None, "candidate_tree": approved["tree"],
-        }
-        if not isinstance(review, dict):
-            raise ValueError("レビュー結果の対象が工程で記録した候補と一致しません")
-        mismatched = [key for key, value in expected.items() if review.get(key) != value]
-        if "target_commit" not in review or mismatched:
-            raise ValueError("レビュー結果の対象が工程で記録した候補と一致しません: " + ", ".join(mismatched))
-        prompt_hash = review.get("prompt_sha256")
-        if not isinstance(prompt_hash, str) or not re.fullmatch(r"[0-9a-f]{64}", prompt_hash):
-            raise ValueError("3人のレビューで共有した入力のSHA-256がありません")
-        candidate_files = review.get("candidate_files")
-        if (not isinstance(candidate_files, list) or not all(isinstance(item, str) for item in candidate_files)
-                or len(candidate_files) != len(set(candidate_files)) or set(candidate_files) != set(approved["paths"])):
-            raise ValueError("3人のレビュー対象ファイルが工程の候補全体と一致しません")
-        if not isinstance(review.get("scope"), str) or not review["scope"].strip():
-            raise ValueError("レビュー対象範囲が記録されていません")
-        results = review.get("results")
-        reviewers = {"neon", "opus", "sol"}
-        if not isinstance(results, list) or len(results) != len(reviewers):
-            raise ValueError("独立した3人のレビュー結果が揃っていません")
-        names = [result.get("reviewer") for result in results if isinstance(result, dict)]
-        if set(names) != reviewers or len(names) != len(reviewers):
-            raise ValueError("レビュー担当がneon・opus・solの3人と一致しません")
-        if any(result.get("status") != "completed" for result in results):
-            raise ValueError("独立した3人のレビューがすべて完了していません")
-        if any(result.get("prompt_sha256") != prompt_hash for result in results):
-            raise ValueError("レビュー担当の入力SHA-256が一致しません")
-        return
-
-    if client != "codex":
-        raise ValueError(f"未対応のレビュー記録形式です: {client}")
-    if report.is_file() or not report.is_dir():
-        raise ValueError("レビュー結果のstatus.jsonまたはCodexレビュー結果フォルダを指定してください")
-    review_file = report / "review.json" if (report / "review.json").is_file() else report.parent / "review.json"
-    review = read_json(review_file)
+def check_review(record, product, repo, head, approved, expected_reviewers=None):
+    report_dir = record.resolve(strict=True)
+    if not report_dir.is_dir():
+        raise ValueError("--review-record にはレビューの実行フォルダを指定してください")
+    status_file = report_dir / "status.json"
+    if not status_file.is_file():
+        raise ValueError(f"レビュー結果の status.json が見つかりません: {status_file}")
+    review = read_json(status_file)
     expected = {
-        "kind": "implementation-review", "repo": str(repo), "head": head,
-        "staged": approved["tree"], "working": approved["working"], "live": True,
+        "product": product,
+        "kind": "implementation-review",
+        "status": "completed",
+        "source_repository": str(repo),
+        "source_head": head,
+        "diff_base": head,
+        "target_commit": None,
+        "candidate_tree": approved["tree"],
     }
-    if not isinstance(review, dict) or any(review.get(key) != value for key, value in expected.items()):
+    if not isinstance(review, dict):
         raise ValueError("レビュー結果の対象が工程で記録した候補と一致しません")
-    status = read_json(report / "status.json")
-    if not isinstance(status, dict) or not any(completed is True for completed in status.values()):
-        raise ValueError("完了したレビュアーの結果がありません")
-
+    mismatched = [key for key, value in expected.items() if review.get(key) != value]
+    if "target_commit" not in review or mismatched:
+        raise ValueError("レビュー結果の対象が工程で記録した候補と一致しません: " + ", ".join(mismatched))
+    prompt_hash = review.get("prompt_sha256")
+    if not isinstance(prompt_hash, str) or not re.fullmatch(r"[0-9a-f]{64}", prompt_hash):
+        raise ValueError("レビュー入力の SHA-256 が記録されていません")
+    candidate_files = review.get("candidate_files")
+    if (
+        not isinstance(candidate_files, list)
+        or not all(isinstance(item, str) for item in candidate_files)
+        or len(candidate_files) != len(set(candidate_files))
+        or set(candidate_files) != set(approved["paths"])
+    ):
+        raise ValueError("レビュー対象ファイルが工程の候補全体と一致しません")
+    if not isinstance(review.get("scope"), str) or not review["scope"].strip():
+        raise ValueError("レビュー対象範囲が記録されていません")
+    planned = review.get("reviewers")
+    results = review.get("results")
+    if not isinstance(planned, list) or not planned or not all(isinstance(name, str) for name in planned):
+        raise ValueError("レビュー担当一覧が記録されていません")
+    if expected_reviewers is not None and set(planned) != set(expected_reviewers):
+        raise ValueError("レビュー担当一覧が工程開始時の予定担当と一致しません")
+    if not isinstance(results, list) or len(results) != len(planned):
+        raise ValueError("予定したレビュー担当全員の結果が揃っていません")
+    names = [row.get("reviewer") for row in results if isinstance(row, dict)]
+    if set(names) != set(planned) or len(names) != len(planned):
+        raise ValueError("レビュー結果の担当一覧が予定と一致しません")
+    if any(row.get("status") != "completed" for row in results):
+        raise ValueError("予定したレビュー担当全員のレビューが完了していません")
+    if any(row.get("prompt_sha256") != prompt_hash for row in results):
+        raise ValueError("レビュー担当の入力 SHA-256 が一致しません")
 
 
 def ready(args, repo, state):
     step = active_step(state)
-    if state.get("client", "codex") == "antigravity" and not args.note.strip():
-        raise ValueError("Rootの根拠と採否を --note に記録してください")
+    product = state["product"]
     step.update(ready=False, delegated=step.get("delegated", False) or args.delegated)
     save(args.run_dir, state)
     approved = step.get("candidate")
@@ -308,8 +320,10 @@ def ready(args, repo, state):
     confirmed = dict(state["baseline"])
     for previous in state["steps"].values():
         if previous["status"] in ("完了", "完了（未レビュー）", "変更不要"):
-            confirmed.update({name: result for name, result in previous["checks"].items()
-                              if result["status"] != "unavailable"})
+            confirmed.update({
+                name: result for name, result in previous["checks"].items()
+                if result["status"] != "unavailable"
+            })
     failures = new_failures(confirmed, checks)
     step.update(checks=checks, review=args.review, review_record=args.review_record, note=args.note)
     save(args.run_dir, state)
@@ -319,13 +333,13 @@ def ready(args, repo, state):
         raise ValueError("必要な確認結果がありません: " + ", ".join(sorted(missing)))
     if failures:
         raise ValueError("新しい失敗があるためコミットを保留します\n" + "\n".join(failures))
-    if state.get("client", "codex") == "antigravity":
-        unavailable = sorted(name for name in required_checks
-                             if confirmed.get(name, {}).get("status") == "passed"
-                             and checks.get(name, {}).get("status") == "unavailable")
-        if unavailable:
-            raise ValueError("変更前に成功している必須確認を変更後に未実施にできません: "
-                             + ", ".join(unavailable))
+    unavailable = sorted(
+        name for name in required_checks
+        if confirmed.get(name, {}).get("status") == "passed"
+        and checks.get(name, {}).get("status") == "unavailable"
+    )
+    if unavailable:
+        raise ValueError("変更前に成功している必須確認を変更後に未実施にできません: " + ", ".join(unavailable))
 
     if not approved["paths"]:
         mark_without_commit(args.run_dir, state, step, "変更不要", args.note)
@@ -334,16 +348,23 @@ def ready(args, repo, state):
         raise ValueError("変更の確認結果を記録してください")
     if args.review is None:
         raise ValueError("--review でレビュー結果を指定してください")
-    if state.get("client", "codex") == "antigravity" and args.review != "completed":
-        raise ValueError("変更を含むAntigravity工程には3人の実装レビューが必要です")
+    if args.review == "unavailable":
+        raise ValueError("必要なレビューが未完了のためコミットを保留します")
     if args.review == "completed" and not args.review_record:
         raise ValueError("レビュー結果の場所を --review-record で指定してください")
-    if args.review != "completed" and not args.note:
-        raise ValueError("レビュー省略・未実施の理由を --note で指定してください")
+    if args.review != "completed" and not args.note.strip():
+        raise ValueError("レビュー省略の理由を --note に記録してください")
     if step["delegated"] and args.review != "completed":
         raise ValueError("委任分が未レビューのためコミットを保留します")
     if args.review == "completed":
-        check_review(Path(args.review_record), state.get("client", "codex"), repo, state["head"], approved)
+        check_review(
+            Path(args.review_record),
+            product,
+            repo,
+            state["head"],
+            approved,
+            expected_reviewers=step.get("expected_reviewers"),
+        )
 
     step["ready"] = True
     save(args.run_dir, state)
@@ -357,13 +378,12 @@ def defer(args, repo, state):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--resume", dest="resume_dir", type=Path, help="進行中の実行フォルダから再開する")
-    commands = parser.add_subparsers(dest="command")
+    commands = parser.add_subparsers(dest="command", required=True)
     new = commands.add_parser("start")
     new.add_argument("slug")
+    new.add_argument("--product", choices=PRODUCTS, required=True)
     new.add_argument("--cd", default=Path.cwd(), type=Path)
     new.add_argument("--steps", default=list(range(1, 7)), type=selected_steps)
-    new.add_argument("--client", choices=sorted(CLIENTS), default="codex")
     for name in ("resume", "baseline", "begin", "candidate", "ready", "defer"):
         command = commands.add_parser(name)
         command.add_argument("run_dir", type=Path)
@@ -372,6 +392,7 @@ def main():
         if name == "begin":
             command.add_argument("step", type=int, choices=range(1, 7))
             command.add_argument("--check", action="append")
+            command.add_argument("--team", action="append")
         if name == "candidate":
             command.add_argument("--path", action="append", default=[])
         if name == "ready":
@@ -382,20 +403,13 @@ def main():
         if name == "defer":
             command.add_argument("reason")
     args = parser.parse_args()
-    if args.resume_dir is not None:
-        if args.command is not None:
-            parser.error("--resume と工程コマンドは同時に指定できません")
-        args.command = "resume"
-        args.run_dir = args.resume_dir
-    if args.command is None:
-        parser.error("start または resume などの工程コマンドを指定してください")
     try:
         if args.command == "start":
             start(args)
         else:
             args.run_dir = args.run_dir.resolve(strict=True)
-            client = args.run_dir.parent.name
-            if client not in CLIENTS or args.run_dir.parent != runs_for(client).resolve():
+            product = args.run_dir.parent.name
+            if product not in PRODUCTS or args.run_dir.parent != runs_for(product).resolve():
                 raise ValueError("このスキルの start が返した実行フォルダを指定してください")
             with (args.run_dir / "workflow.lock").open("a") as lock:
                 fcntl.flock(lock, fcntl.LOCK_EX)
@@ -405,15 +419,20 @@ def main():
                 if args.command == "resume":
                     print(args.run_dir / "progress.json")
                 else:
-                    actions = {"baseline": baseline, "begin": begin, "candidate": candidate,
-                               "ready": ready, "defer": defer}
+                    actions = {
+                        "baseline": baseline,
+                        "begin": begin,
+                        "candidate": candidate,
+                        "ready": ready,
+                        "defer": defer,
+                    }
                     actions[args.command](args, repo, state)
     except subprocess.CalledProcessError as error:
         print("Git の処理に失敗しました: " + os.fsdecode(error.stderr or error.stdout).strip(), file=sys.stderr)
-        return 1
-    except (OSError, ValueError) as error:
+        return 2
+    except (OSError, ValueError, KeyError, json.JSONDecodeError) as error:
         print(f"エラー: {error}", file=sys.stderr)
-        return 1
+        return 2
     return 0
 
 

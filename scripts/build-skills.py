@@ -21,6 +21,27 @@ DIST = ROOT / "dist"
 NAME = re.compile(r"[a-z0-9]+(?:-[a-z0-9]+)*")
 RESOURCE_DIRS = ("scripts", "references", "assets")
 SLOT = "{{execution}}"
+FORBIDDEN_PLACEHOLDERS = (
+    "<このスキル>",
+    "<当該スキル>",
+    "<スキルの実体>",
+    "<review.py>",
+    "<workflow.py>",
+    "$SKILL_DIR",
+)
+BAD_RELATIVE_SCRIPT_RE = re.compile(r"(?:<[^>\n]+>|\$[A-Za-z_][A-Za-z0-9_]*|\.\.?)/scripts/")
+BACKTICK_REFERENCE_RE = re.compile(r"`(?:(?:\.\./)+[a-z0-9-]+/)?references/[a-zA-Z0-9_.-]+\.md`")
+
+
+def commands_list(value, label):
+    if (
+        not isinstance(value, list)
+        or not all(isinstance(s, str) and s.strip() and "\n" not in s and s.startswith("scripts/") for s in value)
+    ):
+        raise ValueError(f"{label}: scripts/ で始まる 1 行文字列の配列が必要です")
+    if len(value) != len(set(value)):
+        raise ValueError(f"{label}: コマンドが重複しています")
+    return value
 
 
 def names(value, label):
@@ -118,13 +139,13 @@ def copy_resources(directory, destination):
             copy_file(file, destination / relative)
 
 
-def render_skill(source, target, kind, output):
+def render_skill(source, target_config, target, kind, output):
     meta, body = definition(source / "definition.md")
     name = meta["name"]
     native = target / "skills" / name
     options_file = native / "settings.toml"
     options = read_toml(options_file) if options_file.exists() else {}
-    common_keys = {"references", "requires", "shared_scripts"}
+    common_keys = {"references", "requires", "shared_scripts", "host_commands"}
     native_keys = {"description", "target_scripts", "target_references", "agents", *common_keys}
     if kind == "claude-code":
         native_keys.update(("argument-hint", "allowed-tools"))
@@ -137,14 +158,41 @@ def render_skill(source, target, kind, output):
         unknown = config.keys() - allowed
         if unknown:
             raise ValueError(f"{path}: 未定義の項目 {sorted(unknown)}")
+    for key in common_keys:
+        overlap = set(meta.get(key, [])) & set(options.get(key, []))
+        if overlap:
+            raise ValueError(f"{options_file}: definition.md と重複する {key} が指定されています: {sorted(overlap)}")
+    host_cmds = [
+        *commands_list(meta.get("host_commands", []), f"{name}: host_commands"),
+        *commands_list(options.get("host_commands", []), f"{options_file}: host_commands"),
+    ]
     execution = native / "execution.md"
-    slots = body.splitlines().count(SLOT)
+    lines = body.splitlines()
+    slots = lines.count(SLOT)
     if slots != int(execution.is_file()) or body.count(SLOT) != slots:
         raise ValueError(f"{name}/{target.name}: 実行章と原稿の {SLOT} を1対1で指定してください")
+    if host_cmds and not slots:
+        raise ValueError(f"{name}/{target.name}: host_commands を使うスキルには {SLOT} が必要です")
     if slots:
+        if lines[-1] != SLOT:
+            raise ValueError(f"{name}: {SLOT} は definition.md の末尾に置いてください")
         section = execution.read_text(encoding="utf-8").strip()
         if not section:
             raise ValueError(f"空の実行章: {execution}")
+        expected_heading = f"## {target_config['display_name']} での実行"
+        if section.splitlines()[0] != expected_heading:
+            raise ValueError(f"{execution}: 先頭行は '{expected_heading}' にしてください")
+        for placeholder in FORBIDDEN_PLACEHOLDERS:
+            if placeholder in section:
+                raise ValueError(f"{execution}: 禁止されたプレースホルダ '{placeholder}' が含まれています")
+        if kind != "claude-code":
+            bad_script = BAD_RELATIVE_SCRIPT_RE.search(section)
+            if bad_script:
+                raise ValueError(f"{execution}: スクリプト参照はスキル相対の scripts/<ファイル名> に統一してください: {bad_script.group(0)}")
+        host_note = target_config.get("host_execution_note")
+        if host_note and host_cmds:
+            formatted = "・".join(f"`{cmd}`" for cmd in host_cmds)
+            section = section + "\n\n" + host_note.replace("{commands}", formatted)
         body = body.replace(SLOT, section)
     dest = output / "skills" / name
     dest.mkdir(parents=True)
@@ -168,6 +216,12 @@ def render_skill(source, target, kind, output):
         copy_file(target / "scripts" / entry, dest / "scripts" / entry)
     for entry in names(options.get("target_references", []), "target_references"):
         copy_file(target / "references" / entry, dest / "references" / entry)
+    for cmd in host_cmds:
+        script_rel = cmd.split()[0]
+        scripts_root = (dest / "scripts").resolve()
+        resolved = (dest / script_rel).resolve()
+        if not resolved.is_relative_to(scripts_root) or not resolved.is_file():
+            raise ValueError(f"{name}/{target.name}: host_commands の対象スクリプトが scripts/ 内にありません: {script_rel}")
     deps = set(names(meta.get("requires", []), "requires"))
     deps.update(names(options.get("requires", []), "requires"))
     return deps, names(options.get("agents", []), "agents")
@@ -176,10 +230,13 @@ def render_skill(source, target, kind, output):
 def validate_links(output):
     for doc in output.rglob("*.md"):
         body = doc.read_text(encoding="utf-8")
+        if doc.name == "SKILL.md":
+            bad_ref = BACKTICK_REFERENCE_RE.search(body)
+            if bad_ref:
+                raise ValueError(f"{doc.relative_to(output)}: リファレンス参照は Markdown リンクに統一してください: {bad_ref.group(0)}")
         links = re.findall(r"\[[^]\n]*\]\(([^)\s]+)\)", body)
         if doc.name == "SKILL.md":
             links.extend(re.findall(r"\$\{CLAUDE_SKILL_DIR\}/([a-zA-Z0-9_./-]+\.(?:md|sh|py))", body))
-            links.extend(re.findall(r"\x60((?:(?:\.\./)+[a-z0-9-]+/)?references/[a-zA-Z0-9_.-]+\.md)\x60", body))
         for link in links:
             path = link.partition("#")[0]
             if path and "://" not in path:
@@ -190,12 +247,19 @@ def validate_links(output):
 
 def registry():
     result = {}
-    aliases = {"all", "context-1m"}
+    aliases = {"all", "context-1m", "rules"}
     for config in sorted((ROOT / "targets").glob("*/target.toml")):
         target = read_toml(config)
         key, alias = target["id"], target["alias"]
         if key != config.parent.name or not NAME.fullmatch(key) or not NAME.fullmatch(alias) or alias in aliases:
             raise ValueError(f"{config}: 不正または重複した対象名です")
+        display_name = target.get("display_name")
+        if not isinstance(display_name, str) or not display_name.strip() or "\n" in display_name:
+            raise ValueError(f"{config}: display_name を1行の文字列で指定してください")
+        if "host_execution_note" in target:
+            note = target["host_execution_note"]
+            if not isinstance(note, str) or "{commands}" not in note or "\n" in note:
+                raise ValueError(f"{config}: host_execution_note は {{commands}} を含む1行の文字列で指定してください")
         result[key] = target
         aliases.add(alias)
     if not result:
@@ -214,13 +278,50 @@ def registry_row(target):
             if not re.fullmatch(r"\.?[a-z][a-z0-9-]*(?:/\.?[a-z][a-z0-9-]*)*", locations[key]):
                 raise ValueError(f"{target['id']}/{group}: 不正な配置先")
         columns.extend([env, locations["default"], locations["subdir"]])
+    rules = target.get("rules")
+    if rules is None:
+        columns.extend(["-", "-", "-", "-"])
+    else:
+        env = rules.get("env", "-")
+        if env != "-" and not re.fullmatch(r"[A-Z][A-Z0-9_]*_(?:HOME|CONFIG_DIR)", env):
+            raise ValueError(f"{target['id']}/rules: 不正な環境変数")
+        if not re.fullmatch(r"\.?[a-z][a-z0-9-]*(?:/\.?[a-z][a-z0-9-]*)*", rules["default"]):
+            raise ValueError(f"{target['id']}/rules: 不正な配置先")
+        if not re.fullmatch(r"\.?[A-Za-z0-9][A-Za-z0-9_.-]*(?:/\.?[A-Za-z0-9][A-Za-z0-9_.-]*)*", rules["subdir"]):
+            raise ValueError(f"{target['id']}/rules: 不正な配置先")
+        mode = rules.get("mode")
+        if mode not in {"link", "marker"}:
+            raise ValueError(f"{target['id']}/rules: mode は link または marker です")
+        columns.extend([env, rules["default"], rules["subdir"], mode])
     return "\t".join(columns)
 
 
+def render_rules(target, all_auto_skills, output):
+    source = ROOT / "rules/passive-skills.md"
+    if not source.is_file() or source.is_symlink():
+        raise ValueError(f"共通ルール原稿がありません: {source}")
+    content = source.read_text(encoding="utf-8")
+    mentioned = set(re.findall(r"`([a-z0-9]+(?:-[a-z0-9]+)*)`", content))
+    unknown = mentioned - all_auto_skills
+    if unknown:
+        raise ValueError(f"{source}: invocation=auto の実在スキルではない名前が含まれています: {sorted(unknown)}")
+    missing = all_auto_skills - mentioned
+    if missing:
+        raise ValueError(f"{source}: invocation=auto のスキルが不足しています: {sorted(missing)}")
+    if "include_skills" in target:
+        return
+    copy_file(source, output / "rules/agent-skills.md")
+
+
 def render(target, output):
-    source_dirs = {p.parent.name: p.parent for p in sorted((ROOT / "skills").glob("*/definition.md"))}
-    if not source_dirs:
+    all_source_dirs = {p.parent.name: p.parent for p in sorted((ROOT / "skills").glob("*/definition.md"))}
+    if not all_source_dirs:
         raise ValueError("配布するスキルがありません")
+    all_auto_skills = {
+        name for name, src in all_source_dirs.items()
+        if definition(src / "definition.md")[0]["invocation"] == "auto"
+    }
+    source_dirs = dict(all_source_dirs)
     native = ROOT / "targets" / target["id"]
     for overlay in (native / "skills").glob("*"):
         if overlay.is_dir() and overlay.name not in source_dirs:
@@ -231,7 +332,7 @@ def render(target, output):
         if not source_dirs:
             raise ValueError(f"{native}: 配布対象を指定してください")
     for name, source in source_dirs.items():
-        required, agents = render_skill(source, native, target["format"], output)
+        required, agents = render_skill(source, target, native, target["format"], output)
         missing = required - source_dirs.keys()
         if missing or name in required:
             raise ValueError(f"{name}: 不正な依存先: {sorted(missing or {name})}")
@@ -239,6 +340,8 @@ def render(target, output):
             if not (native / "agents" / agent).is_file():
                 raise ValueError(f"{name}: 必須のサブエージェントがありません: {agent}")
     copy_resources(native / "agents", output / "agents")
+    if target.get("rules") is not None:
+        render_rules(target, all_auto_skills, output)
     validate_links(output)
     files = [str(p.relative_to(output)) for p in regular_files(output)]
     (output / "files.txt").write_text("\n".join(files) + "\n", encoding="utf-8")

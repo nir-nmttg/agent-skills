@@ -103,7 +103,7 @@ check_cmd() {
 
 # Claude のクロスレビュー担当は check-review.py が設定と選択中の経路を診断する。
 
-codex_users="codebase-cleanup-workflow（Sol）、設定で GPT を選んだレビュー"
+codex_users="設定で GPT（Astra・Sol）を選んだレビュー"
 
 check_cmd git "ほぼすべて" "\`xcode-select --install\`（または \`brew install git\`）" git git --version
 check_cmd jq "delegate-implementation" "\`brew install jq\`" jq jq --version
@@ -114,13 +114,13 @@ esac
 if $needs_gpt; then
   check_cmd codex "$codex_users" "\`brew install --cask codex\` のあと \`codex login\`" cask:codex codex --version
 fi
-check_cmd perl "delegate-implementation, plan-review, architecture-alignment-review, implementation-review, codebase-cleanup-workflow" "\`brew install perl\`（macOS には標準で入っている）" perl perl -e 'print "perl $^V\n"'
+check_cmd perl "delegate-implementation" "\`brew install perl\`（macOS には標準で入っている）" perl perl -e 'print "perl $^V\n"'
 check_cmd gh "gh-todo" "\`brew install gh\` のあと \`gh auth login\`" gh gh --version
 
 if has python3 && ! python3 -I -S -c 'import sys; sys.exit(sys.version_info < (3, 9))' >/dev/null 2>&1; then
-  add python3 ng '`python3`' "3.9 以降が必要です" "rename-files-by-content" "Python 3.9 以降の python3 を PATH に通してください"
+  add python3 ng '`python3`' "3.9 以降が必要です" "レビュー、委任、一括整備、rename-files-by-content" "Python 3.9 以降の python3 を PATH に通してください"
 else
-  check_cmd python3 "rename-files-by-content" "\`brew install python\`" python python3 --version
+  check_cmd python3 "レビュー、委任、一括整備、rename-files-by-content" "\`brew install python\`" python python3 --version
 fi
 
 # インストール方法は Homebrew 前提なので、足りないコマンドがあって Homebrew も無ければ先に入れてもらう
@@ -221,18 +221,22 @@ skill_needs() {
   case $1 in
     plan-review | implementation-review | architecture-alignment-review)
       case $1 in
-        plan-review) selected=$plan_reviewers; needs="python3 perl" ;;
-        implementation-review) selected=$implementation_reviewers; needs="python3 git perl" ;;
-        architecture-alignment-review) selected=$architecture_reviewers; needs="python3 git perl" ;;
+        plan-review) selected=$plan_reviewers; needs="python3" ;;
+        implementation-review) selected=$implementation_reviewers; needs="python3 git" ;;
+        architecture-alignment-review) selected=$architecture_reviewers; needs="python3 git" ;;
       esac
       case " $selected " in *" opus "* | *" fable "*) needs+=" agents-link" ;; esac
       has_codex_reviewer "$selected" && needs+=" codex codex-login"
       [[ -n $selected ]] || needs+=" review-config"
       echo "$needs" ;;
-    delegate-implementation) echo "git jq perl agents-link" ;;
-    delegate-verification) echo "git agents-link" ;;
+    delegate-implementation) echo "git python3 jq perl agents-link" ;;
+    delegate-verification) echo "git python3 agents-link" ;;
     delegate-exploration) echo "agents-link" ;;
-    codebase-cleanup-workflow) echo "git perl agents-link codex codex-login" ;;
+    codebase-cleanup-workflow)
+      needs="git python3 agents-link"
+      has_codex_reviewer "$plan_reviewers $implementation_reviewers" && needs+=" codex codex-login"
+      [[ -n $plan_reviewers && -n $implementation_reviewers ]] || needs+=" review-config"
+      echo "$needs" ;;
     gh-todo) echo "gh gh-login" ;;
     rename-files-by-content) echo "python3" ;;
     skills-update) echo "git" ;;
@@ -263,9 +267,9 @@ for skill in "$skills_dir"/*/; do
   done
   if ((${#lack[@]} > 0)); then
     blocked+=("${name}（${lack[*]}）")
-  elif [[ $name == codebase-cleanup-workflow ]] && ! $needs_gpt; then
-    conditional+=("$name（実行時に Sol 用の Codex CLI とログインを確認）")
   elif [[ $name == *-review ]] && [[ " $(review_team "$name") " == *" carbon "* || " $(review_team "$name") " == *" neon "* ]]; then
+    conditional+=("$name（上の担当別モデル診断を参照）")
+  elif [[ $name == codebase-cleanup-workflow ]] && [[ " $plan_reviewers $implementation_reviewers " == *" carbon "* || " $plan_reviewers $implementation_reviewers " == *" neon "* ]]; then
     conditional+=("$name（上の担当別モデル診断を参照）")
   else
     ready+=("$name")

@@ -111,6 +111,28 @@ def reviewer_model(name: str, product: str = "antigravity") -> tuple[str, str]:
     return "codex", CODEX_MODELS[name]
 
 
+def resolve_requested_effort(product: str, raw: str | None) -> str | None:
+    if raw is not None:
+        lowered = raw.strip().lower()
+        if product == "claude-code" and lowered in ("", "auto"):
+            return "high"
+        normalized = normalize_effort(raw)
+        if not normalized:
+            raise ValueError(f"推論レベル '{raw}' には対応していません（{' / '.join(EFFORTS)}）")
+        return normalized
+    if product == "codex":
+        return active_effort()
+    if product == "claude-code":
+        env_effort = os.environ.get("CLAUDE_EFFORT", "").strip().lower()
+        if env_effort in ("", "auto"):
+            return "high"
+        normalized = normalize_effort(env_effort)
+        if not normalized:
+            raise ValueError(f"推論レベル '{env_effort}' には対応していません（{' / '.join(EFFORTS)}）")
+        return normalized
+    return None
+
+
 def resolve_effort(provider: str, base_model: str, requested: str, available: set[str]) -> tuple[str | None, str | None]:
     req_index = EFFORTS.index(requested)
     if provider == "agy":
@@ -123,6 +145,12 @@ def resolve_effort(provider: str, base_model: str, requested: str, available: se
         supported = [level for level in CLAUDE_EFFORTS if EFFORTS.index(level) <= req_index]
         return base_model, supported[-1]
     return base_model, requested
+
+
+def native_effective_effort(product: str, base_model: str, requested: str) -> str:
+    provider = "claude" if product == "claude-code" else "codex"
+    _, effective = resolve_effort(provider, base_model, requested, set())
+    return effective or requested
 
 
 def invoke_agy(command: str, model: str, prompt: str, workspace: Path, attempt_dir: Path) -> tuple[bool, str]:

@@ -1,2 +1,1 @@
 description = "agent-skills の既定ブランチを更新し、Antigravity のリンクとローカル確認の結果を表示する。"
-shared_scripts = ["repo-root.sh", "dist-common.sh"]

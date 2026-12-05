@@ -1,3 +1,1 @@
-target_scripts = ["review.py"]
-target_references = ["workflow.md", "reviewers.md"]
-shared_scripts = ["git_state.py", "omni_review.py", "review_providers.py"]
+target_references = ["review-workflow.md", "reviewers.md"]

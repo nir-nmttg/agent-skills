@@ -32,7 +32,7 @@ class ProductLinkTests(unittest.TestCase):
 
         scripts = self.root / "scripts"
         scripts.mkdir()
-        for name in ("link-skills.sh", "dist-common.sh", "configure-context.py", "update-skills.sh"):
+        for name in ("link-skills.sh", "dist-common.sh", "configure-context.py", "configure-rules.py", "update-skills.sh"):
             shutil.copy2(REPO_ROOT / "scripts" / name, scripts / name)
         (self.root / ".agent-skills-root").write_text("root marker\n", encoding="utf-8")
         (self.root / "dist").mkdir()
@@ -614,6 +614,107 @@ class ProductLinkTests(unittest.TestCase):
         )
         self.assertEqual(single_update.returncode, 0, single_update.stdout + single_update.stderr)
         self.link_is(self.home / ".gemini/config/skills/japanese-report", self.root / "dist/antigravity/skills/japanese-report")
+
+
+    def test_rules_linking_and_codex_marker_sync_preserve_existing_files(self) -> None:
+        self.write(
+            "dist/targets.tsv",
+            "claude-code\tclaude\tCLAUDE_CONFIG_DIR\t.claude\tskills\tCLAUDE_CONFIG_DIR\t.claude\tagents\tCLAUDE_CONFIG_DIR\t.claude\trules\tlink\n"
+            "codex\tcodex\t-\t.agents\tskills\tCODEX_HOME\t.codex\tagents\tCODEX_HOME\t.codex\tAGENTS.md\tmarker\n"
+            "antigravity\tantigravity\t-\t.gemini\tconfig/skills\t-\t.gemini\tconfig/agents\t-\t.gemini\tconfig/rules\tlink\n",
+        )
+        for product, base_files in (
+            ("claude-code", ["skills/japanese-report/SKILL.md", "skills/delegate-exploration/SKILL.md",
+                             "skills/whats-next/SKILL.md", "agents/haiku-explorer.md", "agents/fable-reviewer.md"]),
+            ("codex", ["skills/gh-todo/SKILL.md", "skills/whats-next/SKILL.md", "agents/luna-explorer.toml"]),
+            ("antigravity", ["skills/japanese-report/SKILL.md", "skills/whats-next/SKILL.md"]),
+        ):
+            self.write(f"dist/{product}/rules/agent-skills.md", "# ルール v1\n")
+            self.file_list(product, [*base_files, "rules/agent-skills.md"])
+        self.git("add", "-A")
+        self.git("commit", "-qm", "add rules distribution")
+
+        # 既存の ~/.codex/AGENTS.md がある場合、--rules なしでは上書きしない
+        self.codex_home.mkdir(parents=True, exist_ok=True)
+        codex_agents = self.codex_home / "AGENTS.md"
+        codex_agents.write_text("# 個人ルール\n\n独自設定。\n", encoding="utf-8")
+
+        first = self.run_linker("--all")
+        self.assertEqual(first.returncode, 0, first.stderr)
+        self.link_is(self.claude_config / "rules/agent-skills.md", self.root / "dist/claude-code/rules/agent-skills.md")
+        self.link_is(self.home / ".gemini/config/rules/agent-skills.md", self.root / "dist/antigravity/rules/agent-skills.md")
+        self.assertEqual(codex_agents.read_text(encoding="utf-8"), "# 個人ルール\n\n独自設定。\n")
+        self.assertIn("--rules", first.stderr)
+
+        # --rules を付けると既存部分を保ってマーカー区間だけを追記・冪等更新する
+        synced = self.run_linker("--codex", "--rules")
+        self.assertEqual(synced.returncode, 0, synced.stderr)
+        after_v1 = codex_agents.read_text(encoding="utf-8")
+        self.assertIn("# 個人ルール\n\n独自設定。\n", after_v1)
+        self.assertIn("<!-- agent-skills:start -->\n# ルール v1\n<!-- agent-skills:end -->\n", after_v1)
+
+        self.write("dist/codex/rules/agent-skills.md", "# ルール v2\n")
+        self.git("add", "dist/codex/rules/agent-skills.md")
+        self.git("commit", "-qm", "update rule")
+        updated = self.run_linker("--codex", "--rules")
+        self.assertEqual(updated.returncode, 0, updated.stderr)
+        after_v2 = codex_agents.read_text(encoding="utf-8")
+        self.assertIn("# 個人ルール\n\n独自設定。\n", after_v2)
+        self.assertIn("# ルール v2", after_v2)
+        self.assertNotIn("# ルール v1", after_v2)
+
+        # コードブロック内のマーカー例・4スペース字下げ閉じフェンス・1行インラインコードを誤認しない
+        codex_agents.write_text(
+            "# 個人メモ\n\n```foo``` の説明\n\n```markdown\n    ```\n<!-- agent-skills:start -->\nサンプル\n<!-- agent-skills:end -->\n```\n",
+            encoding="utf-8",
+        )
+        fenced = self.run_linker("--codex", "--rules")
+        self.assertEqual(fenced.returncode, 0, fenced.stderr)
+        fenced_text = codex_agents.read_text(encoding="utf-8")
+        self.assertIn("```foo``` の説明", fenced_text)
+        self.assertIn("```markdown\n    ```\n<!-- agent-skills:start -->\nサンプル\n<!-- agent-skills:end -->\n```", fenced_text)
+        self.assertTrue(fenced_text.endswith("\n<!-- agent-skills:start -->\n# ルール v2\n<!-- agent-skills:end -->\n"))
+        # 再実行しても重複追記されないこと
+        fenced_again = self.run_linker("--codex", "--rules")
+        self.assertEqual(fenced_again.returncode, 0, fenced_again.stderr)
+        self.assertEqual(codex_agents.read_text(encoding="utf-8"), fenced_text)
+
+        # CRLF を保ち、読み取り専用ファイルは書き換えない
+        codex_agents.write_bytes(b"# CRLF\r\n\r\nline\r\n")
+        crlf_sync = self.run_linker("--codex", "--rules")
+        self.assertEqual(crlf_sync.returncode, 0, crlf_sync.stderr)
+        crlf_bytes = codex_agents.read_bytes()
+        self.assertTrue(crlf_bytes.startswith(b"# CRLF\r\n\r\nline\r\n\r\n<!-- agent-skills:start -->\r\n"))
+
+        codex_agents.chmod(0o444)
+        readonly = self.run_linker("--codex", "--rules")
+        self.assertNotEqual(readonly.returncode, 0)
+        self.assertIn("読み取り専用", readonly.stderr)
+        codex_agents.chmod(0o644)
+
+        # 未作成の ~/.codex/AGENTS.md は通常リンクでシンボリックリンクされる
+        codex_agents.unlink()
+        fresh = self.run_linker("--codex")
+        self.assertEqual(fresh.returncode, 0, fresh.stderr)
+        self.link_is(codex_agents, self.root / "dist/codex/rules/agent-skills.md")
+
+        # 別先へのシンボリックリンクがある状態で --rules を付けてもスキップして他リンクを続行する
+        foreign = self.base / "foreign-agents.md"
+        foreign.write_text("custom\n", encoding="utf-8")
+        codex_agents.unlink()
+        codex_agents.symlink_to(foreign)
+        skipped = self.run_linker("--codex", "--rules")
+        self.assertEqual(skipped.returncode, 0, skipped.stderr)
+        self.assertIn("別の場所へのリンク", skipped.stderr)
+        self.assertEqual(foreign.read_text(encoding="utf-8"), "custom\n")
+
+        # ~/.codex/AGENTS.md がディレクトリの場合は事前検査で止まりリンクを作らない
+        codex_agents.unlink()
+        codex_agents.mkdir()
+        shutil.rmtree(self.home / ".agents", ignore_errors=True)
+        dir_err = self.run_linker("--codex", "--rules")
+        self.assertNotEqual(dir_err.returncode, 0)
+        self.assertFalse((self.home / ".agents/skills/gh-todo").exists())
 
 
 if __name__ == "__main__":

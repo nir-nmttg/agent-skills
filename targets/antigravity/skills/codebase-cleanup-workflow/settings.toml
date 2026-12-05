@@ -1,3 +1,3 @@
-shared_scripts = ["git_state.py", "workflow.py"]
 target_scripts = ["run_hydrogen.py"]
-requires = ["delegate-verification"]
+target_references = ["hydrogen.md"]
+host_commands = ["scripts/run_hydrogen.py"]

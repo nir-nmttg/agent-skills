@@ -10,10 +10,13 @@ Claude Code・Codex・Antigravity 向けの汎用スキルを管理する。特�
 | 一つのスキルで使う資料・処理 | `skills/<名前>/{references,scripts,assets}/` | 当該スキルの同名ディレクトリ |
 | 製品別の表示・ツール・実行章 | `targets/<製品>/skills/<名前>/{settings.toml,execution.md}` | 製品の本文・frontmatter・UI 設定 |
 | サブエージェント | `targets/claude-code/agents/*.md`・`targets/codex/agents/*.toml` | `dist/<製品>/agents/` |
+| パッシブスキル発動ルール | `rules/passive-skills.md` | `dist/<製品>/rules/agent-skills.md` |
 
-- `definition.md` の先頭を `+++` で囲み、TOML で `name`、`description`、`invocation`（`auto` / `manual`）を書く。共通原稿にはそのスキルに共通の判断を一度だけ書く。製品別の実行章を使う場合だけ `{{execution}}` を独立した行に一つ置く。
-- 複数スキルで共有するルートの資料は `references = ["資料名.md"]`、同じ製品で必要な別スキルは `requires = ["スキル名"]` で宣言する。製品ごとの追加依存は `settings.toml` に書き、必要なサブエージェントは `agents` に定義のファイル名を列挙する。共用スクリプトは `shared_scripts`（リポジトリ直下の `scripts/`）または `target_scripts`（製品の `scripts/`）にファイル名を列挙する。製品内の複数スキルで使う資料は `targets/<製品>/references/` に置き、`target_references` に列挙する。生成時に依存を検査して必要な資材だけを同梱し、CI で配布物を再生成して照合する。導入時は選択した製品一式の展開を確認し、スキル間の依存は再解決しない。
-- 登録済み製品は `targets/<製品>/target.toml` の配置・配布形式を使う。対象を絞る場合は `include_skills` にスキル名を列挙し、必須依存を含める。メイン checkout の `dist/<製品>/{skills,agents}/` をユーザーのディレクトリにリンクする。
+- `definition.md` の先頭を `+++` で囲み、TOML で `name`、`description`、`invocation`（`auto` / `manual`）を書く。共通原稿にはそのスキルに共通の判断を一度だけ書く。製品別の実行章を使う場合だけ `{{execution}}` を末尾の独立した行に一つ置く。
+- `targets/<製品>/skills/<名前>/execution.md` の先頭見出しは `targets/<製品>/target.toml` の `display_name` に合わせた `## <display_name> での実行` に統一する。Codex・Antigravity のスクリプト参照はスキルディレクトリ基準の相対パス `scripts/<ファイル名>` に統一し、`<このスキル>`・`<review.py>`・`$SKILL_DIR`・`./scripts/` などの修飾付き表記を使わない。リファレンス参照は全環境で Markdown リンク `[ラベル](references/<ファイル名>.md)` に統一し、バッククォート参照を使わない。
+- ホスト（サンドボックス外）実行が必要なコマンドは `host_commands = ["scripts/..."]` で宣言する（共通は `definition.md`、製品固有のみ `settings.toml`、重複禁止）。`targets/<製品>/target.toml` に `host_execution_note`（`{commands}` を含む 1 行）が定義されている製品だけ、生成時に実行章の末尾へ自動追記する。
+- 複数スキルで共有するルートの資料は `references = ["資料名.md"]`、同じ製品で必要な別スキルは `requires = ["スキル名"]` で宣言する。製品ごとの追加依存は `settings.toml` に書き（`definition.md` と重複させない）、必要なサブエージェントは `agents` に定義のファイル名を列挙する。共用スクリプトは `shared_scripts`（リポジトリ直下の `scripts/`）または `target_scripts`（製品の `scripts/`）にファイル名を列挙する。製品内の複数スキルで使う資料は `targets/<製品>/references/` に置き、`target_references` に列挙する（レビュー手順は `review-workflow.md`・`reviewers.md`、Antigravity の Hydrogen 規約は `hydrogen.md`）。生成時に依存・規約を検査して必要な資材だけを同梱し、CI で配布物を再生成して照合する。導入時は選択した製品一式の展開を確認し、スキル間の依存は再解決しない。
+- 登録済み製品は `targets/<製品>/target.toml` の配置・配布形式を使う。対象を絞る場合は `include_skills` にスキル名を列挙し、必須依存を含める。メイン checkout の `dist/<製品>/{skills,agents,rules}/` をユーザーのディレクトリにリンクする（Codex のルールは `~/.codex/AGENTS.md` が未作成ならリンク、既存ファイルがある場合は `--rules` でマーカー区間を更新）。
 - Claude Code と Antigravity は `/スキル名`、Codex は `$スキル名` で呼ぶ。`manual` から Claude Code・Antigravity の `disable-model-invocation: true` と Codex の `policy.allow_implicit_invocation: false` を生成する。
 - 名前は kebab-case にし、フォルダ名と frontmatter の `name` を一致させる。
 - 本文・description・ユーザーへの報告は日本語で簡潔にする。識別子・コマンドなどは原文を保つ。
@@ -30,8 +33,8 @@ Claude Code・Codex・Antigravity 向けの汎用スキルを管理する。特�
 - Claude Code のスキルから呼ぶときは `subagent_type` を必ず指定し、`model` 引数は渡さない（別名しか受け付けず、親と同じ系統なら親のモデルになって固定が外れる）。推論レベルを親に合わせるときだけ `effort` 引数を渡す。
 - Codex では探索・実装・確認を `luna-*`（`gpt-6-luna` / `max`）、自社レビューを `astra-reviewer`・`sol-reviewer`・`terra-reviewer` のサブエージェントで呼ぶ。全製品のレビュー（設計・実装・設計適合）では、すべての担当に Root の現在の推論レベルを渡し、対象モデルの上限を超える場合だけそのモデルの上限で実行して記録する。他製品から使う Claude 系（Fable・Opus）は Claude Code CLI で起動する。
 - Antigravity の Root はセッションで選択したモデルを使い、実装・テストはその時点の Root と同じ推論レベルの Hydrogen に任せる。通常の設計レビューは Carbon、実装・設計適合レビューは Neon が担当する。
-- 各製品の通常レビューは自製品だけで完結させる。Claude Code は設計が Fable・差分が Opus、Codex は Astra・Sol とする。Claude Code・Codex では固定した `prompt.md` に対し Root が自社サブエージェントと他社 CLI を並列起動して回答を集約する。`omni-review-config` で明示的に選んだ担当は製品ごとに保存し、通常のレビューと前提確認で同じ選択を使う。一括整備が必要とする担当と完了判定は各製品の手順に従う。
-- レビュー・テストなど品質のゲートを自分の判断で使う条件は、「そのゲートが見つける欠陥が起きうる」と「そのゲートでその欠陥を見つけられる」の両方を満たす状況で決め、当たるか迷ったら使う。使わない条件は、どちらかを満たさない場合（意味や動作を変えない修正、そのゲートでは確かめられない変更）と、ユーザーが不要と言ったときにする。使うかどうかは変更の内容で決め、ファイル数・行数などの規模は、レビューを手厚くする目安にする。同じ依頼を別のモデルに渡すゲートは見落としを補い合い、ほかのゲートは見つける欠陥が違うので、条件に当たるものはすべて使う。再レビューの要否・範囲・上限は [共通基準](references/review-followup.md) に従う。修正箇所の確認は 1 体で行う。作り方や要件の解釈が変わって全体を見直す場合は、初回と同じ形で行う。
+- 各製品の通常レビューは自製品だけで完結させる。Claude Code は設計が Fable・差分が Opus、Codex は Astra・Sol、Antigravity は Carbon・Neon とする。全製品で共通の `scripts/review.py` を使い、固定した `prompt.md` に対し自社サブエージェント（`record` で記録）と外部 CLI 担当（`run` で並列実行）を並列起動して `status.json` に集約する。`omni-review-config` で明示的に選んだ担当は製品ごとに保存し、通常レビュー・一括整備・前提確認のすべてで同じ選択を使う。予定した担当全員の完了を確認し、委任実装を含む変更や一括整備の工程では未完了のまま完了・コミットしない。
+- レビュー・テストなど品質のゲートを自分の判断で使う条件は、「そのゲートが見つける欠陥が起きうる」と「そのゲートでその欠陥を見つけられる」の両方を満たす状況で決め、当たるか迷ったら使う。使わない条件は、どちらかを満たさない場合（意味や動作を変えない修正、そのゲートでは確かめられない変更）と、ユーザーが不要と言ったときにする。使うかどうかは変更の内容で決め、ファイル数・行数などの規模は、レビューを手厚くする目安にする。同じ依頼を別のモデルに渡すゲートは見落としを補い合い、ほかのゲートは見つける欠陥が違うので、条件に当たるものはすべて使う。再レビューの要否・範囲・上限は [共通基準](references/review-followup.md) に従う。修正箇所の確認は 1 体で行い、初回応答済みから自製品の既定担当（Claude Code: 設計 Fable・差分 Opus、Codex: 設計 Astra・差分 Sol、Antigravity: 設計 Carbon・差分 Neon）を優先し、初回に不在または未応答のときだけ他の初回応答済み担当から選ぶ。作り方や要件の解釈が変わって全体を見直す場合は、初回と同じ担当全員で行う。
 - 安全のための仕組みは、メインの権限モード（auto モードの分類器）では判断できない、スキル固有のこと（作業場所の境界など）と、正しさに要ることに絞る。
 - サブエージェントの frontmatter の hook からスキルのスクリプトを呼ぶときは `${CLAUDE_CONFIG_DIR:-$HOME/.claude}/skills/<skill-name>/scripts/...` で参照し、スクリプトがなければ終了コード 2 で止まる形にする（2 以外の終了コードでは hook が素通りになる）。
 
@@ -41,7 +44,7 @@ Claude Code・Codex・Antigravity 向けの汎用スキルを管理する。特�
 - 明示指定専用のスキルは 120 文字以内で機能を説明する。自動選択用の想定フレーズや発動条件、設定と重複する「明示指定したときだけ使う」は書かない。
 - サブエージェントは 120 文字以内で、呼び出し元のスキルと、何をするかを書く（Agent ツールの一覧として毎回読み込まれる）。
 - 手順・選択肢・オプション・細かい発動条件は本文へ置く。確認してから使うスキルは、その条件と確認方法も本文に書く。
-- SKILL.md には、目的（何を見つける・何を守るか）、使う・使わない条件、通常の流れを置く。まれにしか通らない分岐（失敗したときの代わり、再レビュー、細かな安全条件）は `references/` に置き、本文から読ませる（Claude 用は `${CLAUDE_SKILL_DIR}/references/...`、Codex・Antigravity 用はスキルからの相対パス）。`${CLAUDE_SKILL_DIR}` を含むコマンドと、毎回の判断に使う規則は本文に残す。
+- SKILL.md には、目的（何を見つける・何を守るか）、使う・使わない条件、通常の流れを置く。まれにしか通らない分岐（失敗したときの代わり、再レビュー、細かな安全条件）は `references/` に置き、本文から Markdown リンク `[ラベル](references/...)` で読ませる。`${CLAUDE_SKILL_DIR}` を含むコマンドと、毎回の判断に使う規則は本文に残す。
 - 複数スキルの判断基準はリポジトリ直下の `references/` に置き、生成されたスキルでは自身の `references/` を参照する。起動手順と権限の扱いは各エージェント側に置き、他製品のスキル・サブエージェントの定義を参照しない。
 - 安全の条件を references に置くときは、本文に安全側の既定（読まなかったとき・満たさないときにどちらへ倒すか）を書く。
 - 実行の記録は、あとで効果を確かめるのに要る最小限（判断の表と実行状態）にし、モデルに全文を書き写させない。
@@ -51,7 +54,7 @@ Claude Code・Codex・Antigravity 向けの汎用スキルを管理する。特�
 - 繰り返し使う定型処理は各スキルの `scripts/` にまとめる。短い指示だけで完結するスキルに不要なスクリプトや補助ファイルを増やさない。
 - 複数製品で使う同じスキルの処理は `skills/<名前>/scripts/` に、複数スキルで使う処理はルートの `scripts/` に置く。
 - Claude 用のスクリプトは `${CLAUDE_SKILL_DIR}/scripts/...` で参照し、実行に必要なコマンドだけを `allowed-tools` に指定する。Codex・Antigravity 用はスキルからの相対パスで参照する。
-- レポートなどの実行結果を保存する場合は、このリポジトリの `artifacts/<skill-name>/`（gitignore 済み）へ置く。対象プロジェクトを編集するスキルは依頼された対象へ変更する。
+- レポートなどの実行結果を保存する場合は、このリポジトリの `artifacts/<skill-name>/<product>/`（gitignore 済み。製品に依らないスキルは `artifacts/<skill-name>/`）へ置く。対象プロジェクトを編集するスキルは依頼された対象へ変更する。
 - 保存先を求めるスクリプトは自身の物理パスを基準に `.agent-skills-root` を探し、ユーザー用ディレクトリのシンボリックリンク経由でも同じ場所を使う。
 
 ## 変更時の確認

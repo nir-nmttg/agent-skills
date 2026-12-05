@@ -1,6 +1,6 @@
 ---
 name: skills-preflight
-description: "Claude Code 用スキルのコマンド・ログイン・リンクを確認し、不足するコマンドやリンクは了承を得て導入する。"
+description: "Claude Code 用スキルのコマンド・ログイン・リンクを確認し、利用可否と不足への対処を案内する。"
 disable-model-invocation: true
 allowed-tools: "Bash(bash *skills-preflight/scripts/check.sh*)"
 ---
@@ -13,10 +13,10 @@ allowed-tools: "Bash(bash *skills-preflight/scripts/check.sh*)"
 2. 利用可能なコマンド、モデル・サブエージェント、ログイン状態、必要な権限を確認する。秘密値は表示しない。
 3. スキルごとに「使える・条件付き・使えない・未確認」を根拠とともに示し、不足の影響と対処を案内する。ログイン不足と権限不足は区別する。
 
-## Claude Code 固有の確認表示・修復
+## Claude Code での実行
 
-確認結果は Claude Code の shell expansion でスキル使用前に表示する。
+読み取り専用の確認結果は shell expansion でスキル使用前に表示する。
 
 !`bash "${CLAUDE_SKILL_DIR}/scripts/check.sh" 2>&1`
 
-出力が空またはエラーなら `check.sh` を通常実行で再取得する。「Claude が実行できるコマンド」を見つけた場合、その内容と影響を説明して一度了承を得てから動かし、同じスクリプトで確かめ直す。ログインとパスワードは利用者が入力する。サブエージェントの初リンク後は新しいセッションが必要なことを伝える。
+出力が空またはエラーなら `bash "${CLAUDE_SKILL_DIR}/scripts/check.sh"` を直接実行して再取得する。このスキル自体はインストール・リンク・ログインを実行せず、不足している項目と対処コマンドを案内する。サブエージェントを初めてリンクした場合は新しいセッションが必要なことを伝える。

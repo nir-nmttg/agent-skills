@@ -1,5 +1,7 @@
-## Codex の更新コマンド
+## Codex での実行
+
+このスキルのディレクトリを基準に実行する。
 
 ```bash
-bash <当該スキル>/scripts/update.sh
+bash scripts/update.sh
 ```

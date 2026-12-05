@@ -62,24 +62,31 @@ dist_is_tracked() {
 }
 
 # dist_targets <targets.tsv> <callback>
-# callback の引数: id alias skills_env skills_default skills_subdir agents_env agents_default agents_subdir
+# callback の引数: id alias skills_env skills_default skills_subdir agents_env agents_default agents_subdir [rules_env rules_default rules_subdir rules_mode]
 dist_targets() {
-  local file=$1 callback=$2 id alias se sd ss ae ad ass extra count=0
-  while IFS=$'\t' read -r id alias se sd ss ae ad ass extra || [[ -n $id ]]; do
+  local file=$1 callback=$2 id alias se sd ss ae ad ass re rd rs rm extra count=0
+  while IFS=$'\t' read -r id alias se sd ss ae ad ass re rd rs rm extra || [[ -n $id ]]; do
     [[ -n $id ]] || continue
     [[ -z $extra ]] || { echo "エラー: $file の列数が不正です。" >&2; return 1; }
+    re=${re:--}; rd=${rd:--}; rs=${rs:--}; rm=${rm:--}
     dist_safe_id "$id" && dist_safe_id "$alias" &&
       [[ $se == - || $se =~ ^[A-Z][A-Z0-9_]*_(HOME|CONFIG_DIR)$ ]] &&
       [[ $ae == - || $ae =~ ^[A-Z][A-Z0-9_]*_(HOME|CONFIG_DIR)$ ]] &&
+      [[ $re == - || $re =~ ^[A-Z][A-Z0-9_]*_(HOME|CONFIG_DIR)$ ]] &&
       [[ $sd =~ ^\.?[a-z][a-z0-9-]*(/\.?[a-z][a-z0-9-]*)*$ ]] &&
       [[ $ss =~ ^\.?[a-z][a-z0-9-]*(/\.?[a-z][a-z0-9-]*)*$ ]] &&
       [[ $ad =~ ^\.?[a-z][a-z0-9-]*(/\.?[a-z][a-z0-9-]*)*$ ]] &&
-      [[ $ass =~ ^\.?[a-z][a-z0-9-]*(/\.?[a-z][a-z0-9-]*)*$ ]] || {
+      [[ $ass =~ ^\.?[a-z][a-z0-9-]*(/\.?[a-z][a-z0-9-]*)*$ ]] &&
+      { [[ $rm == - ]] || {
+        [[ $rm == link || $rm == marker ]] &&
+        [[ $rd =~ ^\.?[a-z][a-z0-9-]*(/\.?[a-z][a-z0-9-]*)*$ ]] &&
+        [[ $rs =~ ^\.?[A-Za-z0-9][A-Za-z0-9_.-]*(/\.?[A-Za-z0-9][A-Za-z0-9_.-]*)*$ ]]
+      }; } || {
         echo "エラー: $file に不正な target 設定があります。" >&2
         return 1
       }
     count=$((count + 1))
-    "$callback" "$id" "$alias" "$se" "$sd" "$ss" "$ae" "$ad" "$ass" || return 1
+    "$callback" "$id" "$alias" "$se" "$sd" "$ss" "$ae" "$ad" "$ass" "$re" "$rd" "$rs" "$rm" || return 1
   done < "$file"
   (( count > 0 )) || { echo "エラー: $file に配布先がありません。" >&2; return 1; }
 }
@@ -103,7 +110,9 @@ dist_capture_target() {
   if [[ $field == id ]]; then candidate=$1; fi
   [[ $candidate == "$wanted" ]] || return 0
   DIST_ID=$1 DIST_ALIAS=$2 DIST_SKILLS_ENV=$3 DIST_SKILLS_DEFAULT=$4 DIST_SKILLS_SUBDIR=$5
-  DIST_AGENTS_ENV=$6 DIST_AGENTS_DEFAULT=$7 DIST_AGENTS_SUBDIR=$8 DIST_FOUND=true
+  DIST_AGENTS_ENV=$6 DIST_AGENTS_DEFAULT=$7 DIST_AGENTS_SUBDIR=$8
+  DIST_RULES_ENV=${9:--} DIST_RULES_DEFAULT=${10:--} DIST_RULES_SUBDIR=${11:--} DIST_RULES_MODE=${12:--}
+  DIST_FOUND=true
 }
 
 # dist_destination <env> <home-relative default> <subdir>
@@ -131,13 +140,13 @@ dist_package_ready() {
   # Git の索引（アーカイブでは同梱の files.txt）が、この製品の配布範囲。
   if $DIST_TRACKED; then
     files=$(printf '%s\n' "$DIST_TRACKED_FILES" | awk -v prefix="dist/$id/" '
-      index($0, prefix "skills/") == 1 || index($0, prefix "agents/") == 1 { print substr($0, length(prefix)+1) }' | LC_ALL=C sort) || return 1
+      index($0, prefix "skills/") == 1 || index($0, prefix "agents/") == 1 || index($0, prefix "rules/") == 1 { print substr($0, length(prefix)+1) }' | LC_ALL=C sort) || return 1
   else
     files=$(LC_ALL=C sort "$manifest") || return 1
   fi
   local actual
   actual=$(cd -P "$base" && {
-    for folder in skills agents; do
+    for folder in skills agents rules; do
       if [[ -e $folder || -L $folder ]]; then find "$folder" ! -type d -print || exit 1; fi
     done
   } | LC_ALL=C sort) || return 1
@@ -165,6 +174,10 @@ dist_package_ready() {
         name=${path#agents/}
         dist_safe_id "$name" || return 1
         printf '%s\tagents\t%s\n' "$id" "$name" || return 1 ;;
+      rules/*)
+        name=${path#rules/}
+        dist_safe_id "$name" || return 1
+        printf '%s\trules\t%s\n' "$id" "$name" || return 1 ;;
       skills/*/*) ;;
       *) echo "不正な配布パス: $path" >&2; return 1 ;;
     esac
