@@ -178,7 +178,7 @@ scripts/link-skills.sh --context-1m
 | `gh` のログイン | gh-todo、whats-next の PR 確認、CI のログ確認 |
 | 現在の会話名を読み書きできるデスクトップ環境 | session-status-emoji |
 | 操作可能なブラウザ（Antigravity CLI は Chrome） | ui-behavior-check |
-| Python 3.9 以降 | rename-files-by-content |
+| Python 3.9 以降 | rename-files-by-content、`--rules` でのルール同期 |
 | macOS・Linux（WSL を含む） | 3 製品の delegate-implementation の worktree 補助と codebase-cleanup-workflow |
 | 未コミットの変更がない Git 作業ツリー | codebase-cleanup-workflow |
 | `git sparse-checkout check-rules` | 一部のディレクトリだけを展開したスキル集での単独更新 |
@@ -277,6 +277,7 @@ flowchart LR
 | 各製品に共通の目的・手順・呼び出し区分 | [skills/](skills/) の各 `definition.md` |
 | 一つのスキルで使う処理・資料 | `skills/<名前>/{scripts,references,assets}/` |
 | 複数スキルで使う判断基準・処理 | [references/](references/)・[scripts/](scripts/) |
+| パッシブスキル発動ルール | [rules/passive-skills.md](rules/passive-skills.md) |
 | 製品固有のスキル実行手順 | `targets/<製品>/skills/<名前>/execution.md` |
 | 製品固有の引数・表示・許可ツール | `targets/<製品>/skills/<名前>/settings.toml` |
 | 製品の配置・サブエージェント | [Claude Code](targets/claude-code/)・[Codex](targets/codex/)・[Antigravity](targets/antigravity/) |
@@ -302,6 +303,7 @@ flowchart LR
 python3 scripts/build-skills.py --write
 python3 scripts/build-skills.py --check
 scripts/check-descriptions.sh
+python3 -B -m unittest discover -s scripts/tests -v
 git diff --check
 ```
 
