@@ -1,6 +1,6 @@
 ---
 name: implementation-review
-description: "実装差分の動作や回帰を Neon・Opus・Sol が独立してレビューする。"
+description: "動作・テスト・指示・文書の意味を変える Git 差分を、完了報告・コミット・PR の前に独立レビューする。"
 ---
 
 # 実装の差分をレビューする
@@ -15,16 +15,17 @@ description: "実装差分の動作や回帰を Neon・Opus・Sol が独立し�
 
 ## Antigravity で実行する
 
-実行フォルダを作り、`requirements.md` に依頼と受け入れ条件を書きます。`prepare` は指定した範囲の差分と変更後のテキストファイルを固定入力へ含めます。
+担当は保存した組み合わせを使う。未設定時は Neon が担当する。
 
 ```bash
 python3 -I -S -B <review.py> new-run implementation-review <slug>
-python3 -I -S -B <review.py> prepare <実行フォルダ> [--cd <checkout>] [--base <ref> | --commit <sha> | --uncommitted] [--path <相対パス>] [--reference <参照ファイル>]
-python3 -I -S -B <review.py> run <実行フォルダ> [--only neon|opus|sol] --effort <現在の Root の推論レベル>
 ```
 
-実行前に `prompt.md` の diff・参照コード・作業指示が適切か確認します。大きい変更は `--path` で対象ファイルに絞り、不要なファイルや機密情報を送らないでください。レビュー中に対象 checkout を変更しないでください。
+依頼と受け入れ条件を `requirements.md` に書く。
 
-候補レビューで既承認の tree と工程開始時の HEAD がある場合は、`prepare` に `--candidate-tree <approved.tree> --source-head <state.head>` を渡します。スクリプトは Git から取り直した候補 tree と一致しない場合に停止します。
+```bash
+python3 -I -S -B <review.py> prepare <実行フォルダ> [--cd <dir>] [--base <ref> | --commit <sha> | --uncommitted] [--path <相対パス>] [--reference <参照ファイル>]
+python3 -I -S -B <review.py> run <実行フォルダ> [--only <担当>] [--effort <Rootの推論レベル>]
+```
 
-担当、利用条件、同一入力・権限の扱いは `references/workflow.md` と `references/reviewers.md` に従います。
+`run` の前に、選んだ担当へ共有する範囲を `prompt.md` で確認する。GPT 担当には Root の推論レベルを渡す。[実行結果と再レビュー](references/workflow.md)・[担当と認証](references/reviewers.md) を参照する。

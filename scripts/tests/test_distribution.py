@@ -128,7 +128,8 @@ class Distribution(unittest.TestCase):
                              "prepare", "plan-review", source, "--cd", self.workspace)
                 self.assertTrue((Path(result.stdout.strip()) / "prompt.md").is_file())
             else:
-                run("bash", package / "scripts/new-run.sh", "smoke", cwd=self.workspace)
+                run("bash", package / "scripts/new-run.sh", "smoke", cwd=self.workspace,
+                    env={**os.environ, "XDG_CONFIG_HOME": str(self.workspace / "config")})
                 folder, = (self.repo / "artifacts/plan-review/claude").iterdir()
                 (folder / "requirements.md").write_text("R1: 配布する")
                 (folder / "design.md").write_text("単体で準備する")
@@ -170,7 +171,7 @@ class Distribution(unittest.TestCase):
 
     def test_antigravity_packages_all_skills_in_open_skill_format(self):
         packages = sorted((self.dist / "antigravity/skills").glob("*/SKILL.md"))
-        self.assertEqual(len(packages), 21)
+        self.assertEqual(len(packages), 22)
         manual = 0
         for package in packages:
             meta = tomllib.loads((self.repo / "skills" / package.parent.name / "definition.md").read_text().split("+++\n", 2)[1])
@@ -181,7 +182,7 @@ class Distribution(unittest.TestCase):
             self.assertEqual(is_manual, meta["invocation"] == "manual")
             manual += is_manual
             self.assertFalse((package.parent / "agents/openai.yaml").exists())
-        self.assertEqual(manual, 12)
+        self.assertEqual(manual, 13)
 
     def test_rename_preview_from_public_links(self):
         target = self.workspace / "テスト 資料"

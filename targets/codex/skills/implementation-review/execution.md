@@ -1,10 +1,10 @@
-## Codex の担当と実行フラグ
+## Codex で実行する
 
-既定の担当は Sol と Terra。`--only sol|terra|astra` と比較範囲を runner に渡せる。同じ対象と観点の確認済み結果があれば自動実行を省き、ユーザーが明示して再依頼した場合は再実行する。
+未設定時の担当は Sol。`$omni-review-config` で差分用の担当を保存してあれば、その組み合わせで実行する。
 
 ```bash
 python3 -I -S -B <review.py> prepare implementation-review <入力ファイル> [--cd <dir>] [--base <ref> | --commit <sha> | --uncommitted]
-python3 -I -S -B <review.py> run <実行フォルダ> [--only sol|terra|astra] [--effort <level>]
+python3 -I -S -B <review.py> run <実行フォルダ> [--only <担当>] [--effort <level>]
 ```
 
-runner の前提と出力は `references/run.md` を参照する。入力と diff は共有可能な範囲だけに絞る。対象を分けられなければ起動を見送り、作業ツリーを読むレビュー中は変更しない。
+実行前に固定した入力と担当を確認し、[起動・再試行の手順](references/run.md) に従う。

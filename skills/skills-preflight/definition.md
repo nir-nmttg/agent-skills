@@ -2,7 +2,7 @@
 name = "skills-preflight"
 description = "エージェント用スキルの定義・リンクと必要な実行環境を確認し、利用可否と不足への対処を示す。"
 invocation = "manual"
-shared_scripts = ["repo-root.sh", "dist-common.sh"]
+shared_scripts = ["repo-root.sh", "dist-common.sh", "omni_review.py", "review_providers.py"]
 +++
 
 # スキルを使う準備を確認する

@@ -1,8 +1,9 @@
 #!/usr/bin/env bash
 # 設計レビューの実行フォルダを作り、要件と設計書を書き込むパスを出力する。
 #
-# 使い方: new-run.sh [--followup <前回の実行フォルダ>] <slug>
+# 使い方: new-run.sh [--only <reviewer>] [--followup <前回の実行フォルダ>] <slug>
 #   --followup  確認のレビュー（再レビュー）にする。前回の要件と設計書を写し、前回のフォルダを previous.txt に、今回のフォルダを前回の followup.txt に残す
+#   --only      この実行だけ担当を一人にする（設定ファイルは変えない）
 #   slug        設計の短い名前（英数字・ハイフン）。フォルダ名に使う
 #
 # 保存先は ${PLAN_CROSS_REVIEW_DIR}（既定: このリポジトリ直下の artifacts/plan-review/claude）/<日時>-<slug>.<乱数>/。
@@ -10,10 +11,12 @@ set -euo pipefail
 
 usage() { sed -n '4,6p' "$0" | sed 's/^# \{0,1\}//' >&2; exit 1; }
 
-prev="" slug=""
+prev="" only="" slug="" team=()
 while (($#)); do
   case $1 in
     --followup) prev=${2:-}; [[ -n $prev ]] || usage; shift 2 ;;
+    --team) [[ -n ${2:-} ]] || usage; team+=(--team "$2"); shift 2 ;;
+    --only) [[ -z $only ]] || usage; only=${2:-}; [[ -n $only ]] || usage; shift 2 ;;
     -*) usage ;;
     *) [[ -z $slug ]] || usage; slug=$1; shift ;;
   esac
@@ -38,11 +41,17 @@ if [[ -n $prev ]]; then
 fi
 
 # ~/.claude/skills のシンボリックリンク経由で呼ばれても、リンク先のリポジトリに保存する
-source "$(dirname "${BASH_SOURCE[0]}")/repo-root.sh" || exit 1
+here=$(cd -P "$(dirname "${BASH_SOURCE[0]}")" && pwd)
+source "$here/repo-root.sh" || exit 1
 root=${PLAN_CROSS_REVIEW_DIR:-$repo_root/artifacts/plan-review/claude}
 mkdir -p "$root"
 # 同時に動かしても別のフォルダになるよう、原子的に作る
 dir=$(mktemp -d "$root/$(date +%Y%m%d-%H%M%S)-$slug.XXXXXX")
+freeze=(python3 -I -S -B "$here/review_team.py" freeze plan-review "$dir")
+[[ -z $only ]] || freeze+=(--only "$only")
+((${#team[@]})) && freeze+=("${team[@]}")
+[[ -z $prev ]] || freeze+=(--from "$prev/reviewers.json")
+"${freeze[@]}"
 
 echo "実行フォルダ: $dir"
 if [[ -n $prev ]]; then

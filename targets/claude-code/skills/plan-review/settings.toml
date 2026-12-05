@@ -1,7 +1,6 @@
-description = "設計案や実装計画を Astra と Fable が独立してレビューする。作り方に判断が要る案を提示・実装する前に使う。"
-argument-hint = "[--only astra|sol|fable|opus] [--cd <dir>] [設計書のパス] [補足]"
+argument-hint = "[--only fable|opus|astra|sol|carbon] [--cd <dir>] [設計書のパス] [補足]"
 allowed-tools = "Bash(bash *plan-review/scripts/new-run.sh*), Bash(bash *plan-review/scripts/prepare.sh*), Bash(bash *plan-review/scripts/review.sh*), Read, Grep, Glob, Write(//**/artifacts/plan-review/claude/**), Edit(//**/artifacts/plan-review/claude/**)"
-shared_scripts = ["repo-root.sh"]
-target_scripts = ["lib.sh", "run-codex-review.sh"]
-target_references = ["workflow.md"]
+shared_scripts = ["repo-root.sh", "omni_review.py", "review_providers.py"]
+target_scripts = ["lib.sh", "review_team.py", "run-review-provider.sh", "run-codex-review.sh"]
+target_references = ["workflow.md", "reviewers.md"]
 agents = ["opus-reviewer.md", "fable-reviewer.md"]

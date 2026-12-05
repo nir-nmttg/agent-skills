@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # 作業フォルダの git の変更を取り出し、レビュアーに読ませる prompt.md を作る。
-# Sol（review.sh）と Opus（opus-reviewer）は、ここで作った同じ prompt.md を読む。
+# 実行フォルダに固定した担当は、ここで作った同じ prompt.md を読む。
 #
 # 使い方: prepare.sh [--cd <dir>] [--base <ref> | --commit <sha> | --uncommitted] <実行フォルダ>
 #   --cd と範囲の指定の意味は implementation-review の prepare.sh と同じ（範囲を指定しなければ既定ブランチからの変更をすべて）。
@@ -72,12 +72,12 @@ if [[ -n $followup ]]; then
   collect_fix_diff "$workdir" "$prev" "$run_dir"
 
   {
-    cat "$prompt_file"
+    print_review_prompt "$prompt_file" "$run_dir"
     print_fix_scope "$workdir" "$run_dir"
     print_project_instructions "$workdir"
     print_constraints
     print_tagged fixes "$run_dir/fixes.md"
-    print_patch fix-diff "$run_dir/fix.patch" "$size"
+    print_tagged fix-diff "$run_dir/fix.patch"
   } >"$run_dir/prompt.md.tmp"
   finish_followup "$workdir" "$run_dir"
   exit 0
@@ -91,10 +91,10 @@ collect_diff "$workdir" "$run_dir" "$mode" "$target"
 tree_id=$(snapshot "$workdir" 2>/dev/null) || { tree_id=""; echo "注意: 作業ツリーのスナップショットを取れませんでした。確認のレビューは使えません" >&2; }
 
 {
-  cat "$prompt_file"
+  print_review_prompt "$prompt_file" "$run_dir"
   print_diff_scope "$workdir" "$run_dir"
   print_project_instructions "$source"
   print_constraints
-  print_patch diff "$run_dir/diff.patch" "$size"
+  print_tagged diff "$run_dir/diff.patch"
 } >"$run_dir/prompt.md.tmp"
 finish_review "$workdir" "$run_dir" "$tree_id"

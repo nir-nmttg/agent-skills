@@ -1,4 +1,3 @@
-description = "実装差分の動作や回帰を Neon・Opus・Sol が独立してレビューする。"
 target_scripts = ["review.py"]
 target_references = ["workflow.md", "reviewers.md"]
-shared_scripts = ["git_state.py"]
+shared_scripts = ["git_state.py", "omni_review.py", "review_providers.py"]

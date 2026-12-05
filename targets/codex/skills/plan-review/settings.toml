@@ -1,6 +1,5 @@
-description = "設計案や実装計画を Codex の Astra と Sol に独立してレビューさせ、要件漏れや前提・検証方法の問題を確かめる。設計上の判断を含む計画を提示・実装する前に使う。"
-short_description = "[--only astra|sol] [--cd <dir>] [設計書] 設計案を独立レビューする"
+short_description = "[--only <担当>] [--cd <dir>] [設計書] 設計案を独立レビューする"
 default_prompt = "$plan-review を使って、この設計案を提示する前にレビューしてください。"
-shared_scripts = ["git_state.py"]
+shared_scripts = ["git_state.py", "omni_review.py", "review_providers.py"]
 target_scripts = ["review.py"]
 target_references = ["run.md", "followup.md"]

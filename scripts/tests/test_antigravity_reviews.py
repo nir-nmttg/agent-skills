@@ -33,7 +33,8 @@ class AntigravityReviews(unittest.TestCase):
         runner_dir = self.skills / "targets/antigravity/scripts"
         runner_dir.mkdir(parents=True)
         shutil.copy2(SOURCE_ROOT / "targets/antigravity/scripts/review.py", runner_dir / "review.py")
-        shutil.copy2(SOURCE_ROOT / "scripts/git_state.py", runner_dir / "git_state.py")
+        for name in ("git_state.py", "omni_review.py", "review_providers.py"):
+            shutil.copy2(SOURCE_ROOT / "scripts" / name, runner_dir / name)
         self.runner = runner_dir / "review.py"
         self.project = self.base / "sample project"
         self.project.mkdir()
@@ -52,6 +53,7 @@ class AntigravityReviews(unittest.TestCase):
         self.capture.mkdir()
         self.home = self.base / "home"
         self.home.mkdir()
+        self.xdg = self.base / "xdg"
         self.write_cli("agy", AGY_STUB)
         self.write_cli("claude", CLAUDE_STUB)
         self.write_cli("codex", CODEX_STUB)
@@ -59,9 +61,16 @@ class AntigravityReviews(unittest.TestCase):
             **os.environ,
             "PATH": str(self.fakebin) + os.pathsep + os.environ.get("PATH", ""),
             "HOME": str(self.home),
+            "XDG_CONFIG_HOME": str(self.xdg),
             "CAPTURE_DIR": str(self.capture),
             "FAKE_AGY_MODELS": "",
         }
+
+    def configure(self, plan=None, diff=None):
+        path = self.xdg / "agent-skills/reviews/antigravity.json"
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(json.dumps({"version": 1, "plan": plan or ["carbon"],
+                                    "diff": diff or ["neon"]}), encoding="utf-8")
 
     def git(self, *args):
         return run("git", "-C", self.project, *args)
@@ -75,6 +84,53 @@ class AntigravityReviews(unittest.TestCase):
         result = run(sys.executable, "-I", "-S", "-B", self.runner, "new-run", kind, slug,
                      cwd=self.project, env=self.env)
         return Path(result.stdout.strip())
+
+    def prepare_plan(self, slug):
+        run_dir = self.new_run("plan-review", slug)
+        (run_dir / "requirements.md").write_text("R1: 固定 roster を確認する\n", encoding="utf-8")
+        (run_dir / "design.md").write_text("同じ入力を使う。\n", encoding="utf-8")
+        run(sys.executable, "-I", "-S", "-B", self.runner, "prepare", run_dir,
+            "--cd", self.project, env=self.env)
+        return run_dir
+
+    def test_default_rosters_and_reviewers_are_frozen_per_run(self):
+        plan = self.new_run("plan-review", "default-plan")
+        diff = self.new_run("implementation-review", "default-diff")
+        self.assertEqual(json.loads((plan / "run.json").read_text())["reviewers"], ["carbon"])
+        self.assertEqual(json.loads((diff / "run.json").read_text())["reviewers"], ["neon"])
+
+        self.configure(plan=["carbon", "fable", "astra"])
+        first = self.prepare_plan("one-reviewer")
+        self.env["FAKE_AGY_MODELS"] = "gemini-4-carbon-high"
+        result = run(sys.executable, "-I", "-S", "-B", self.runner, "run", first, "--only", "carbon",
+                     "--effort", "high", cwd=self.project, env=self.env)
+        status = json.loads((first / "status.json").read_text())
+        self.assertEqual(status["status"], "completed")
+        self.assertEqual(status["reviewers"], ["carbon"])
+        self.assertEqual([row["reviewer"] for row in status["results"]], ["carbon"])
+        self.assertEqual(json.loads((first / "run.json").read_text())["reviewers"], ["carbon"])
+
+        followup = Path(run(sys.executable, "-I", "-S", "-B", self.runner, "new-run", "plan-review",
+                            "followup", "--from", first, cwd=self.project, env=self.env).stdout.strip())
+        self.assertEqual(json.loads((followup / "run.json").read_text())["reviewers"], ["carbon"])
+
+    def test_workflow_team_is_not_shrunk_by_initial_only(self):
+        self.configure(diff=["neon", "opus", "sol"])
+        run_dir = self.new_run("implementation-review", "workflow-roster")
+        (run_dir / "requirements.md").write_text("R1: 候補全体を確認する\n", encoding="utf-8")
+        (self.project / "src/app.py").write_text("value = 2\n", encoding="utf-8")
+        tree = self.candidate_tree()
+        run(sys.executable, "-I", "-S", "-B", self.runner, "prepare", run_dir,
+            "--cd", self.project, "--uncommitted", "--candidate-tree", tree,
+            "--source-head", self.head, "--team", "neon", "--team", "opus", "--team", "sol", env=self.env)
+        self.env["FAKE_AGY_MODELS"] = "gemini-4-neon-xhigh"
+        partial = run(sys.executable, "-I", "-S", "-B", self.runner, "run", run_dir, "--only", "neon",
+                      "--effort", "high", cwd=self.project, env=self.env, check=False)
+        self.assertEqual(partial.returncode, 1)
+        status = json.loads((run_dir / "status.json").read_text())
+        self.assertEqual(status["status"], "incomplete")
+        self.assertEqual(status["reviewers"], ["neon", "opus", "sol"])
+        self.assertEqual([row["status"] for row in status["results"]], ["completed", "pending", "pending"])
 
     def prepare_candidate(self, kind="implementation-review", slug="candidate"):
         run_dir = self.new_run(kind, slug)
@@ -151,6 +207,7 @@ class AntigravityReviews(unittest.TestCase):
         self.assertNotIn('"path": "source/src/large.txt"', prompt)
 
     def test_malformed_provider_results_leave_other_reviewers_intact(self):
+        self.configure(plan=["carbon", "fable", "astra"])
         folder = self.new_run("plan-review", "null-answers")
         run(sys.executable, "-I", "-S", "-B", self.runner, "prepare", folder,
             "--cd", self.project, env=self.env)
@@ -164,6 +221,7 @@ class AntigravityReviews(unittest.TestCase):
         self.assertEqual([r["status"] for r in report["results"]], ["failed", "failed", "completed"])
 
     def test_plan_review_uses_same_input_and_aggregates_exact_models(self):
+        self.configure(plan=["carbon", "fable", "astra"])
         run_dir = self.new_run("plan-review", "design")
         (run_dir / "requirements.md").write_text("R1: 読み取り専用\n", encoding="utf-8")
         (run_dir / "design.md").write_text("レビュー資料のみに判断を限定する。\n", encoding="utf-8")
@@ -184,6 +242,7 @@ class AntigravityReviews(unittest.TestCase):
         final_status = json.loads(status_path.read_text())
         self.assertEqual(final_status["status"], "completed")
         self.assertEqual(initial["results"][1:], final_status["results"][1:])
+        self.assertEqual(initial["reviewers"], ["carbon", "fable", "astra"])
         self.assertEqual(final_status["results"][2]["effort"], "high")
         self.assertTrue(all(r["prompt_sha256"] == initial["prompt_sha256"] for r in final_status["results"]))
 
@@ -210,6 +269,7 @@ class AntigravityReviews(unittest.TestCase):
         self.assertTrue(any('model_reasoning_effort="high"' == entry for entry in by_provider["codex"]["args"]))
 
     def test_implementation_record_matches_candidate_and_never_falls_back(self):
+        self.configure(diff=["neon", "opus", "sol"])
         run_dir, info, tree, _ = self.prepare_candidate()
         self.env["FAKE_AGY_MODELS"] = "gemini-4-hydrogen-high\n"
         result = run(sys.executable, "-I", "-S", "-B", self.runner, "run", run_dir,
@@ -218,6 +278,7 @@ class AntigravityReviews(unittest.TestCase):
         status_file = Path(result.stdout.split("結果: ")[-1].strip())
         status = json.loads(status_file.read_text(encoding="utf-8"))
         self.assertEqual(status["status"], "incomplete")
+        self.assertEqual(status["reviewers"], ["neon", "opus", "sol"])
         self.assertEqual(status["source_repository"], str(self.project.resolve()))
         self.assertEqual(status["source_head"], self.head)
         self.assertIsNone(status["target_commit"])
