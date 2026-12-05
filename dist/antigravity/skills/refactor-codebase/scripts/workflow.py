@@ -13,7 +13,7 @@ from tempfile import mkdtemp
 
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE))
-from git_state import PRODUCTS, git, repository, rev, skills_checkout, snapshot
+from git_state import PRODUCTS, git, repository, rev, skills_checkout, snapshot, write_json_atomic
 from omni_review import candidates as review_candidates, reviewers as configured_reviewers
 
 RUN_ROOT = skills_checkout() / "artifacts" / "refactor-codebase"
@@ -38,9 +38,7 @@ def read_json(path):
 
 
 def save(run, state):
-    temporary = run / "progress.tmp"
-    temporary.write_text(json.dumps(state, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
-    temporary.replace(run / "progress.json")
+    write_json_atomic(run / "progress.json", state)
 
 
 def current_branch(repo):

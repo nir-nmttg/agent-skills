@@ -105,13 +105,33 @@ check_cmd() {
 
 codex_users="設定で GPT（Astra・Sol）を選んだレビュー"
 
+has_codex_reviewer() {
+  case " $1 " in
+    *" astra "* | *" sol "*) return 0 ;;
+    *) return 1 ;;
+  esac
+}
+has_agy_reviewer() {
+  case " $1 " in
+    *" carbon "* | *" neon "*) return 0 ;;
+    *) return 1 ;;
+  esac
+}
+selected_reviewers_for() {
+  case $1 in
+    review-plan) echo "$plan_reviewers" ;;
+    review-changes) echo "$implementation_reviewers" ;;
+    review-architecture) echo "$architecture_reviewers" ;;
+    refactor-codebase) echo "$plan_reviewers $implementation_reviewers" ;;
+    *) echo "" ;;
+  esac
+}
+
 check_cmd git "ほぼすべて" "\`xcode-select --install\`（または \`brew install git\`）" git git --version
 check_cmd jq "delegate-implementation" "\`brew install jq\`" jq jq --version
 needs_gpt=false
-case " $plan_reviewers $implementation_reviewers $architecture_reviewers " in
-  *" astra "* | *" sol "*) needs_gpt=true ;;
-esac
-if $needs_gpt; then
+if has_codex_reviewer "$plan_reviewers $implementation_reviewers $architecture_reviewers"; then
+  needs_gpt=true
   check_cmd codex "$codex_users" "\`brew install --cask codex\` のあと \`codex login\`" cask:codex codex --version
 fi
 check_cmd perl "delegate-implementation" "\`brew install perl\`（macOS には標準で入っている）" perl perl -e 'print "perl $^V\n"'
@@ -210,20 +230,13 @@ fi
 
 # --- スキルごとの使える / 使えない ---------------------------------------------
 
-has_codex_reviewer() {
-  case " $1 " in
-    *" astra "* | *" sol "*) return 0 ;;
-    *) return 1 ;;
-  esac
-}
-
 skill_needs() {
   case $1 in
     review-plan | review-changes | review-architecture)
+      selected=$(selected_reviewers_for "$1")
       case $1 in
-        review-plan) selected=$plan_reviewers; needs="python3" ;;
-        review-changes) selected=$implementation_reviewers; needs="python3 git" ;;
-        review-architecture) selected=$architecture_reviewers; needs="python3 git" ;;
+        review-plan) needs="python3" ;;
+        *) needs="python3 git" ;;
       esac
       case " $selected " in *" opus "* | *" fable "*) needs+=" agents-link" ;; esac
       has_codex_reviewer "$selected" && needs+=" codex codex-login"
@@ -234,7 +247,7 @@ skill_needs() {
     delegate-exploration) echo "agents-link" ;;
     refactor-codebase)
       needs="git python3 agents-link"
-      has_codex_reviewer "$plan_reviewers $implementation_reviewers" && needs+=" codex codex-login"
+      has_codex_reviewer "$(selected_reviewers_for refactor-codebase)" && needs+=" codex codex-login"
       [[ -n $plan_reviewers && -n $implementation_reviewers ]] || needs+=" review-settings"
       echo "$needs" ;;
     list-github-todos) echo "gh gh-login" ;;
@@ -267,9 +280,7 @@ for skill in "$skills_dir"/*/; do
   done
   if ((${#lack[@]} > 0)); then
     blocked+=("${name}（${lack[*]}）")
-  elif [[ $name == review-plan || $name == review-changes || $name == review-architecture ]] && [[ " $(review_team "$name") " == *" carbon "* || " $(review_team "$name") " == *" neon "* ]]; then
-    conditional+=("${name}（上の担当別モデル診断を参照）")
-  elif [[ $name == refactor-codebase ]] && [[ " $plan_reviewers $implementation_reviewers " == *" carbon "* || " $plan_reviewers $implementation_reviewers " == *" neon "* ]]; then
+  elif has_agy_reviewer "$(selected_reviewers_for "$name")"; then
     conditional+=("${name}（上の担当別モデル診断を参照）")
   else
     ready+=("$name")

@@ -22,6 +22,7 @@ from git_state import (
     rev,
     skills_checkout,
     snapshot,
+    write_json_atomic,
 )
 
 DEFAULT_LINK_DIRS = ("node_modules", ".venv", "venv", "vendor", ".bundle", "Pods")
@@ -130,7 +131,7 @@ def prepare(directory, product, *, link_deps=False, include_instructions=False, 
             "base_tree": tree,
             "linked": linked,
         }
-        (run / "worktree.json").write_text(json.dumps(state, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
+        write_json_atomic(run / "worktree.json", state)
         write_prompt_template(
             run,
             worktree,
@@ -180,9 +181,7 @@ def apply_patch(repo, run, patch, base_tree, final_tree):
             git(repo, *filters, "read-tree", current, index=index)
             git(repo, *apply_options, "--cached", "-", index=index, input=patch)
             expected = git(repo, *filters, "write-tree", index=index).decode().strip()
-        temporary = run / "pending.tmp"
-        temporary.write_text(json.dumps({"before": current, "after": expected}) + "\n", encoding="utf-8")
-        temporary.replace(pending)
+        write_json_atomic(pending, {"before": current, "after": expected})
     # 照合済みのバイト列を渡す。適用先のインデックスは更新しない。
     git(repo, *apply_options, "-", input=patch)
 

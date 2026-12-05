@@ -1,4 +1,5 @@
 """レビューと委任で使う Git の作業ツリーの記録と共通ヘルパー。"""
+import json
 import os
 from pathlib import Path
 import shutil
@@ -38,6 +39,13 @@ def resolve_skills_root(start=None):
 def skills_checkout():
     root, _ = resolve_skills_root()
     return root
+
+
+def write_json_atomic(path, data):
+    path = Path(path)
+    tmp = path.with_name(path.name + ".tmp")
+    tmp.write_text(json.dumps(data, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
+    tmp.replace(path)
 
 
 def git(directory, *args, index=None, input=None):
