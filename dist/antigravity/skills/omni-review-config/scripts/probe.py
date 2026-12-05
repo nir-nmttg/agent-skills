@@ -1,5 +1,7 @@
 #!/usr/bin/env python3
 """レビュー本番の経路へ、プロジェクト情報を含まない固定の確認文を渡す。"""
+from __future__ import annotations
+
 import argparse
 from concurrent.futures import ThreadPoolExecutor
 import json
