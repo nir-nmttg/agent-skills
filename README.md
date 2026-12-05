@@ -173,7 +173,7 @@ bash scripts/update-skills.sh --all
 | `gh` のログイン | list-github-todos、suggest-next-step の PR 確認、CI のログ確認 |
 | 現在の会話名を読み書きできるデスクトップ環境 | mark-session-status |
 | 操作可能なブラウザ（Antigravity CLI は Chrome） | verify-web-ui |
-| Python 3.9 以降 | rename-files、`--rules` でのルール同期 |
+| Python 3.9 以降 | rename-files、`--rules` でのルール同期、Codex・Antigravity の専用 CLI（`agent-skills`）の配置・実行・診断 |
 | macOS・Linux（WSL を含む） | 3 製品の delegate-implementation の worktree 補助と refactor-codebase |
 | 未コミットの変更がない Git 作業ツリー | refactor-codebase |
 | `git sparse-checkout check-rules` | 一部のディレクトリだけを展開したスキル集での単独更新 |
@@ -210,7 +210,7 @@ Antigravity と Codex では、ホスト実行スクリプトを専用 CLI `agen
 | `agent-skills review` | `artifacts/review-*/` 記録、`run` 時に固定入力で設定済み外部 CLI（`agy`・`codex`・`claude`）を起動 | 推奨 |
 | `agent-skills configure-reviews` | `~/.config/agent-skills/reviews/<製品>.json` の読取・保存・初期化 | 推奨 |
 | `agent-skills probe-reviews` | 固定確認文による外部 CLI 疎通確認のみ | 推奨 |
-| `agent-skills worktree` | `artifacts/delegate-implementation/` 配下の worktree 作成・差分確認・反映 | 推奨 |
+| `agent-skills worktree` | `artifacts/delegate-implementation/` 配下の worktree 作成・差分確認・反映・削除（`--discard` による残存変更の破棄を含む） | 推奨 |
 | `agent-skills changes` | `artifacts/delegate-verification/` 配下の作業ツリー前後比較 | 推奨 |
 | `agent-skills check-skills` | 読み取り専用の導入・リンク・CLI 世代診断のみ | 推奨 |
 | `agent-skills list-github-todos` | `gh api graphql` の読み取りクエリのみ | 任意 |
