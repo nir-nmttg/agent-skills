@@ -1,0 +1,2 @@
+argument-hint = "[org:<組織> | repo:<所有者>/<名前>] [種類]"
+allowed-tools = "Bash(bash *list-github-todos/scripts/github-todo.sh*)"

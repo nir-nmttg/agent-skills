@@ -10,12 +10,12 @@ allowed-tools: "Bash(python3 -I -S -B *review-architecture/scripts/review.py*), 
 明示的に頼まれたとき、または処理の配置、責務、依存、共通化の判断が必要な変更で使う。実装作業では関連する確認の後、`review-changes` を行う場合はその前に実施する。同じ観点を一括整備で確認済みなら、その結果を再利用できる。
 
 1. 対象差分、既存の設計方針、決定済みの制約と意図した例外を整理する。
-2. 独立したレビュアーに同じ固定入力を渡し、既存の設計を基準に差分を比較してもらう。担当は `review-config` の差分用設定に従い、全担当に Root の推論レベルを渡す。
+2. 独立したレビュアーに同じ固定入力を渡し、既存の設計を基準に差分を比較してもらう。担当は `configure-reviews` の差分用設定に従い、全担当に Root の推論レベルを渡す。
 3. 明文化された規則と実装上の慣習を区別し、比較対象と根拠を確かめて採否を決める。共通の採否・再レビュー基準は [レビュー指摘の採否](references/review-judgment.md) と [再レビューの要否と範囲](references/review-followup.md) に従う。
 
 ## Claude Code での実行
 
-未設定時の担当は Opus。`/review-config` で差分用担当を保存していればその組み合わせを使う。その回だけ担当を指定する場合は `--team`（複数可）を渡す。
+未設定時の担当は Opus。`/configure-reviews` で差分用担当を保存していればその組み合わせを使う。その回だけ担当を指定する場合は `--team`（複数可）を渡す。
 
 ```bash
 python3 -I -S -B "${CLAUDE_SKILL_DIR}/scripts/review.py" new-run --product claude-code review-architecture <slug> [--team <担当>]

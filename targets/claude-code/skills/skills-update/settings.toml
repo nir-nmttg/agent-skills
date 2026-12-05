@@ -1,2 +1,0 @@
-description = "agent-skills の既定ブランチを更新し、Claude Code 用のリンクと導入確認の結果を表示する。"
-allowed-tools = "Bash(bash *skills-update/scripts/update.sh*)"

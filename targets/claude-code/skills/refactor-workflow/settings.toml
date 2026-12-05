@@ -1,2 +1,0 @@
-argument-hint = "[--steps <工程番号>] [対象のパス・範囲・上限]"
-allowed-tools = "Bash(python3 -I -S -B *refactor-workflow/scripts/workflow.py*), Read, Grep, Glob, Write(//**/artifacts/refactor-workflow/claude-code/**), Edit(//**/artifacts/refactor-workflow/claude-code/**)"

@@ -1,2 +1,0 @@
-agents = ["fable-reviewer.md", "opus-reviewer.md"]
-allowed-tools = "Bash(python3 -I -S -B *review-config/scripts/omni_review.py*), Bash(python3 -I -S -B *review-config/scripts/probe.py*)"

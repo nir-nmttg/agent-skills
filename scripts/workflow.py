@@ -16,13 +16,13 @@ sys.path.insert(0, str(HERE))
 from git_state import PRODUCTS, git, repository, rev, skills_checkout, snapshot
 from omni_review import candidates as review_candidates, reviewers as configured_reviewers
 
-RUN_ROOT = skills_checkout() / "artifacts" / "refactor-workflow"
+RUN_ROOT = skills_checkout() / "artifacts" / "refactor-codebase"
 STEPS = (
-    "refactor-architecture",
-    "refactor-simplify",
-    "refactor-structure",
-    "refactor-tests",
-    "refactor-order",
+    "align-architecture",
+    "simplify-code",
+    "restructure-code",
+    "refine-tests",
+    "reorder-declarations",
     "sync-docs",
 )
 
@@ -89,7 +89,7 @@ def start(args):
     runs_for(args.product).mkdir(parents=True, exist_ok=True)
     stamp = datetime.now().strftime("%Y%m%d-%H%M%S")
     run = Path(mkdtemp(prefix=f"{stamp}-{args.slug}.", dir=runs_for(args.product)))
-    name = f"{args.product}/refactor-workflow/{run.name}"
+    name = f"{args.product}/refactor-codebase/{run.name}"
     state = {
         "repo": str(repo),
         "git_common_dir": str(common_dir(repo)),

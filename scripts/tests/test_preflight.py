@@ -60,7 +60,7 @@ class PreflightTests(unittest.TestCase):
 
     def _install_target(self, target: str) -> None:
         file_rows = []
-        for name in ("plain", "skills-preflight", "skills-update"):
+        for name in ("plain", "check-skills", "update-skills"):
             if target == "antigravity":
                 invocation = "auto" if name == "plain" else "manual"
                 manual = "disable-model-invocation: true\n" if invocation == "manual" else ""
@@ -72,28 +72,28 @@ class PreflightTests(unittest.TestCase):
         self.write(f"dist/{target}/agents/checker.md", "agent definition\n")
         file_rows.append("agents/checker.md")
 
-        preflight_scripts = self.repo / f"dist/{target}/skills/skills-preflight/scripts"
+        preflight_scripts = self.repo / f"dist/{target}/skills/check-skills/scripts"
         preflight_scripts.mkdir(parents=True, exist_ok=True)
-        published = ROOT / "dist" / target / "skills/skills-preflight/scripts"
+        published = ROOT / "dist" / target / "skills/check-skills/scripts"
         for script in published.iterdir():
             if script.is_file():
                 shutil.copy2(script, preflight_scripts / script.name)
-                file_rows.append(f"skills/skills-preflight/scripts/{script.name}")
+                file_rows.append(f"skills/check-skills/scripts/{script.name}")
 
-        update_scripts = self.repo / f"dist/{target}/skills/skills-update/scripts"
+        update_scripts = self.repo / f"dist/{target}/skills/update-skills/scripts"
         update_scripts.mkdir(parents=True, exist_ok=True)
-        native_update = ROOT / "targets" / target / "skills/skills-update/scripts/update.sh"
+        native_update = ROOT / "targets" / target / "skills/update-skills/scripts/update.sh"
         shutil.copy2(native_update, update_scripts / "update.sh")
         for name in ("repo-root.sh", "dist-common.sh"):
             shutil.copy2(ROOT / "scripts" / name, update_scripts / name)
-            file_rows.append(f"skills/skills-update/scripts/{name}")
-        file_rows.append("skills/skills-update/scripts/update.sh")
+            file_rows.append(f"skills/update-skills/scripts/{name}")
+        file_rows.append("skills/update-skills/scripts/update.sh")
 
         self.write(f"dist/{target}/files.txt", "\n".join(file_rows) + "\n")
 
         skills_base = self._skills_destination(target)
         skills_base.mkdir(parents=True, exist_ok=True)
-        for name in ("plain", "skills-preflight", "skills-update"):
+        for name in ("plain", "check-skills", "update-skills"):
             (skills_base / name).symlink_to(self.repo / f"dist/{target}/skills/{name}")
         agents_base = self._agents_destination(target)
         agents_base.mkdir(parents=True, exist_ok=True)
@@ -149,7 +149,7 @@ class PreflightTests(unittest.TestCase):
                         "path": str(self._skills_destination("antigravity") / name / "SKILL.md"),
                         "model_invocable": name == "plain",
                     }
-                    for name in ("plain", "skills-preflight", "skills-update")
+                    for name in ("plain", "check-skills", "update-skills")
                 ]}},
             }),
             "AGY_ARGS_FILE": str(self.agy_args_capture),
@@ -159,7 +159,7 @@ class PreflightTests(unittest.TestCase):
         return env
 
     def check(self, target: str, overrides=None) -> str:
-        script = self.repo / f"dist/{target}/skills/skills-preflight/scripts/check.sh"
+        script = self.repo / f"dist/{target}/skills/check-skills/scripts/check.sh"
         env = self.env()
         env.update(overrides or {})
         result = subprocess.run(
@@ -189,7 +189,7 @@ class PreflightTests(unittest.TestCase):
         self.assertEqual(os.readlink(agent_link), "/unknown/removed/agent")
 
     def test_only_missing_claude_link_is_an_auto_fix_candidate(self) -> None:
-        skill_link = self._skills_destination("claude-code") / "skills-preflight"
+        skill_link = self._skills_destination("claude-code") / "check-skills"
         skill_link.unlink()
         agent_link = self._agents_destination("claude-code") / "checker.md"
         agent_link.unlink()
@@ -258,7 +258,7 @@ class PreflightTests(unittest.TestCase):
 
     def test_update_does_not_execute_a_replaced_preflight(self) -> None:
         self.copy_file(ROOT / "scripts/update-skills.sh", "scripts/update-skills.sh")
-        checker = self.repo / "dist/codex/skills/skills-preflight/scripts/check.sh"
+        checker = self.repo / "dist/codex/skills/check-skills/scripts/check.sh"
         checker.unlink()
         other = self.write("other-check.sh", "echo external-check-executed\n")
         checker.symlink_to(other)
@@ -272,7 +272,7 @@ class PreflightTests(unittest.TestCase):
         for target, alias in (("claude-code", "claude-runtime"), ("codex", "codex-runtime"),
                               ("antigravity", "antigravity")):
             with self.subTest(target=target):
-                script = self.repo / f"dist/{target}/skills/skills-update/scripts/update.sh"
+                script = self.repo / f"dist/{target}/skills/update-skills/scripts/update.sh"
                 result = subprocess.run(
                     ["bash", str(script)],
                     check=False,
@@ -284,7 +284,7 @@ class PreflightTests(unittest.TestCase):
                 self.assertEqual(self.update_capture.read_text(encoding="utf-8").strip(), f"--{alias}")
 
     def test_claude_preflight_classifies_review_skills_without_matching_review_config(self) -> None:
-        extra = ("review-plan", "review-changes", "review-architecture", "refactor-workflow", "review-config")
+        extra = ("review-plan", "review-changes", "review-architecture", "refactor-codebase", "configure-reviews")
         skills_base = self._skills_destination("claude-code")
         manifest = self.repo / "dist/claude-code/files.txt"
         rows = manifest.read_text(encoding="utf-8").splitlines()
@@ -303,18 +303,18 @@ class PreflightTests(unittest.TestCase):
         output = self.check("claude-code")
         ready_line = next(line for line in output.splitlines() if line.startswith("- 確認した前提を満たす:"))
         cond_line = next(line for line in output.splitlines() if line.startswith("- 条件付き:"))
-        self.assertIn("review-config", ready_line)
-        self.assertNotIn("review-config", cond_line)
-        for name in ("review-plan", "review-changes", "review-architecture", "refactor-workflow"):
+        self.assertIn("configure-reviews", ready_line)
+        self.assertNotIn("configure-reviews", cond_line)
+        for name in ("review-plan", "review-changes", "review-architecture", "refactor-codebase"):
             self.assertIn(name, cond_line)
 
         config_path.write_text("{broken json", encoding="utf-8")
         broken_output = self.check("claude-code")
         broken_ready = next(line for line in broken_output.splitlines() if line.startswith("- 確認した前提を満たす:"))
         broken_blocked = next(line for line in broken_output.splitlines() if line.startswith("- 不足あり:"))
-        self.assertIn("review-config", broken_ready)
-        self.assertNotIn("review-config", broken_blocked)
-        for name in ("review-plan", "review-changes", "review-architecture", "refactor-workflow"):
+        self.assertIn("configure-reviews", broken_ready)
+        self.assertNotIn("configure-reviews", broken_blocked)
+        for name in ("review-plan", "review-changes", "review-architecture", "refactor-codebase"):
             self.assertIn(f"{name}（review-settings）", broken_blocked)
 
 

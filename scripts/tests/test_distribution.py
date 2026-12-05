@@ -37,7 +37,7 @@ class Distribution(unittest.TestCase):
 
     def test_common_and_native_edits(self):
         self.build("--check")
-        name = "refactor-order"
+        name = "reorder-declarations"
         source = self.repo / "skills" / name / "definition.md"
         source.write_text(source.read_text() + "\n共通の確認項目。\n")
         differences = self.build("--check", check=False)
@@ -72,7 +72,7 @@ class Distribution(unittest.TestCase):
         self.assertEqual(personal.read_text(), "個人メモ")
 
     def test_new_output_does_not_overwrite_a_personal_file(self):
-        path = Path("skills/refactor-order/assets/example.md")
+        path = Path("skills/reorder-declarations/assets/example.md")
         personal = self.dist / "codex" / path
         personal.parent.mkdir(parents=True)
         personal.write_text("利用者のファイル")
@@ -84,7 +84,7 @@ class Distribution(unittest.TestCase):
         self.assertFalse((self.dist / "claude-code" / path).exists())
 
     def test_interrupted_publish_can_be_rerun(self):
-        definition = self.repo / "skills/refactor-order/definition.md"
+        definition = self.repo / "skills/reorder-declarations/definition.md"
         definition.write_text(definition.read_text() + "\n共通の変更。\n")
         interrupt = (
             "import os, runpy, sys\n"
@@ -145,7 +145,7 @@ class Distribution(unittest.TestCase):
 
     def test_build_enforces_execution_conventions_and_no_duplicates(self):
         # 1. 見出し規約違反
-        exec_file = self.repo / "targets/codex/skills/gh-todo/execution.md"
+        exec_file = self.repo / "targets/codex/skills/list-github-todos/execution.md"
         original = exec_file.read_text()
         exec_file.write_text("## 誤った見出し\n\n内容\n")
         bad_heading = self.build("--check", check=False)
@@ -161,7 +161,7 @@ class Distribution(unittest.TestCase):
         exec_file.write_text(original)
 
         # 3. 末尾以外の {{execution}}
-        defn_file = self.repo / "skills/gh-todo/definition.md"
+        defn_file = self.repo / "skills/list-github-todos/definition.md"
         original_defn = defn_file.read_text()
         defn_file.write_text(original_defn + "\n末尾の追加文。\n")
         bad_slot = self.build("--check", check=False)
@@ -170,7 +170,7 @@ class Distribution(unittest.TestCase):
         defn_file.write_text(original_defn)
 
         # 4. definition.md と settings.toml の重複宣言
-        settings_file = self.repo / "targets/antigravity/skills/skills-update/settings.toml"
+        settings_file = self.repo / "targets/antigravity/skills/update-skills/settings.toml"
         original_settings = settings_file.read_text()
         settings_file.write_text(original_settings + '\nshared_scripts = ["repo-root.sh"]\n')
         dup = self.build("--check", check=False)
@@ -179,7 +179,7 @@ class Distribution(unittest.TestCase):
         settings_file.write_text(original_settings)
 
         # 5. バッククォート references/ 参照と ./scripts/ 参照の拒否
-        bad_ref_file = self.repo / "skills/gh-todo/definition.md"
+        bad_ref_file = self.repo / "skills/list-github-todos/definition.md"
         orig_gh = bad_ref_file.read_text()
         bad_ref_file.write_text(orig_gh.replace("{{execution}}", "`references/foo.md`\n\n{{execution}}"))
         self.assertNotEqual(self.build("--check", check=False).returncode, 0)
@@ -214,7 +214,7 @@ class Distribution(unittest.TestCase):
             self.assertIn(expected_err, res.stderr)
             impl_settings.write_text(orig_impl_settings)
 
-        no_exec_def = self.repo / "skills/japanese-report/definition.md"
+        no_exec_def = self.repo / "skills/report-in-japanese/definition.md"
         orig_no_exec = no_exec_def.read_text()
         no_exec_def.write_text(orig_no_exec.replace('invocation = "auto"\n', 'invocation = "auto"\nhost_commands = ["scripts/x.sh"]\n'))
         no_exec_res = self.build("--check", check=False)
@@ -227,7 +227,7 @@ class Distribution(unittest.TestCase):
             self.assertTrue((self.dist / target / "rules/agent-skills.md").is_file())
         rules_file = self.repo / "rules/passive-skills.md"
         orig_rules = rules_file.read_text()
-        rules_file.write_text(orig_rules + "\n- `gh-todo`\n")
+        rules_file.write_text(orig_rules + "\n- `list-github-todos`\n")
         self.assertNotEqual(self.build("--check", check=False).returncode, 0)
         rules_file.write_text(orig_rules + "\n- `demo`\n")
         self.assertNotEqual(self.build("--check", check=False).returncode, 0)
@@ -313,14 +313,14 @@ class Distribution(unittest.TestCase):
                 self.assertEqual(list(target.iterdir()), [original])
         self.build("--check")
 
-    def test_gh_todo_uses_the_shared_script_and_reports_auth_failure(self):
+    def test_list_github_todos_uses_the_shared_script_and_reports_auth_failure(self):
         program = self.workspace / "gh"
         program.write_text('#!/bin/sh\nif [ "$1" = auth ]; then exit "$AUTH_STATUS"; fi\nprintf "%s\\n" "$@"\n')
         program.chmod(0o755)
         env = {**os.environ, "PATH": str(self.workspace) + os.pathsep + os.environ["PATH"]}
         for target in ("claude-code", "codex", "antigravity"):
             with self.subTest(target=target):
-                entry = self.dist / target / "skills/gh-todo/scripts/github-todo.sh"
+                entry = self.dist / target / "skills/list-github-todos/scripts/github-todo.sh"
                 query = run("bash", entry, "repo:example/test", env={**env, "AUTH_STATUS": "0"})
                 self.assertIn("repo:example/test", query.stdout)
                 failed = run("bash", entry, env={**env, "AUTH_STATUS": "1"}, check=False)
@@ -333,14 +333,14 @@ class Distribution(unittest.TestCase):
         run("git", "init", "-q", cwd=project)
         run("git", "-c", "user.name=test", "-c", "user.email=test@example.invalid",
             "-c", "commit.gpgSign=false", "commit", "-q", "--allow-empty", "-m", "initial", cwd=project)
-        link = self.workspace / "refactor-workflow"
-        link.symlink_to(self.dist / "codex/skills/refactor-workflow")
+        link = self.workspace / "refactor-codebase"
+        link.symlink_to(self.dist / "codex/skills/refactor-codebase")
         output = run(sys.executable, "-I", "-S", "-B", link / "scripts/workflow.py",
                      "start", "--product", "codex", "--steps", "5", "smoke", cwd=project)
-        runs = list((self.repo / "artifacts/refactor-workflow/codex").glob("*/progress.json"))
+        runs = list((self.repo / "artifacts/refactor-codebase/codex").glob("*/progress.json"))
         self.assertEqual(len(runs), 1, output.stdout)
-        self.assertEqual(json.loads(runs[0].read_text())["steps"]["5"]["name"], "refactor-order")
-        step = link.resolve().parent / "refactor-order"
+        self.assertEqual(json.loads(runs[0].read_text())["steps"]["5"]["name"], "reorder-declarations")
+        step = link.resolve().parent / "reorder-declarations"
         self.assertTrue((step / "SKILL.md").is_file())
         self.assertTrue((step / "references/refactoring.md").is_file())
         command = [sys.executable, "-I", "-S", "-B", link / "scripts/workflow.py"]

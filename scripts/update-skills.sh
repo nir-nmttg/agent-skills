@@ -274,7 +274,7 @@ link() {
   fi
 }
 
-# run_checks <repo_root>: skills-preflight の確認スクリプトを実行し、見出しを下げて載せる
+# run_checks <repo_root>: check-skills の確認スクリプトを実行し、見出しを下げて載せる
 run_checks() {
   local repo_root=$1
   echo "## 確認結果"
