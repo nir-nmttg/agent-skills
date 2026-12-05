@@ -9,7 +9,7 @@ from tempfile import TemporaryDirectory
 import unittest
 
 ROOT = Path(__file__).resolve().parents[2]
-NAME = "review-config"
+NAME = "configure-reviews"
 
 
 class OmniSetup(unittest.TestCase):

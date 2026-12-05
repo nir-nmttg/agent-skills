@@ -1,6 +1,0 @@
-interface:
-  short_description: "[補足] 今の作業状況を確認して次にやることを一つ提案する"
-  default_prompt: "$whats-next を使って、この作業の状況と次にやることを一つ示してください。"
-
-policy:
-  allow_implicit_invocation: false

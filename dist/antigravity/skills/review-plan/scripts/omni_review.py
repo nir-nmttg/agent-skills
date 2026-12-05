@@ -52,7 +52,7 @@ def read_config(product):
         plan, diff = DEFAULTS[product]
         return {"version": 1, "plan": [plan], "diff": [diff]}
     except ValueError as error:
-        raise ValueError(f"{path} を読み取れません。review-config で再設定してください: {error}") from error
+        raise ValueError(f"{path} を読み取れません。configure-reviews で再設定してください: {error}") from error
 
 
 def reviewers(product, kind):

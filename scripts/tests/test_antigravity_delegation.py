@@ -28,7 +28,7 @@ class AntigravityDelegation(unittest.TestCase):
         expected = {
             "delegate-implementation": {"git_state.py", "worktree.py"},
             "delegate-verification": {"git_state.py", "changes.py"},
-            "refactor-workflow": {"git_state.py", "omni_review.py", "workflow.py"},
+            "refactor-codebase": {"git_state.py", "omni_review.py", "workflow.py"},
         }
         for skill, scripts in expected.items():
             meta = tomllib.loads((ROOT / f"skills/{skill}/definition.md").read_text().split("+++\n", 2)[1])
@@ -56,7 +56,7 @@ class AntigravityDelegation(unittest.TestCase):
             ("delegate-implementation", "implement"),
             ("delegate-exploration", "explore"),
             ("delegate-verification", "verify"),
-            ("refactor-workflow", "implement"),
+            ("refactor-codebase", "implement"),
         ):
             document = (ROOT / f"targets/antigravity/skills/{skill}/execution.md").read_text()
             self.assertTrue(document.startswith("## Antigravity での実行\n"))
@@ -78,7 +78,7 @@ class AntigravityDelegation(unittest.TestCase):
 
     def test_delegation_wording_and_apply_cleanup_across_products(self):
         old_phrases = ("短い修正も含めて", "短い編集や短いテストも含めて", "単体テスト1件から")
-        for skill in ("delegate-implementation", "delegate-verification", "delegate-exploration", "refactor-workflow"):
+        for skill in ("delegate-implementation", "delegate-verification", "delegate-exploration", "refactor-codebase"):
             for filename in ("settings.toml", "execution.md"):
                 path = ROOT / f"targets/antigravity/skills/{skill}/{filename}"
                 if not path.exists():
@@ -89,7 +89,7 @@ class AntigravityDelegation(unittest.TestCase):
 
         verify_exec = (ROOT / "targets/antigravity/skills/delegate-verification/execution.md").read_text(encoding="utf-8")
         self.assertIn("短い出力で成否が分かる確認は Root", verify_exec)
-        refactor_exec = (ROOT / "targets/antigravity/skills/refactor-workflow/execution.md").read_text(encoding="utf-8")
+        refactor_exec = (ROOT / "targets/antigravity/skills/refactor-codebase/execution.md").read_text(encoding="utf-8")
         self.assertIn("[--delegated]", refactor_exec)
         self.assertIn("Hydrogen に委任した工程のみ `--delegated` を付ける", refactor_exec)
 
@@ -812,7 +812,7 @@ raise SystemExit(int(os.environ.get("FAKE_EXIT", "0")))
                 self.assertEqual(run_dir.parent.name, client)
                 self.assertEqual(state["product"], client)
                 self.assertEqual(list(state["steps"]), ["1", "3"])
-                self.assertTrue(state["branch"].startswith(f"{client}/refactor-workflow/"))
+                self.assertTrue(state["branch"].startswith(f"{client}/refactor-codebase/"))
                 resumed = run(sys.executable, "-I", "-S", "-B", wf, "resume", run_dir, cwd=repo)
                 self.assertIn("progress.json", resumed.stdout)
                 self.assertEqual(json.loads((run_dir / "progress.json").read_text()), state)

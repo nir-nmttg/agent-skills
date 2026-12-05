@@ -1,3 +1,0 @@
-description = "agent-skills の既定ブランチを更新し、Codex のリンクと事前確認の結果を表示する。"
-short_description = "Codex のスキル集を更新しリンクと事前確認の結果を表示する"
-default_prompt = "$skills-update を使って、Codex 用のスキル集を更新し、リンクと事前確認の結果を報告してください。"

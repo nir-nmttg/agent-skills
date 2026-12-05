@@ -190,14 +190,14 @@ dist_package_ready() {
 
 # 公開ディレクトリの checker と、そこから読み込むファイルを実行前に照合する。
 dist_preflight_script() {
-  local root=$1 id=$2 unit="dist/$2/skills/skills-preflight/scripts" file
+  local root=$1 id=$2 unit="dist/$2/skills/check-skills/scripts" file
   if [[ $(cd -P "$root/$unit" 2>/dev/null && pwd) != "$root/$unit" ]]; then
     echo "導入確認に使える実ディレクトリがありません: $unit" >&2; return 1
   fi
   for file in check.sh repo-root.sh dist-common.sh; do
     if [[ ! -f $root/$unit/$file || ! -r $root/$unit/$file || -L $root/$unit/$file ]] ||
       ! dist_is_tracked "$unit/$file" ||
-      ! grep -Fqx -- "skills/skills-preflight/scripts/$file" "$root/dist/$id/files.txt"; then
+      ! grep -Fqx -- "skills/check-skills/scripts/$file" "$root/dist/$id/files.txt"; then
       echo "導入確認のファイルを確認してください: $unit/$file" >&2; return 1
     fi
   done

@@ -1,0 +1,2 @@
+short_description = "[org:<組織> | repo:<所有者>/<名前>] 自分の GitHub 作業を一覧にする"
+default_prompt = "$list-github-todos を使って、自分宛てのレビュー依頼、メンション、担当 Issue・PR を確認してください。"

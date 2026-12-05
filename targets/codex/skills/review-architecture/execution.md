@@ -1,6 +1,6 @@
 ## Codex での実行
 
-未設定時の担当は Sol。`$review-config` で差分用担当を保存していればその組み合わせを使う。その回だけ担当を指定する場合は `--team`（複数可）を渡す。スクリプトはこのスキルのディレクトリを基準に `scripts/review.py` を実行する。
+未設定時の担当は Sol。`$configure-reviews` で差分用担当を保存していればその組み合わせを使う。その回だけ担当を指定する場合は `--team`（複数可）を渡す。スクリプトはこのスキルのディレクトリを基準に `scripts/review.py` を実行する。
 
 ```bash
 python3 -I -S -B scripts/review.py new-run --product codex review-architecture <slug> [--team <担当>]
