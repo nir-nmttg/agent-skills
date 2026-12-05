@@ -28,6 +28,10 @@ DEFAULT_LINK_DIRS = ("node_modules", ".venv", "venv", "vendor", ".bundle", "Pods
 ARTIFACTS = skills_checkout() / "artifacts" / "delegate-implementation"
 
 
+class UnappliedWorktreeChangesError(ValueError):
+    """反映確定後の再照合で worktree に未反映の差分を検出した場合のエラー。"""
+
+
 def runs_root(product):
     if product not in PRODUCTS:
         raise ValueError(f"未対応の製品です: {product}")
@@ -192,10 +196,6 @@ def verify_worktree_state(repo, worktree, state):
         worktree, "rev-parse", "--path-format=absolute", "--git-common-dir",
     ):
         raise ValueError("反映先が委任先と同じ Git リポジトリか確認できません")
-
-
-class UnappliedWorktreeChangesError(ValueError):
-    """反映確定後の再照合で worktree に未反映の差分を検出した場合のエラー。"""
 
 
 def cleanup_worktree(repo, worktree, state, applied, *, discard=False, require_exact_patch=False):
