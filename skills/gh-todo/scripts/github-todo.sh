@@ -3,9 +3,9 @@
 # Markdown の一覧として出力する。
 #
 # 使い方: github-todo.sh [検索修飾子...]
-#   例: todo.sh                  # すべて
-#       todo.sh org:my-org       # Organization で絞り込み
-#       todo.sh repo:owner/name  # リポジトリで絞り込み
+#   例: github-todo.sh                  # すべて
+#       github-todo.sh org:my-org       # Organization で絞り込み
+#       github-todo.sh repo:owner/name  # リポジトリで絞り込み
 set -euo pipefail
 
 # 返信待ちとして拾うメンションの期間（日）

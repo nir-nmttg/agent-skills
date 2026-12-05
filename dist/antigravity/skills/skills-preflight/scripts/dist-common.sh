@@ -95,7 +95,7 @@ dist_targets() {
 }
 
 # dist_find_target <targets.tsv> <alias>
-# 結果は DIST_ID / DIST_ALIAS / DIST_SKILLS_* / DIST_AGENTS_* に設定する。
+# 結果は DIST_ID / DIST_ALIAS / DIST_SKILLS_* / DIST_AGENTS_* / DIST_RULES_* に設定する。
 dist_find_target() {
   dist_lookup_target "$1" "$2" alias
 }
@@ -131,7 +131,7 @@ dist_destination() {
 }
 
 # 製品を丸ごと展開しているかを一度確認する。依存関係と内容の照合は build --check の担当。
-# 標準出力はリンクする入口（製品、skills/agents、名前の3列）。異常時は呼び出し元が破棄する。
+# 標準出力はリンクする入口（製品、skills/agents/rules、名前の3列）。異常時は呼び出し元が破棄する。
 dist_package_ready() {
   local root=$1 id=$2 base="$1/dist/$2" manifest="$1/dist/$2/files.txt"
   local files path name folder found=false
