@@ -14,6 +14,5 @@
 
    ```bash
    python3 -I -S -B scripts/worktree.py diff <実行フォルダ>
-   python3 -I -S -B scripts/worktree.py apply <実行フォルダ>
-   python3 -I -S -B scripts/worktree.py cleanup <実行フォルダ>
+   python3 -I -S -B scripts/worktree.py apply --cleanup <実行フォルダ>
    ```

@@ -60,7 +60,7 @@ STEP_PERMISSION_ERROR_RE = re.compile(
     re.I,
 )
 PARAM_KEYS_LOWER = ("path", "targetfile", "file_path", "directorypath", "searchpath", "commandline", "command", "query")
-MODELS_TIMEOUT = 120
+MODELS_TIMEOUT = 30
 RUN_TIMEOUT = 1800
 
 
@@ -106,19 +106,17 @@ def canonical_effort(value: str) -> str:
 
 
 def available(agy: str, cwd: Path, effort: str, timeout: int = MODELS_TIMEOUT) -> None:
-    try:
-        result = subprocess.run(
-            [agy, "models"],
-            cwd=cwd,
-            capture_output=True,
-            timeout=timeout,
-        )
-    except subprocess.TimeoutExpired as error:
-        raise ValueError(f"agy modelsがタイムアウトしました ({timeout}秒)") from error
-    stdout = re.sub(rb"\x1b\[[0-9;]*m", b"", result.stdout).decode("utf-8", errors="replace")
-    stderr = result.stderr.decode("utf-8", errors="replace")
-    if result.returncode:
-        detail = (stderr or stdout).strip()
+    env = os.environ.copy()
+    env["GIT_OPTIONAL_LOCKS"] = "0"
+    returncode, stdout_bytes, stderr_bytes, timed_out = run_command_group(
+        [agy, "models"], cwd, env, timeout if timeout > 0 else None,
+    )
+    if timed_out:
+        raise ValueError(f"agy modelsがタイムアウトしました ({timeout}秒)")
+    stdout = re.sub(rb"\x1b\[[0-9;]*m", b"", stdout_bytes).decode("utf-8", errors="replace")
+    stderr = re.sub(rb"\x1b\[[0-9;]*m", b"", stderr_bytes).decode("utf-8", errors="replace")
+    if returncode:
+        detail = (stderr.strip() or stdout.strip())[-1500:]
         raise ValueError(
             "agy modelsを確認できません。ログイン、ネットワーク、CLIの状態を確認してください"
             + (f"\n{detail}" if detail else "")
@@ -126,6 +124,14 @@ def available(agy: str, cwd: Path, effort: str, timeout: int = MODELS_TIMEOUT) -
     model_id = f"{HYDROGEN_MODEL}-{effort}"
     if not re.search(r"(?<![a-z0-9])" + re.escape(model_id) + r"(?![a-z0-9])", stdout.lower()):
         raise ValueError(f"Hydrogenの同じeffortが利用できません: {model_id}")
+
+
+def diagnose_models(agy: str, cwd: Path, effort: str, timeout: int = MODELS_TIMEOUT) -> str:
+    try:
+        available(agy, cwd, effort, timeout=timeout)
+    except (OSError, ValueError) as error:
+        return str(error)
+    return ""
 
 
 def truncate(value: str, limit: int = 160) -> str:
@@ -267,25 +273,28 @@ def save_raw_logs(log_dir: Path | None, stdout_bytes: bytes, stderr_bytes: bytes
 
 
 def _terminate_process_group(proc: subprocess.Popen) -> None:
-    if proc.poll() is not None:
-        return
     if os.name == "posix":
+        # 親が先に終了していても孫プロセスがパイプを保持する可能性があるため、グループ全体へ送る。
         try:
             os.killpg(proc.pid, signal.SIGTERM)
-        except ProcessLookupError:
-            return
+        except (ProcessLookupError, PermissionError):
+            pass
         try:
             proc.wait(timeout=3)
-            return
         except subprocess.TimeoutExpired:
-            try:
-                os.killpg(proc.pid, signal.SIGKILL)
-            except ProcessLookupError:
-                return
-            proc.wait()
+            pass
+        try:
+            os.killpg(proc.pid, signal.SIGKILL)
+        except (ProcessLookupError, PermissionError):
+            pass
+        try:
+            proc.wait(timeout=3)
+        except subprocess.TimeoutExpired:
+            pass
     else:
-        proc.kill()
-        proc.wait()
+        if proc.poll() is None:
+            proc.kill()
+            proc.wait()
 
 
 def run_command_group(command: list[str], cwd: Path, env: dict[str, str], timeout: int | None) -> tuple[int, bytes, bytes, bool]:
@@ -302,7 +311,14 @@ def run_command_group(command: list[str], cwd: Path, env: dict[str, str], timeou
             return proc.returncode, stdout_bytes or b"", stderr_bytes or b"", False
         except subprocess.TimeoutExpired:
             _terminate_process_group(proc)
-            stdout_bytes, stderr_bytes = proc.communicate()
+            try:
+                stdout_bytes, stderr_bytes = proc.communicate(timeout=3)
+            except subprocess.TimeoutExpired:
+                stdout_bytes, stderr_bytes = b"", b""
+                if proc.stdout:
+                    proc.stdout.close()
+                if proc.stderr:
+                    proc.stderr.close()
             return proc.returncode if proc.returncode is not None else 1, stdout_bytes or b"", stderr_bytes or b"", True
         except BaseException:
             _terminate_process_group(proc)
@@ -316,6 +332,7 @@ def emit_failure(
     log_paths: tuple[Path, Path] | None,
     log_note: str = "",
     denied_actions: list | None = None,
+    diagnosis: str = "",
 ) -> None:
     print(headline, file=sys.stderr)
     conv_id = parsed.get("conversation_id") or "取得不能"
@@ -331,6 +348,8 @@ def emit_failure(
         )
     if stderr_text.strip():
         print(f"stderr:\n{stderr_text.strip()[-1500:]}", file=sys.stderr)
+    if diagnosis:
+        print(f"診断 (agy models): {diagnosis}", file=sys.stderr)
     if log_paths is not None:
         print(f"生ログ: {log_paths[0]} / {log_paths[1]}", file=sys.stderr)
     elif log_note:
@@ -341,6 +360,8 @@ def run(args: argparse.Namespace) -> int:
     effort = canonical_effort(args.root_effort)
     if args.timeout < 0:
         raise ValueError("--timeout には 0 以上の整数（秒）を指定してください")
+    if args.models_timeout < 0:
+        raise ValueError("--models-timeout には 0 以上の整数（秒）を指定してください")
     workdir = args.cd.resolve(strict=True)
     if not workdir.is_dir():
         raise ValueError("--cd は作業ディレクトリを指定してください")
@@ -353,7 +374,6 @@ def run(args: argparse.Namespace) -> int:
     log_dir, always_save_logs, log_skip_note = resolve_log_dir(args.log_dir, workdir, prompt_path)
 
     agy = find_agy(args.agy)
-    available(agy, workdir, effort, timeout=args.models_timeout)
     expected_model = f"{HYDROGEN_MODEL}-{effort}"
     if args.root_model:
         print(f"Root: {args.root_model} / effort: {effort} / role: {args.role} → {expected_model}", file=sys.stderr)
@@ -380,43 +400,84 @@ def run(args: argparse.Namespace) -> int:
     parsed = parse_events(stdout_text)
     inits = parsed["inits"]
     result = parsed["result"]
+    has_valid_init = bool(inits) and not parsed["malformed_init"] and all(
+        item.get("model") == expected_model for item in inits
+    )
 
-    def fail(headline: str, code: int = 1, denied_actions: list | None = None) -> int:
+    def fail(headline: str, code: int = 1, denied_actions: list | None = None, diagnose: bool = False) -> int:
         log_paths, save_note = save_raw_logs(log_dir, stdout_bytes, stderr_bytes, log_skip_note)
-        emit_failure(headline, parsed, stderr_text, log_paths, log_note=save_note, denied_actions=denied_actions)
+        diagnosis = diagnose_models(agy, workdir, effort, timeout=args.models_timeout) if diagnose else ""
+        emit_failure(
+            headline,
+            parsed,
+            stderr_text,
+            log_paths,
+            log_note=save_note,
+            denied_actions=denied_actions,
+            diagnosis=diagnosis,
+        )
         return code
 
     if timed_out:
-        return fail(f"Hydrogenの委任がタイムアウトしました ({args.timeout}秒)")
+        return fail(f"Hydrogenの委任がタイムアウトしました ({args.timeout}秒)", diagnose=not has_valid_init)
 
     # init が取得できてモデルが異なる（または init 形式異常がある）場合は最優先で失敗させる。
     if parsed["malformed_init"]:
-        return fail(f"Hydrogenの指定variantで起動できません (expected={expected_model}, actual=init形式異常)")
-    mismatched = [item.get("model") or "取得不能" for item in inits if item.get("model") != expected_model]
+        return fail(
+            f"Hydrogenの指定variantで起動できません (expected={expected_model}, actual=init形式異常)",
+            diagnose=True,
+        )
+    mismatched = [
+        str(item.get("model")) if item.get("model") is not None and str(item.get("model")) else "取得不能"
+        for item in inits
+        if item.get("model") != expected_model
+    ]
     if mismatched:
-        return fail(f"Hydrogenの指定variantで起動できません (expected={expected_model}, actual={', '.join(mismatched)})")
+        return fail(
+            f"Hydrogenの指定variantで起動できません (expected={expected_model}, actual={', '.join(mismatched)})",
+            diagnose=True,
+        )
 
     # (1) result.denied_actions 非空 または permissions.deny / 権限エラー
     raw_denied = result.get("denied_actions") if isinstance(result, dict) else None
-    denied_actions = raw_denied if isinstance(raw_denied, list) and raw_denied else []
+    if isinstance(raw_denied, list):
+        denied_actions = raw_denied
+    elif raw_denied:
+        denied_actions = [raw_denied]
+    else:
+        denied_actions = []
     if denied_actions or parsed["permission_errors"]:
-        return fail("Hydrogenの委任でツール権限が拒否されました（未完了扱い）", denied_actions=denied_actions)
+        return fail(
+            "Hydrogenの委任でツール権限が拒否されました（未完了扱い）",
+            denied_actions=denied_actions,
+            diagnose=not has_valid_init,
+        )
 
     # (2) stderr のツール拒否文脈
     if STDERR_DENIAL_RE.search(stderr_text):
-        return fail("Hydrogenの委任でツール権限が拒否されました（stderr 検出・未完了扱い）")
+        return fail(
+            "Hydrogenの委任でツール権限が拒否されました（stderr 検出・未完了扱い）",
+            diagnose=not has_valid_init,
+        )
 
     # (3) init 未取得、非 0 終了、非 SUCCESS
     if not inits:
-        return fail(f"Hydrogenの指定variantで起動できません (expected={expected_model}, actual=取得不能)")
+        return fail(
+            f"Hydrogenの指定variantで起動できません (expected={expected_model}, actual=取得不能)",
+            diagnose=True,
+        )
     if returncode or not isinstance(result, dict) or result.get("status") != "SUCCESS":
         status = result.get("status", "取得不能") if isinstance(result, dict) else "取得不能"
-        return fail(f"Hydrogenの委任が成功しませんでした (exit={returncode}, status={status})", code=returncode or 1)
+        return fail(
+            f"Hydrogenの委任が成功しませんでした (exit={returncode}, status={status})",
+            code=returncode or 1,
+            diagnose=bool(returncode) or not has_valid_init,
+        )
 
     # (4) 空応答
     response = result.get("response")
     if not isinstance(response, str) or not response.strip():
-        return fail("Hydrogenの応答が空のため完了とみなしません")
+        return fail("Hydrogenの応答が空のため完了とみなしません", diagnose=False)
 
     if always_save_logs:
         log_paths, save_note = save_raw_logs(log_dir, stdout_bytes, stderr_bytes, log_skip_note)

@@ -1,4 +1,4 @@
-description = "単体テスト1件からテスト全体、lint、ビルド、CI の失敗調査まで、Root と同じ推論レベルの Hydrogen に確認を任せる。"
+description = "テスト全体・lint・ビルド・CI の長い出力や失敗の切り分けを、Root と同じ推論レベルの Hydrogen に任せる。検証や結果の調査に使う。"
 target_scripts = ["run_hydrogen.py"]
 target_references = ["hydrogen.md"]
 host_commands = ["scripts/run_hydrogen.py"]
