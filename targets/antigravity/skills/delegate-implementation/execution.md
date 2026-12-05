@@ -1,6 +1,6 @@
 ## Antigravity での実行
 
-実装と指定されたテストは、短い編集や短いテストも含めて Root と同じ推論レベルの Gemini 4 Hydrogen に任せる。Root のモデル・推論レベルを確認できない場合は委任を開始しない。標準 Orchestrator の handoff 判定と `run_hydrogen.py` の成否判定（`denied_actions` や権限拒否・空応答時は未完了扱い）は [Hydrogen への委任条件](references/hydrogen.md) に従う。スクリプトはこのスキルのディレクトリを基準に実行する。
+委任対象の実装と指定されたテストは Root と同じ推論レベルの Gemini 4 Hydrogen に任せる（小さく簡単に確認できる修正は共通方針どおり Root が直接行う）。Root のモデル・推論レベルを確認できない場合は委任を開始しない。標準 Orchestrator の handoff 判定と `run_hydrogen.py` の成否判定（`denied_actions` や権限拒否・空応答時は未完了扱い）は [Hydrogen への委任条件](references/hydrogen.md) に従う。スクリプトはこのスキルのディレクトリを基準に実行する。
 
 1. 独立した worktree と指示書雛形を準備する。
 
@@ -20,6 +20,5 @@
 
    ```bash
    python3 -I -S -B scripts/worktree.py diff <実行フォルダ>
-   python3 -I -S -B scripts/worktree.py apply <実行フォルダ>
-   python3 -I -S -B scripts/worktree.py cleanup <実行フォルダ>
+   python3 -I -S -B scripts/worktree.py apply --cleanup <実行フォルダ>
    ```

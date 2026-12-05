@@ -7,7 +7,7 @@
    - 現在の会話が標準 Orchestrator で、Planner が選択中の Root、Executor が Hydrogen、両者の推論レベルが一致し、作業場所も正しいと確認できる場合は、標準 handoff に委任し `run_hydrogen.py` や別の `agy` を二重起動しない。
    - CLI v1.5.14 以降は `/model` の Orchestrator 行から Tab で Executor と effort を確認できる。アプリでは Model selector と Settings > Models > Orchestrator Settings を確認する。
 3. **`run_hydrogen.py` による分離起動と役割別の権限境界**
-   - 標準 Orchestrator を使わない Root では、このスキルのディレクトリを基準に `scripts/run_hydrogen.py` を必須引数 `--role {explore,verify,implement}` 付きで実行する。runner は PATH 上または `~/.local/bin/agy` の `agy` を探し、`agy models` で対象 effort の Hydrogen モデルが利用可能かを確認したうえで `--sandbox --disable-slash-commands --output-format stream-json` と `GIT_OPTIONAL_LOCKS=0` で起動する（`--dangerously-skip-permissions` は使わない）。
+   - 標準 Orchestrator を使わない Root では、このスキルのディレクトリを基準に `scripts/run_hydrogen.py` を必須引数 `--role {explore,verify,implement}` 付きで実行する。runner は PATH 上または `~/.local/bin/agy` の `agy` を探し、事前の `agy models` 呼び出しを省いて直接 `--model gemini-4-hydrogen-<effort>`・`--sandbox --disable-slash-commands --output-format stream-json` と `GIT_OPTIONAL_LOCKS=0` で起動する（`--dangerously-skip-permissions` は使わない）。起動失敗時（有効な `init` 未取得・モデル不一致・権限拒否以外の非 0 終了）のみ診断用に `agy models` を実行して原因を stderr に添える（起動前の引数・前提エラーは終了コード 2、起動後の失敗は非 0 終了コード）。
    - 役割別の権限設定は `toolPermission: "proceed-in-sandbox"` を基本とし、全役割で外部通信・MCP（`mcp(*)`・`read_url(*)`・`execute_url(*)`・`download_url(*)`）を拒否する。加えて `explore` は `write_file(*)` と `command(*)` を拒否し、`verify` は `write_file(*)` を拒否する。
    - runner は元の `prompt.md` を書き換えずにメモリ上でのみ固定標識（`[AGENT_SKILLS_WORKER_MODE]`）付きのワーカー契約ヘッダを先頭へ結合し、スキル参照・再委任・Git 書き込み操作を抑止する。worktree や `refactor-workflow` でのファイル移動・削除は `git mv`/`git rm` ではなく通常操作（`mv`/`rm` 等）で行い、`git add`/`git commit`/`git stash` 等は行わない。
 4. **成否判定と失敗時の扱い**

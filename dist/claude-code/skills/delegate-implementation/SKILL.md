@@ -33,8 +33,7 @@ allowed-tools: "Bash(bash *delegate-implementation/scripts/guard.sh --self-check
 
    ```bash
    python3 -I -S -B "${CLAUDE_SKILL_DIR}/scripts/worktree.py" diff <実行フォルダ>
-   python3 -I -S -B "${CLAUDE_SKILL_DIR}/scripts/worktree.py" apply <実行フォルダ>
-   python3 -I -S -B "${CLAUDE_SKILL_DIR}/scripts/worktree.py" cleanup <実行フォルダ>
+   python3 -I -S -B "${CLAUDE_SKILL_DIR}/scripts/worktree.py" apply --cleanup <実行フォルダ>
    ```
 
    差し戻しは実行フォルダの `feedback.md` に書いて同じ `haiku-implementer` に送る。中断・競合時は [委任が止まったとき・差分を反映できないとき](references/recovery.md) に従う。

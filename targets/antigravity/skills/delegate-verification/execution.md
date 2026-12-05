@@ -1,6 +1,6 @@
 ## Antigravity での実行
 
-確認コマンドは短いテストも含めて Root と同じ推論レベルの Gemini 4 Hydrogen に任せ、結果の出力が短くても Root が読み直す。Root のモデル・推論レベルを確認できない場合は委任を開始しない。標準 Orchestrator の handoff 判定と `run_hydrogen.py` の成否判定（`denied_actions` や権限拒否・空応答時は未完了扱い）は [Hydrogen への委任条件](references/hydrogen.md) に従う。スクリプトはこのスキルのディレクトリを基準に実行する。
+短い出力で成否が分かる確認は Root が行い、テスト全体・複数検査・長い CI ログの切り分けを Root と同じ推論レベルの Gemini 4 Hydrogen に任せる。Root のモデル・推論レベルを確認できない場合は委任を開始しない。標準 Orchestrator の handoff 判定と `run_hydrogen.py` の成否判定（`denied_actions` や権限拒否・空応答時は未完了扱い）は [Hydrogen への委任条件](references/hydrogen.md) に従う。スクリプトはこのスキルのディレクトリを基準に実行する。
 
 1. 実行前の作業ツリーとステージを記録する。
 

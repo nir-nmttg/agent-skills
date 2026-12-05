@@ -1,4 +1,4 @@
-description = "編集範囲と確認方法が決まったら、短い修正も含めて Root と同じ推論レベルの Hydrogen に実装を任せる。"
+description = "要件・変更範囲・確認方法が決まった実装や文書編集を、Root と同じ推論レベルの Hydrogen に任せる。独立した変更は worktree ごとに並行して進める。"
 target_scripts = ["run_hydrogen.py"]
 target_references = ["hydrogen.md"]
 host_commands = ["scripts/run_hydrogen.py"]

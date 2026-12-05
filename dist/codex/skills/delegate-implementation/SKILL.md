@@ -28,8 +28,7 @@ description: "要件と確認方法が決まったコード・文書の編集を
 
    ```bash
    python3 -I -S -B scripts/worktree.py diff <実行フォルダ>
-   python3 -I -S -B scripts/worktree.py apply <実行フォルダ>
-   python3 -I -S -B scripts/worktree.py cleanup <実行フォルダ>
+   python3 -I -S -B scripts/worktree.py apply --cleanup <実行フォルダ>
    ```
 
 以下はネットワーク・認証・ホーム配下の設定・Git 一時領域へのアクセスが必要なため、サンドボックス外（ホスト）で実行する: `scripts/worktree.py`
