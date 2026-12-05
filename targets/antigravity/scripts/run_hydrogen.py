@@ -207,21 +207,13 @@ def parse_events(output: str) -> dict:
     }
 
 
-def is_within(path: Path, parent: Path) -> bool:
-    try:
-        path.relative_to(parent)
-        return True
-    except ValueError:
-        return False
-
-
 def is_agent_skills_artifacts(path: Path, workdir: Path) -> bool:
     # リンク worktree（.git がファイル）では作業ツリー内への書き込み例外を無効化する。
     if (workdir / ".git").is_file():
         return False
     if not (workdir / ".agent-skills-root").is_file():
         return False
-    return is_within(path, (workdir / "artifacts").resolve())
+    return path.is_relative_to((workdir / "artifacts").resolve())
 
 
 def resolve_log_dir(explicit_log_dir: Path | None, workdir: Path, prompt_path: Path) -> tuple[Path | None, bool, str]:
@@ -229,11 +221,11 @@ def resolve_log_dir(explicit_log_dir: Path | None, workdir: Path, prompt_path: P
         resolved = explicit_log_dir.expanduser().resolve()
         if resolved.exists() and not resolved.is_dir():
             raise ValueError(f"--log-dir にはディレクトリを指定してください: {resolved}")
-        if is_within(resolved, workdir) and not is_agent_skills_artifacts(resolved, workdir):
+        if resolved.is_relative_to(workdir) and not is_agent_skills_artifacts(resolved, workdir):
             raise ValueError("--log-dir には --cd の作業ツリー外のディレクトリを指定してください")
         return resolved, True, ""
     parent = prompt_path.parent
-    if not is_within(parent, workdir) or is_agent_skills_artifacts(parent, workdir):
+    if not parent.is_relative_to(workdir) or is_agent_skills_artifacts(parent, workdir):
         return parent, False, ""
     return None, False, "保存なし（--cd 内のため未保存。必要なら --log-dir を指定してください）"
 
@@ -471,7 +463,7 @@ def run(args: argparse.Namespace) -> int:
         return fail(
             f"Hydrogenの委任が成功しませんでした (exit={returncode}, status={status})",
             code=returncode or 1,
-            diagnose=bool(returncode) or not has_valid_init,
+            diagnose=bool(returncode),
         )
 
     # (4) 空応答

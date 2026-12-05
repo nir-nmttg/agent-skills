@@ -4,10 +4,10 @@
 #
 # 使い方: scripts/check-descriptions.sh
 #   - 1 行に「種類（auto / manual / agent） 文字数/上限 名前」を出力する
-#   - 上限: 自動で使う・確認されるスキルは 200 文字、明示的に呼び出すスキルと Claude のサブエージェントは 120 文字
-#   - サブエージェント（dist/claude-code/agents/*.md）は、frontmatter の name とファイル名の一致と、model がフルのモデル ID かも確かめる
+#   - 上限: 自動で使う・確認されるスキルは 200 文字、明示的に呼び出すスキルとサブエージェント（Claude・Codex）は 120 文字
+#   - サブエージェント（dist/claude-code/agents/*.md・dist/codex/agents/*.toml）は、name とファイル名の一致と、model がフルのモデル ID 形式かも確かめる
 #   - Codex の agents/openai.yaml に short_description・default_prompt がないか、display_name があれば指摘する
-#   - 上限超えか openai.yaml の指摘があれば終了コード 1
+#   - 上限超え、サブエージェントの name・model 不正、または openai.yaml の指摘があれば終了コード 1
 set -euo pipefail
 
 auto_limit=200

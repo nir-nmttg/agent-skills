@@ -24,6 +24,15 @@ LOGIN_COMMANDS = {
     "codex": "codex login",
     "agy": "agy",
 }
+AGY_WORKER_HEADER = (
+    "[AGENT_SKILLS_WORKER_MODE]\n"
+    "あなたは親エージェントから起動された読み取り専用の静的レビュー担当です。以下の制約を最優先で厳守してください。\n"
+    "- システム一覧にある SKILL.md やルールの read_file を含め、一切のツール呼び出し・ファイル参照・コマンド実行・スキル発動を行わず、このプロンプト本文のみに基づいて回答すること。\n"
+)
+AGY_STDERR_DENIAL_RE = re.compile(
+    r'\bauto[- ]?denied\b|\bsoft[- ]?denied\b|\btool\s+(?:call\s+|execution\s+|use\s+)?(?:was\s+)?denied\b|required\s+the\s+"[^"]+"\s+permission',
+    re.I,
+)
 
 
 def normalize_effort(value: str | None) -> str | None:
@@ -155,17 +164,6 @@ def native_effective_effort(product: str, base_model: str, requested: str) -> st
     provider = "claude" if product == "claude-code" else "codex"
     _, effective = resolve_effort(provider, base_model, requested, set())
     return effective or requested
-
-
-AGY_WORKER_HEADER = (
-    "[AGENT_SKILLS_WORKER_MODE]\n"
-    "あなたは親エージェントから起動された読み取り専用の静的レビュー担当です。以下の制約を最優先で厳守してください。\n"
-    "- システム一覧にある SKILL.md やルールの read_file を含め、一切のツール呼び出し・ファイル参照・コマンド実行・スキル発動を行わず、このプロンプト本文のみに基づいて回答すること。\n"
-)
-AGY_STDERR_DENIAL_RE = re.compile(
-    r'\bauto[- ]?denied\b|\bsoft[- ]?denied\b|\btool\s+(?:call\s+|execution\s+|use\s+)?(?:was\s+)?denied\b|required\s+the\s+"[^"]+"\s+permission',
-    re.I,
-)
 
 
 def _format_denied_actions(denied_actions: list) -> str:

@@ -65,22 +65,25 @@ dist_is_tracked() {
 # callback の引数: id alias skills_env skills_default skills_subdir agents_env agents_default agents_subdir [rules_env rules_default rules_subdir rules_mode]
 dist_targets() {
   local file=$1 callback=$2 id alias se sd ss ae ad ass re rd rs rm extra count=0
+  local env_re='^[A-Z][A-Z0-9_]*_(HOME|CONFIG_DIR)$'
+  local path_re='^\.?[a-z][a-z0-9-]*(/\.?[a-z][a-z0-9-]*)*$'
+  local rules_subdir_re='^\.?[A-Za-z0-9][A-Za-z0-9_.-]*(/\.?[A-Za-z0-9][A-Za-z0-9_.-]*)*$'
   while IFS=$'\t' read -r id alias se sd ss ae ad ass re rd rs rm extra || [[ -n $id ]]; do
     [[ -n $id ]] || continue
     [[ -z $extra ]] || { echo "エラー: $file の列数が不正です。" >&2; return 1; }
     re=${re:--}; rd=${rd:--}; rs=${rs:--}; rm=${rm:--}
     dist_safe_id "$id" && dist_safe_id "$alias" &&
-      [[ $se == - || $se =~ ^[A-Z][A-Z0-9_]*_(HOME|CONFIG_DIR)$ ]] &&
-      [[ $ae == - || $ae =~ ^[A-Z][A-Z0-9_]*_(HOME|CONFIG_DIR)$ ]] &&
-      [[ $re == - || $re =~ ^[A-Z][A-Z0-9_]*_(HOME|CONFIG_DIR)$ ]] &&
-      [[ $sd =~ ^\.?[a-z][a-z0-9-]*(/\.?[a-z][a-z0-9-]*)*$ ]] &&
-      [[ $ss =~ ^\.?[a-z][a-z0-9-]*(/\.?[a-z][a-z0-9-]*)*$ ]] &&
-      [[ $ad =~ ^\.?[a-z][a-z0-9-]*(/\.?[a-z][a-z0-9-]*)*$ ]] &&
-      [[ $ass =~ ^\.?[a-z][a-z0-9-]*(/\.?[a-z][a-z0-9-]*)*$ ]] &&
+      [[ $se == - || $se =~ $env_re ]] &&
+      [[ $ae == - || $ae =~ $env_re ]] &&
+      [[ $re == - || $re =~ $env_re ]] &&
+      [[ $sd =~ $path_re ]] &&
+      [[ $ss =~ $path_re ]] &&
+      [[ $ad =~ $path_re ]] &&
+      [[ $ass =~ $path_re ]] &&
       { [[ $rm == - ]] || {
         [[ $rm == link || $rm == marker ]] &&
-        [[ $rd =~ ^\.?[a-z][a-z0-9-]*(/\.?[a-z][a-z0-9-]*)*$ ]] &&
-        [[ $rs =~ ^\.?[A-Za-z0-9][A-Za-z0-9_.-]*(/\.?[A-Za-z0-9][A-Za-z0-9_.-]*)*$ ]]
+        [[ $rd =~ $path_re ]] &&
+        [[ $rs =~ $rules_subdir_re ]]
       }; } || {
         echo "エラー: $file に不正な target 設定があります。" >&2
         return 1
@@ -92,7 +95,7 @@ dist_targets() {
 }
 
 # dist_find_target <targets.tsv> <alias>
-# 結果は DIST_ID / DIST_ALIAS / DIST_SKILLS_* / DIST_AGENTS_* に設定する。
+# 結果は DIST_ID / DIST_ALIAS / DIST_SKILLS_* / DIST_AGENTS_* / DIST_RULES_* に設定する。
 dist_find_target() {
   dist_lookup_target "$1" "$2" alias
 }
@@ -128,7 +131,7 @@ dist_destination() {
 }
 
 # 製品を丸ごと展開しているかを一度確認する。依存関係と内容の照合は build --check の担当。
-# 標準出力はリンクする入口（製品、skills/agents、名前の3列）。異常時は呼び出し元が破棄する。
+# 標準出力はリンクする入口（製品、skills/agents/rules、名前の3列）。異常時は呼び出し元が破棄する。
 dist_package_ready() {
   local root=$1 id=$2 base="$1/dist/$2" manifest="$1/dist/$2/files.txt"
   local files path name folder found=false

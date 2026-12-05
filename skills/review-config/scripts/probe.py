@@ -69,10 +69,10 @@ def main():
         def check(name):
             provider, model = routes[name]
             if provider == "agent":
-                row = {"reviewer": name, "model": model, "provider": provider, "status": "needs_agent"}
-                if effort:
-                    row["requested_effort"] = effort
-                return row
+                return {
+                    "reviewer": name, "model": model, "provider": provider,
+                    "status": "needs_agent", "requested_effort": effort,
+                }
             if provider in ("claude", "codex"):
                 state, _ = login_states[provider]
                 if state == "not_installed":
