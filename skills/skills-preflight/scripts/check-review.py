@@ -9,7 +9,7 @@ from tempfile import TemporaryDirectory
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from omni_review import PRODUCTS, read_config
-from review_providers import get_agy_availability, resolve_agy, reviewer_model
+from review_providers import EFFORTS, get_agy_availability, resolve_agy, reviewer_model
 
 
 def login(provider):
@@ -47,7 +47,8 @@ def main():
             available, error = get_agy_availability(resolve_agy(), names, Path(directory), product)
     for name, (provider, model) in routes.items():
         if provider == "agy":
-            state = "モデル一覧に掲載" if model in available else error or "モデル一覧にありません"
+            levels = [level for level in EFFORTS if f"{model}-{level}" in available]
+            state = f"モデル一覧に掲載（対応: {'/'.join(levels)}）" if levels else error or "モデル一覧にありません"
         elif provider == "agent":
             state = f"Claude Code の Agent 一覧で {name}-reviewer を確認"
         else:

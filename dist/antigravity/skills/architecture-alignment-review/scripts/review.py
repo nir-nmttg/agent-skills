@@ -10,7 +10,6 @@ import json
 import os
 from pathlib import Path
 import re
-import shutil
 import subprocess
 import sys
 import uuid
@@ -34,7 +33,7 @@ MAX_INLINE_SOURCE_BYTES = 512_000
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from git_state import skills_checkout, snapshot
 from omni_review import candidates, reviewers
-from review_providers import CODEX_MODELS, EFFORTS, get_agy_availability, invoke, resolve_agy
+from review_providers import effort_arg, get_agy_availability, invoke, normalize_effort, resolve_agy
 
 ARTIFACTS = skills_checkout() / "artifacts"
 
@@ -421,8 +420,9 @@ def run_selected(args, run, info):
             raise ValueError("保存済みの担当一覧が run.json と一致しません")
         results.update((row["reviewer"], row) for row in saved["results"])
     selected = [name for name in selected if results[name]["status"] != "completed"]
-    if any(name in CODEX_MODELS for name in selected) and shutil.which("codex") and not args.effort:
-        raise ValueError("Codex には 現在の Root の推論レベルを --effort で指定してください")
+    effort = normalize_effort(args.effort)
+    if selected and not effort:
+        raise ValueError("現在の Root の推論レベルを --effort で指定してください")
     available, error = get_agy_availability(resolve_agy(), selected, run)
     if requested and not retry and not legacy_run and not info.get("workflow_fixed"):
         info["reviewers"] = team
@@ -434,7 +434,7 @@ def run_selected(args, run, info):
     report.update(reviewers=team, diff_base=info.get("diff", {}).get("base"), prompt_sha256=digest)
     # 初回は並列。再実行は未完了の担当だけを順に処理し、返った結果から保存する。
     with ThreadPoolExecutor(max_workers=1 if retry else len(team)) as pool:
-        tasks = [pool.submit(invoke, name, prompt, args.effort, run, available, error,
+        tasks = [pool.submit(invoke, name, prompt, effort, run, available, error,
                              product="antigravity") for name in selected]
         for task in as_completed(tasks):
             row = task.result()
@@ -446,7 +446,13 @@ def run_selected(args, run, info):
             pending.write_text(json.dumps(report, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
             pending.replace(path)
     for name, row in results.items():
-        print(f"{name}: {row['status']}" + (f" — {row['reason']}" if row.get("reason") else ""))
+        effort_note = ""
+        if row.get("effective_effort"):
+            if row.get("requested_effort") and row["requested_effort"] != row["effective_effort"]:
+                effort_note = f" ({row['model']}, effort={row['requested_effort']}→{row['effective_effort']})"
+            else:
+                effort_note = f" ({row['model']}, effort={row['effective_effort']})"
+        print(f"{name}: {row['status']}{effort_note}" + (f" — {row['reason']}" if row.get("reason") else ""))
     print(f"結果: {path}")
     return 0 if all(row["status"] == "completed" for row in results.values()) else 1
 
@@ -477,7 +483,7 @@ def parser() -> argparse.ArgumentParser:
     review = sub.add_parser("run", help="既定の独立レビュアーを同じ入力で起動する")
     review.add_argument("run_dir")
     review.add_argument("--only", action="append", help="既定の一人だけ起動 (必要なら複数回指定)")
-    review.add_argument("--effort", choices=EFFORTS, help="Codex 用。現在の Root の推論レベルを指定")
+    review.add_argument("--effort", type=effort_arg, help="現在の Root の推論レベルを指定")
     review.set_defaults(func=run_reviews)
     return root
 

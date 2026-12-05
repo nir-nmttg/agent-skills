@@ -25,6 +25,13 @@ while (($#)); do
   esac
 done
 [[ -n $run_dir ]] || usage
+effort=$(printf '%s' "$effort" | tr '[:upper:]' '[:lower:]')
+case $effort in
+  low | medium | high | xhigh | max | ultra) ;;
+  extra) effort=xhigh ;;
+  "" | auto) effort=high ;;
+  *) echo "エラー: 推論レベル '$effort' には対応していません（low / medium / high / xhigh / max / ultra）" >&2; exit 2 ;;
+esac
 if [[ -n $model ]]; then
   case $model in
     gpt-6.2-astra) reviewer=astra ;;
@@ -47,11 +54,6 @@ case $reviewer in
   fable | opus)
     echo "エラー: $reviewer は Claude Code の Agent ツールから起動してください" >&2
     exit 2 ;;
-esac
-case $effort in
-  low | medium | high | xhigh | max | ultra) ;;
-  "" | auto) effort=high ;;
-  *) echo "エラー: 推論レベル '$effort' には対応していません（low / medium / high / xhigh / max / ultra）" >&2; exit 2 ;;
 esac
 
 here=$(cd -P "$(dirname "${BASH_SOURCE[0]}")" && pwd)

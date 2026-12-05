@@ -116,6 +116,8 @@ class OmniSetup(unittest.TestCase):
             f"#!{sys.executable}\n"
             "import json, pathlib, sys\n"
             "model = sys.argv[sys.argv.index('--model') + 1]\n"
+            "effort = sys.argv[sys.argv.index('--effort') + 1]\n"
+            "assert effort == 'high', effort\n"
             "assert '--tools' in sys.argv and sys.argv[sys.argv.index('--tools')+1] == ''\n"
             "assert 'OMNI_REVIEW_OK' in sys.stdin.read()\n"
             "assert not list(pathlib.Path.cwd().iterdir())\n"
@@ -128,14 +130,65 @@ class OmniSetup(unittest.TestCase):
             if product == "claude-code":
                 self.assertEqual(rows["fable"]["status"], "needs_agent")
                 self.assertEqual(rows["opus"]["status"], "needs_agent")
+                self.assertEqual(rows["fable"]["requested_effort"], "high")
             else:
                 self.assertEqual(rows["fable"]["status"], "failed")
-                if product == "codex":
-                    self.assertEqual(rows["opus"]["status"], "completed")
-                else:
-                    self.assertEqual(rows["opus"]["provider"], "agy")
-                    self.assertEqual(rows["opus"]["status"], "unavailable")
+                self.assertEqual(rows["opus"]["provider"], "claude")
+                self.assertEqual(rows["opus"]["status"], "completed")
+                self.assertEqual(rows["opus"]["requested_effort"], "high")
+                self.assertEqual(rows["opus"]["effective_effort"], "high")
             self.assertEqual(rows["carbon"]["phases"], ["plan"])
             self.assertEqual(rows["neon"]["phases"], ["diff"])
             self.assertEqual(rows["carbon"]["status"], "unavailable")
         self.assertFalse((self.root / "config").exists())
+
+    def test_probe_clamps_agy_and_claude_efforts_to_supported_ceilings(self):
+        agy = self.root / "agy"
+        agy.write_text(
+            f"#!{sys.executable}\n"
+            "import json, sys\n"
+            "if sys.argv[1:] == ['models']:\n"
+            "    print('gemini-4-carbon-low\\ngemini-4-carbon-medium\\ngemini-4-carbon-high\\ngemini-4-neon-xhigh')\n"
+            "    raise SystemExit(0)\n"
+            "model = sys.argv[sys.argv.index('--model') + 1]\n"
+            "print(json.dumps({'event': 'init', 'init': {'model': model}}))\n"
+            "print(json.dumps({'event': 'result', 'result': {'status': 'SUCCESS', 'response': 'OMNI_REVIEW_OK'}}))\n")
+        agy.chmod(0o755)
+        claude = self.root / "claude"
+        claude.write_text(
+            f"#!{sys.executable}\n"
+            "import json, sys\n"
+            "model = sys.argv[sys.argv.index('--model') + 1]\n"
+            "effort = sys.argv[sys.argv.index('--effort') + 1]\n"
+            "assert effort in ('low', 'medium', 'high', 'xhigh', 'max'), effort\n"
+            "print(json.dumps(dict(subtype='success', result='OMNI_REVIEW_OK', modelUsage={model: {}})))\n")
+        claude.chmod(0o755)
+
+        rows = {r["reviewer"]: r for r in map(json.loads, self.cli(
+            "antigravity", "probe.py", "antigravity", "--effort", "Extra").splitlines())}
+        self.assertEqual(rows["carbon"]["status"], "completed")
+        self.assertEqual(rows["carbon"]["model"], "gemini-4-carbon-high")
+        self.assertEqual(rows["carbon"]["requested_effort"], "xhigh")
+        self.assertEqual(rows["carbon"]["effective_effort"], "high")
+        self.assertEqual(rows["neon"]["status"], "completed")
+        self.assertEqual(rows["neon"]["model"], "gemini-4-neon-xhigh")
+        self.assertEqual(rows["neon"]["effective_effort"], "xhigh")
+        self.assertEqual(rows["opus"]["provider"], "claude")
+        self.assertEqual(rows["opus"]["status"], "completed")
+        self.assertEqual(rows["opus"]["effective_effort"], "xhigh")
+
+        ultra_rows = {r["reviewer"]: r for r in map(json.loads, self.cli(
+            "antigravity", "probe.py", "antigravity", "--effort", "ultra").splitlines())}
+        self.assertEqual(ultra_rows["fable"]["requested_effort"], "ultra")
+        self.assertEqual(ultra_rows["fable"]["effective_effort"], "max")
+        self.assertEqual(ultra_rows["neon"]["requested_effort"], "ultra")
+        self.assertEqual(ultra_rows["neon"]["effective_effort"], "xhigh")
+
+        self.cli("antigravity", "probe.py", "antigravity", ok=False)
+        self.cli("codex", "probe.py", "codex", ok=False)
+        for auto_arg in ((), ("--effort", ""), ("--effort", "auto")):
+            claude_rows = {r["reviewer"]: r for r in map(json.loads, self.cli(
+                "claude-code", "probe.py", "claude-code", *auto_arg).splitlines())}
+            self.assertEqual(claude_rows["fable"]["requested_effort"], "high")
+            self.assertEqual(claude_rows["carbon"]["requested_effort"], "high")
+            self.assertEqual(claude_rows["carbon"]["effective_effort"], "high")

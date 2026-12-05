@@ -24,12 +24,22 @@ def candidates(product, kind):
 '''
 
 
-PROVIDERS_STUB = r'''import json, os
+PROVIDERS_STUB = r'''import argparse, json, os
 from pathlib import Path
 CODEX_MODELS = {"sol":"gpt-6.2-sol", "terra":"gpt-6.1-terra", "astra":"gpt-6.2-astra"}
 EFFORTS = ("low", "medium", "high", "xhigh", "max", "ultra")
+def normalize_effort(value):
+    if not isinstance(value, str):
+        return None
+    mapped = "xhigh" if value.strip().lower() == "extra" else value.strip().lower()
+    return mapped if mapped in EFFORTS else None
+def effort_arg(value):
+    normalized = normalize_effort(value)
+    if not normalized:
+        raise argparse.ArgumentTypeError(value)
+    return normalized
 def active_effort():
-    return os.environ.get("FAKE_EFFORT")
+    return normalize_effort(os.environ.get("FAKE_EFFORT"))
 def resolve_agy():
     return None
 def get_agy_availability(command, reviewers, run, product="antigravity"):
@@ -39,12 +49,13 @@ def invoke(name, prompt, effort, run, available, catalog_error, product="antigra
     folder = Path(run) / name
     folder.mkdir(exist_ok=True)
     calls = list(folder.glob("invoke-*.json"))
+    effective = "high" if name == "carbon" and effort in ("xhigh", "max", "ultra") else effort
     capture = {"reviewer":name,"prompt":prompt,"effort":effort,"available":sorted(available),"catalog_error":catalog_error,"product":product}
     (folder / ("invoke-%d.json" % len(calls))).write_text(json.dumps(capture), encoding="utf-8")
     failed = name in os.environ.get("FAKE_FAIL_REVIEWERS", "").split(",")
     if not failed:
         (folder / "answer.md").write_text("review for " + name, encoding="utf-8")
-    return {"reviewer":name,"provider":"test","model":name,"status":"failed" if failed else "completed", **({"reason":"simulated provider failure"} if failed else {})}
+    return {"reviewer":name,"provider":"test","model":name,"requested_effort":effort,"effort":effective,"effective_effort":effective,"status":"failed" if failed else "completed", **({"reason":"simulated provider failure"} if failed else {})}
 '''
 
 
@@ -286,6 +297,26 @@ class CodexReviewRunnerTests(unittest.TestCase):
         self.assertIn(f"previous/reviews/{latest.parent.name}/terra.md", prompt)
         self.assertNotIn("previous Terra result", prompt)
         self.assertIn("value = 3", prompt)
+
+    def test_non_codex_reviewers_also_require_root_effort_and_persist_results(self):
+        self.env["FAKE_REVIEWERS"] = json.dumps({"implementation-review": ["fable", "carbon"]})
+        run_dir = self.prepare()
+        without_effort = dict(self.env, FAKE_EFFORT="")
+        rejected = self.review(run_dir, env=without_effort, check=False)
+        self.assertEqual(rejected.returncode, 1)
+        self.assertIn("--effort", rejected.stderr)
+
+        completed = self.review(run_dir, "--effort", "Extra", env=without_effort)
+        self.assertIn("[effort=xhigh→high]", completed.stdout)
+        attempt = max(run_dir.glob("review-*/status.json"), key=lambda path: path.stat().st_mtime_ns).parent
+        for name in ("fable", "carbon"):
+            capture = json.loads((attempt / name / "invoke-0.json").read_text(encoding="utf-8"))
+            self.assertEqual(capture["effort"], "xhigh")
+        recorded = json.loads((attempt / "results.json").read_text(encoding="utf-8"))
+        self.assertEqual(recorded["requested_effort"], "xhigh")
+        by_name = {row["reviewer"]: row for row in recorded["results"]}
+        self.assertEqual(by_name["carbon"]["effective_effort"], "high")
+        self.assertEqual(by_name["fable"]["effective_effort"], "xhigh")
 
 
 if __name__ == "__main__":

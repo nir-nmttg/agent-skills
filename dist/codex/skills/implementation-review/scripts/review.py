@@ -14,7 +14,7 @@ HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE))
 from git_state import skills_checkout, diff, disable_filters, git, repository, rev, snapshot
 from omni_review import candidates, reviewers
-from review_providers import CODEX_MODELS, EFFORTS, active_effort, get_agy_availability, invoke, resolve_agy
+from review_providers import CODEX_MODELS, active_effort, effort_arg, get_agy_availability, invoke, normalize_effort, resolve_agy
 
 ARTIFACTS = skills_checkout() / "artifacts"
 MODELS = CODEX_MODELS
@@ -267,6 +267,7 @@ def run_one(run, results, source, model, effort, prompt, available, catalog_erro
         return invoke(model, prompt, effort, results, available, catalog_error, product="codex")
     if not shutil.which("codex"):
         return {"reviewer": model, "provider": "codex", "model": MODELS[model],
+                "requested_effort": effort, "effort": effort, "effective_effort": effort,
                 "status": "unavailable", "reason": "codex CLI が見つかりません"}
     answer = results / (model + ".md")
     args = [
@@ -288,9 +289,11 @@ def run_one(run, results, source, model, effort, prompt, available, catalog_erro
             process = subprocess.run(args, input=native_prompt.encode("utf-8"), stdout=events, stderr=log, env=env)
         except OSError as error:
             return {"reviewer": model, "provider": "codex", "model": MODELS[model],
+                    "requested_effort": effort, "effort": effort, "effective_effort": effort,
                     "status": "failed", "reason": str(error)}
     complete = process.returncode == 0 and answer.is_file() and bool(answer.read_text(encoding="utf-8").strip())
     return {"reviewer": model, "provider": "codex", "model": MODELS[model],
+            "requested_effort": effort, "effort": effort, "effective_effort": effort,
             "status": "completed" if complete else "failed"}
 
 
@@ -298,9 +301,10 @@ def review(args):
     run = args.run_dir.resolve(strict=True)
     data = load_run(run)
     root_effort = active_effort()
-    if root_effort and args.effort and args.effort != root_effort:
+    cli_effort = normalize_effort(args.effort)
+    if root_effort and cli_effort and cli_effort != root_effort:
         raise ValueError("--effort が現在のルートの推論レベルと一致していません")
-    effort = root_effort or args.effort
+    effort = root_effort or cli_effort
     check_current(data)
     team = planned_reviewers(data)
     legacy_run = "reviewers" not in data
@@ -314,10 +318,8 @@ def review(args):
         models = (previous_result(Path(data["followup"]))[0],)
     else:
         models = tuple(team)
-    uses_codex = any(model in MODELS for model in models)
-    if uses_codex and not effort:
+    if not effort:
         raise ValueError("現在の推論レベルを取得できません。ルートと同じ値を --effort で指定してください")
-    effort = effort or "medium"
     results = Path(mkdtemp(prefix="review-", dir=run))
     print(f"推論レベル: {effort} / 担当: {', '.join(models)}", flush=True)
     print(f"保存先: {results}", flush=True)
@@ -334,9 +336,17 @@ def review(args):
     status = {model: row.get("status") == "completed" for model, row in rows.items()}
     for model, completed in status.items():
         answer = results / model / "answer.md" if (results / model).is_dir() else results / (model + ".md")
-        detail = rows[model].get("reason")
-        print(f"{model}: {'完了' if completed else '失敗'} / {answer}" + (f" — {detail}" if detail else ""))
+        row = rows[model]
+        detail = row.get("reason")
+        note = ""
+        if row.get("requested_effort") and row.get("effective_effort") and row["requested_effort"] != row["effective_effort"]:
+            note = f" [effort={row['requested_effort']}→{row['effective_effort']}]"
+        print(f"{model}: {'完了' if completed else '失敗'}{note} / {answer}" + (f" — {detail}" if detail else ""))
     check_current(data)
+    (results / "results.json").write_text(
+        json.dumps({"requested_effort": effort, "results": list(rows.values())}, ensure_ascii=False, indent=2) + "\n",
+        encoding="utf-8",
+    )
     (results / "status.json").write_text(json.dumps(status) + "\n", encoding="utf-8")
     return 0 if all(status.values()) else 1
 
@@ -357,7 +367,7 @@ def main():
     scope.add_argument("--followup", type=Path)
     launch = commands.add_parser("run")
     launch.add_argument("run_dir", type=Path)
-    launch.add_argument("--effort", choices=EFFORTS)
+    launch.add_argument("--effort", type=effort_arg)
     launch.add_argument("--only")
     args = parser.parse_args()
     try:
