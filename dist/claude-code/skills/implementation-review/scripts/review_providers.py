@@ -106,6 +106,8 @@ def reviewer_model(name: str, product: str = "antigravity") -> tuple[str, str]:
         return "claude", CLAUDE_MODELS[name]
     if name in AGY_MODELS:
         return "agy", AGY_MODELS[name]
+    if product == "codex":
+        return "agent", CODEX_MODELS[name]
     return "codex", CODEX_MODELS[name]
 
 
@@ -222,7 +224,10 @@ def invoke(name, prompt, effort, run, available, catalog_error, product="antigra
     provider, base_model = reviewer_model(name, product)
     result = {"reviewer": name, "provider": provider, "model": base_model, "status": "unavailable"}
     if provider == "agent":
-        result["reason"] = f"Claude Code の Agent ツールから {name}-reviewer を呼んでください"
+        if product == "claude-code":
+            result["reason"] = f"Claude Code の Agent ツールから {name}-reviewer を呼んでください"
+        else:
+            result["reason"] = f"Codex のサブエージェントから {name}-reviewer を呼んでください"
         return result
     requested = normalize_effort(effort)
     if not requested:
@@ -256,6 +261,27 @@ def invoke(name, prompt, effort, run, available, catalog_error, product="antigra
     if not success:
         result["reason"] = reason
     return result
+
+
+LOGIN_COMMANDS = {
+    "claude": "claude auth login",
+    "codex": "codex login",
+    "agy": "agy",
+}
+
+
+def cli_login_state(provider: str) -> tuple[str, str | None]:
+    command = resolve_agy() if provider == "agy" else shutil.which(provider)
+    if not command:
+        return "not_installed", None
+    if provider == "agy":
+        return "unknown", command
+    args = ["auth", "status"] if provider == "claude" else ["login", "status"]
+    try:
+        checked = subprocess.run([command, *args], timeout=20, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    except (OSError, subprocess.TimeoutExpired):
+        return "unknown", command
+    return ("logged_in" if checked.returncode == 0 else "needs_login"), command
 
 
 def get_agy_availability(command: str | None, reviewers: list[str], batch: Path, product: str = "antigravity") -> tuple[set[str], str]:

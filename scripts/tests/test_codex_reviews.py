@@ -1,4 +1,4 @@
-"""Codex の担当設定、固定入力、従来の実行記録との互換性を確認する。"""
+"""Codex の担当設定、固定入力、外部 CLI・自社サブエージェント記録、旧実行記録との互換性を確認する。"""
 from __future__ import annotations
 
 import json
@@ -59,21 +59,8 @@ def invoke(name, prompt, effort, run, available, catalog_error, product="antigra
 '''
 
 
-CODEX_STUB = r'''#!/usr/bin/env python3
-import json, os, pathlib, sys
-args = sys.argv[1:]
-answer = pathlib.Path(args[args.index("--output-last-message") + 1])
-capture = {"args":args,"cwd":os.getcwd(),"prompt":sys.stdin.read()}
-base = pathlib.Path(os.environ["CAPTURE_DIR"])
-target = base / ("codex-%d.json" % len(list(base.glob("codex-*.json"))))
-target.write_text(json.dumps(capture), encoding="utf-8")
-answer.write_text("native codex review", encoding="utf-8")
-print(json.dumps({"type":"turn.completed","model":args[args.index("--model") + 1]}))
-'''
-
-
-def run(*args, cwd=None, env=None, check=True):
-    result = subprocess.run(args, cwd=cwd, env=env, capture_output=True, text=True, errors="replace")
+def run(*args, cwd=None, env=None, check=True, input_text=None):
+    result = subprocess.run(args, cwd=cwd, env=env, input=input_text, capture_output=True, text=True, errors="replace")
     if check and result.returncode:
         raise AssertionError(f"command failed ({result.returncode}): {args}\n{result.stdout}\n{result.stderr}")
     return result
@@ -108,19 +95,10 @@ class CodexReviewRunnerTests(unittest.TestCase):
         self.request = self.base / "request.md"
         self.request.write_text("R1: value should be handled safely.\n", encoding="utf-8")
 
-        self.fake_bin = self.base / "fake-bin"
-        self.fake_bin.mkdir()
-        codex = self.fake_bin / "codex"
-        codex.write_text(CODEX_STUB, encoding="utf-8")
-        codex.chmod(0o755)
-        self.capture = self.base / "capture"
-        self.capture.mkdir()
         self.env = os.environ.copy()
         self.env.update({
-            "PATH": str(self.fake_bin) + os.pathsep + os.environ.get("PATH", ""),
             "FAKE_EFFORT": "high",
             "FAKE_REVIEWERS": "{}",
-            "CAPTURE_DIR": str(self.capture),
             "HOME": str(self.base / "home"),
         })
         Path(self.env["HOME"]).mkdir()
@@ -134,40 +112,9 @@ class CodexReviewRunnerTests(unittest.TestCase):
         return run(PYTHON, "-I", "-S", "-B", self.runner, "run", run_dir, *extra,
                    cwd=self.repo, env=env or self.env, check=check)
 
-    def test_saved_team_and_explicit_single_reviewer_share_input(self):
-        self.env["FAKE_REVIEWERS"] = json.dumps({"implementation-review": ["astra", "terra"]})
-        run_dir = self.prepare()
-        record = json.loads((run_dir / "review.json").read_text(encoding="utf-8"))
-        self.assertEqual(record["reviewers"], ["astra", "terra"])
-
-        self.env["FAKE_REVIEWERS"] = json.dumps({"implementation-review": ["sol"]})
-        failing = dict(self.env, FAKE_FAIL_REVIEWERS="terra")
-        result = self.review(run_dir, env=failing, check=False)
-        self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
-        first_attempt = max(run_dir.glob("review-*/status.json"), key=lambda path: path.stat().st_mtime_ns).parent
-        first_status = json.loads((first_attempt / "status.json").read_text(encoding="utf-8"))
-        self.assertEqual(first_status, {"astra": True, "terra": False})
-        prompt = (run_dir / "prompt.md").read_text(encoding="utf-8")
-
-        self.review(run_dir, "--only", "terra")
-        retry_attempt = max(run_dir.glob("review-*/status.json"), key=lambda path: path.stat().st_mtime_ns).parent
-        retry_status = json.loads((retry_attempt / "status.json").read_text(encoding="utf-8"))
-        self.assertEqual(retry_status, {"terra": True})
-        self.assertEqual(len(list(run_dir.glob("review-*/astra/invoke-*.json"))), 1)
-        self.assertEqual(len(list(run_dir.glob("review-*/terra/invoke-*.json"))), 2)
-        self.assertEqual(
-            json.loads((retry_attempt / "terra/invoke-0.json").read_text(encoding="utf-8"))["prompt"], prompt,
-        )
-
-        (self.repo / "src/sample.py").write_text("value = 3\n", encoding="utf-8")
-        followup_request = self.base / "followup.md"
-        followup_request.write_text("修正箇所を確認する。\n", encoding="utf-8")
-        followup = run(PYTHON, "-I", "-S", "-B", self.runner, "prepare", "implementation-review",
-                       followup_request, "--cd", self.repo, "--followup", run_dir,
-                       cwd=self.repo, env=self.env)
-        followup_dir = Path(followup.stdout.strip().splitlines()[-1])
-        followup_data = json.loads((followup_dir / "review.json").read_text(encoding="utf-8"))
-        self.assertEqual(followup_data["reviewers"], ["terra"])
+    def record(self, run_dir, reviewer, *extra, env=None, check=True, input_text=None):
+        return run(PYTHON, "-I", "-S", "-B", self.runner, "record", run_dir, reviewer, *extra,
+                   cwd=self.repo, env=env or self.env, check=check, input_text=input_text)
 
     def test_saved_defaults_are_astra_for_plan_and_sol_for_diff(self):
         self.env["FAKE_REVIEWERS"] = "{}"
@@ -176,47 +123,105 @@ class CodexReviewRunnerTests(unittest.TestCase):
         plan_dir = Path(plan.stdout.strip().splitlines()[-1])
         plan_record = json.loads((plan_dir / "review.json").read_text(encoding="utf-8"))
         self.assertEqual(plan_record["reviewers"], ["astra"])
+        self.assertTrue((plan_dir / "astra").is_dir())
 
         diff_dir = self.prepare()
         diff_record = json.loads((diff_dir / "review.json").read_text(encoding="utf-8"))
         self.assertEqual(diff_record["reviewers"], ["sol"])
+        self.assertTrue((diff_dir / "sol").is_dir())
 
-    def test_only_terra_preserves_native_access(self):
-        self.env["FAKE_REVIEWERS"] = json.dumps({"implementation-review": ["sol"]})
+    def test_native_reviewers_are_rejected_by_run_and_recorded_via_record(self):
         run_dir = self.prepare()
-        self.review(run_dir, "--only", "terra")
+        rejected = self.review(run_dir, check=False)
+        self.assertEqual(rejected.returncode, 1)
+        self.assertIn("サブエージェント", rejected.stderr)
 
-        attempt = max(run_dir.glob("review-*/status.json"), key=lambda path: path.stat().st_mtime_ns).parent
-        status = json.loads((attempt / "status.json").read_text(encoding="utf-8"))
-        self.assertEqual(status, {"terra": True})
-        self.assertEqual(json.loads((run_dir / "review.json").read_text(encoding="utf-8"))["reviewers"], ["sol"])
-        captures = list(self.capture.glob("codex-*.json"))
-        self.assertEqual(len(captures), 1)
-        capture = json.loads(captures[0].read_text(encoding="utf-8"))
-        self.assertEqual(capture["cwd"], str(self.repo))
-        self.assertIn("--model", capture["args"])
-        self.assertIn("gpt-6.1-terra", capture["args"])
-        self.assertIn(str(self.repo), capture["prompt"])
-        self.assertIn('"source/src/sample.py": "value = 2\\n"', (run_dir / "prompt.md").read_text(encoding="utf-8"))
+        rejected_only = self.review(run_dir, "--only", "sol", check=False)
+        self.assertEqual(rejected_only.returncode, 1)
+        self.assertIn("sol-reviewer", rejected_only.stderr)
 
-    def test_explicit_workflow_team_is_not_shrunk_by_only(self):
-        run_dir = self.prepare("--team", "sol", "--team", "astra")
+        missing_answer = self.record(run_dir, "sol", check=False)
+        self.assertEqual(missing_answer.returncode, 1)
+        self.assertIn("保存されていません", missing_answer.stderr)
+
+        (run_dir / "sol/answer.md").write_text("native sol review\n", encoding="utf-8")
+        self.record(run_dir, "sol")
+        self.assertEqual(json.loads((run_dir / "status.json").read_text(encoding="utf-8")), {"sol": True})
+        results = json.loads((run_dir / "results.json").read_text(encoding="utf-8"))
+        self.assertEqual(results["requested_effort"], "high")
+        self.assertEqual(results["results"][0]["provider"], "agent")
+        self.assertEqual(results["results"][0]["model"], "gpt-6.2-sol")
+
+        # 失敗記録と stdin 記録もサポートする
+        self.record(run_dir, "terra", "--failed", "--reason", "応答なし")
+        self.assertEqual(json.loads((run_dir / "status.json").read_text(encoding="utf-8")), {"sol": True, "terra": False})
+        self.record(run_dir, "terra", "--stdin", input_text="terra review via stdin\n")
+        self.assertEqual(json.loads((run_dir / "status.json").read_text(encoding="utf-8")), {"sol": True, "terra": True})
+        self.assertEqual((run_dir / "terra/answer.md").read_text(encoding="utf-8"), "terra review via stdin\n")
+
+        # 作業ツリー変更後は記録を拒否する
+        (self.repo / "src/sample.py").write_text("value = 99\n", encoding="utf-8")
+        stale = self.record(run_dir, "sol", check=False)
+        self.assertEqual(stale.returncode, 1)
+        self.assertIn("作業ツリーが変わりました", stale.stderr)
+
+    def test_mixed_team_merges_external_cli_run_and_native_agent_record(self):
+        self.env["FAKE_REVIEWERS"] = json.dumps({"implementation-review": ["sol", "opus", "carbon"]})
+        run_dir = self.prepare()
         record = json.loads((run_dir / "review.json").read_text(encoding="utf-8"))
-        self.assertEqual(record["reviewers"], ["sol", "astra"])
+        self.assertEqual(record["reviewers"], ["sol", "opus", "carbon"])
+
+        # 保存設定が変わっても準備済みチームは固定される。外部担当のみ run で実行する。
+        self.env["FAKE_REVIEWERS"] = json.dumps({"implementation-review": ["sol"]})
+        failing = dict(self.env, FAKE_FAIL_REVIEWERS="carbon")
+        result = self.review(run_dir, env=failing, check=False)
+        self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
+        self.assertEqual(json.loads((run_dir / "status.json").read_text(encoding="utf-8")), {"opus": True, "carbon": False})
+
+        # 自社担当の record と失敗した外部担当の再実行が同じ status.json に統合される
+        self.record(run_dir, "sol", "--stdin", input_text="native sol review\n")
+        self.review(run_dir, "--only", "carbon")
+        self.assertEqual(
+            json.loads((run_dir / "status.json").read_text(encoding="utf-8")),
+            {"opus": True, "carbon": True, "sol": True},
+        )
+        prompt = (run_dir / "prompt.md").read_text(encoding="utf-8")
+        self.assertEqual(len(list((run_dir / "opus").glob("invoke-*.json"))), 1)
+        self.assertEqual(len(list((run_dir / "carbon").glob("invoke-*.json"))), 2)
+        self.assertEqual(
+            json.loads((run_dir / "carbon/invoke-1.json").read_text(encoding="utf-8"))["prompt"], prompt,
+        )
+
+        # followup は完了済み担当から選べる
+        (self.repo / "src/sample.py").write_text("value = 3\n", encoding="utf-8")
+        followup_request = self.base / "followup.md"
+        followup_request.write_text("修正箇所を確認する。\n", encoding="utf-8")
+        followup = run(PYTHON, "-I", "-S", "-B", self.runner, "prepare", "implementation-review",
+                       followup_request, "--cd", self.repo, "--followup", run_dir, "--team", "sol",
+                       cwd=self.repo, env=self.env)
+        followup_dir = Path(followup.stdout.strip().splitlines()[-1])
+        followup_data = json.loads((followup_dir / "review.json").read_text(encoding="utf-8"))
+        self.assertEqual(followup_data["reviewers"], ["sol"])
+        self.assertIn("native sol review", (followup_dir / "prompt.md").read_text(encoding="utf-8"))
+
+    def test_explicit_workflow_team_is_not_shrunk_by_only_or_record(self):
+        run_dir = self.prepare("--team", "sol", "--team", "terra")
+        record = json.loads((run_dir / "review.json").read_text(encoding="utf-8"))
+        self.assertEqual(record["reviewers"], ["sol", "terra"])
         self.assertTrue(record["workflow_fixed"])
 
-        self.review(run_dir, "--only", "sol")
-        first_attempt = max(run_dir.glob("review-*/status.json"), key=lambda path: path.stat().st_mtime_ns).parent
-        self.assertEqual(json.loads((first_attempt / "status.json").read_text(encoding="utf-8")), {"sol": True})
-        self.assertEqual(json.loads((run_dir / "review.json").read_text(encoding="utf-8"))["reviewers"], ["sol", "astra"])
+        self.record(run_dir, "sol", "--stdin", input_text="sol workflow review\n")
+        rejected_agent = self.record(run_dir, "astra", "--stdin", input_text="wrong", check=False)
+        self.assertEqual(rejected_agent.returncode, 1)
+        self.assertIn("担当一覧", rejected_agent.stderr)
 
-        rejected = self.review(run_dir, "--only", "terra", check=False)
-        self.assertEqual(rejected.returncode, 1)
-        self.assertIn("担当一覧", rejected.stderr)
-        self.review(run_dir, "--only", "astra")
-        self.assertEqual(len(list(run_dir.glob("review-*/status.json"))), 2)
-        self.assertEqual(json.loads((run_dir / "review.json").read_text(encoding="utf-8"))["reviewers"], ["sol", "astra"])
-        self.assertEqual(len(list(self.capture.glob("codex-*.json"))), 2)
+        rejected_cli = self.review(run_dir, "--only", "opus", check=False)
+        self.assertEqual(rejected_cli.returncode, 1)
+        self.assertIn("担当一覧", rejected_cli.stderr)
+
+        self.record(run_dir, "terra", "--stdin", input_text="terra workflow review\n")
+        self.assertEqual(json.loads((run_dir / "status.json").read_text(encoding="utf-8")), {"sol": True, "terra": True})
+        self.assertEqual(json.loads((run_dir / "review.json").read_text(encoding="utf-8"))["reviewers"], ["sol", "terra"])
 
     def test_followup_includes_previous_request_and_finding_once(self):
         def prepare_plan(text, previous=None):
@@ -227,22 +232,22 @@ class CodexReviewRunnerTests(unittest.TestCase):
             return Path(result.stdout.strip())
 
         initial = prepare_plan("initial design")
-        self.review(initial)
+        self.record(initial, "astra", "--stdin", input_text="native astra review 1\n")
         first = prepare_plan("first correction", initial)
-        self.review(first)
+        self.record(first, "astra", "--stdin", input_text="native astra review 2\n")
         second = prepare_plan("second correction", first)
         prompt = (second / "prompt.md").read_text()
         self.assertIn("first correction", prompt)
         self.assertIn("second correction", prompt)
-        self.assertIn("native codex review", prompt)
+        self.assertIn("native astra review 2", prompt)
         self.assertNotIn("previous/prompt.md", prompt)
         self.assertEqual(prompt.count("<review-material-json>"), 1)
 
     def test_diff_followup_keeps_previous_change_and_uses_available_answer(self):
         first = self.prepare()
-        self.review(first)
+        self.record(first, "sol", "--stdin", input_text="native sol answer\n")
         previous_patch = (first / "diff.patch").read_text()
-        saved = next(first.glob("review-*/sol.md"))
+        saved = first / "sol/answer.md"
         orphan = first / "review-orphan"
         orphan.mkdir()
         (orphan / "status.json").write_text('{"sol": true}')
@@ -278,11 +283,7 @@ class CodexReviewRunnerTests(unittest.TestCase):
         attempt.mkdir()
         (attempt / "status.json").write_text(json.dumps({"terra": True}), encoding="utf-8")
         (attempt / "terra.md").write_text("previous Terra result\n", encoding="utf-8")
-        self.review(old, "--only", "terra")
-        latest = max(old.glob("review-*/status.json"), key=lambda path: path.stat().st_mtime_ns)
-        self.assertEqual(json.loads(latest.read_text(encoding="utf-8")), {"terra": True})
-        self.assertEqual(len(list(self.capture.glob("codex-*.json"))), 1)
-        self.assertNotIn("reviewers", json.loads((old / "review.json").read_text(encoding="utf-8")))
+
         (self.repo / "src/sample.py").write_text("value = 3\n", encoding="utf-8")
         next_request = self.base / "followup.md"
         next_request.write_text("修正内容を確認する。\n", encoding="utf-8")
@@ -294,8 +295,8 @@ class CodexReviewRunnerTests(unittest.TestCase):
         self.assertEqual(data["reviewers"], ["terra"])
         prompt = (followup / "prompt.md").read_text(encoding="utf-8")
         self.assertIn("previous/prompt.md", prompt)
-        self.assertIn(f"previous/reviews/{latest.parent.name}/terra.md", prompt)
-        self.assertNotIn("previous Terra result", prompt)
+        self.assertIn("previous/reviews/review-legacy/terra.md", prompt)
+        self.assertIn("previous Terra result", prompt)
         self.assertIn("value = 3", prompt)
 
     def test_non_codex_reviewers_also_require_root_effort_and_persist_results(self):
@@ -308,11 +309,10 @@ class CodexReviewRunnerTests(unittest.TestCase):
 
         completed = self.review(run_dir, "--effort", "Extra", env=without_effort)
         self.assertIn("[effort=xhigh→high]", completed.stdout)
-        attempt = max(run_dir.glob("review-*/status.json"), key=lambda path: path.stat().st_mtime_ns).parent
         for name in ("fable", "carbon"):
-            capture = json.loads((attempt / name / "invoke-0.json").read_text(encoding="utf-8"))
+            capture = json.loads((run_dir / name / "invoke-0.json").read_text(encoding="utf-8"))
             self.assertEqual(capture["effort"], "xhigh")
-        recorded = json.loads((attempt / "results.json").read_text(encoding="utf-8"))
+        recorded = json.loads((run_dir / "results.json").read_text(encoding="utf-8"))
         self.assertEqual(recorded["requested_effort"], "xhigh")
         by_name = {row["reviewer"]: row for row in recorded["results"]}
         self.assertEqual(by_name["carbon"]["effective_effort"], "high")

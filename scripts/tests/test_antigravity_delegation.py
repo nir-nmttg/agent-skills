@@ -206,6 +206,22 @@ else:
             with self.assertRaisesRegex(ValueError, "Codex"):
                 workflow.check_review(record, "codex", repo, "head-before-step", approved)
 
+            # Codex の新形式（run_dir 直下に review.json・status.json）と旧形式（review-1 配下に status.json）の両方を受け付ける
+            codex_new = root / "codex-new"
+            codex_new.mkdir()
+            codex_review = {
+                "kind": "implementation-review", "repo": str(repo), "head": "head-before-step",
+                "staged": "candidate-tree", "working": "candidate-tree", "live": True,
+            }
+            (codex_new / "review.json").write_text(json.dumps(codex_review))
+            (codex_new / "status.json").write_text(json.dumps({"sol": True}))
+            workflow.check_review(codex_new, "codex", repo, "head-before-step", approved)
+
+            codex_legacy_attempt = codex_new / "review-1"
+            codex_legacy_attempt.mkdir()
+            (codex_legacy_attempt / "status.json").write_text(json.dumps({"terra": True}))
+            workflow.check_review(codex_legacy_attempt, "codex", repo, "head-before-step", approved)
+
     def test_cleanup_requires_full_checks_and_three_person_review_before_commit(self):
         with TemporaryDirectory(prefix="antigravity-cleanup-gate-") as temp:
             root = Path(temp)

@@ -122,6 +122,8 @@ class Distribution(unittest.TestCase):
             self.assertEqual([entry.name for entry in skills.iterdir()], ["plan-review"])
             package = skills / "plan-review"
             if target == "codex":
+                for agent in ("astra-reviewer.toml", "sol-reviewer.toml", "terra-reviewer.toml"):
+                    self.assertTrue((self.dist / target / "agents" / agent).is_file())
                 source = self.workspace / "design.md"
                 source.write_text("要件と設計の確認")
                 result = run(sys.executable, "-I", "-S", "-B", package / "scripts/review.py",
@@ -167,7 +169,11 @@ class Distribution(unittest.TestCase):
             config = tomllib.loads(agent.read_text())
             self.assertEqual(config["name"], agent.stem)
             self.assertRegex(config["model"], r"^gpt-[a-z0-9.-]+$")
-            self.assertEqual(config["model_reasoning_effort"], "max")
+            if agent.stem.endswith("-reviewer"):
+                self.assertEqual(config["model_reasoning_effort"], "high")
+                self.assertEqual(config["sandbox_mode"], "read-only")
+            else:
+                self.assertEqual(config["model_reasoning_effort"], "max")
 
     def test_antigravity_packages_all_skills_in_open_skill_format(self):
         packages = sorted((self.dist / "antigravity/skills").glob("*/SKILL.md"))

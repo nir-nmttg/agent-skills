@@ -75,7 +75,7 @@ for f in "$repo_root"/dist/claude-code/skills/*/SKILL.md "$repo_root"/dist/codex
   printf '%-6s %3d/%d  %s%s\n' "$kind" "${#desc}" "$limit" "$name" "$mark"
 done
 
-# サブエージェントの description は Agent ツールの一覧として毎回読み込まれる。スキルから呼ぶ専用なので短くする
+# サブエージェントの description はツールの一覧として毎回読み込まれる。スキルから呼ぶ専用なので短くする
 agent_context=0
 for f in "$repo_root"/dist/claude-code/agents/*.md; do
   [[ -f "$f" ]] || continue
@@ -100,6 +100,32 @@ for f in "$repo_root"/dist/claude-code/agents/*.md; do
   fi
   printf '%-6s %3d/%d  %s%s\n' agent "${#desc}" "$manual_limit" "claude-agent/$file_name" "$mark"
 done
-echo "自動選択用 description の合計: Claude ${claude_context} 文字 / Codex ${codex_context} 文字 / Antigravity ${antigravity_context} 文字 / Claude のサブエージェント ${agent_context} 文字"
+codex_agent_context=0
+for f in "$repo_root"/dist/codex/agents/*.toml; do
+  [[ -f "$f" ]] || continue
+  file_name=$(basename "$f" .toml)
+  IFS=$'\t' read -r agent_name model desc < <(python3 -c '
+import sys, tomllib
+with open(sys.argv[1], "rb") as stream:
+    data = tomllib.load(stream)
+print("\t".join(str(data.get(k, "")).replace("\t", " ").replace("\n", " ") for k in ("name", "model", "description")))
+' "$f")
+  codex_agent_context=$((codex_agent_context + ${#desc}))
+  mark=""
+  if (( ${#desc} > manual_limit )); then
+    mark+="  ← 上限超え"
+    over=1
+  fi
+  if [[ "$agent_name" != "$file_name" ]]; then
+    mark+="  ← name（${agent_name:-なし}）がファイル名と違う"
+    over=1
+  fi
+  if [[ ! "$model" =~ ^gpt-[a-z0-9.-]+$ ]]; then
+    mark+="  ← model がフルのモデル ID ではない（${model:-なし}）"
+    over=1
+  fi
+  printf '%-6s %3d/%d  %s%s\n' agent "${#desc}" "$manual_limit" "codex-agent/$file_name" "$mark"
+done
+echo "自動選択用 description の合計: Claude ${claude_context} 文字 / Codex ${codex_context} 文字 / Antigravity ${antigravity_context} 文字 / Claude のサブエージェント ${agent_context} 文字 / Codex のサブエージェント ${codex_agent_context} 文字"
 
 exit "$over"

@@ -281,7 +281,8 @@ def check_review(record, client, repo, head, approved):
         raise ValueError(f"未対応のレビュー記録形式です: {client}")
     if report.is_file() or not report.is_dir():
         raise ValueError("レビュー結果のstatus.jsonまたはCodexレビュー結果フォルダを指定してください")
-    review = read_json(report.parent / "review.json")
+    review_file = report / "review.json" if (report / "review.json").is_file() else report.parent / "review.json"
+    review = read_json(review_file)
     expected = {
         "kind": "implementation-review", "repo": str(repo), "head": head,
         "staged": approved["tree"], "working": approved["working"], "live": True,

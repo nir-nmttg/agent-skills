@@ -161,20 +161,19 @@ scripts/link-skills.sh --context-1m
 
 | 前提 | 使う場面 |
 | --- | --- |
-| `codex` のログイン | Codex の通常レビュー |
+| Astra・Sol・Terra・Luna を指定できるサブエージェント | Codex の通常レビューと探索・実装・確認の委任 |
 | Google AI Ultra とログイン済みの `agy` | Antigravity の Neon・Hydrogen・Carbon の利用 |
 | Fable・Opus を利用できる Claude Code | Claude Code の通常レビュー |
 | `perl` | Claude Code のクロスレビュー、実装の委任、一括整備 |
 | `jq` | Claude Code の Haiku への実装委任 |
 | Git と Python 3.9 以降 | 3 製品のレビュー、Codex・Antigravity の実装・確認の委任 |
-| GPT-6 Luna を指定できるサブエージェント | Codex の探索・実装・確認の委任 |
 | メインセッションが auto モードであること | Claude Code で実装を Haiku に委任するとき |
 
 #### スキル固有の前提
 
 | 前提 | 使う場面 |
 | --- | --- |
-| 追加する担当の CLI・認証 | Omni レビューの接続確認と実行（GPT は Codex、Carbon・Neon は `agy`、他製品から使う Fable・Opus は Claude Code CLI） |
+| 追加する担当の CLI・認証 | Omni レビューの接続確認と実行（他製品から使う GPT は Codex CLI、Carbon・Neon は `agy`、他製品から使う Fable・Opus は Claude Code CLI） |
 | Python 3.11 以降 | `--context-1m` での設定、原稿からの配布物生成・照合 |
 | `gh` のログイン | gh-todo、whats-next の PR 確認、CI のログ確認 |
 | 現在の会話名を読み書きできるデスクトップ環境 | session-status-emoji |
