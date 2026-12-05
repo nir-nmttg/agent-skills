@@ -115,8 +115,7 @@ git sparse-checkout add '/.agent-skills-root' '/.gitignore' '/scripts/' '/dist/t
 
 - `CLAUDE_CONFIG_DIR` は Claude Code のスキル・サブエージェント・共通ルールのリンク先を指定する。\
   `CODEX_HOME` は Codex のサブエージェント・共通ルール（`AGENTS.md`）の配置先を指定する。\
-  既存の `~/.codex/AGENTS.md` がある場合は `--rules` を付けて実行するとマーカー区間だけを追記・更新する。\
-  `--context-1m` を使う場合は、設定ファイルも指定したディレクトリに置く。
+  既存の `~/.codex/AGENTS.md` がある場合は `--rules` を付けて実行するとマーカー区間だけを追記・更新する。
 - Git checkout では追跡済みの製品ファイル、アーカイブでは同梱の `files.txt` をもとに、配布物が揃っていることを確かめてリンクする。\
   同名のファイルや管理外のリンクはそのまま保つ。
 - スキルの追加・改名・削除後は再実行する。\
@@ -134,25 +133,6 @@ Antigravity の Root にはセッションで選んだモデル（Neon、Carbon 
 アプリの標準 Orchestrator では **Settings → Models → Orchestrator Settings** で Planner を選び、Executor の Hydrogen と推論レベルを揃える。\
 CLI v1.5.14 以降では `/model` の Orchestrator で設定できる。\
 [公式の CLI 導入手順](https://antigravity.google/docs/getting-started) に従って Google AI Ultra の個人アカウントでログインし、`agy models` で提供モデルを確認する。
-
-</details>
-
-<details>
-<summary>1M コンテキストを設定する</summary>
-
-Python 3.11 以降が使える環境で実行する。\
-片方だけ設定する場合は `--claude` または `--codex` を併用する。
-
-```bash
-scripts/link-skills.sh --context-1m
-```
-
-| 環境 | 設定ファイル | 設定値 |
-| --- | --- | --- |
-| Claude Code | `~/.claude/settings.json` | 自動圧縮ウィンドウの既定値は 100 万トークン |
-| Codex | `~/.codex/config.toml` | コンテキスト枠は 100 万トークン、自動圧縮のしきい値は 90 万トークン |
-
-実際に使える枠はモデルに依存し、Claude Code のモデル別設定や管理設定があれば優先される。
 
 </details>
 
@@ -175,7 +155,7 @@ scripts/link-skills.sh --context-1m
 | 前提 | 使う場面 |
 | --- | --- |
 | 追加する担当の CLI・認証 | 複数モデルでのレビューの接続確認と実行（他製品から使う GPT は Codex CLI、Carbon・Neon は `agy`、他製品から使う Fable・Opus は Claude Code CLI） |
-| Python 3.11 以降 | `--context-1m` での設定、原稿からの配布物生成・照合 |
+| Python 3.11 以降 | 原稿からの配布物生成・照合 |
 | `gh` のログイン | gh-todo、whats-next の PR 確認、CI のログ確認 |
 | 現在の会話名を読み書きできるデスクトップ環境 | session-status-emoji |
 | 操作可能なブラウザ（Antigravity CLI は Chrome） | verify-web-ui |

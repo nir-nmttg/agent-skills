@@ -2,17 +2,12 @@
 """配布 target 単位の link-skills.sh の契約を一時 checkout で確認する。"""
 from __future__ import annotations
 
-import errno
-import json
 import os
 from pathlib import Path
 import shutil
-import stat
-import struct
 import subprocess
 import sys
 import tempfile
-import tomllib
 from typing import Optional
 import unittest
 
@@ -32,7 +27,7 @@ class ProductLinkTests(unittest.TestCase):
 
         scripts = self.root / "scripts"
         scripts.mkdir()
-        for name in ("link-skills.sh", "dist-common.sh", "configure-context.py", "configure-rules.py", "update-skills.sh"):
+        for name in ("link-skills.sh", "dist-common.sh", "configure-rules.py", "update-skills.sh"):
             shutil.copy2(REPO_ROOT / "scripts" / name, scripts / name)
         (self.root / ".agent-skills-root").write_text("root marker\n", encoding="utf-8")
         (self.root / "dist").mkdir()
@@ -141,8 +136,7 @@ class ProductLinkTests(unittest.TestCase):
         self.assertTrue(path.is_symlink(), f"expected symlink: {path}")
         self.assertEqual(os.readlink(path), str(target.resolve()))
 
-    def test_default_install_links_both_products_without_the_context_helper(self) -> None:
-        (self.root / "scripts/configure-context.py").unlink()
+    def test_default_install_links_both_products(self) -> None:
         result = self.run_linker()
         self.assertEqual(result.returncode, 0, result.stderr)
         self.link_is(self.claude_config / "skills/japanese-report", self.root / "dist/claude-code/skills/japanese-report")
@@ -209,83 +203,29 @@ class ProductLinkTests(unittest.TestCase):
         self.link_is(self.home / ".gemini/config/skills/japanese-report", self.root / "dist/antigravity/skills/japanese-report")
 
     def test_multiple_product_options_are_rejected_before_installing(self) -> None:
-        result = self.run_linker("--claude", "--codex", "--context-1m")
+        result = self.run_linker("--claude", "--codex", "--rules")
         self.assertEqual(result.returncode, 2)
         self.assertFalse(self.claude_config.exists())
         self.assertFalse(self.codex_home.exists())
 
-    def test_context_option_rejects_a_conflicting_product_alias(self) -> None:
+    def test_rules_option_rejects_a_conflicting_product_alias(self) -> None:
         targets = self.root / "dist/targets.tsv"
-        targets.write_text(targets.read_text().replace("codex\tcodex\t-", "codex\tcontext-1m\t-"))
+        targets.write_text(targets.read_text().replace("codex\tcodex\t-", "codex\trules\t-"))
 
-        result = self.run_linker("--context-1m")
+        result = self.run_linker("--rules")
         self.assertNotEqual(result.returncode, 0)
         self.assertIn("導入オプションと重複", result.stderr)
         self.assertFalse(self.claude_config.exists())
         self.assertFalse(self.codex_home.exists())
 
-    def test_context_option_configures_both_products_in_the_default_directories(self) -> None:
-        result = self.run_linker("--context-1m", overrides={"CODEX_HOME": "", "CLAUDE_CONFIG_DIR": ""})
-        self.assertEqual(result.returncode, 0, result.stderr)
-        codex = self.home / ".codex/config.toml"
-        claude = self.home / ".claude/settings.json"
-        self.assertEqual(tomllib.loads(codex.read_text()), {
-            "model_context_window": 1000000,
-            "model_auto_compact_token_limit": 900000,
-        })
-        self.assertEqual(json.loads(claude.read_text()), {"autoCompactWindow": 1000000})
-        self.assertEqual(stat.S_IMODE(codex.stat().st_mode), 0o600)
-        self.assertEqual(stat.S_IMODE(claude.stat().st_mode), 0o600)
-
-    def test_existing_settings_survive_install_and_repeat_install_is_a_noop(self) -> None:
-        self.codex_home.mkdir()
-        self.claude_config.mkdir()
-        codex = self.base / "shared-config.toml"
-        codex_text = (
-            '# Default model\n'
-            'model = "gpt-6.2-sol"\n'
-            'model_instructions = """\nmodel_context_window = 200_000\n"""\n'
-            '"model_context_window" = 200_000 # old limit\n'
-            '[profiles.small]\nmodel_context_window = 100000\n'
-        )
-        codex.write_text(codex_text)
-        codex.chmod(0o640)
-        config_link = self.codex_home / "config.toml"
-        config_link.symlink_to(codex)
-        claude = self.claude_config / "settings.json"
-        claude_settings = {
-            "model": "sonnet",
-            "modelSettings": {"claude-sonnet-5": {"autoCompactWindow": 500000}},
-            "env": {"MY_SETTING": "日本語"},
-            "autoCompactWindow": 200000,
-        }
-        claude.write_text(json.dumps(claude_settings))
-
-        first = self.run_linker("--all", "--context-1m")
-        self.assertEqual(first.returncode, 0, first.stderr)
-        self.assertTrue(config_link.is_symlink())
-        self.assertEqual(os.readlink(config_link), str(codex))
-        self.assertEqual(stat.S_IMODE(codex.stat().st_mode), 0o640)
-        self.assertEqual(codex.read_text(), "model_auto_compact_token_limit = 900000\n" + codex_text.replace(
-            '"model_context_window" = 200_000', '"model_context_window" = 1000000'
-        ))
-        self.assertEqual(json.loads(claude.read_text()), dict(claude_settings, autoCompactWindow=1000000))
-        before = (codex.stat().st_ino, claude.stat().st_ino)
-        second = self.run_linker("--all", "--context-1m")
-        self.assertEqual(second.returncode, 0, second.stderr)
-        self.assertNotIn("configured", second.stdout)
-        self.assertEqual((codex.stat().st_ino, claude.stat().st_ino), before)
-
-    def test_invalid_configuration_blocks_only_install_with_context_option(self) -> None:
+    def test_removed_context_option_is_rejected_and_normal_install_ignores_invalid_user_config(self) -> None:
         self.codex_home.mkdir()
         broken = self.codex_home / "config.toml"
         broken.write_text("[broken\n")
 
-        result = self.run_linker("--all", "--context-1m")
-        self.assertNotEqual(result.returncode, 0)
-        self.assertIn("config.toml", result.stderr)
+        rejected = self.run_linker("--context-1m")
+        self.assertEqual(rejected.returncode, 2)
         self.assertEqual(broken.read_text(), "[broken\n")
-        self.assertFalse((self.claude_config / "settings.json").exists())
         self.assertFalse((self.claude_config / "skills").exists())
         self.assertFalse((self.home / ".agents/skills").exists())
 
@@ -294,51 +234,6 @@ class ProductLinkTests(unittest.TestCase):
         self.assertEqual(broken.read_text(), "[broken\n")
         self.assertFalse((self.claude_config / "settings.json").exists())
         self.link_is(self.home / ".agents/skills/gh-todo", self.root / "dist/codex/skills/gh-todo")
-
-    def test_read_only_configuration_is_not_replaced(self) -> None:
-        self.claude_config.mkdir()
-        config = self.claude_config / "settings.json"
-        config.write_text("{}\n")
-        config.chmod(0o444)
-
-        result = self.run_linker("--claude", "--context-1m")
-        self.assertNotEqual(result.returncode, 0)
-        self.assertIn("書き込めません", result.stderr)
-        self.assertEqual(config.read_text(), "{}\n")
-        self.assertFalse((self.claude_config / "skills").exists())
-
-        config.chmod(0o600)
-        config.write_text('{"autoCompactWindow": 1000000}\n')
-        config.chmod(0o444)
-        result = self.run_linker("--claude", "--context-1m")
-        self.assertEqual(result.returncode, 0, result.stderr)
-
-    @unittest.skipUnless(sys.platform.startswith("linux"), "Linux の POSIX ACL を確認する")
-    def test_install_preserves_existing_config_acl(self) -> None:
-        self.claude_config.mkdir()
-        config = self.claude_config / "settings.json"
-        config.write_text("{}\n")
-        # Linux ACL v2: 所有グループへの読み取りを外し、特定ユーザーだけに許可する。
-        unspecified = 0xFFFFFFFF
-        acl = struct.pack("<I", 2) + b"".join(struct.pack("<HHI", *entry) for entry in (
-            (0x01, 6, unspecified),  # USER_OBJ
-            (0x02, 4, 65534),        # USER
-            (0x04, 0, unspecified),  # GROUP_OBJ
-            (0x10, 4, unspecified),  # MASK
-            (0x20, 0, unspecified),  # OTHER
-        ))
-        name = "system.posix_acl_access"
-        try:
-            os.setxattr(config, name, acl)
-        except OSError as error:
-            if error.errno != errno.ENOTSUP:
-                raise
-            self.skipTest("一時ファイルのファイルシステムが POSIX ACL に対応していない")
-
-        result = self.run_linker("--claude", "--context-1m")
-        self.assertEqual(result.returncode, 0, result.stderr)
-        self.assertEqual(os.getxattr(config, name), acl)
-        self.assertEqual(json.loads(config.read_text()), {"autoCompactWindow": 1000000})
 
     def test_registered_alias_only_links_that_product(self) -> None:
         targets = self.root / "dist/targets.tsv"
@@ -349,10 +244,9 @@ class ProductLinkTests(unittest.TestCase):
         self.git("add", "dist/targets.tsv")
         self.git("commit", "-qm", "register custom alias")
 
-        result = self.run_linker("--context-1m", "--codex-local")
+        result = self.run_linker("--codex-local")
         self.assertEqual(result.returncode, 0, result.stderr)
         self.link_is(self.home / ".agents/skills/gh-todo", self.root / "dist/codex/skills/gh-todo")
-        self.assertEqual(tomllib.loads((self.codex_home / "config.toml").read_text())["model_context_window"], 1000000)
         self.assertFalse(self.claude_config.exists())
 
     def test_existing_nonmanaged_links_and_files_are_preserved(self) -> None:
@@ -499,13 +393,12 @@ class ProductLinkTests(unittest.TestCase):
         ln.chmod(0o755)
         path = str(bin_dir) + os.pathsep + os.environ["PATH"]
 
-        failed = self.run_linker("--claude", "--context-1m", overrides={"PATH": path, "FAIL_LINK": "1"})
+        failed = self.run_linker("--claude", overrides={"PATH": path, "FAIL_LINK": "1"})
         self.assertNotEqual(failed.returncode, 0)
         self.assertNotIn("added   japanese-report", failed.stdout)
         self.assertFalse((self.claude_config / "skills/japanese-report").is_symlink())
-        self.assertFalse((self.claude_config / "settings.json").exists())
 
-        retried = self.run_linker("--claude", "--context-1m")
+        retried = self.run_linker("--claude")
         self.assertEqual(retried.returncode, 0, retried.stderr)
         self.link_is(self.claude_config / "skills/japanese-report", self.root / "dist/claude-code/skills/japanese-report")
 
