@@ -13,8 +13,8 @@ Claude Code・Codex・Antigravity 向けの汎用スキルを管理する。特�
 | パッシブスキル発動ルール | `rules/passive-skills.md` | `dist/<製品>/rules/agent-skills.md` |
 
 - `definition.md` の先頭を `+++` で囲み、TOML で `name`、`description`、`invocation`（`auto` / `manual`）を書く。共通原稿にはそのスキルに共通の判断を一度だけ書く。製品別の実行章を使う場合だけ `{{execution}}` を末尾の独立した行に一つ置く。
-- `targets/<製品>/skills/<名前>/execution.md` の先頭見出しは `targets/<製品>/target.toml` の `display_name` に合わせた `## <display_name> での実行` に統一する。Codex・Antigravity のスクリプト参照はスキルディレクトリ基準の相対パス `scripts/<ファイル名>` に統一し、`<このスキル>`・`<review.py>`・`$SKILL_DIR`・`./scripts/` などの修飾付き表記を使わない。リファレンス参照は全環境で Markdown リンク `[ラベル](references/<ファイル名>.md)` に統一し、バッククォート参照を使わない。
-- ホスト（サンドボックス外）実行が必要なコマンドは `host_commands = ["scripts/..."]` で宣言する（共通は `definition.md`、製品固有のみ `settings.toml`、重複禁止）。`targets/<製品>/target.toml` に `host_execution_note`（`{commands}` を含む 1 行）が定義されている製品だけ、生成時に実行章の末尾へ自動追記する。
+- `targets/<製品>/skills/<名前>/execution.md` の先頭見出しは `targets/<製品>/target.toml` の `display_name` に合わせた `## <display_name> での実行` に統一する。Codex・Antigravity のホスト実行コマンドは専用 CLI `agent-skills <サブコマンド>` に統一し（`check-skills`・`update-skills` の `PATH` 未解決時フォールバックと非ホストの `scripts/rename-files.py` を除く）、スキル相対スクリプト参照は `scripts/<ファイル名>` に統一して `<このスキル>`・`<review.py>`・`$SKILL_DIR`・`./scripts/` などの修飾付き表記を使わない。リファレンス参照は全環境で Markdown リンク `[ラベル](references/<ファイル名>.md)` に統一し、バッククォート参照を使わない。
+- ホスト（サンドボックス外）実行が必要なコマンドは `host_commands = ["scripts/..."]` で宣言する（共通は `definition.md`、製品固有のみ `settings.toml`、重複禁止）。`targets/<製品>/target.toml` に `host_execution_note`（`{commands}` を含む 1 行）が定義されている製品だけ、生成時に実行章の末尾へ自動追記する。`cli_host_commands = true` を設定した製品（Antigravity・Codex）では、`build-skills.py` の `CLI_COMMANDS` を通じて `agent-skills <サブコマンド>` 表記へ自動変換し、対象製品一覧を `dist/cli-targets.txt` へ生成する。
 - 複数スキルで共有するルートの資料は `references = ["資料名.md"]`、同じ製品で必要な別スキルは `requires = ["スキル名"]` で宣言する。製品ごとの追加依存は `settings.toml` に書き（`definition.md` と重複させない）、必要なサブエージェントは `agents` に定義のファイル名を列挙する。共用スクリプトは `shared_scripts`（リポジトリ直下の `scripts/`）または `target_scripts`（製品の `scripts/`）にファイル名を列挙する。製品内の複数スキルで使う資料は `targets/<製品>/references/` に置き、`target_references` に列挙する（レビュー手順は `review-workflow.md`・`reviewers.md`、Antigravity の Hydrogen 規約は `hydrogen.md`）。生成時に依存・規約を検査して必要な資材だけを同梱し、CI で配布物を再生成して照合する。導入時は選択した製品一式の展開を確認し、スキル間の依存は再解決しない。
 - 登録済み製品は `targets/<製品>/target.toml` の配置・配布形式を使う。対象を絞る場合は `include_skills` にスキル名を列挙し、必須依存を含める。メイン checkout の `dist/<製品>/{skills,agents,rules}/` をユーザーのディレクトリにリンクする（Codex のルールは `~/.codex/AGENTS.md` が未作成ならリンク、既存ファイルがある場合は `--rules` でマーカー区間を更新）。
 - Claude Code と Antigravity は `/スキル名`、Codex は `$スキル名` で呼ぶ。`manual` から Claude Code・Antigravity の `disable-model-invocation: true` と Codex の `policy.allow_implicit_invocation: false` を生成する。
@@ -53,9 +53,9 @@ Claude Code・Codex・Antigravity 向けの汎用スキルを管理する。特�
 
 - 繰り返し使う定型処理は各スキルの `scripts/` にまとめる。短い指示だけで完結するスキルに不要なスクリプトや補助ファイルを増やさない。
 - 複数製品で使う同じスキルの処理は `skills/<名前>/scripts/` に、複数スキルで使う処理はルートの `scripts/` に置く。
-- Claude 用のスクリプトは `${CLAUDE_SKILL_DIR}/scripts/...` で参照し、実行に必要なコマンドだけを `allowed-tools` に指定する。Codex・Antigravity 用はスキルからの相対パスで参照する。
+- Claude 用のスクリプトは `${CLAUDE_SKILL_DIR}/scripts/...` で参照し、実行に必要なコマンドだけを `allowed-tools` に指定する。Codex・Antigravity 用のホスト実行コマンドは専用 CLI `agent-skills <サブコマンド>` を使い、非ホストスクリプトのみスキルからの相対パスで参照する。ホストスクリプトを新設・改名する場合は、`scripts/build-skills.py` の `CLI_COMMANDS` と `scripts/agent-skills-dispatch.py` の `SUBCOMMANDS` を同時に更新する（生成時に機械照合される）。
 - レポートなどの実行結果を保存する場合は、このリポジトリの `artifacts/<skill-name>/<product>/`（gitignore 済み。製品に依らないスキルは `artifacts/<skill-name>/`）へ置く。対象プロジェクトを編集するスキルは依頼された対象へ変更する。
-- 保存先を求めるスクリプトは自身の物理パスを基準に `.agent-skills-root` を探し、ユーザー用ディレクトリのシンボリックリンク経由でも同じ場所を使う。
+- 保存先を求めるスクリプトは自身の物理パスを基準に `.agent-skills-root`（またはスナップショット内 `.agent-skills-checkout`）を 1 パスで探し、ユーザー用ディレクトリのシンボリックリンク経由やランタイムスナップショット経由でも同じ場所を使う。
 
 ## 変更時の確認
 
@@ -71,5 +71,5 @@ Claude Code・Codex・Antigravity 向けの汎用スキルを管理する。特�
   - 表には、できること（1 文）と、パッシブスキルだけ短い使う場面を書く。スキルは名前だけを書き（`/` や `$` を付けるとパスや変数に見えるため、呼び出し方は表の前の文で示す）、使い方の例は載せず、細かい条件・オプションは SKILL.md に任せる。新しい前提は「導入と更新」の「使う機能ごとの前提を確認する」にある 2 つの表（「自動のレビュー・委任で使う前提」と「スキル固有の前提」）のどちらかに足す。
 - README.md の表の外の文章は「。」ごとに改行し、表示でも改行されるよう、段落の途中の行末に `\` を付ける（リストの続きの行は字下げを揃える）。
 - 全体を展開した checkout で Python 3.11 以降の `python3 scripts/build-skills.py --write` を実行し、生成物も含めて `--check`、`scripts/check-descriptions.sh`、`python3 -B -m unittest discover -s scripts/tests -v`、`git diff --check` を実行する。スクリプトを変えた場合は構文と変更した動作も確認する。
-- 追加・改名・削除後のリンク更新は `scripts/link-skills.sh` で Claude Code と Codex、`--antigravity` で Antigravity、`--all` で全製品のリンクを更新する。サブエージェントの定義も `~/.claude/agents/` または `~/.codex/agents/` にリンクする（`CLAUDE_CONFIG_DIR` / `CODEX_HOME` があればその配下）。原稿の変更は `--write` で配布物を更新するとリンク先にも反映される。
-- リンクコマンドの、別の場所の同名ファイル・有効なリンクを上書きしない動作と、worktree からの実行を断る動作を維持する。
+- 追加・改名・削除後のリンク更新は `scripts/link-skills.sh` で Claude Code と Codex、`--antigravity` で Antigravity、`--all` で全製品のリンクを更新する。サブエージェントの定義も `~/.claude/agents/` または `~/.codex/agents/` にリンクする（`CLAUDE_CONFIG_DIR` / `CODEX_HOME` があればその配下）。Antigravity・Codex を含む導入では `${XDG_DATA_HOME:-~/.local/share}/agent-skills/runtime/` にスナップショットを作成し `${AGENT_SKILLS_BIN_DIR:-~/.local/bin}/agent-skills` へリンクする（CLI 側はスナップショットから実行されるため、`build-skills.py --write` 後は `scripts/link-skills.sh` の再実行が必要。既定ブランチ外・`scripts/` や `dist/` が dirty な状態では既定で拒否され、開発確認時は `--allow-dirty` を明示指定する）。
+- リンクコマンドの、別の場所の同名ファイル・有効なリンクを上書きしない動作（CLI 入口 `${AGENT_SKILLS_BIN_DIR:-~/.local/bin}/agent-skills` の他者実体衝突時は導入全体を非ゼロ終了で停止）、別 checkout のランタイム保護（旧 checkout 不在時は `--takeover-runtime` で引き継ぎ）、worktree からの実行を断る動作を維持する。

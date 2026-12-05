@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """共通原稿と対象製品の定義から dist を生成・照合する（保守用）。"""
 import argparse
+import ast
 import filecmp
 import json
 import os
@@ -34,6 +35,44 @@ BACKTICK_REFERENCE_RE = re.compile(r"`(?:(?:\.\./)+[a-z0-9-]+/)?references/[a-zA
 ENV_VAR_RE = re.compile(r"[A-Z][A-Z0-9_]*_(?:HOME|CONFIG_DIR)")
 LOCATION_PATH_RE = re.compile(r"\.?[a-z][a-z0-9-]*(?:/\.?[a-z][a-z0-9-]*)*")
 RULES_SUBDIR_RE = re.compile(r"\.?[A-Za-z0-9][A-Za-z0-9_.-]*(?:/\.?[A-Za-z0-9][A-Za-z0-9_.-]*)*")
+CLI_COMMANDS = {
+    "scripts/workflow.py": "agent-skills workflow",
+    "scripts/review.py": "agent-skills review",
+    "scripts/omni_review.py": "agent-skills configure-reviews",
+    "scripts/probe.py": "agent-skills probe-reviews",
+    "scripts/worktree.py": "agent-skills worktree",
+    "scripts/changes.py": "agent-skills changes",
+    "scripts/check.sh": "agent-skills check-skills {target_id}",
+    "scripts/update.sh": "agent-skills update-skills {target_id}",
+    "scripts/github-todo.sh": "agent-skills list-github-todos",
+    "scripts/git-pr-state.sh": "agent-skills git-pr-state",
+    "scripts/run_hydrogen.py": "agent-skills hydrogen",
+    "scripts/new-rename-files-run.sh": "agent-skills rename-run",
+}
+CLI_FALLBACK_ALLOWED = {
+    "check-skills": {"scripts/check.sh"},
+    "update-skills": {"scripts/update.sh"},
+}
+CLI_SHARED_ASSET_SKILLS = ("review-plan", "review-changes", "review-architecture")
+CLI_FORBIDDEN_SYNTAX_RE = re.compile(
+    r"&&|\|\||;|\||[<>]|`|\$\(|\$\{|\$[A-Za-z_@*#?0-9]|\{[^}\s]*,[^}\s]*\}|&\s*$"
+)
+
+
+def load_dispatch_subcommands():
+    """scripts/agent-skills-dispatch.py の SUBCOMMANDS 定義を AST から安全に読み取る。"""
+    dispatch_file = ROOT / "scripts/agent-skills-dispatch.py"
+    if not dispatch_file.is_file():
+        raise ValueError(f"ディスパッチャが見つかりません: {dispatch_file}")
+    tree = ast.parse(dispatch_file.read_text(encoding="utf-8"), filename=str(dispatch_file))
+    for node in tree.body:
+        if isinstance(node, ast.Assign):
+            for target in node.targets:
+                if isinstance(target, ast.Name) and target.id == "SUBCOMMANDS":
+                    value = ast.literal_eval(node.value)
+                    if isinstance(value, dict):
+                        return value
+    raise ValueError(f"{dispatch_file}: SUBCOMMANDS 定義が見つかりません")
 
 
 def commands_list(value, label):
@@ -142,6 +181,90 @@ def copy_resources(directory, destination):
             copy_file(file, destination / relative)
 
 
+def validate_cli_markdown(text, label, allowed_direct_scripts=()):
+    """cli_host_commands 対象文書で旧ホスト直接参照とプレフィックス承認阻害構文を検査する。"""
+    allowed = set(allowed_direct_scripts)
+    for script_rel in CLI_COMMANDS:
+        if script_rel in allowed:
+            continue
+        pattern = r"(?<![A-Za-z0-9_./-])" + re.escape(script_rel) + r"(?![A-Za-z0-9_.-])"
+        if re.search(pattern, text):
+            raise ValueError(f"{label}: CLI 移行済みのためホストスクリプト直接参照 '{script_rel}' を使わないでください")
+
+    in_fence = False
+    fence_marker = ""
+    pending = ""
+    for raw_line in text.splitlines():
+        stripped = raw_line.strip()
+        if not in_fence:
+            match = re.match(r"^(`{3,}|~{3,})", stripped)
+            if match:
+                in_fence = True
+                fence_marker = match.group(1)[0] * len(match.group(1))
+                pending = ""
+            continue
+        if stripped.startswith(fence_marker) and set(stripped) == {fence_marker[0]}:
+            if pending:
+                _check_cli_command_line(pending, label)
+                pending = ""
+            in_fence = False
+            fence_marker = ""
+            continue
+        if stripped.endswith("\\") and not stripped.endswith("\\\\"):
+            pending = (pending + " " + stripped[:-1].rstrip()).strip()
+            continue
+        logical = (pending + " " + stripped).strip() if pending else stripped
+        pending = ""
+        if logical:
+            _check_cli_command_line(logical, label)
+    if pending:
+        _check_cli_command_line(pending, label)
+
+
+def _strip_optional_bracket_pipes(line):
+    """[opt1 | opt2] 形式のヘルプ排他表記内の ' | ' だけを空白に置換する。"""
+    result = []
+    depth = 0
+    i = 0
+    n = len(line)
+    while i < n:
+        ch = line[i]
+        if ch == "[":
+            depth += 1
+            result.append(ch)
+            i += 1
+        elif ch == "]" and depth > 0:
+            depth -= 1
+            result.append(ch)
+            i += 1
+        elif depth > 0 and line[i : i + 3] == " | ":
+            result.append("   ")
+            i += 3
+        else:
+            result.append(ch)
+            i += 1
+    return "".join(result)
+
+
+def _check_cli_command_line(line, label):
+    if line.startswith("#"):
+        return
+    if not re.search(r"(?<![A-Za-z0-9_.-])agent-skills(?![A-Za-z0-9_.-])", line):
+        return
+    first_token = line.split(None, 1)[0]
+    if first_token != "agent-skills":
+        raise ValueError(
+            f"{label}: agent-skills 呼び出し行は先頭を 'agent-skills' にしてください（ラッパーや変数代入不可）: {line}"
+        )
+    cleaned = re.sub(r"<[^>\s]+>", "PLACEHOLDER", line)
+    cleaned = _strip_optional_bracket_pipes(cleaned)
+    bad = CLI_FORBIDDEN_SYNTAX_RE.search(cleaned)
+    if bad:
+        raise ValueError(
+            f"{label}: プレフィックス承認を阻害する構文 '{bad.group(0)}' が agent-skills 呼び出し行に含まれています: {line}"
+        )
+
+
 def render_execution(body, name, target_config, target, kind, execution, host_cmds):
     """execution.md の規約を検査し、{{execution}} スロットへ差し込んだ本文を返す。"""
     lines = body.splitlines()
@@ -167,9 +290,20 @@ def render_execution(body, name, target_config, target, kind, execution, host_cm
         bad_script = BAD_RELATIVE_SCRIPT_RE.search(section)
         if bad_script:
             raise ValueError(f"{execution}: スクリプト参照はスキル相対の scripts/<ファイル名> に統一してください: {bad_script.group(0)}")
+    use_cli = bool(target_config.get("cli_host_commands"))
+    if use_cli:
+        validate_cli_markdown(section, str(execution), CLI_FALLBACK_ALLOWED.get(name, ()))
     host_note = target_config.get("host_execution_note")
     if host_note and host_cmds:
-        formatted = "・".join(f"`{cmd}`" for cmd in host_cmds)
+        if use_cli:
+            converted = []
+            for cmd in host_cmds:
+                if cmd not in CLI_COMMANDS:
+                    raise ValueError(f"{name}/{target.name}: CLI_COMMANDS に未登録の host_commands です: {cmd}")
+                converted.append(CLI_COMMANDS[cmd].format(target_id=target_config["id"]))
+            formatted = "・".join(f"`{cmd}`" for cmd in converted)
+        else:
+            formatted = "・".join(f"`{cmd}`" for cmd in host_cmds)
         section = section + "\n\n" + host_note.replace("{commands}", formatted)
     return body.replace(SLOT, section)
 
@@ -201,11 +335,11 @@ def render_skill(source, target_config, target, kind, output):
         *commands_list(meta.get("host_commands", []), f"{name}: host_commands"),
         *commands_list(options.get("host_commands", []), f"{options_file}: host_commands"),
     ]
-    body = render_execution(body, name, target_config, target, kind, native / "execution.md", host_cmds)
+    if host_cmds and body.splitlines().count(SLOT) == 0:
+        raise ValueError(f"{name}/{target.name}: host_commands を使うスキルには {SLOT} が必要です")
     dest = output / "skills" / name
     dest.mkdir(parents=True)
     header, ui = make_header(meta, options, kind)
-    (dest / "SKILL.md").write_text(header + "\n" + body + "\n", encoding="utf-8")
     if ui is not None:
         (dest / "agents").mkdir()
         (dest / "agents/openai.yaml").write_text(ui, encoding="utf-8")
@@ -223,13 +357,18 @@ def render_skill(source, target_config, target, kind, output):
     for entry in names(options.get("target_scripts", []), "target_scripts"):
         copy_file(target / "scripts" / entry, dest / "scripts" / entry)
     for entry in names(options.get("target_references", []), "target_references"):
-        copy_file(target / "references" / entry, dest / "references" / entry)
+        ref_src = target / "references" / entry
+        if target_config.get("cli_host_commands"):
+            validate_cli_markdown(ref_src.read_text(encoding="utf-8"), str(ref_src))
+        copy_file(ref_src, dest / "references" / entry)
     for cmd in host_cmds:
         script_rel = cmd.split()[0]
         scripts_root = (dest / "scripts").resolve()
         resolved = (dest / script_rel).resolve()
         if not resolved.is_relative_to(scripts_root) or not resolved.is_file():
             raise ValueError(f"{name}/{target.name}: host_commands の対象スクリプトが scripts/ 内にありません: {script_rel}")
+    body = render_execution(body, name, target_config, target, kind, native / "execution.md", host_cmds)
+    (dest / "SKILL.md").write_text(header + "\n" + body + "\n", encoding="utf-8")
     deps = set(names(meta.get("requires", []), "requires"))
     deps.update(names(options.get("requires", []), "requires"))
     return deps, names(options.get("agents", []), "agents")
@@ -255,7 +394,7 @@ def validate_links(output):
 
 def registry():
     result = {}
-    aliases = {"all", "rules"}
+    aliases = {"all", "rules", "allow-dirty", "takeover-runtime"}
     for config in sorted((ROOT / "targets").glob("*/target.toml")):
         target = read_toml(config)
         key, alias = target["id"], target["alias"]
@@ -268,6 +407,8 @@ def registry():
             note = target["host_execution_note"]
             if not isinstance(note, str) or "{commands}" not in note or "\n" in note:
                 raise ValueError(f"{config}: host_execution_note は {{commands}} を含む1行の文字列で指定してください")
+        if "cli_host_commands" in target and not isinstance(target["cli_host_commands"], bool):
+            raise ValueError(f"{config}: cli_host_commands は真偽値で指定してください")
         result[key] = target
         aliases.add(alias)
     if not result:
@@ -354,15 +495,134 @@ def render(target, output):
     (output / "files.txt").write_text("\n".join(files) + "\n", encoding="utf-8")
 
 
+def validate_cli_shared_parity(stage, targets, chosen, write_mode):
+    """CLI_COMMANDS と dispatch.py SUBCOMMANDS の整合・実体存在・製品間バイト一致を検証する。"""
+    subcommands = load_dispatch_subcommands()
+    cli_subcommand_names = {cmd.split()[1] for cmd in CLI_COMMANDS.values()}
+    dispatch_names = set(subcommands.keys())
+    if cli_subcommand_names != dispatch_names:
+        raise ValueError(
+            "CLI_COMMANDS と agent-skills-dispatch.py の SUBCOMMANDS が一致しません: "
+            f"{sorted(cli_subcommand_names ^ dispatch_names)}"
+        )
+    for script_rel, cli_cmd in CLI_COMMANDS.items():
+        sub_name = cli_cmd.split()[1]
+        _, _, dispatch_rel, _ = subcommands[sub_name]
+        if Path(dispatch_rel).name != Path(script_rel).name:
+            raise ValueError(
+                f"CLI_COMMANDS[{script_rel}] と SUBCOMMANDS[{sub_name}] の対象スクリプト名が一致しません: {dispatch_rel}"
+            )
+
+    cli_ids = [tid for tid, cfg in targets.items() if cfg.get("cli_host_commands")]
+    # include_skills 未設定の CLI 製品では SUBCOMMANDS の全実行先が stage 内に実在することを確認
+    for tid in cli_ids:
+        if tid not in chosen or "include_skills" in targets[tid]:
+            continue
+        prod_stage = stage / tid
+        for name, (_, scope, rel_path, _) in sorted(subcommands.items()):
+            if scope in ("latest", "product") or scope == tid:
+                target_file = prod_stage / rel_path
+                if not target_file.is_file():
+                    raise ValueError(f"{tid}: SUBCOMMANDS[{name}] の実行先が配布物にありません: {rel_path}")
+
+    if len(cli_ids) < 2:
+        return
+    if write_mode and len(chosen) < len(targets):
+        return
+    product_roots = {}
+    for tid in cli_ids:
+        if tid in chosen:
+            product_roots[tid] = stage / tid
+        elif (DIST / tid).is_dir():
+            product_roots[tid] = DIST / tid
+    if len(product_roots) < 2:
+        return
+
+    def target_only_scripts(tid, skill_name):
+        settings = ROOT / "targets" / tid / "skills" / skill_name / "settings.toml"
+        excluded = set()
+        if settings.is_file():
+            opts = read_toml(settings)
+            excluded.update(opts.get("target_scripts", []))
+        return excluded
+
+    shared_skills = sorted(
+        {
+            Path(rel_path).parts[1]
+            for _, scope, rel_path, _ in subcommands.values()
+            if scope == "latest" and len(Path(rel_path).parts) >= 3 and Path(rel_path).parts[0] == "skills"
+        }
+    )
+    for skill_name in shared_skills:
+        present = {
+            tid: root / "skills" / skill_name / "scripts"
+            for tid, root in product_roots.items()
+            if (root / "skills" / skill_name / "scripts").is_dir()
+        }
+        if len(present) < 2:
+            continue
+        file_maps = {}
+        for tid, scripts_dir in present.items():
+            excluded = target_only_scripts(tid, skill_name)
+            file_maps[tid] = {
+                p.relative_to(scripts_dir): p
+                for p in regular_files(scripts_dir)
+                if p.name not in excluded
+            }
+        ordered_ids = sorted(file_maps)
+        base_id = ordered_ids[0]
+        base_files = file_maps[base_id]
+        for other_id in ordered_ids[1:]:
+            other_files = file_maps[other_id]
+            if set(base_files) != set(other_files):
+                raise ValueError(
+                    f"CLI 共通スクリプトの構成が {base_id} と {other_id} で一致しません ({skill_name}): "
+                    f"{sorted(str(p) for p in set(base_files) ^ set(other_files))}"
+                )
+            for rel, base_path in sorted(base_files.items()):
+                if not filecmp.cmp(base_path, other_files[rel], shallow=False):
+                    raise ValueError(
+                        f"CLI 共通スクリプトの内容が {base_id} と {other_id} で一致しません: {skill_name}/scripts/{rel}"
+                    )
+
+    for skill_name in CLI_SHARED_ASSET_SKILLS:
+        present = {
+            tid: root / "skills" / skill_name / "assets"
+            for tid, root in product_roots.items()
+            if (root / "skills" / skill_name / "assets").is_dir()
+        }
+        if len(present) < 2:
+            continue
+        file_maps = {
+            tid: {p.relative_to(assets_dir): p for p in regular_files(assets_dir)}
+            for tid, assets_dir in present.items()
+        }
+        ordered_ids = sorted(file_maps)
+        base_id = ordered_ids[0]
+        base_files = file_maps[base_id]
+        for other_id in ordered_ids[1:]:
+            other_files = file_maps[other_id]
+            if set(base_files) != set(other_files):
+                raise ValueError(
+                    f"CLI 共通 assets の構成が {base_id} と {other_id} で一致しません ({skill_name})"
+                )
+            for rel, base_path in sorted(base_files.items()):
+                if not filecmp.cmp(base_path, other_files[rel], shallow=False):
+                    raise ValueError(
+                        f"CLI 共通 assets の内容が {base_id} と {other_id} で一致しません: {skill_name}/assets/{rel}"
+                    )
+
+
 def inventory(directory, target):
     if target is None:
         return {p.relative_to(directory) for p in regular_files(directory)}
     paths = {p.relative_to(directory) for p in regular_files(directory / target)}
-    registry_file = directory / "targets.tsv"
-    if registry_file.is_symlink():
-        raise ValueError(f"対象一覧には実ファイルを使ってください: {registry_file}")
-    if registry_file.is_file():
-        paths.add(Path("targets.tsv"))
+    for shared_file in ("targets.tsv", "cli-targets.txt"):
+        meta_file = directory / shared_file
+        if meta_file.is_symlink():
+            raise ValueError(f"対象一覧には実ファイルを使ってください: {meta_file}")
+        if meta_file.is_file():
+            paths.add(Path(shared_file))
     return paths
 
 
@@ -384,6 +644,7 @@ def compare(source, dest, write, target):
             previous = list(dest.glob("*/files.txt"))
             if previous:
                 owned.add(Path("targets.tsv"))
+                owned.add(Path("cli-targets.txt"))
             for listing in previous:
                 prefix = listing.parent.relative_to(dest)
                 owned.add(prefix / "files.txt")
@@ -435,8 +696,14 @@ def main():
         stage = Path(temp).resolve()
         catalog = "\n".join(registry_row(t) for t in targets.values()) + "\n"
         (stage / "targets.tsv").write_text(catalog, encoding="utf-8")
+        cli_ids = [t["id"] for t in targets.values() if t.get("cli_host_commands")]
+        (stage / "cli-targets.txt").write_text(
+            ("\n".join(cli_ids) + "\n") if cli_ids else "",
+            encoding="utf-8",
+        )
         for key in chosen:
             render(targets[key], stage / key)
+        validate_cli_shared_parity(stage, targets, chosen, args.write)
         changes = compare(stage, DIST, args.write, args.target)
     for path in changes:
         print(path)

@@ -14,6 +14,10 @@ description: "現在のチャットと作業ツリー・PR を照合し、次に
 
 ## Codex での実行
 
-対象作業の Git checkout を作業ディレクトリとして、このスキルのディレクトリを基準に `scripts/git-pr-state.sh` を Bash で実行する。取得できない項目は未確認として扱う。
+対象作業の Git checkout を作業ディレクトリとして `agent-skills git-pr-state` を実行する。取得できない項目は未確認として扱う。
 
-以下はネットワーク・認証・ホーム配下の設定・Git 一時領域へのアクセスが必要なため、サンドボックス外（ホスト）で実行する: `scripts/git-pr-state.sh`
+```bash
+agent-skills git-pr-state
+```
+
+以下はネットワーク・認証・ホーム配下の設定・Git 一時領域へのアクセスが必要なため、サンドボックス外（ホスト）で実行する: `agent-skills git-pr-state`

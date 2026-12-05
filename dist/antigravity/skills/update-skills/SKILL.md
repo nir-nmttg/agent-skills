@@ -14,10 +14,16 @@ disable-model-invocation: true
 
 ## Antigravity での実行
 
-このスキルのディレクトリを基準に実行する。
+`agent-skills update-skills antigravity` を実行する（メイン checkout の更新スクリプトを実行するため、常時許可には登録せず個別承認で実行する）。
+
+```bash
+agent-skills update-skills antigravity
+```
+
+`agent-skills` が `PATH` で解決できない、または起動に失敗する場合（未配置・`~/.zshenv` 未設定・破損時）は、このスキルのディレクトリを基準に次をサンドボックス外（ホスト）で実行する。
 
 ```bash
 bash scripts/update.sh
 ```
 
-以下はネットワーク・認証・ホーム配下の設定・Git 一時領域へのアクセスが必要なため、サンドボックス外（ホスト）で実行する: `scripts/update.sh`
+以下はネットワーク・認証・ホーム配下の設定・Git 一時領域へのアクセスが必要なため、サンドボックス外（ホスト）で実行する: `agent-skills update-skills antigravity`

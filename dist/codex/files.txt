@@ -16,6 +16,7 @@ skills/check-skills/scripts/dist-common.sh
 skills/check-skills/scripts/omni_review.py
 skills/check-skills/scripts/repo-root.sh
 skills/check-skills/scripts/review_providers.py
+skills/check-skills/scripts/runtime-install.py
 skills/configure-reviews/SKILL.md
 skills/configure-reviews/agents/openai.yaml
 skills/configure-reviews/assets/probe.md

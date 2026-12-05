@@ -119,9 +119,15 @@ flowchart TD
 | Antigravity のみ | `scripts/link-skills.sh --antigravity` |
 
 - 引数を省略した `scripts/link-skills.sh` は、後方互換のため Claude Code と Codex に導入する。
+- Antigravity または Codex を含む導入では、ホスト実行スクリプト用の専用 CLI を `~/.local/bin/agent-skills`（スナップショット本体は `~/.local/share/agent-skills/runtime/`）へ配置する。\
+  `PATH` に `~/.local/bin` が含まれていない環境では、非対話シェルからも使えるよう zsh は `~/.zshenv`（bash は `~/.bashrc` 等）へ `export PATH="$HOME/.local/bin:$PATH"` を追加する（デスクトップアプリは必要に応じて再起動する）。
+- CLI 配置を伴う導入は、未レビュー変更の誤実行を防ぐため既定ブランチのクリーンな状態でのみ許可する。\
+  開発確認で作業ブランチや未コミット変更を反映したい場合だけ `--allow-dirty` を明示指定する。\
+  メイン checkout を別パスへ移動・削除した後に引き継ぐ場合は `scripts/link-skills.sh --all --takeover-runtime` を実行する（旧ランタイムの手動削除だけでは壊れたスキルリンクは貼り替わらない）。
 - 既存の通常ファイル `~/.codex/AGENTS.md` がある Codex 環境では、`--rules` を併用してパッシブスキル発動ルール（専用マーカー区間）を同期する（例: `scripts/link-skills.sh --codex --rules`、`scripts/link-skills.sh --all --rules`）。
 - 既存の同名ファイルや管理外のリンクは上書きしない（Codex の通常ファイル `AGENTS.md` のみ、`--rules` 指定時に専用マーカー区間を追記・更新する）。\
-  別場所へのリンクがある場合は `skip` されるため、リンク先に発動ルールがあるか確認する。
+  別場所へのリンクがある場合は `skip` されるため、リンク先に発動ルールがあるか確認する。\
+  ただし `~/.local/bin/agent-skills` に管理外のファイルや別リンクがある場合は誤承認を防ぐため導入全体を停止する。
 - 導入直後は次の「確認・更新する」にある `check-skills` で導入状態と前提を確認する。
 
 ### 確認・更新する
@@ -177,17 +183,48 @@ bash scripts/update-skills.sh --all
 <details>
 <summary>リンク先と環境変数を確認する</summary>
 
-| 環境 | スキル | サブエージェント | 共通ルール |
-| --- | --- | --- | --- |
-| Claude Code | `~/.claude/skills/` | `~/.claude/agents/` | `~/.claude/rules/agent-skills.md` |
-| Codex | `~/.agents/skills/` | `~/.codex/agents/` | `~/.codex/AGENTS.md`（既存ファイルがある場合は `--rules` でマーカー区間を更新） |
-| Antigravity | `~/.gemini/config/skills/` | `~/.gemini/config/agents/` | `~/.gemini/config/rules/agent-skills.md` |
+| 環境 | スキル | サブエージェント | 共通ルール | 専用 CLI |
+| --- | --- | --- | --- | --- |
+| Claude Code | `~/.claude/skills/` | `~/.claude/agents/` | `~/.claude/rules/agent-skills.md` | 不使用（`allowed-tools` を維持） |
+| Codex | `~/.agents/skills/` | `~/.codex/agents/` | `~/.codex/AGENTS.md`（既存ファイルがある場合は `--rules` でマーカー区間を更新） | `~/.local/bin/agent-skills` → `~/.local/share/agent-skills/runtime/current/bin/agent-skills` |
+| Antigravity | `~/.gemini/config/skills/` | `~/.gemini/config/agents/` | `~/.gemini/config/rules/agent-skills.md` | `~/.local/bin/agent-skills` → `~/.local/share/agent-skills/runtime/current/bin/agent-skills` |
 
 - `CLAUDE_CONFIG_DIR` で Claude Code のスキル・サブエージェント・共通ルールのリンク先を指定できる。\
   `CODEX_HOME` で Codex のサブエージェント・共通ルール（`AGENTS.md`）の配置先を指定できる。\
+  `AGENT_SKILLS_BIN_DIR` で専用 CLI 入口の配置先、`XDG_DATA_HOME` でランタイムスナップショット（`$XDG_DATA_HOME/agent-skills/runtime/`）の配置先を変更できる。\
   既存の通常ファイル `~/.codex/AGENTS.md` がある環境で `--rules` を付けて実行すると、既存の記述を壊さずに専用マーカー区間だけを追記・更新する（別場所へのリンクは `skip` される）。
 - Git checkout では追跡済みの製品ファイル、アーカイブでは同梱の `files.txt` をもとに、配布物が揃っていることを確認してからリンクする。\
   同名の既存ファイルや管理外のリンクは上書きせず、そのまま残す。
+
+</details>
+
+<details>
+<summary>専用 CLI の常時許可（Antigravity・Codex）とロールバック手順</summary>
+
+Antigravity と Codex では、ホスト実行スクリプトを専用 CLI `agent-skills <サブコマンド>` として呼び出す。\
+サブコマンド単位のプレフィックス許可（Antigravity は Settings → Permissions の `command(agent-skills <サブコマンド>)`、Codex は `prefix_rule(pattern=["agent-skills", "<サブコマンド>"], decision="allow")`）を使うと、安全な管理コマンドの承認待ちを減らせる。
+
+| サブコマンド | 主な副作用・外部起動 | 常時許可の目安 |
+| --- | --- | --- |
+| `agent-skills workflow` | 対象リポジトリのブランチ作成、`artifacts/refactor-codebase/` 記録、Git 読取 | 推奨 |
+| `agent-skills review` | `artifacts/review-*/` 記録、`run` 時に固定入力で設定済み外部 CLI（`agy`・`codex`・`claude`）を起動 | 推奨 |
+| `agent-skills configure-reviews` | `~/.config/agent-skills/reviews/<製品>.json` の読取・保存・初期化 | 推奨 |
+| `agent-skills probe-reviews` | 固定確認文による外部 CLI 疎通確認のみ | 推奨 |
+| `agent-skills worktree` | `artifacts/delegate-implementation/` 配下の worktree 作成・差分確認・反映 | 推奨 |
+| `agent-skills changes` | `artifacts/delegate-verification/` 配下の作業ツリー前後比較 | 推奨 |
+| `agent-skills check-skills` | 読み取り専用の導入・リンク・CLI 世代診断のみ | 推奨 |
+| `agent-skills list-github-todos` | `gh api graphql` の読み取りクエリのみ | 任意 |
+| `agent-skills git-pr-state` | `git`・`gh pr view` の読み取りのみ | 任意 |
+| `agent-skills hydrogen` | サンドボックス付き `agy` ワーカー起動（`implement` は `--cd` を編集しうる） | 用途次第 |
+| `agent-skills update-skills` | メイン checkout の `git fetch`・`merge --ff-only` とリンク・ランタイム再同期（例外的にメイン checkout の `update-skills.sh` を実行する） | **常時許可しない（個別承認）** |
+| `agent-skills rename-run` | `artifacts/rename-files/` 配下に実行フォルダを作成 | 個別承認推奨 |
+
+旧バージョンへ戻す場合は、checkout を戻したあとに次を実行して専用 CLI とランタイムスナップショットを削除する（`AGENT_SKILLS_BIN_DIR` や `XDG_DATA_HOME` を変更している場合は実際の配置先に置き換え、登録した常時許可ルールも必要に応じて見直す）。
+
+```bash
+rm -f "${AGENT_SKILLS_BIN_DIR:-$HOME/.local/bin}/agent-skills"
+rm -rf "${XDG_DATA_HOME:-$HOME/.local/share}/agent-skills/runtime"
+```
 
 </details>
 
@@ -205,10 +242,11 @@ sparse checkout を使っている場合は、導入前に利用する製品の�
 | Claude Code と Codex | `git sparse-checkout add scripts dist/codex dist/claude-code` |
 
 non-cone 形式では、ルートの管理ファイルもあわせて指定する。\
+既存の non-cone 環境から更新する場合は、先に `/dist/cli-targets.txt` を展開対象へ追加してから再リンクする（Claude Code 単体導入は追加前でも継続できる）。\
 次は Codex 用の例で、末尾には利用する製品の配布ディレクトリを指定する。
 
 ```bash
-git sparse-checkout add '/.agent-skills-root' '/.gitignore' '/scripts/' '/dist/targets.tsv' '/dist/codex/'
+git sparse-checkout add '/.agent-skills-root' '/.gitignore' '/scripts/' '/dist/targets.tsv' '/dist/cli-targets.txt' '/dist/codex/'
 ```
 
 </details>
@@ -331,7 +369,7 @@ git diff --check
 <details>
 <summary>配布先を追加する</summary>
 
-[Claude Code](targets/claude-code/target.toml) や [Codex](targets/codex/target.toml) と同じ形式で、製品の識別子、コマンドの別名、表示名（`display_name`）、配布形式、スキル・サブエージェント・共通ルール（`[rules]`）の導入先、必要に応じて `host_execution_note` を登録する。\
+[Claude Code](targets/claude-code/target.toml) や [Codex](targets/codex/target.toml) と同じ形式で、製品の識別子、コマンドの別名、表示名（`display_name`）、配布形式、スキル・サブエージェント・共通ルール（`[rules]`）の導入先、必要に応じて `host_execution_note` と `cli_host_commands` を登録する。\
 `include_skills` で必要なスキルとその依存だけを選び、共通の本文で表せない実行手順をその製品の `execution.md` に追加する。
 
 </details>

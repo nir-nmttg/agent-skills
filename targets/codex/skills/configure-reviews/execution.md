@@ -1,12 +1,12 @@
 ## Codex での実行
 
-このスキルのディレクトリを基準に実行する。
+専用 CLI `agent-skills` を使って実行する。
 
 ```bash
-python3 -I -S -B scripts/omni_review.py show codex
-python3 -I -S -B scripts/probe.py codex
-python3 -I -S -B scripts/omni_review.py save codex --plan <設計担当名...> --diff <差分担当名...>
-python3 -I -S -B scripts/omni_review.py reset codex
+agent-skills configure-reviews show codex
+agent-skills probe-reviews codex
+agent-skills configure-reviews save codex --plan <設計担当名...> --diff <差分担当名...>
+agent-skills configure-reviews reset codex
 ```
 
 接続確認の推論レベルは Root から自動取得する。別途現在の値が分かる場合は `--effort <level>` を指定できる。

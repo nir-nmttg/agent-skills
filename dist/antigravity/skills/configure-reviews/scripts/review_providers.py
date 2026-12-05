@@ -8,6 +8,7 @@ import os
 from pathlib import Path
 import re
 import shutil
+import stat
 import subprocess
 import sys
 import tempfile
@@ -87,11 +88,76 @@ def active_effort():
     return normalize_effort(effort) if session_matches else None
 
 
+def _is_broad_root(candidate: Path) -> bool:
+    if candidate == candidate.parent:
+        return True
+    try:
+        home = Path.home()
+        home_resolved = home.resolve()
+        for target in (home, home_resolved):
+            try:
+                target.relative_to(candidate)
+                return True
+            except ValueError:
+                pass
+    except (OSError, RuntimeError):
+        pass
+    return False
+
+
+def _is_safe_fallback_dir(directory: Path) -> bool:
+    if not str(directory).startswith("/"):
+        return False
+    try:
+        resolved = directory.resolve(strict=True)
+        st = os.stat(resolved)
+    except OSError:
+        return False
+    if not stat.S_ISDIR(st.st_mode):
+        return False
+    euid = os.geteuid()
+    if st.st_uid not in (0, euid):
+        return False
+    if st.st_mode & 0o002:
+        return False
+    if st.st_uid != euid and (st.st_mode & 0o020):
+        return False
+    try:
+        cwd = Path.cwd()
+        roots: list[Path] = []
+        for base in (cwd, cwd.resolve()):
+            if not _is_broad_root(base):
+                roots.append(base)
+            for anc in (base, *base.parents):
+                if (anc / ".git").exists():
+                    if not _is_broad_root(anc):
+                        roots.append(anc)
+                    try:
+                        anc_res = anc.resolve()
+                        if not _is_broad_root(anc_res):
+                            roots.append(anc_res)
+                    except OSError:
+                        pass
+                    break
+        for root in roots:
+            for target in (directory, resolved):
+                try:
+                    target.relative_to(root)
+                    return False
+                except ValueError:
+                    pass
+    except OSError:
+        pass
+    return True
+
+
 def resolve_agy() -> str | None:
     command = shutil.which("agy")
     if command:
         return command
     candidate = Path.home() / ".local/bin/agy"
+    if not _is_safe_fallback_dir(candidate.parent):
+        return None
     return str(candidate) if candidate.is_file() and os.access(candidate, os.X_OK) else None
 
 

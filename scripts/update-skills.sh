@@ -92,9 +92,7 @@ main() {
   fi
   if [[ -z "$default_branch" && "$mode" == --all ]]; then
     # 従来の一括保守では、取得できない場合も手元の既定ブランチからリンクだけを行う。
-    default_branch=$(git -C "$repo_root" symbolic-ref --short -q refs/remotes/origin/HEAD 2>/dev/null)
-    default_branch=${default_branch#origin/}
-    default_branch=${default_branch:-main}
+    default_branch=$(dist_default_branch_offline "$repo_root")
     offline_links=true
     echo "origin の既定ブランチを確認できないため、取り込みを見送り、手元の $default_branch にいる場合だけ両環境のリンクを更新します。"
   fi
@@ -137,25 +135,6 @@ configure_git_connection() {
   export GIT_SSH_COMMAND="${ssh_command:-ssh} -o BatchMode=yes -o ConnectTimeout=10"
 }
 
-# 手動で変更検出を外したパスと、sparse checkout が展開していないパスを区別する。
-index_flags_ready() {
-  local repo_root=$1 entry path included_bytes
-  local skipped=()
-  while IFS= read -r -d '' entry; do
-    case "$entry" in
-      [a-z]' '*) return 1 ;;
-      'S '*)
-        path=${entry:2}
-        [[ ! -e "$repo_root/$path" && ! -L "$repo_root/$path" ]] || return 1
-        skipped+=("$path") ;;
-    esac
-  done
-  (( ${#skipped[@]} )) || return 0
-  [[ "$(git -C "$repo_root" config --bool core.sparseCheckout)" == true ]] || return 1
-  included_bytes=$(printf '%s\0' "${skipped[@]}" | git -C "$repo_root" sparse-checkout check-rules -z | wc -c) || return 1
-  (( included_bytes == 0 ))
-}
-
 # 取り込み前には、別の更新で同じ取得先まで進んでいる場合も受け入れる。リンク直前は取得した SHA だけを認める。
 checkout_ready() {
   local repo_root=$1 branch=$2 head=$3 alternate_head=${4:-$3} current_head changes
@@ -174,7 +153,7 @@ checkout_ready() {
     return 1
   fi
   # 展開済みファイルの skip-worktree を Git が読み取り時に補正する前の値を調べる。
-  if ! git -C "$repo_root" -c sparse.expectFilesOutsideOfPatterns=true ls-files -v -z | index_flags_ready "$repo_root"; then
+  if ! dist_index_flags_ready "$repo_root"; then
     echo "追跡ファイルの変更を確認できません。assume-unchanged、skip-worktree、sparse checkout の設定を確認してください。"
     return 1
   fi
@@ -250,10 +229,14 @@ link() {
     echo "\`scripts/link-skills.sh\` が見つからないので、リンクしていません。"
     return 1
   fi
+  # オンラインで確定した既定ブランチを refs/remotes/origin/HEAD に反映し、後続の link-skills.sh と判定を一致させる。
+  if [[ -n "$default_branch" ]] && git -C "$repo_root" show-ref --verify --quiet "refs/remotes/origin/$default_branch" 2>/dev/null; then
+    git -C "$repo_root" symbolic-ref refs/remotes/origin/HEAD "refs/remotes/origin/$default_branch" 2>/dev/null || true
+  fi
   if $legacy_default && [[ -z $selected_id ]]; then
-    out=$(bash "$script" </dev/null 2>&1)
+    out=$( (unset AGENT_SKILLS_RUNTIME_DIR; "${AGENT_SKILLS_BASH:-bash}" "$script" </dev/null 2>&1) )
   else
-    out=$(bash "$script" "$current_mode" </dev/null 2>&1)
+    out=$( (unset AGENT_SKILLS_RUNTIME_DIR; "${AGENT_SKILLS_BASH:-bash}" "$script" "$current_mode" </dev/null 2>&1) )
   fi
   status=$?
   if ((status != 0)); then
@@ -309,7 +292,7 @@ run_check() {
     echo "\`$script\` が見つかりません。"
     return
   fi
-  out=$(bash "$script" </dev/null 2>&1)
+  out=$( (unset AGENT_SKILLS_RUNTIME_DIR; "${AGENT_SKILLS_BASH:-bash}" "$script" </dev/null 2>&1) )
   status=$?
   LC_ALL=C sed 's/^## /#### /' <<<"$out"
   ((status == 0)) || echo "（確認スクリプトが終了コード $status で終わりました）"

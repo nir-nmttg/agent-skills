@@ -60,7 +60,7 @@ class AntigravityDelegation(unittest.TestCase):
         ):
             document = (ROOT / f"targets/antigravity/skills/{skill}/execution.md").read_text()
             self.assertTrue(document.startswith("## Antigravity での実行\n"))
-            self.assertIn("scripts/run_hydrogen.py", document)
+            self.assertIn("agent-skills hydrogen", document)
             self.assertIn("references/hydrogen.md", document)
             self.assertIn(f"--role {expected_role}", document)
             self.assertIn("denied_actions", document)
@@ -68,9 +68,9 @@ class AntigravityDelegation(unittest.TestCase):
             self.assertIn("--root-effort <Rootのeffort>", document)
             self.assertNotIn("--deny-workspace-writes", document)
         implementation = (ROOT / "targets/antigravity/skills/delegate-implementation/execution.md").read_text()
-        self.assertIn("scripts/worktree.py prepare --product antigravity", implementation)
-        self.assertIn("scripts/worktree.py diff", implementation)
-        self.assertIn("scripts/worktree.py apply --cleanup", implementation)
+        self.assertIn("agent-skills worktree prepare --product antigravity", implementation)
+        self.assertIn("agent-skills worktree diff", implementation)
+        self.assertIn("agent-skills worktree apply --cleanup", implementation)
         self.assertIn("recovery.md", implementation)
         verification = (ROOT / "targets/antigravity/skills/delegate-verification/execution.md").read_text()
         self.assertIn("/tmp", verification)
@@ -95,8 +95,8 @@ class AntigravityDelegation(unittest.TestCase):
 
         expected_apply_cleanup = {
             "claude-code": '"${CLAUDE_SKILL_DIR}/scripts/worktree.py" apply --cleanup',
-            "codex": "scripts/worktree.py apply --cleanup",
-            "antigravity": "scripts/worktree.py apply --cleanup",
+            "codex": "agent-skills worktree apply --cleanup",
+            "antigravity": "agent-skills worktree apply --cleanup",
         }
         for product, snippet in expected_apply_cleanup.items():
             exec_text = (ROOT / f"targets/{product}/skills/delegate-implementation/execution.md").read_text(encoding="utf-8")

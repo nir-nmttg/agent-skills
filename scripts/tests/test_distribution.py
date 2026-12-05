@@ -189,16 +189,16 @@ class Distribution(unittest.TestCase):
         self.assertNotEqual(self.build("--check", check=False).returncode, 0)
         exec_file.write_text(original)
 
-        # 6. host_execution_note の自動差し込み（Codex / Antigravity のみ）と重複・不在・パストラバーサル拒否
+        # 6. host_execution_note の自動差し込み（Codex / Antigravity は CLI 変換）と重複・不在・パストラバーサル拒否
         for target in ("codex", "antigravity"):
             review_skill = (self.dist / target / "skills/review-changes/SKILL.md").read_text()
             self.assertIn("サンドボックス外（ホスト）で実行する", review_skill)
-            self.assertIn("`scripts/review.py`", review_skill)
+            self.assertIn("`agent-skills review`", review_skill)
         claude_review = (self.dist / "claude-code/skills/review-changes/SKILL.md").read_text()
         self.assertNotIn("サンドボックス外（ホスト）で実行する", claude_review)
         ag_delegate = (self.dist / "antigravity/skills/delegate-implementation/SKILL.md").read_text()
-        self.assertIn("`scripts/worktree.py`", ag_delegate)
-        self.assertIn("`scripts/run_hydrogen.py`", ag_delegate)
+        self.assertIn("`agent-skills worktree`", ag_delegate)
+        self.assertIn("`agent-skills hydrogen`", ag_delegate)
 
         # host_commands の負の検証（重複・存在しないスクリプト・パストラバーサル・{{execution}} なし）
         impl_settings = self.repo / "targets/antigravity/skills/review-changes/settings.toml"

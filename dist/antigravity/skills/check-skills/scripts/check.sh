@@ -6,6 +6,7 @@ script_dir=$(cd -P "$(dirname "${BASH_SOURCE[0]}")" && pwd)
 source "$script_dir/repo-root.sh" || exit 1
 source "$script_dir/dist-common.sh" || exit 1
 dist_init_git "$repo_root"
+python_bin=${AGENT_SKILLS_PYTHON:-python3}
 
 printf '**Antigravity スキルの基本確認**\n\n'
 if ! dist_find_target_id "$repo_root/dist/targets.tsv" antigravity; then
@@ -35,7 +36,8 @@ done <<< "$entries"
 agy=
 if command -v agy >/dev/null 2>&1; then
   agy=$(command -v agy)
-elif [[ -x ${HOME:-}/.local/bin/agy ]]; then
+elif [[ -n ${HOME:-} && -x $HOME/.local/bin/agy ]] &&
+  "$python_bin" -I -S -B -- "$script_dir/runtime-install.py" is-safe-exec-dir "$HOME/.local/bin" >/dev/null 2>&1; then
   agy="$HOME/.local/bin/agy"
 fi
 if [[ -z $agy ]]; then
@@ -62,7 +64,7 @@ else
   echo '| --- | --- |'
   version_output=$("$agy" --version 2>/dev/null || true)
   agy_version=$(sed -En 's/[^0-9]*([0-9]+\.[0-9]+\.[0-9]+).*/\1/p' <<<"$version_output" | head -1)
-  if [[ -z $agy_version ]] || ! python3 - "$agy_version" <<'PY'
+  if [[ -z $agy_version ]] || ! "$python_bin" -I -S -B - "$agy_version" <<'PY'
 import sys
 parts = tuple(int(part) for part in sys.argv[1].split("."))
 sys.exit(0 if parts >= (1, 5, 14) else 1)
@@ -75,7 +77,7 @@ PY
       skills_json_file=
     }
     if [[ -n $skills_json_file ]] && "$agy" -p /skills --output-format json --settings '{"disableSlashCommands":false}' >"$skills_json_file" 2>/dev/null; then
-      if report=$(python3 - "$skills_json_file" "$repo_root/dist/$DIST_ID/skills" "$entries" <<'PY'
+      if report=$("$python_bin" -I -S -B - "$skills_json_file" "$repo_root/dist/$DIST_ID/skills" "$entries" <<'PY'
 import json
 from pathlib import Path
 import sys
@@ -148,8 +150,17 @@ PY
   echo 'モデルの実行権限・実行環境・本体 workflow の動作は未確認です。モデル実行やレビューは行っていません。'
 fi
 
-if python3 -I -S -c 'import sys; sys.exit(sys.version_info < (3, 9))' 2>/dev/null; then
-  python3 -I -S -B "$script_dir/check-review.py" antigravity
+if "$python_bin" -I -S -c 'import sys; sys.exit(sys.version_info < (3, 9))' 2>/dev/null; then
+  "$python_bin" -I -S -B -- "$script_dir/check-review.py" antigravity
+  if runtime_root=$(dist_runtime_root 2>/dev/null) && bin_dir=$(dist_bin_dir 2>/dev/null); then
+    "$python_bin" -I -S -B -- "$script_dir/runtime-install.py" diagnose \
+      --product antigravity --checkout "$repo_root" --runtime-root "$runtime_root" --bin-dir "$bin_dir" --alias "$DIST_ALIAS"
+  else
+    echo
+    echo '### 専用 CLI (`agent-skills`)'
+    echo
+    echo '- 状態: ⚠️ 要確認（HOME または XDG_DATA_HOME / AGENT_SKILLS_BIN_DIR が未設定のため診断できません）'
+  fi
 else
-  echo 'レビュー担当の確認には Python 3.9 以降が必要です。'
+  echo 'レビュー担当および専用 CLI の確認には Python 3.9 以降が必要です。'
 fi

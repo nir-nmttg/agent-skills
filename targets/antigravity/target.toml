@@ -2,6 +2,7 @@ id = "antigravity"
 alias = "antigravity"
 display_name = "Antigravity"
 format = "antigravity"
+cli_host_commands = true
 host_execution_note = "以下はネットワーク・認証・ホーム配下の設定・Git 一時領域へのアクセスが必要なため、サンドボックス外（ホスト）で実行する: {commands}"
 
 [skills]

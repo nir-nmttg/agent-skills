@@ -28,17 +28,17 @@ description: "設計整合から文書同期までの6工程を、変更前後�
 
 ## Codex での実行
 
-このスキルのディレクトリを基準に `scripts/workflow.py` を実行する。
+工程管理には専用 CLI `agent-skills workflow` を使う。
 
 ```bash
-python3 -I -S -B scripts/workflow.py start --product codex [--cd <dir>] [--steps 1,3] <slug>
-python3 -I -S -B scripts/workflow.py resume <実行フォルダ>
+agent-skills workflow start --product codex [--cd <dir>] [--steps 1,3] <slug>
+agent-skills workflow resume <実行フォルダ>
 ```
 
 1. 開始前の探索をメインの Codex が行い、`exploration.md` に記録する。既存チェックを実行して基準 JSON を作り、`baseline` で記録する（長い確認は `delegate-verification` を使える）。
 
    ```bash
-   python3 -I -S -B scripts/workflow.py baseline <実行フォルダ> <変更前の確認.json>
+   agent-skills workflow baseline <実行フォルダ> <変更前の確認.json>
    ```
 
 2. 工程ごとに `begin` で開始時の SHA を記録する。機械的に分けられる編集は `delegate-implementation` に任せてよい（worktree を用意できない場合や編集範囲を保証できない場合は代替手順を使う）。
@@ -50,11 +50,11 @@ python3 -I -S -B scripts/workflow.py resume <実行フォルダ>
 5. `ready` で検証結果とレビュー実行フォルダを照合し、確認済みのパスだけを明示してコミットし、`resume` で記録を確定する。工程を保留する場合は作業ツリーを clean にして `defer` を使う。
 
    ```bash
-   python3 -I -S -B scripts/workflow.py begin <実行フォルダ> <工程番号> [--check <キー>]
-   python3 -I -S -B scripts/workflow.py candidate <実行フォルダ> [--path <変更したパス>]
-   python3 -I -S -B scripts/workflow.py ready <実行フォルダ> <工程の確認.json> --review completed --review-record <レビュー実行フォルダ> [--delegated] [--note "<根拠>"]
+   agent-skills workflow begin <実行フォルダ> <工程番号> [--check <キー>]
+   agent-skills workflow candidate <実行フォルダ> [--path <変更したパス>]
+   agent-skills workflow ready <実行フォルダ> <工程の確認.json> --review completed --review-record <レビュー実行フォルダ> [--delegated] [--note "<根拠>"]
    git --literal-pathspecs commit --only -m "<工程名>: <変更内容>" -- <確認済みのパス>...
-   python3 -I -S -B scripts/workflow.py resume <実行フォルダ>
+   agent-skills workflow resume <実行フォルダ>
    ```
 
-以下はネットワーク・認証・ホーム配下の設定・Git 一時領域へのアクセスが必要なため、サンドボックス外（ホスト）で実行する: `scripts/workflow.py`
+以下はネットワーク・認証・ホーム配下の設定・Git 一時領域へのアクセスが必要なため、サンドボックス外（ホスト）で実行する: `agent-skills workflow`

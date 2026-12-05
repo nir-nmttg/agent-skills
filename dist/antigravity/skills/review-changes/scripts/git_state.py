@@ -9,11 +9,35 @@ PRODUCTS = ("claude-code", "codex", "antigravity")
 INSTRUCTION_FILES = ("AGENTS.md", "CLAUDE.md", ".claude/CLAUDE.md", "GEMINI.md")
 
 
-def skills_checkout():
-    for parent in Path(__file__).resolve().parents:
-        if (parent / ".agent-skills-root").is_file():
-            return parent
+def resolve_skills_root(start=None):
+    """起点パスから親へ 1 パス探索し、(メイン checkout, 直接 checkout か) を返す。"""
+    origin = Path(start).resolve() if start is not None else Path(__file__).resolve()
+    candidates = [origin, *origin.parents] if origin.is_dir() else list(origin.parents)
+    for parent in candidates:
+        marker = parent / ".agent-skills-root"
+        if marker.is_file() and not marker.is_symlink():
+            return parent, True
+        pointer = parent / ".agent-skills-checkout"
+        if pointer.is_file() and not pointer.is_symlink():
+            lines = pointer.read_text(encoding="utf-8").splitlines()
+            if not lines or not lines[0].strip():
+                raise ValueError("スキル集の参照先が空です。メイン checkout から再リンクしてください")
+            target = Path(lines[0].strip())
+            if not target.is_absolute():
+                raise ValueError(f"スキル集の参照先が絶対パスではありません: {target}")
+            if not target.is_dir():
+                raise ValueError(f"スキル集のメイン checkout が見つかりません: {target}")
+            resolved = target.resolve()
+            target_marker = resolved / ".agent-skills-root"
+            if not target_marker.is_file() or target_marker.is_symlink():
+                raise ValueError(f"スキル集のルートを確認できません: {resolved}")
+            return resolved, False
     raise ValueError("スキル集のルートが見つかりません。メイン checkout からリンクしてください")
+
+
+def skills_checkout():
+    root, _ = resolve_skills_root()
+    return root
 
 
 def git(directory, *args, index=None, input=None):
@@ -23,7 +47,7 @@ def git(directory, *args, index=None, input=None):
     if index is not None:
         env["GIT_INDEX_FILE"] = str(index)
     return subprocess.run(
-        ["git", "-C", str(directory), "-c", "core.fsmonitor=false", *map(str, args)],
+        ["git", "-C", str(directory), "-c", "core.fsmonitor=false", "-c", "core.hooksPath=/dev/null", *map(str, args)],
         env=env, input=input, stdout=subprocess.PIPE, stderr=subprocess.PIPE, check=True,
     ).stdout
 
