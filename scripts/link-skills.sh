@@ -26,12 +26,8 @@ if [[ ! -f $lib || ! -r $lib ]]; then
 fi
 source "$lib"
 dist_init_git "$root" false || exit 1
-if $DIST_TRACKED; then
-  git_dir=$(git -C "$root" rev-parse --path-format=absolute --git-dir 2>/dev/null || true)
-  common_dir=$(git -C "$root" rev-parse --path-format=absolute --git-common-dir 2>/dev/null || true)
-  if [[ -n $git_dir && -n $common_dir && $git_dir != "$common_dir" ]]; then
-    echo "警告: git worktree からリンクします（worktree を削除するとリンク切れになります）。" >&2
-  fi
+if $DIST_TRACKED && dist_is_worktree "$root"; then
+  echo "警告: git worktree からリンクします（worktree を削除するとリンク切れになります）。" >&2
 fi
 for file in .agent-skills-root dist/targets.tsv scripts/dist-common.sh scripts/update-skills.sh; do
   if [[ ! -f $root/$file || ! -r $root/$file ]]; then
@@ -58,24 +54,8 @@ find_python() {
     printf '%s' "$CACHED_PYTHON"
     return 0
   fi
-  local cand
-  # Python 3.11+ を優先し、なければ 3.9+ を探す
-  for min_ver in "(3, 11)" "(3, 9)"; do
-    for cand in \
-      "${AGENT_SKILLS_PYTHON:-}" \
-      "$(command -v python3 2>/dev/null || true)" \
-      /opt/homebrew/bin/python3 /opt/homebrew/bin/python3.14 /opt/homebrew/bin/python3.13 /opt/homebrew/bin/python3.12 /opt/homebrew/bin/python3.11 \
-      /usr/local/bin/python3 /usr/local/bin/python3.14 /usr/local/bin/python3.13 /usr/local/bin/python3.12 /usr/local/bin/python3.11 \
-      /usr/bin/python3; do
-      [[ -n $cand && -x $cand ]] || continue
-      if "$cand" -B -c "import sys; sys.exit(0 if sys.version_info >= ${min_ver} else 1)" >/dev/null 2>&1; then
-        CACHED_PYTHON=$cand
-        printf '%s' "$cand"
-        return 0
-      fi
-    done
-  done
-  return 1
+  CACHED_PYTHON=$(dist_find_python "(3, 11)" "(3, 9)") || return 1
+  printf '%s' "$CACHED_PYTHON"
 }
 
 resolve_physical_path() {
@@ -315,16 +295,18 @@ is_self_managed_dist_link() {
 
 link_one() {
   local id=$1 kind=$2 name=$3 directory=$4 source="$root/dist/$1/$2/$3" dest="$4/$3" current
-  if [[ -L $dest ]]; then
-    current=$(readlink "$dest") || return 1
-    if [[ $current == "$source" ]]; then echo "linked  $name"; return 0; fi
-    if is_self_managed_dist_link "$current" "$id" "$kind" "$name"; then
-      if [[ $current != "$root/dist/$id/$kind/$name" ]]; then
-        echo "注: 別 checkout からのリンクを切り替えました: $name（${current}）" >&2
+  if [[ -L $dest || -e $dest ]]; then
+    if [[ -L $dest ]]; then
+      current=$(readlink "$dest") || return 1
+      if [[ $current == "$source" ]]; then echo "linked  $name"; return 0; fi
+      if is_self_managed_dist_link "$current" "$id" "$kind" "$name"; then
+        if [[ $current != "$root/dist/$id/$kind/$name" ]]; then
+          echo "注: 別 checkout からのリンクを切り替えました: $name（${current}）" >&2
+        fi
+        ln -sfn "$source" "$dest" || return 1
+        echo "relinked  $name"
+        return 0
       fi
-      ln -sfn "$source" "$dest" || return 1
-      echo "relinked  $name"
-      return 0
     fi
     if $backup_replace; then
       backup_path "$dest"
@@ -332,15 +314,11 @@ link_one() {
       echo "added   $name"
       return 0
     fi
-    echo "skip $name: 別の場所へのリンクを保持します（${current}）" >&2
-  elif [[ -e $dest ]]; then
-    if $backup_replace; then
-      backup_path "$dest"
-      ln -s "$source" "$directory/" || return 1
-      echo "added   $name"
-      return 0
+    if [[ -L $dest ]]; then
+      echo "skip $name: 別の場所へのリンクを保持します（${current}）" >&2
+    else
+      echo "skip $name: 同名のファイルまたはディレクトリを保持します。" >&2
     fi
-    echo "skip $name: 同名のファイルまたはディレクトリを保持します。" >&2
   else
     ln -s "$source" "$directory/" || return 1
     echo "added   $name"
@@ -457,19 +435,19 @@ unlink_product() {
   if [[ $rules_mode == link ]]; then
     unlink_dir_links "$id" rules "$rules_dest" || return 1
   elif [[ $rules_mode == marker && -n $rules_dest ]]; then
+    local needs_marker_remove=false
     if [[ -L $rules_dest ]]; then
       current=$(readlink "$rules_dest" 2>/dev/null || true)
       if [[ $current == */dist/$id/rules/agent-skills.md ]]; then
         rm -f "$rules_dest" || return 1
         unlink_lines+=("unlinked  $rules_dest")
-      elif [[ -e $rules_dest ]] && grep -qF '<!-- agent-skills:' "$rules_dest" 2>/dev/null; then
-        ensure_python || return 1
-        remove_out=$(PYTHONSAFEPATH=1 "$py_bin" -B "$rules_script" --remove "$rules_dest") || return 1
-        if [[ $remove_out == removed\ * ]]; then
-          unlink_lines+=("unlinked  ${rules_dest}（マーカー区間を除去しました）")
-        fi
+      elif [[ -e $rules_dest ]]; then
+        needs_marker_remove=true
       fi
-    elif [[ -f $rules_dest ]] && grep -qF '<!-- agent-skills:' "$rules_dest" 2>/dev/null; then
+    elif [[ -f $rules_dest ]]; then
+      needs_marker_remove=true
+    fi
+    if $needs_marker_remove && grep -qF '<!-- agent-skills:' "$rules_dest" 2>/dev/null; then
       ensure_python || return 1
       remove_out=$(PYTHONSAFEPATH=1 "$py_bin" -B "$rules_script" --remove "$rules_dest") || return 1
       if [[ $remove_out == removed\ * ]]; then

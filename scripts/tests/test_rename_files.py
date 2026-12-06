@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import errno
-import importlib.util
 import json
 import os
 from pathlib import Path
@@ -11,20 +10,14 @@ import tempfile
 import unittest
 from unittest import mock
 
-REPO_ROOT = Path(__file__).resolve().parents[2]
+from _helpers import REPO_ROOT, load_script_module
+
 SCRIPT_PATH = REPO_ROOT / "skills/rename-files/scripts/rename-files.py"
-
-
-def _load_module():
-    spec = importlib.util.spec_from_file_location("rename_files_mod", SCRIPT_PATH)
-    mod = importlib.util.module_from_spec(spec)
-    spec.loader.exec_module(mod)
-    return mod
 
 
 class RenameFilesTests(unittest.TestCase):
     def setUp(self) -> None:
-        self.mod = _load_module()
+        self.mod = load_script_module("rename_files_mod", SCRIPT_PATH)
         self.temp = tempfile.TemporaryDirectory(prefix="rename-files-test-")
         self.root = Path(self.temp.name).resolve()
 

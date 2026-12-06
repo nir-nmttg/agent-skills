@@ -6,6 +6,7 @@ import json
 import os
 from pathlib import Path
 import shlex
+import shutil
 import subprocess
 import sys
 from tempfile import mkdtemp
@@ -27,20 +28,28 @@ from git_state import (
 )
 
 DEFAULT_LINK_DIRS = ("node_modules", ".venv", "venv", "vendor", ".bundle", "Pods")
+IGNORED_CACHE_NAMES = frozenset({
+    "__pycache__",
+    ".pytest_cache",
+    ".mypy_cache",
+    ".ruff_cache",
+    ".coverage",
+    ".DS_Store",
+    ".tox",
+    ".nox",
+})
 ARTIFACTS = skills_checkout() / "artifacts" / "delegate-implementation"
-
-
-def cmd_label():
-    return "agent-skills worktree" if os.environ.get("AGENT_SKILLS_PRODUCT") else "worktree.py"
 
 
 class UnappliedWorktreeChangesError(ValueError):
     """反映確定後の再照合で worktree に未反映の差分を検出した場合のエラー。"""
 
 
+def cmd_label():
+    return "agent-skills worktree" if os.environ.get("AGENT_SKILLS_PRODUCT") else "worktree.py"
+
+
 def runs_root(product):
-    if product not in PRODUCTS:
-        raise ValueError(f"未対応の製品です: {product}")
     return ARTIFACTS / product
 
 
@@ -56,10 +65,7 @@ def link_dependencies(repo, worktree):
         ignored = git(repo, "status", "--ignored=matching", "--porcelain=v1", "-z")
     except subprocess.CalledProcessError:
         ignored = b""
-    for entry in ignored.split(b"\0"):
-        if not entry.startswith(b"!! "):
-            continue
-        rel = os.fsdecode(entry[3:]).rstrip("/")
+    for rel in _parse_ignored_entries(ignored):
         path = Path(rel)
         if path.name in names and ".." not in path.parts:
             src = repo / path
@@ -144,8 +150,6 @@ def prepare(directory, product, *, link_deps=False, include_instructions=False, 
             lock_command=lock_command,
         )
     except Exception:
-        import shutil
-
         cleanup_failed = False
         if worktree_created:
             try:
@@ -166,9 +170,7 @@ def prepare(directory, product, *, link_deps=False, include_instructions=False, 
 
 
 def apply_patch(repo, patch, run=None):
-    filters = disable_filters(repo)
-    apply_options = (*filters, "-c", "apply.ignoreWhitespace=no",
-                     "apply", "--binary", "--whitespace=nowarn", "-p1")
+    apply_options = _apply_options(repo)
     try:
         git(repo, *apply_options, "--check", "-", input=patch)
     except subprocess.CalledProcessError:
@@ -198,50 +200,6 @@ def verify_worktree_state(repo, worktree, state):
         worktree, "rev-parse", "--path-format=absolute", "--git-common-dir",
     ):
         raise ValueError("反映先が委任先と同じ Git リポジトリか確認できません")
-
-
-IGNORED_CACHE_NAMES = frozenset({
-    "__pycache__",
-    ".pytest_cache",
-    ".mypy_cache",
-    ".ruff_cache",
-    ".coverage",
-    ".DS_Store",
-    ".tox",
-    ".nox",
-})
-
-
-def _is_regeneratable_ignored(rel: str) -> bool:
-    parts = Path(rel).parts
-    for part in parts:
-        if part in IGNORED_CACHE_NAMES or part.endswith(".egg-info") or part.endswith(".pyc"):
-            return True
-    return False
-
-
-def _find_uncollected_worktree_entries(worktree, linked):
-    linked_set = set(linked)
-    problems = []
-    for name in linked:
-        target = worktree / name
-        if (target.exists() or target.is_symlink()) and not target.is_symlink():
-            problems.append(f"依存リンクが実体へ置き換わっています: {name}")
-    status_raw = git(worktree, *disable_filters(worktree), "status", "--ignored=matching", "--porcelain=v1", "-z")
-    ignored = []
-    for entry in status_raw.split(b"\0"):
-        if not entry or not entry.startswith(b"!! "):
-            continue
-        rel = os.fsdecode(entry[3:]).rstrip("/")
-        if rel in linked_set or any(rel.startswith(name + "/") for name in linked_set):
-            continue
-        if _is_regeneratable_ignored(rel):
-            continue
-        ignored.append(rel)
-    if ignored:
-        sample = ", ".join(ignored[:5]) + (" ..." if len(ignored) > 5 else "")
-        problems.append(f"パッチに含まれない ignore 対象ファイルが残っています: {sample}")
-    return problems
 
 
 def cleanup_worktree(repo, worktree, state, applied, *, discard=False, require_exact_patch=False):
@@ -316,9 +274,7 @@ def inspect(run, command, *, discard=False, cleanup=False):
             raise ValueError("反映先のブランチまたは HEAD が変わりました。差分を確認してください")
         if applying.exists() or legacy_pending.exists():
             quoted_run = shlex.quote(str(run))
-            filters = disable_filters(repo)
-            apply_options = (*filters, "-c", "apply.ignoreWhitespace=no",
-                             "apply", "--binary", "--whitespace=nowarn", "-p1")
+            apply_options = _apply_options(repo)
             # 順方向チェックが通るなら未反映なので安全に再適用。順方向が失敗し逆方向のみ通る場合だけ反映済みと確定する。
             can_forward_apply = False
             already_applied = False
@@ -332,9 +288,7 @@ def inspect(run, command, *, discard=False, cleanup=False):
                 except subprocess.CalledProcessError:
                     pass
             if already_applied:
-                temporary = run / "applied.tmp"
-                temporary.write_bytes(patch)
-                temporary.replace(applied)
+                _write_applied_patch(run, applied, patch)
                 applying.unlink(missing_ok=True)
                 legacy_pending.unlink(missing_ok=True)
                 print(applied)
@@ -349,9 +303,7 @@ def inspect(run, command, *, discard=False, cleanup=False):
             applying.unlink(missing_ok=True)
             legacy_pending.unlink(missing_ok=True)
         apply_patch(repo, patch, run=run)
-        temporary = run / "applied.tmp"
-        temporary.write_bytes(patch)
-        temporary.replace(applied)
+        _write_applied_patch(run, applied, patch)
         applying.unlink(missing_ok=True)
         print(applied)
         if cleanup:
@@ -422,6 +374,49 @@ def main():
         print(f"エラー: {error}", file=sys.stderr)
         return 2
     return 0
+
+
+def _apply_options(repo):
+    return (*disable_filters(repo), "-c", "apply.ignoreWhitespace=no", "apply", "--binary", "--whitespace=nowarn", "-p1")
+
+
+def _parse_ignored_entries(raw):
+    return [os.fsdecode(entry[3:]).rstrip("/") for entry in raw.split(b"\0") if entry.startswith(b"!! ")]
+
+
+def _write_applied_patch(run, applied, patch):
+    temporary = run / "applied.tmp"
+    temporary.write_bytes(patch)
+    temporary.replace(applied)
+
+
+def _is_regeneratable_ignored(rel: str) -> bool:
+    parts = Path(rel).parts
+    for part in parts:
+        if part in IGNORED_CACHE_NAMES or part.endswith(".egg-info") or part.endswith(".pyc"):
+            return True
+    return False
+
+
+def _find_uncollected_worktree_entries(worktree, linked):
+    linked_set = set(linked)
+    problems = []
+    for name in linked:
+        target = worktree / name
+        if (target.exists() or target.is_symlink()) and not target.is_symlink():
+            problems.append(f"依存リンクが実体へ置き換わっています: {name}")
+    status_raw = git(worktree, *disable_filters(worktree), "status", "--ignored=matching", "--porcelain=v1", "-z")
+    ignored = []
+    for rel in _parse_ignored_entries(status_raw):
+        if rel in linked_set or any(rel.startswith(name + "/") for name in linked_set):
+            continue
+        if _is_regeneratable_ignored(rel):
+            continue
+        ignored.append(rel)
+    if ignored:
+        sample = ", ".join(ignored[:5]) + (" ..." if len(ignored) > 5 else "")
+        problems.append(f"パッチに含まれない ignore 対象ファイルが残っています: {sample}")
+    return problems
 
 
 if __name__ == "__main__":

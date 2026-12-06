@@ -20,7 +20,7 @@ disable-model-invocation: true
 agent-skills update-skills
 ```
 
-`agent-skills` が `PATH` で解決できない、または旧世代スナップショット等で起動に失敗する場合は、このスキルのディレクトリを基準に次をサンドボックス外（ホスト）で実行する。
+`agent-skills` が `PATH` で解決できない場合だけ、このスキルのディレクトリを基準に次をサンドボックス外（ホスト）で実行する（`agent-skills` が見つかった後の失敗は原因を報告する）。
 
 ```bash
 bash scripts/update.sh

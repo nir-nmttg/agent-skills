@@ -1,26 +1,84 @@
 """Antigravity review runner contracts checked with fake headless CLIs."""
 from __future__ import annotations
 
+from contextlib import redirect_stdout
+import hashlib
+import io
 import json
 import os
 from pathlib import Path
 import re
 import shutil
-import subprocess
 import sys
 import tempfile
 import unittest
+from unittest import mock
 
+from _helpers import REPO_ROOT as SOURCE_ROOT, load_script_module, run_cmd as run
 
-SOURCE_ROOT = Path(__file__).resolve().parents[2]
+AGY_STUB = r'''#!/usr/bin/env python3
+import json, os, pathlib, sys
+args = sys.argv[1:]
+if args == ["models"]:
+    print(os.environ.get("FAKE_AGY_MODELS", ""))
+    raise SystemExit(0)
+model = args[args.index("--model") + 1]
+base = pathlib.Path(os.environ["CAPTURE_DIR"])
+capture = {
+    "provider": "agy",
+    "model": model,
+    "args": args,
+    "stdin": sys.stdin.read(),
+    "workspace_files": sorted(p.relative_to(pathlib.Path.cwd()).as_posix() for p in pathlib.Path.cwd().rglob("*") if p.is_file()),
+}
+def save():
+    number = len(list(base.glob("agy-*.json")))
+    (base / f"agy-{number}.json").write_text(json.dumps(capture), encoding="utf-8")
+save()
+count_file = base / ("count-" + model)
+count = int(count_file.read_text()) if count_file.exists() else 0
+count_file.write_text(str(count + 1))
+print(json.dumps({"event":"init","init":{"model":model,"cwd":os.getcwd(),"tools":[]}}))
+failed = model in os.environ.get("FAKE_AGY_FAIL_FIRST", "").split(",") and count == 0
+print(json.dumps({"event":"result","result":{"status":"ERROR" if failed else "SUCCESS","response":"" if failed else "Review completed"}}))
+raise SystemExit(1 if failed else 0)
+'''
 
+CLAUDE_STUB = r'''#!/usr/bin/env python3
+import json, os, pathlib, sys
+base = pathlib.Path(os.environ["CAPTURE_DIR"])
+capture = {
+    "provider": "claude",
+    "args": sys.argv[1:],
+    "stdin": sys.stdin.read(),
+    "workspace_files": sorted(p.relative_to(pathlib.Path.cwd()).as_posix() for p in pathlib.Path.cwd().rglob("*") if p.is_file()),
+}
+(base / "claude.json").write_text(json.dumps(capture), encoding="utf-8")
+args = sys.argv[1:]
+if os.environ.get("FAKE_CLAUDE_STDERR"):
+    print(os.environ["FAKE_CLAUDE_STDERR"], file=sys.stderr)
+    raise SystemExit(1)
+model = args[args.index("--model") + 1]
+print(json.dumps({"type":"result","subtype":"success","is_error":False,"result":"Opus review completed","modelUsage":{model:{}}}))
+'''
 
-def run(*args, cwd=None, env=None, check=True):
-    result = subprocess.run([str(arg) for arg in args], cwd=cwd, env=env,
-                            capture_output=True, text=True)
-    if check and result.returncode:
-        raise AssertionError(f"{args}:\nstdout:\n{result.stdout}\nstderr:\n{result.stderr}")
-    return result
+CODEX_STUB = r'''#!/usr/bin/env python3
+import json, os, pathlib, sys
+args = sys.argv[1:]
+base = pathlib.Path(os.environ["CAPTURE_DIR"])
+capture = {
+    "provider": "codex",
+    "args": args,
+    "stdin": sys.stdin.read(),
+    "workspace_files": sorted(p.relative_to(pathlib.Path.cwd()).as_posix() for p in pathlib.Path.cwd().rglob("*") if p.is_file()),
+}
+(base / "codex.json").write_text(json.dumps(capture), encoding="utf-8")
+answer = pathlib.Path(args[args.index("--output-last-message") + 1])
+answer.write_text("Codex review completed", encoding="utf-8")
+model = args[args.index("--model") + 1]
+print(json.dumps({"type":"thread.started","thread_id":"test"}))
+print(json.dumps({"type":"turn.completed","model":model}))
+'''
 
 
 class AntigravityReviews(unittest.TestCase):
@@ -95,6 +153,35 @@ class AntigravityReviews(unittest.TestCase):
             "--cd", self.project, env=self.env)
         return run_dir
 
+    def prepare_candidate(self, kind="review-changes", slug="candidate"):
+        run_dir = self.new_run(kind, slug)
+        if kind == "review-changes":
+            (run_dir / "requirements.md").write_text("R1: 変更後も既存契約を保つ\n", encoding="utf-8")
+        elif kind == "review-architecture":
+            (run_dir / "constraints.md").write_text("依存は内向きに保つ\n", encoding="utf-8")
+        (self.project / "src/app.py").write_text("value = 2\n", encoding="utf-8")
+        (self.project / "src/new.py").write_text("print('new')\n", encoding="utf-8")
+        tree = self.candidate_tree()
+        run(sys.executable, "-I", "-S", "-B", self.runner, "prepare", run_dir,
+            "--cd", self.project, "--uncommitted", "--source-head", self.head,
+            "--candidate-tree", tree, env=self.env)
+        info = json.loads((run_dir / "run.json").read_text(encoding="utf-8"))
+        return run_dir, info, tree
+
+    def candidate_tree(self):
+        index = self.base / "temporary-index"
+        env = {**self.env, "GIT_INDEX_FILE": str(index)}
+        run("git", "-C", self.project, "read-tree", "HEAD", env=env)
+        run("git", "-C", self.project, "add", "-A", "--", ".", env=env)
+        result = run("git", "-C", self.project, "write-tree", env=env)
+        return result.stdout.strip()
+
+    def fake_capture(self):
+        return [json.loads(p.read_text(encoding="utf-8")) for p in sorted(self.capture.glob("*.json"))]
+
+    def _load_providers(self, name="rp_under_test"):
+        return load_script_module(name, self.skills / "scripts/review_providers.py")
+
     def test_default_rosters_and_reviewers_are_frozen_per_run(self):
         plan = self.new_run("review-plan", "default-plan")
         diff = self.new_run("review-changes", "default-diff")
@@ -156,32 +243,6 @@ class AntigravityReviews(unittest.TestCase):
         self.assertEqual([row["status"] for row in status["results"]], ["completed", "pending", "pending"])
         self.assertEqual(status["results"][0]["model"], "gemini-4-carbon-high")
         self.assertEqual(status["results"][0]["effective_effort"], "high")
-
-    def prepare_candidate(self, kind="review-changes", slug="candidate"):
-        run_dir = self.new_run(kind, slug)
-        if kind == "review-changes":
-            (run_dir / "requirements.md").write_text("R1: 変更後も既存契約を保つ\n", encoding="utf-8")
-        elif kind == "review-architecture":
-            (run_dir / "constraints.md").write_text("依存は内向きに保つ\n", encoding="utf-8")
-        (self.project / "src/app.py").write_text("value = 2\n", encoding="utf-8")
-        (self.project / "src/new.py").write_text("print('new')\n", encoding="utf-8")
-        tree = self.candidate_tree()
-        prepared = run(sys.executable, "-I", "-S", "-B", self.runner, "prepare", run_dir,
-                       "--cd", self.project, "--uncommitted", "--source-head", self.head,
-                       "--candidate-tree", tree, env=self.env)
-        info = json.loads((run_dir / "run.json").read_text(encoding="utf-8"))
-        return run_dir, info, tree, prepared
-
-    def candidate_tree(self):
-        index = self.base / "temporary-index"
-        env = {**self.env, "GIT_INDEX_FILE": str(index)}
-        run("git", "-C", self.project, "read-tree", "HEAD", env=env)
-        run("git", "-C", self.project, "add", "-A", "--", ".", env=env)
-        result = run("git", "-C", self.project, "write-tree", env=env)
-        return result.stdout.strip()
-
-    def fake_capture(self):
-        return [json.loads(p.read_text(encoding="utf-8")) for p in sorted(self.capture.glob("*.json"))]
 
     def test_review_detects_racy_same_size_edit(self):
         self.git("config", "core.trustctime", "false")
@@ -322,7 +383,7 @@ class AntigravityReviews(unittest.TestCase):
 
     def test_implementation_record_matches_candidate_and_never_falls_back(self):
         self.configure(diff=["carbon", "opus", "astra"])
-        run_dir, info, tree, _ = self.prepare_candidate()
+        run_dir, info, tree = self.prepare_candidate()
         self.env["FAKE_AGY_MODELS"] = "gemini-4-hydrogen-high\n"
         result = run(sys.executable, "-I", "-S", "-B", self.runner, "run", run_dir,
                      "--effort", "medium", cwd=self.project, env=self.env, check=False)
@@ -382,7 +443,7 @@ class AntigravityReviews(unittest.TestCase):
         self.env["FAKE_AGY_MODELS"] = (
             "gemini-4-carbon-low\ngemini-4-carbon-medium\ngemini-4-carbon-high\ngemini-4-carbon-xhigh\n"
         )
-        diff_dir, _, _, _ = self.prepare_candidate(slug="effort-diff")
+        diff_dir, _, _ = self.prepare_candidate(slug="effort-diff")
         run(sys.executable, "-I", "-S", "-B", self.runner, "run", diff_dir,
             "--effort", "xhigh", cwd=self.project, env=self.env)
         diff_status = {r["reviewer"]: r for r in json.loads((diff_dir / "status.json").read_text())["results"]}
@@ -409,7 +470,7 @@ class AntigravityReviews(unittest.TestCase):
         secret = self.base / "outside-secret.txt"
         secret.write_text("MUST_NOT_APPEAR_8fb18e", encoding="utf-8")
         (self.project / "src/leak.py").symlink_to(secret)
-        run_dir, info, _, _ = self.prepare_candidate(slug="symlink")
+        run_dir, info, _ = self.prepare_candidate(slug="symlink")
         prompt = (run_dir / "prompt.md").read_text(encoding="utf-8")
         self.assertIn("src/leak.py", info["candidate_files"])
         self.assertNotIn("MUST_NOT_APPEAR_8fb18e", prompt)
@@ -496,10 +557,7 @@ class AntigravityReviews(unittest.TestCase):
         self.assertIn("差分がありません", no_diff.stderr)
 
     def test_invoke_agy_five_stage_failure_classification_and_stderr_detail(self):
-        import importlib.util
-        spec = importlib.util.spec_from_file_location("review_providers", self.runner.parent / "review_providers.py")
-        providers = importlib.util.module_from_spec(spec)
-        spec.loader.exec_module(providers)
+        providers = self._load_providers("review_providers")
 
         def run_case(label, events, stderr_text="", rc=0):
             stub = self.base / f"agy-{label}"
@@ -696,7 +754,6 @@ class AntigravityReviews(unittest.TestCase):
         big_prompt = "a" * 1_050_000 + "\n"
         (oversize / "prompt.md").write_text(big_prompt, encoding="utf-8")
         info = json.loads((oversize / "run.json").read_text(encoding="utf-8"))
-        import hashlib
         info["prompt_sha256"] = hashlib.sha256(big_prompt.encode("utf-8")).hexdigest()
         (oversize / "run.json").write_text(json.dumps(info), encoding="utf-8")
 
@@ -762,10 +819,7 @@ class AntigravityReviews(unittest.TestCase):
         shutil.rmtree(many_dir)
 
         # 5. codex の allow_read 境界・agy の step_update 権限エラー・claude の permission_denials・agy 静的ヘッダ切替
-        import importlib.util
-        spec = importlib.util.spec_from_file_location("review_providers", self.runner.parent / "review_providers.py")
-        providers = importlib.util.module_from_spec(spec)
-        spec.loader.exec_module(providers)
+        providers = self._load_providers("review_providers")
         for label, item_type, allow_read, expect_ok in (
             ("cmd-ok", "command_execution", True, True),
             ("cmd-deny-static", "command_execution", False, False),
@@ -842,12 +896,7 @@ class AntigravityReviews(unittest.TestCase):
         self.assertIn("permission_denials", reason)
 
     def test_relative_effort_timeouts_and_antigravity_root_followup_record(self):
-        import importlib.util
-        from unittest import mock
-
-        spec = importlib.util.spec_from_file_location("rp_relative_test", self.skills / "scripts/review_providers.py")
-        providers = importlib.util.module_from_spec(spec)
-        spec.loader.exec_module(providers)
+        providers = self._load_providers("rp_relative_test")
 
         all_agy = {
             "gemini-4-carbon-low", "gemini-4-carbon-medium", "gemini-4-carbon-high",
@@ -1039,13 +1088,6 @@ class AntigravityReviews(unittest.TestCase):
         self.assertEqual(status["results"][0]["effective_effort"], "high")
         self.assertNotIn("root_model", status["results"][0])
 
-    def _load_providers(self):
-        import importlib.util
-        spec = importlib.util.spec_from_file_location("rp_under_test", self.skills / "scripts/review_providers.py")
-        providers = importlib.util.module_from_spec(spec)
-        spec.loader.exec_module(providers)
-        return providers
-
     def test_effort_table_invariants(self):
         providers = self._load_providers()
         tiers = providers.EFFORT_TIERS
@@ -1155,7 +1197,6 @@ class AntigravityReviews(unittest.TestCase):
             self.assertTrue(item.model.startswith(specs["carbon"].base_model + "-"), item.model)
 
     def test_effort_mapping_full_matrix_and_resolve_requested_effort(self):
-        from unittest import mock
         providers = self._load_providers()
 
         # 1. 製品 × Root 系統 × 6 入力 × 担当の全組み合わせ期待値固定
@@ -1166,11 +1207,6 @@ class AntigravityReviews(unittest.TestCase):
             "xhigh": ("T4", {"carbon": ("gemini-4-carbon-high", "high"), "fable": ("claude-fable-5-2", "xhigh"), "opus": ("claude-opus-5-5", "xhigh"), "astra": ("gpt-6.2-astra", "xhigh")}),
             "max": ("T5", {"carbon": ("gemini-4-carbon-high", "high"), "fable": ("claude-fable-5-2", "max"), "opus": ("claude-opus-5-5", "max"), "astra": ("gpt-6.2-astra", "max")}),
             "ultra": ("T6", {"carbon": ("gemini-4-carbon-high", "high"), "fable": ("claude-fable-5-2", "max"), "opus": ("claude-opus-5-5", "max"), "astra": ("gpt-6.2-astra", "ultra")}),
-        }
-        expected_matrix = {
-            "codex": standard_matrix,
-            "claude": standard_matrix,
-            "gemini": standard_matrix,
         }
         scenarios = (
             ("codex", None, "codex"),
@@ -1184,7 +1220,7 @@ class AntigravityReviews(unittest.TestCase):
         )
         for product, root_model, expected_family in scenarios:
             for req in providers.EFFORTS:
-                exp_tier, by_reviewer = expected_matrix[expected_family][req]
+                exp_tier, by_reviewer = standard_matrix[req]
                 for reviewer in ("carbon", "fable", "opus", "astra"):
                     planned = providers.plan_reviewer_target(reviewer, product, req, root_model=root_model)
                     exp_model, exp_effort = by_reviewer[reviewer]
@@ -1240,7 +1276,6 @@ class AntigravityReviews(unittest.TestCase):
             self.assertIsNone(providers.resolve_requested_effort("codex", None))
 
     def test_agy_catalog_boundaries_probe_and_invoke_metadata(self):
-        from unittest import mock
         providers = self._load_providers()
 
         # 1. apply_agy_catalog 境界ケース（中間欠損時は上位丸め優先・上限超過時は次点フォールバック）
@@ -1358,14 +1393,9 @@ class AntigravityReviews(unittest.TestCase):
         self.assertNotIn("effective_effort", bad_timeout)
 
         # 4. check_skills.py の print_review_diagnostics が到達可能モデル基準で対応レベル表示を行うこと
-        import importlib.util
         shutil.copy2(SOURCE_ROOT / "scripts/check_skills.py", self.skills / "scripts/check_skills.py")
-        cs_spec = importlib.util.spec_from_file_location("check_skills_under_test", self.skills / "scripts/check_skills.py")
-        check_skills_mod = importlib.util.module_from_spec(cs_spec)
-        cs_spec.loader.exec_module(check_skills_mod)
+        check_skills_mod = load_script_module("check_skills_under_test", self.skills / "scripts/check_skills.py")
         self.configure(plan=["carbon"], diff=["carbon"])
-        import io
-        from contextlib import redirect_stdout
         buf = io.StringIO()
         with redirect_stdout(buf):
             with mock.patch.dict(os.environ, {**self.env, "FAKE_AGY_MODELS": "gemini-4-carbon-low\ngemini-4-carbon-medium\ngemini-4-carbon-high"}, clear=False):
@@ -1544,73 +1574,6 @@ class AntigravityReviews(unittest.TestCase):
         self.assertNotIn("effort_tier", migrated["results"][0])
         self.assertEqual(migrated["results"][1]["root_family"], "gemini")
         self.assertEqual(migrated["results"][1]["effort_tier"], "T3")
-
-
-AGY_STUB = r'''#!/usr/bin/env python3
-import json, os, pathlib, sys
-args = sys.argv[1:]
-if args == ["models"]:
-    print(os.environ.get("FAKE_AGY_MODELS", ""))
-    raise SystemExit(0)
-model = args[args.index("--model") + 1]
-base = pathlib.Path(os.environ["CAPTURE_DIR"])
-capture = {
-    "provider": "agy",
-    "model": model,
-    "args": args,
-    "stdin": sys.stdin.read(),
-    "workspace_files": sorted(p.relative_to(pathlib.Path.cwd()).as_posix() for p in pathlib.Path.cwd().rglob("*") if p.is_file()),
-}
-def save():
-    number = len(list(base.glob("agy-*.json")))
-    (base / f"agy-{number}.json").write_text(json.dumps(capture), encoding="utf-8")
-save()
-count_file = base / ("count-" + model)
-count = int(count_file.read_text()) if count_file.exists() else 0
-count_file.write_text(str(count + 1))
-print(json.dumps({"event":"init","init":{"model":model,"cwd":os.getcwd(),"tools":[]}}))
-failed = model in os.environ.get("FAKE_AGY_FAIL_FIRST", "").split(",") and count == 0
-print(json.dumps({"event":"result","result":{"status":"ERROR" if failed else "SUCCESS","response":"" if failed else "Review completed"}}))
-raise SystemExit(1 if failed else 0)
-'''
-
-
-CLAUDE_STUB = r'''#!/usr/bin/env python3
-import json, os, pathlib, sys
-base = pathlib.Path(os.environ["CAPTURE_DIR"])
-capture = {
-    "provider": "claude",
-    "args": sys.argv[1:],
-    "stdin": sys.stdin.read(),
-    "workspace_files": sorted(p.relative_to(pathlib.Path.cwd()).as_posix() for p in pathlib.Path.cwd().rglob("*") if p.is_file()),
-}
-(base / "claude.json").write_text(json.dumps(capture), encoding="utf-8")
-args = sys.argv[1:]
-if os.environ.get("FAKE_CLAUDE_STDERR"):
-    print(os.environ["FAKE_CLAUDE_STDERR"], file=sys.stderr)
-    raise SystemExit(1)
-model = args[args.index("--model") + 1]
-print(json.dumps({"type":"result","subtype":"success","is_error":False,"result":"Opus review completed","modelUsage":{model:{}}}))
-'''
-
-
-CODEX_STUB = r'''#!/usr/bin/env python3
-import json, os, pathlib, sys
-args = sys.argv[1:]
-base = pathlib.Path(os.environ["CAPTURE_DIR"])
-capture = {
-    "provider": "codex",
-    "args": args,
-    "stdin": sys.stdin.read(),
-    "workspace_files": sorted(p.relative_to(pathlib.Path.cwd()).as_posix() for p in pathlib.Path.cwd().rglob("*") if p.is_file()),
-}
-(base / "codex.json").write_text(json.dumps(capture), encoding="utf-8")
-answer = pathlib.Path(args[args.index("--output-last-message") + 1])
-answer.write_text("Codex review completed", encoding="utf-8")
-model = args[args.index("--model") + 1]
-print(json.dumps({"type":"thread.started","thread_id":"test"}))
-print(json.dumps({"type":"turn.completed","model":model}))
-'''
 
 
 if __name__ == "__main__":

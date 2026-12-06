@@ -1,16 +1,21 @@
 """Codex の共通 review.py における担当設定、固定入力、外部 CLI・自社サブエージェント記録、再レビューを確認する。"""
 from __future__ import annotations
 
+import hashlib
 import json
 import os
 from pathlib import Path
 import shutil
-import subprocess
 import tempfile
 import unittest
 
-ROOT = Path(__file__).resolve().parents[2]
+from _helpers import REPO_ROOT as ROOT, run_cmd as _run_cmd
+
 PYTHON = os.environ.get("PYTHON", "python3")
+
+
+def run(*args, cwd=None, env=None, check=True, input_text=None):
+    return _run_cmd(*args, cwd=cwd, env=env, check=check, input_text=input_text, errors="replace")
 
 
 OMNI_STUB = r'''import json, os
@@ -84,14 +89,6 @@ def invoke(name, prompt, effort, run, available, catalog_error, product="antigra
         row["reason"] = "simulated provider failure"
     return row
 '''
-
-
-def run(*args, cwd=None, env=None, check=True, input_text=None):
-    result = subprocess.run([str(arg) for arg in args], cwd=cwd, env=env, input=input_text,
-                            capture_output=True, text=True, errors="replace")
-    if check and result.returncode:
-        raise AssertionError(f"command failed ({result.returncode}): {args}\n{result.stdout}\n{result.stderr}")
-    return result
 
 
 class CodexReviewRunnerTests(unittest.TestCase):
@@ -376,7 +373,6 @@ class CodexReviewRunnerTests(unittest.TestCase):
         self.assertIn("準備済みの資材が変更されています", tampered.stderr)
 
         # 2. 更新前の超過 completed (carbon) を含む旧 run に record で完了昇格させない
-        import hashlib
         legacy = self.new_run("review-changes", "legacy-oversize", "--team", "astra", "--team", "carbon")
         big_prompt = "x" * 170_000 + "\n"
         digest = hashlib.sha256(big_prompt.encode("utf-8")).hexdigest()

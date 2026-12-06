@@ -31,19 +31,6 @@ def resolve_repo_root() -> Path:
         marker = parent / ".agent-skills-root"
         if marker.is_file() and not marker.is_symlink():
             return parent
-        pointer = parent / ".agent-skills-checkout"
-        if pointer.is_file() and not pointer.is_symlink():
-            lines = pointer.read_text(encoding="utf-8").splitlines()
-            if not lines or not lines[0].strip():
-                raise ValueError("スキル集の参照先が空です。メイン checkout から再リンクしてください")
-            target = Path(lines[0].strip())
-            if not target.is_absolute() or not target.is_dir():
-                raise ValueError(f"スキル集のメイン checkout が見つかりません: {target}")
-            resolved = target.resolve()
-            t_marker = resolved / ".agent-skills-root"
-            if t_marker.is_symlink() or not t_marker.is_file():
-                raise ValueError(f"スキル集のルートを確認できません: {resolved}")
-            return resolved
     raise ValueError("スキル集のルートが見つかりません。メイン checkout からリンクしてください")
 
 
@@ -164,23 +151,14 @@ def resolve_destination(env_name: str, default_rel: str, subdir: str) -> Path | 
     return Path(f"{base}/{subdir}")
 
 
-def resolve_runtime_and_bin() -> tuple[Path, Path] | None:
-    home = os.environ.get("HOME", "").rstrip("/")
-    xdg_data = os.environ.get("XDG_DATA_HOME", "").rstrip("/")
+def resolve_bin_dir() -> Path | None:
     bin_env = os.environ.get("AGENT_SKILLS_BIN_DIR", "").rstrip("/")
-    if xdg_data:
-        runtime_root = Path(f"{xdg_data}/agent-skills/runtime")
-    elif home:
-        runtime_root = Path(f"{home}/.local/share/agent-skills/runtime")
-    else:
-        return None
     if bin_env:
-        bin_dir = Path(bin_env)
-    elif home:
-        bin_dir = Path(f"{home}/.local/bin")
-    else:
-        return None
-    return runtime_root, bin_dir
+        return Path(bin_env)
+    home = os.environ.get("HOME", "").rstrip("/")
+    if home:
+        return Path(f"{home}/.local/bin")
+    return None
 
 
 def is_safe_rel_path(rel: str) -> bool:
@@ -344,11 +322,10 @@ def print_review_diagnostics(product: str) -> None:
 
 def print_runtime_diagnostics(product: str, repo_root: Path, alias: str) -> None:
     print("\n### 専用 CLI (`agent-skills`)\n")
-    resolved = resolve_runtime_and_bin()
-    if resolved is None:
-        print("- 状態: ⚠️ 要確認（HOME または AGENT_SKILLS_BIN_DIR が未設定のため診断できません）")
+    bin_dir = resolve_bin_dir()
+    if bin_dir is None:
+        print("- 状態: ⚠️ 要確認（HOME と AGENT_SKILLS_BIN_DIR がどちらも未設定のため診断できません）")
         return
-    _, bin_dir = resolved
     entry_link = bin_dir / "agent-skills"
     expected_launcher = (repo_root / "scripts" / "agent-skills").resolve()
     cfg_path = cli_config_path()

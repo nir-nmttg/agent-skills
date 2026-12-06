@@ -13,11 +13,11 @@ HERE = Path(__file__).resolve().parent
 if str(HERE) not in sys.path:
     sys.path.insert(0, str(HERE))
 from review_config import (
-    DEFAULTS,
-    KINDS,
+    PHASE_KINDS,
     PRODUCTS,
     candidates,
     config_path,
+    native_reviewer,
     read_config,
     reset,
     resolve_product,
@@ -26,42 +26,12 @@ from review_config import (
 import review_providers
 
 
-def _existing_phases(product: str) -> dict[str, set[str]]:
-    path = config_path(product)
-    if not path.is_file():
-        return {"plan": set(), "diff": set()}
-    try:
-        raw = json.loads(path.read_text(encoding="utf-8"))
-    except (OSError, ValueError):
-        return {"plan": set(), "diff": set()}
-    if not isinstance(raw, dict) or type(raw.get("version")) is not int or raw["version"] != 1:
-        return {"plan": set(), "diff": set()}
-    result: dict[str, set[str]] = {}
-    for phase, kind in (("plan", "review-plan"), ("diff", "review-changes")):
-        allowed = candidates(product, kind)
-        team = raw.get(phase)
-        if not isinstance(team, list):
-            result[phase] = set()
-            continue
-        kept = {name for name in team if isinstance(name, str) and name in allowed}
-        existing_providers = {
-            review_providers.reviewer_model(name, product)[0]
-            for name in team
-            if isinstance(name, str) and name in review_providers.REVIEWER_SPECS
-        } - {"agent"}
-        for name in allowed:
-            if name not in kept and review_providers.reviewer_model(name, product)[0] in existing_providers:
-                kept.add(name)
-        result[phase] = kept
-    return result
-
-
 def auto_configure(product: str) -> dict:
     if product not in PRODUCTS:
         raise ValueError("未対応の製品です")
-    phase_specs = (
-        ("plan", "review-plan", DEFAULTS[product][0]),
-        ("diff", "review-changes", DEFAULTS[product][1]),
+    phase_specs = tuple(
+        (phase, kind, native_reviewer(product, phase))
+        for phase, kind in PHASE_KINDS
     )
     phase_candidates = {phase: candidates(product, kind) for phase, kind, _ in phase_specs}
     externals = list(dict.fromkeys(
@@ -124,26 +94,13 @@ def auto_configure(product: str) -> dict:
     return read_config(product)
 
 
-def _probe_prompt_text() -> str:
-    for candidate in (
-        HERE.parent / "assets" / "probe.md",
-        HERE.parent / "skills" / "configure-reviews" / "assets" / "probe.md",
-    ):
-        if candidate.is_file() and not candidate.is_symlink():
-            return candidate.read_text(encoding="utf-8")
-    raise ValueError("probe.md が見つかりません")
-
-
 def probe_reviewers(product: str, raw_effort: str | None, root_model: str | None = None) -> None:
     effort = review_providers.resolve_requested_effort(product, raw_effort)
     if not effort:
         raise ValueError("現在の Root の推論レベルを --effort で指定してください")
-    phases = {
-        "plan": candidates(product, "review-plan"),
-        "diff": candidates(product, "review-changes"),
-    }
+    phases = {phase: candidates(product, kind) for phase, kind in PHASE_KINDS}
     names = list(dict.fromkeys(phases["plan"] + phases["diff"]))
-    prompt = _probe_prompt_text()
+    prompt = _probe_prompt_text(product)
     routes = {name: review_providers.reviewer_model(name, product) for name in names}
     providers = {provider for provider, _ in routes.values()}
     login_states = {
@@ -266,6 +223,53 @@ def main() -> None:
         print(json.dumps(auto_configure(product), ensure_ascii=False))
         return
     print(json.dumps(read_config(product), ensure_ascii=False))
+
+
+def _existing_phases(product: str) -> dict[str, set[str]]:
+    path = config_path(product)
+    if not path.is_file():
+        return {"plan": set(), "diff": set()}
+    try:
+        raw = json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return {"plan": set(), "diff": set()}
+    if not isinstance(raw, dict) or type(raw.get("version")) is not int or raw["version"] != 1:
+        return {"plan": set(), "diff": set()}
+    result: dict[str, set[str]] = {}
+    for phase, kind in PHASE_KINDS:
+        allowed = candidates(product, kind)
+        team = raw.get(phase)
+        if not isinstance(team, list):
+            result[phase] = set()
+            continue
+        kept = {name for name in team if isinstance(name, str) and name in allowed}
+        existing_providers = {
+            review_providers.reviewer_model(name, product)[0]
+            for name in team
+            if isinstance(name, str) and name in review_providers.REVIEWER_SPECS
+        } - {"agent"}
+        for name in allowed:
+            if name not in kept and review_providers.reviewer_model(name, product)[0] in existing_providers:
+                kept.add(name)
+        result[phase] = kept
+    return result
+
+
+def _probe_prompt_text(product: str = "") -> str:
+    root = HERE.parent
+    candidates_paths = [
+        root / "assets" / "probe.md",
+        root / "skills" / "configure-reviews" / "assets" / "probe.md",
+    ]
+    if product:
+        candidates_paths.append(root / "dist" / product / "skills" / "configure-reviews" / "assets" / "probe.md")
+    for prod in PRODUCTS:
+        if prod != product:
+            candidates_paths.append(root / "dist" / prod / "skills" / "configure-reviews" / "assets" / "probe.md")
+    for candidate in candidates_paths:
+        if candidate.is_file() and not candidate.is_symlink():
+            return candidate.read_text(encoding="utf-8")
+    raise ValueError("probe.md が見つかりません")
 
 
 if __name__ == "__main__":

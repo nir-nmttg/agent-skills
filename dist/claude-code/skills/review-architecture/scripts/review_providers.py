@@ -2,6 +2,7 @@
 """製品ごとの認証経路で、固定した入力を独立したレビュー担当に渡す。"""
 from __future__ import annotations
 
+from concurrent.futures import ThreadPoolExecutor
 from dataclasses import field, make_dataclass
 import json
 import os
@@ -266,9 +267,7 @@ def plan_reviewer_target(
     root_model: str | None = None,
 ) -> PlannedTarget:
     provider, _ = reviewer_model(reviewer, product)
-    normalized = normalize_effort(requested_effort)
-    if not normalized:
-        raise ValueError(f"推論レベル '{requested_effort}' には対応していません（{' / '.join(EFFORTS)}）")
+    normalized = _require_effort(requested_effort)
     cleaned_root_model = root_model.strip() if isinstance(root_model, str) and root_model.strip() else None
     root_family = resolve_root_family(product, cleaned_root_model)
     effort_tier = INPUT_EFFORT_TIERS[root_family][normalized]
@@ -330,17 +329,6 @@ def apply_agy_catalog(
     return None
 
 
-def _save_raw_answer(attempt_dir: Path, text: str) -> Path | None:
-    if not isinstance(text, str) or not text.strip():
-        return None
-    n = 1
-    while (attempt_dir / f"raw-answer.{n}.md").exists():
-        n += 1
-    target = attempt_dir / f"raw-answer.{n}.md"
-    target.write_text(text, encoding="utf-8")
-    return target
-
-
 def review_timeout(effort_tier: str) -> int:
     if effort_tier not in REVIEW_TIMEOUTS:
         raise ValueError(f"未対応の内部ティアです: {effort_tier}")
@@ -352,20 +340,14 @@ def resolve_requested_effort(product: str, raw: str | None) -> str | None:
         lowered = raw.strip().lower()
         if product == "claude-code" and lowered in ("", "auto"):
             return "high"
-        normalized = normalize_effort(raw)
-        if not normalized:
-            raise ValueError(f"推論レベル '{raw}' には対応していません（{' / '.join(EFFORTS)}）")
-        return normalized
+        return _require_effort(raw)
     if product == "codex":
         return active_effort()
     if product == "claude-code":
         env_effort = os.environ.get("CLAUDE_EFFORT", "").strip().lower()
         if env_effort in ("", "auto"):
             return "high"
-        normalized = normalize_effort(env_effort)
-        if not normalized:
-            raise ValueError(f"推論レベル '{env_effort}' には対応していません（{' / '.join(EFFORTS)}）")
-        return normalized
+        return _require_effort(env_effort)
     return None
 
 
@@ -401,47 +383,6 @@ def check_prompt_limit(provider: str, prompt: str, *, allow_read: bool | None = 
                 f"（現在 {actual:,} バイト）。起動を中止しました"
             )
     return None
-
-
-def _unexplained_truncation_tags(response: str, prompt: str, materials_dir: Path | None) -> list[str]:
-    tags = list(dict.fromkeys(AGY_TRUNCATED_RE.findall(response)))
-    if not tags:
-        return []
-    remaining = [tag for tag in tags if tag not in prompt]
-    if not remaining or materials_dir is None or not materials_dir.is_dir():
-        return remaining
-    for root, dirs, files in os.walk(materials_dir, followlinks=False):
-        dirs[:] = [d for d in dirs if not (Path(root) / d).is_symlink()]
-        for filename in files:
-            path = Path(root) / filename
-            if path.is_symlink():
-                continue
-            try:
-                text = path.read_text(encoding="utf-8", errors="ignore")
-            except OSError:
-                continue
-            remaining = [tag for tag in remaining if tag not in text]
-            if not remaining:
-                return []
-    return remaining
-
-
-def _copy_materials(materials_dir: Path, destination: Path) -> None:
-    if materials_dir.is_symlink() or not materials_dir.is_dir():
-        raise ValueError(f"資材ディレクトリが不正です: {materials_dir}")
-    destination.mkdir(parents=True, exist_ok=True)
-    for root, dirs, files in os.walk(materials_dir, followlinks=False):
-        root_path = Path(root)
-        rel_root = root_path.relative_to(materials_dir)
-        for dirname in list(dirs):
-            if (root_path / dirname).is_symlink():
-                raise ValueError(f"資材ディレクトリ内にシンボリックリンクがあります: {rel_root / dirname}")
-            (destination / rel_root / dirname).mkdir(parents=True, exist_ok=True)
-        for filename in files:
-            src = root_path / filename
-            if src.is_symlink() or not src.is_file():
-                raise ValueError(f"資材ディレクトリ内に通常ファイル以外があります: {rel_root / filename}")
-            shutil.copyfile(src, destination / rel_root / filename)
 
 
 def invoke_agy(
@@ -540,15 +481,13 @@ def invoke_agy(
             return False, failure_detail("agy の init イベントを読み取れません", result.stderr)
     models = [event["init"].get("model") for event in events if event.get("event") == "init"]
     if not models or any(reported != model for reported in models):
-        saved = _save_raw_answer(attempt_dir, final["response"])
-        suffix = f"（生回答を {saved.name} に保全）" if saved else ""
+        suffix = _save_raw_answer_suffix(attempt_dir, final["response"])
         return False, failure_detail(f"指定モデル {model} の実行を確認できませんでした: {models}{suffix}", result.stderr)
 
     # 6. 入力切り詰めマーカーの事後検知（安全網）
     trunc_tags = _unexplained_truncation_tags(final["response"], prompt, materials_dir)
     if trunc_tags:
-        saved = _save_raw_answer(attempt_dir, final["response"])
-        suffix = f"（生回答を {saved.name} に保全）" if saved else ""
+        suffix = _save_raw_answer_suffix(attempt_dir, final["response"])
         return False, failure_detail(
             f"agy 側で入力が切り詰められた痕跡を検知しました ({', '.join(trunc_tags)}){suffix}",
             result.stderr,
@@ -605,8 +544,7 @@ def invoke_claude(
     if result.returncode or not isinstance(final, dict) or final.get("subtype") != "success" or final.get("is_error", False) or not isinstance(answer, str) or not answer.strip():
         return False, failure_detail(f"Claude CLI が有効な応答を返しませんでした (exit={result.returncode})", result.stderr)
     if not isinstance(model_usage, dict) or model not in model_usage:
-        saved = _save_raw_answer(attempt_dir, answer)
-        suffix = f"（生回答を {saved.name} に保全）" if saved else ""
+        suffix = _save_raw_answer_suffix(attempt_dir, answer)
         return False, f"Claude CLI の modelUsage で指定モデル {model} を確認できませんでした: {model_usage!r}{suffix}"
     (attempt_dir / "answer.md").write_text(answer, encoding="utf-8")
     return True, ""
@@ -649,24 +587,21 @@ def invoke_codex(
         tmp_answer.unlink(missing_ok=True)
         return False, failure_detail(f"codex exec が有効な応答を返しませんでした (exit={result.returncode})", result.stderr)
     if not any(event.get("type") == "turn.completed" for event in events):
-        saved = _save_raw_answer(attempt_dir, raw_text)
+        suffix = _save_raw_answer_suffix(attempt_dir, raw_text)
         tmp_answer.unlink(missing_ok=True)
-        suffix = f"（生回答を {saved.name} に保全）" if saved else ""
         return False, f"Codex の完了イベントを確認できません{suffix}"
     allowed_types = CODEX_ALLOWED_ITEM_TYPES if allow_read else frozenset({"agent_message", "reasoning"})
     for event in events:
         item = event.get("item")
         item_type = item.get("type") if isinstance(item, dict) else None
         if item_type and item_type not in allowed_types:
-            saved = _save_raw_answer(attempt_dir, raw_text)
+            suffix = _save_raw_answer_suffix(attempt_dir, raw_text)
             tmp_answer.unlink(missing_ok=True)
-            suffix = f"（生回答を {saved.name} に保全）" if saved else ""
             return False, f"読み取り専用以外のツール操作が記録されました: {item_type}{suffix}"
     model_values = [event.get("model") for event in events if event.get("model")]
     if any(value != model for value in model_values):
-        saved = _save_raw_answer(attempt_dir, raw_text)
+        suffix = _save_raw_answer_suffix(attempt_dir, raw_text)
         tmp_answer.unlink(missing_ok=True)
-        suffix = f"（生回答を {saved.name} に保全）" if saved else ""
         return False, f"指定モデル {model} 以外の実行が記録されました: {model_values}{suffix}"
     tmp_answer.replace(answer)
     return True, ""
@@ -809,8 +744,6 @@ def cli_login_state(provider: str, timeout: int = 20) -> tuple[str, str | None]:
 
 def probe_login_states(names: list[str], product: str = "antigravity") -> dict[str, tuple[str, str]]:
     """複数担当のログイン・モデル確認をプロバイダ単位で 1 回ずつ実行して返す。"""
-    from concurrent.futures import ThreadPoolExecutor
-
     by_provider: dict[str, list[str]] = {}
     outcomes: dict[str, tuple[str, str]] = {}
     for name in names:
@@ -868,11 +801,6 @@ def probe_login_states(names: list[str], product: str = "antigravity") -> dict[s
     return outcomes
 
 
-def probe_login_state(name: str, product: str = "antigravity") -> tuple[str, str]:
-    """外部 CLI の軽量なログイン・モデル確認を 3 値（logged_in / not_logged_in / indeterminate）で返す。"""
-    return probe_login_states([name], product)[name]
-
-
 def get_agy_availability(
     command: str | None,
     reviewers: list[str],
@@ -898,3 +826,67 @@ def get_agy_availability(
         return set(), error
     found = parse_agy_model_list(stdout)
     return wanted & found, ""
+
+
+def _require_effort(value: str) -> str:
+    normalized = normalize_effort(value)
+    if not normalized:
+        raise ValueError(f"推論レベル '{value}' には対応していません（{' / '.join(EFFORTS)}）")
+    return normalized
+
+
+def _save_raw_answer(attempt_dir: Path, text: str) -> Path | None:
+    if not isinstance(text, str) or not text.strip():
+        return None
+    n = 1
+    while (attempt_dir / f"raw-answer.{n}.md").exists():
+        n += 1
+    target = attempt_dir / f"raw-answer.{n}.md"
+    target.write_text(text, encoding="utf-8")
+    return target
+
+
+def _save_raw_answer_suffix(attempt_dir: Path, text: str) -> str:
+    saved = _save_raw_answer(attempt_dir, text)
+    return f"（生回答を {saved.name} に保全）" if saved else ""
+
+
+def _unexplained_truncation_tags(response: str, prompt: str, materials_dir: Path | None) -> list[str]:
+    tags = list(dict.fromkeys(AGY_TRUNCATED_RE.findall(response)))
+    if not tags:
+        return []
+    remaining = [tag for tag in tags if tag not in prompt]
+    if not remaining or materials_dir is None or not materials_dir.is_dir():
+        return remaining
+    for root, dirs, files in os.walk(materials_dir, followlinks=False):
+        dirs[:] = [d for d in dirs if not (Path(root) / d).is_symlink()]
+        for filename in files:
+            path = Path(root) / filename
+            if path.is_symlink():
+                continue
+            try:
+                text = path.read_text(encoding="utf-8", errors="ignore")
+            except OSError:
+                continue
+            remaining = [tag for tag in remaining if tag not in text]
+            if not remaining:
+                return []
+    return remaining
+
+
+def _copy_materials(materials_dir: Path, destination: Path) -> None:
+    if materials_dir.is_symlink() or not materials_dir.is_dir():
+        raise ValueError(f"資材ディレクトリが不正です: {materials_dir}")
+    destination.mkdir(parents=True, exist_ok=True)
+    for root, dirs, files in os.walk(materials_dir, followlinks=False):
+        root_path = Path(root)
+        rel_root = root_path.relative_to(materials_dir)
+        for dirname in list(dirs):
+            if (root_path / dirname).is_symlink():
+                raise ValueError(f"資材ディレクトリ内にシンボリックリンクがあります: {rel_root / dirname}")
+            (destination / rel_root / dirname).mkdir(parents=True, exist_ok=True)
+        for filename in files:
+            src = root_path / filename
+            if src.is_symlink() or not src.is_file():
+                raise ValueError(f"資材ディレクトリ内に通常ファイル以外があります: {rel_root / filename}")
+            shutil.copyfile(src, destination / rel_root / filename)

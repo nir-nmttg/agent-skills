@@ -323,3 +323,33 @@ dist_is_apple_xcrun_git() {
   local git_path=${1:-} os_name=${2:-$(uname -s 2>/dev/null || true)}
   [[ $os_name == Darwin && -n $git_path && ( $git_path == /usr/bin/git || $git_path -ef /usr/bin/git ) ]]
 }
+
+# 指定ディレクトリが git worktree かを判定する（0: worktree / 1: メイン checkout / 2: 判定不能）。
+dist_is_worktree() {
+  local root=$1 git_dir common_dir
+  command -v git >/dev/null 2>&1 || return 2
+  git_dir=$(git -C "$root" rev-parse --path-format=absolute --git-dir 2>/dev/null) || return 2
+  common_dir=$(git -C "$root" rev-parse --path-format=absolute --git-common-dir 2>/dev/null) || return 2
+  [[ -n $git_dir && -n $common_dir ]] || return 2
+  [[ $git_dir != "$common_dir" ]]
+}
+
+# 指定バージョン以上の Python を探索する（例: dist_find_python "(3, 11)" "(3, 9)"）。
+dist_find_python() {
+  local min_ver cand
+  for min_ver in "$@"; do
+    for cand in \
+      "${AGENT_SKILLS_PYTHON:-}" \
+      "$(command -v python3 2>/dev/null || true)" \
+      /opt/homebrew/bin/python3 /opt/homebrew/bin/python3.14 /opt/homebrew/bin/python3.13 /opt/homebrew/bin/python3.12 /opt/homebrew/bin/python3.11 \
+      /usr/local/bin/python3 /usr/local/bin/python3.14 /usr/local/bin/python3.13 /usr/local/bin/python3.12 /usr/local/bin/python3.11 \
+      /usr/bin/python3; do
+      [[ -n $cand && -x $cand ]] || continue
+      if "$cand" -B -c "import sys; sys.exit(0 if sys.version_info >= ${min_ver} else 1)" >/dev/null 2>&1; then
+        printf '%s' "$cand"
+        return 0
+      fi
+    done
+  done
+  return 1
+}

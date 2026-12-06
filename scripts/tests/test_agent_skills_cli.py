@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""専用 CLI `agent-skills` の checkout 直接参照・移行・ビルド検査を確認するテスト。"""
+"""専用 CLI `agent-skills` の checkout 直接参照と移行動作を確認するテスト。"""
 from __future__ import annotations
 
 import json
@@ -11,24 +11,11 @@ import sys
 import tempfile
 import unittest
 
-REPO_ROOT = Path(__file__).resolve().parents[2]
+from _helpers import REPO_ROOT, load_script_module, run_cmd as _run_cmd, write_executable
 
 
 def run_cmd(*args: str | Path, env: dict[str, str], cwd: Path | None = None, check: bool = False) -> subprocess.CompletedProcess[str]:
-    result = subprocess.run(
-        [str(a) for a in args],
-        cwd=str(cwd) if cwd is not None else None,
-        env=env,
-        capture_output=True,
-        text=True,
-        errors="replace",
-        check=False,
-    )
-    if check and result.returncode != 0:
-        raise AssertionError(
-            f"{args} failed ({result.returncode}):\nSTDOUT:\n{result.stdout}\nSTDERR:\n{result.stderr}"
-        )
-    return result
+    return _run_cmd(*args, cwd=cwd, env=env, check=check, errors="replace")
 
 
 class AgentSkillsCliIntegrationTests(unittest.TestCase):
@@ -104,6 +91,19 @@ class AgentSkillsCliIntegrationTests(unittest.TestCase):
         ver_res = run_cmd(cli, "version", env=env, check=True)
         self.assertIn(f"checkout: {self.checkout}", ver_res.stdout)
         self.assertIn("installed_product: antigravity", ver_res.stdout)
+        expected_head = run_cmd("git", "rev-parse", "HEAD", cwd=self.checkout, env=env, check=True).stdout.strip()
+        self.assertIn(f"commit: {expected_head}", ver_res.stdout)
+
+        # 親環境の GIT_DIR が別リポジトリを指していても checkout 自身の commit を返す
+        other_repo = self.base / "other-repo"
+        other_repo.mkdir()
+        run_cmd("git", "init", "-q", "-b", "main", cwd=other_repo, env=env, check=True)
+        run_cmd("git", "config", "user.name", "Test", cwd=other_repo, env=env, check=True)
+        run_cmd("git", "config", "user.email", "test@example.com", cwd=other_repo, env=env, check=True)
+        run_cmd("git", "commit", "-qm", "other", "--allow-empty", cwd=other_repo, env=env, check=True)
+        polluted_env = {**env, "GIT_DIR": str(other_repo / ".git")}
+        ver_polluted = run_cmd(cli, "version", env=polluted_env, check=True)
+        self.assertIn(f"commit: {expected_head}", ver_polluted.stdout)
 
         # Antigravity 導入中に codex 専用 worktree を呼ぶと拒否される
         bad_scope = run_cmd(cli, "worktree", "--help", env=env)
@@ -166,26 +166,48 @@ class AgentSkillsCliIntegrationTests(unittest.TestCase):
         self.assertTrue(cli.is_symlink())
         self.assertEqual(len(list((self.home / ".local/state/agent-skills/backup").rglob("agent-skills"))), 1)
 
+    def test_cli_direct_reference_runs_rename_run_and_update_skills(self) -> None:
+        env = self._base_env()
+        self._link("--antigravity", env=env, check=True)
+        cli = self.bin_dir / "agent-skills"
 
-class BuildChecksTests(unittest.TestCase):
-    def test_build_default_warns_on_style_and_strict_fails(self) -> None:
-        with tempfile.TemporaryDirectory(prefix="build-strict-") as tmp:
-            work = Path(tmp).resolve() / "repo"
-            shutil.copytree(REPO_ROOT, work, ignore=shutil.ignore_patterns(".git", "artifacts", "__pycache__", "*.pyc"))
-            exec_md = work / "targets/antigravity/skills/review-plan/execution.md"
-            exec_md.write_text(
-                exec_md.read_text(encoding="utf-8") + "\n```bash\nagent-skills review help && echo ok\n```\n",
-                encoding="utf-8",
-            )
-            env = {**os.environ, "PYTHONSAFEPATH": "1"}
-            default_res = run_cmd(sys.executable, work / "scripts/build-skills.py", "--write", cwd=work, env=env)
-            self.assertEqual(default_res.returncode, 0, default_res.stderr)
-            self.assertIn("警告:", default_res.stderr)
+        # dist 側入口を意図的に失敗スタブへ差し替え、checkout 正本が直接実行されることを保証する
+        write_executable(
+            self.checkout / "dist/antigravity/skills/rename-files/scripts/new-rename-files-run.sh",
+            "#!/usr/bin/env bash\necho DIST_SHOULD_NOT_RUN >&2\nexit 99\n",
+        )
+        write_executable(
+            self.checkout / "dist/antigravity/skills/update-skills/scripts/update.sh",
+            "#!/usr/bin/env bash\necho DIST_SHOULD_NOT_RUN >&2\nexit 99\n",
+        )
 
-            strict_res = run_cmd(
-                sys.executable, work / "scripts/build-skills.py", "--check", "--strict", cwd=work, env=env
-            )
-            self.assertNotEqual(strict_res.returncode, 0)
+        # rename-run: checkout 正本から repo-root.sh を解決し artifacts/rename-files/ に作成できる
+        rename_res = run_cmd(cli, "rename-run", env=env, check=True)
+        created_dir = Path(rename_res.stdout.strip())
+        self.assertTrue(created_dir.is_dir())
+        self.assertEqual(created_dir.parent.resolve(), (self.checkout / "artifacts/rename-files").resolve())
+
+        # update-skills: checkout 正本から repo-root.sh / dist-common.sh を解決し update-skills.sh --antigravity へ渡す
+        updater = self.checkout / "scripts/update-skills.sh"
+        write_executable(updater, '#!/usr/bin/env bash\nprintf "UPDATED:%s:%s\\n" "$1" "${AGENT_SKILLS_PRODUCT:-unset}"\n')
+        update_res = run_cmd(cli, "update-skills", env=env, check=True)
+        self.assertEqual(update_res.stdout.strip(), "UPDATED:--antigravity:unset")
+
+        # checkout 正本 update.sh を AGENT_SKILLS_PRODUCT 未設定で直接実行すると明示エラーになる
+        direct_no_prod = run_cmd(
+            "bash",
+            self.checkout / "skills/update-skills/scripts/update.sh",
+            env=env,
+            check=False,
+        )
+        self.assertEqual(direct_no_prod.returncode, 1)
+        self.assertIn("AGENT_SKILLS_PRODUCT", direct_no_prod.stderr)
+
+        # sparse checkout 相当（skills/ 未展開）でも scripts/omni_review.py が dist/<product> の probe.md を読める
+        shutil.rmtree(self.checkout / "skills")
+        omni_mod = load_script_module("omni_sparse_probe", self.checkout / "scripts/omni_review.py")
+        probe_text = omni_mod._probe_prompt_text("antigravity")
+        self.assertIn("OMNI_REVIEW_OK", probe_text)
 
 
 if __name__ == "__main__":

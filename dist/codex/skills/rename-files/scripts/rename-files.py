@@ -312,13 +312,11 @@ def load_plan(path, *, allow_no_date=False):
 def _exclusive_copy_replace(dir_fd, source_name, target_name, expected_fp):
     """ハードリンク非対応 FS 向けに O_CREAT|O_EXCL で排他作成＋コピーし、元名・宛先を再確認してから元を削除する。"""
     src_fd = os.open(source_name, os.O_RDONLY | os.O_NOFOLLOW, dir_fd=dir_fd)
-    dst_created = False
     try:
         src_stat = os.fstat(src_fd)
         if not stat.S_ISREG(src_stat.st_mode) or fingerprint(src_stat) != expected_fp:
             raise PlanError("コピー開始前に元ファイルが変化しました。")
         dst_fd = os.open(target_name, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW, stat.S_IMODE(src_stat.st_mode), dir_fd=dir_fd)
-        dst_created = True
         try:
             with os.fdopen(src_fd, "rb", closefd=False) as fin, os.fdopen(dst_fd, "wb", closefd=False) as fout:
                 shutil.copyfileobj(fin, fout)
@@ -330,11 +328,10 @@ def _exclusive_copy_replace(dir_fd, source_name, target_name, expected_fp):
                 raise PlanError("コピー先のサイズが一致しません。")
         except Exception:
             os.close(dst_fd)
-            if dst_created:
-                try:
-                    os.unlink(target_name, dir_fd=dir_fd)
-                except OSError:
-                    pass
+            try:
+                os.unlink(target_name, dir_fd=dir_fd)
+            except OSError:
+                pass
             raise
         os.close(dst_fd)
         # 削除直前に元ファイルの同一性を再検証する

@@ -28,7 +28,7 @@ selected_id=$DIST_ID
 # 取り込みで自分自身が書き換わっても、読み込み済みの main を最後まで実行する
 main() {
   local repo_root top git_dir common_dir main_root entry
-  repo_root=${1:-$(cd -P "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)}
+  repo_root=${1:-$script_root}
 
   if ! command -v git >/dev/null 2>&1; then
     printf '## 更新\n\n`git` が見つからないので、取り込みもリンクもしていません。\n\n'
@@ -117,7 +117,7 @@ configure_git_connection() {
 
 # 取り込み前には、別の更新で同じ取得先まで進んでいる場合も受け入れる。リンク直前は取得した SHA だけを認める。
 checkout_ready() {
-  local repo_root=$1 branch=$2 head=$3 alternate_head=${4:-$3} current_head changes
+  local repo_root=$1 branch=$2 head=$3 alternate_head=${4:-$3} current_head
   current_head=$(git -C "$repo_root" rev-parse --verify HEAD 2>/dev/null) || return 1
   if [[ "$(git -C "$repo_root" symbolic-ref --short -q HEAD 2>/dev/null)" != "$branch" ||
     ( "$current_head" != "$head" && "$current_head" != "$alternate_head" ) ]]; then
@@ -207,7 +207,7 @@ link() {
   if [[ -n "$default_branch" ]] && git -C "$repo_root" show-ref --verify --quiet "refs/remotes/origin/$default_branch" 2>/dev/null; then
     git -C "$repo_root" symbolic-ref refs/remotes/origin/HEAD "refs/remotes/origin/$default_branch" 2>/dev/null || true
   fi
-  out=$( (unset AGENT_SKILLS_RUNTIME_DIR AGENT_SKILLS_PRODUCT; "${AGENT_SKILLS_BASH:-bash}" "$script" "$current_mode" </dev/null 2>&1) )
+  out=$( (unset AGENT_SKILLS_PRODUCT; "${AGENT_SKILLS_BASH:-bash}" "$script" "$current_mode" </dev/null 2>&1) )
   status=$?
   if ((status != 0)); then
     echo "リンクに失敗しました（終了コード ${status}）。"
@@ -242,7 +242,7 @@ run_checks() {
   dist_targets "$repo_root/dist/targets.tsv" check_target
 }
 check_target() {
-  local id=$1 alias=$2 label checker
+  local id=$1 label checker
   [[ $id == "$selected_id" ]] || return 0
   case $id in
     claude-code) label="Claude Code" ;;
@@ -269,9 +269,9 @@ run_check() {
     return
   fi
   if [[ $script == *.py ]]; then
-    out=$( (unset AGENT_SKILLS_RUNTIME_DIR AGENT_SKILLS_PRODUCT; PYTHONSAFEPATH=1 "${AGENT_SKILLS_PYTHON:-python3}" -B -- "$script" </dev/null 2>&1) )
+    out=$( (unset AGENT_SKILLS_PRODUCT; PYTHONSAFEPATH=1 "${AGENT_SKILLS_PYTHON:-python3}" -B -- "$script" </dev/null 2>&1) )
   else
-    out=$( (unset AGENT_SKILLS_RUNTIME_DIR AGENT_SKILLS_PRODUCT; "${AGENT_SKILLS_BASH:-bash}" "$script" </dev/null 2>&1) )
+    out=$( (unset AGENT_SKILLS_PRODUCT; "${AGENT_SKILLS_BASH:-bash}" "$script" </dev/null 2>&1) )
   fi
   status=$?
   LC_ALL=C sed 's/^## /#### /' <<<"$out"

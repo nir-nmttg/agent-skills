@@ -1,0 +1,84 @@
+"""scripts/tests/ 配下で共有するテスト用ヘルパー。"""
+from __future__ import annotations
+
+import importlib.util
+from pathlib import Path
+import subprocess
+from types import ModuleType
+
+REPO_ROOT = Path(__file__).resolve().parents[2]
+
+
+def run_cmd(
+    *args: str | Path,
+    cwd: Path | None = None,
+    env: dict[str, str] | None = None,
+    check: bool = True,
+    input_text: str | None = None,
+    errors: str | None = None,
+) -> subprocess.CompletedProcess[str]:
+    result = subprocess.run(
+        [str(arg) for arg in args],
+        cwd=str(cwd) if cwd is not None else None,
+        env=env,
+        input=input_text,
+        capture_output=True,
+        text=True,
+        errors=errors,
+        check=False,
+    )
+    if check and result.returncode != 0:
+        raise AssertionError(
+            f"{args} failed ({result.returncode}):\nSTDOUT:\n{result.stdout}\nSTDERR:\n{result.stderr}"
+        )
+    return result
+
+
+def load_script_module(name: str, path: Path) -> ModuleType:
+    spec = importlib.util.spec_from_file_location(name, path)
+    if spec is None or spec.loader is None:
+        raise AssertionError(f"Failed to load module spec from {path}")
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
+
+
+def init_git_repo(
+    repo: Path,
+    *,
+    branch: str | None = None,
+    env: dict[str, str] | None = None,
+    initial_commit: bool = True,
+) -> Path:
+    repo.mkdir(parents=True, exist_ok=True)
+    init_args: list[str] = ["git", "init", "-q"]
+    if branch:
+        init_args.extend(["-b", branch])
+    run_cmd(*init_args, cwd=repo, env=env, check=True)
+    run_cmd("git", "config", "user.name", "test", cwd=repo, env=env, check=True)
+    run_cmd("git", "config", "user.email", "test@example.invalid", cwd=repo, env=env, check=True)
+    if initial_commit:
+        run_cmd(
+            "git",
+            "-c",
+            "user.name=test",
+            "-c",
+            "user.email=test@example.invalid",
+            "-c",
+            "commit.gpgSign=false",
+            "commit",
+            "-q",
+            "--allow-empty",
+            "-m",
+            "initial",
+            cwd=repo,
+            env=env,
+            check=True,
+        )
+    return repo
+
+
+def write_executable(path: Path, content: str) -> Path:
+    path.write_text(content, encoding="utf-8")
+    path.chmod(0o755)
+    return path

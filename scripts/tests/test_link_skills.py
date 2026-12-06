@@ -2,6 +2,7 @@
 """配布 target 単位の link-skills.sh の契約を一時 checkout で確認する。"""
 from __future__ import annotations
 
+import json
 import os
 from pathlib import Path
 import shutil
@@ -11,7 +12,7 @@ import tempfile
 from typing import Optional
 import unittest
 
-REPO_ROOT = Path(__file__).resolve().parents[2]
+from _helpers import REPO_ROOT
 
 
 class ProductLinkTests(unittest.TestCase):
@@ -766,8 +767,6 @@ class ProductLinkTests(unittest.TestCase):
         self.assertNotEqual(res_bad_src.returncode, 0)
 
     def test_link_skills_auto_configures_reviews_from_logged_in_clis_and_survives_failures(self) -> None:
-        import json
-
         for name in ("review_config.py", "omni_review.py", "review_providers.py", "agy_client.py"):
             shutil.copy2(REPO_ROOT / "scripts" / name, self.root / "scripts" / name)
         (self.root / ".gitignore").write_text("__pycache__/\n", encoding="utf-8")

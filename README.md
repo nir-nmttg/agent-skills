@@ -115,7 +115,8 @@ flowchart TD
 <details>
 <summary>推論レベルとタイムアウトの決まり方</summary>
 
-レビューの推論レベルは、Root の推論レベルを全系統共通で内部ティア（`T1`〜`T6`）へ変換したうえで [scripts/review_providers.py](scripts/review_providers.py) の対応表から各担当ごとに決める（対応表の上限を超える場合は上限へ丸め、Carbon は `agy models` 欠損時に利用可能な既知モデルがあれば上位優先で代替する。外部 CLI のタイムアウトは内部ティアごとに一律。Gemini Root 列の `—` は Gemini 4 での未提供を表す）。
+レビューの推論レベルは、Root の推論レベルを全系統共通で内部ティア（`T1`〜`T6`）へ変換したうえで [scripts/review_providers.py](scripts/review_providers.py) の対応表から各担当ごとに決める（対応表の上限を超える場合は上限へ丸め、Carbon は `agy models` 欠損時に利用可能な既知モデルがあれば上位優先で代替する）。\
+外部 CLI のタイムアウトは内部ティアごとに一律とする（Gemini Root 列の `—` は Gemini 4 での未提供を表す）。
 
 | 内部ティア | Codex・Claude Root | Gemini Root | Carbon | Fable・Opus | Astra | 外部 CLI タイムアウト |
 | :---: | :---: | :---: | :---: | :---: | :---: | :---: |
@@ -177,7 +178,7 @@ bash scripts/update-skills.sh --claude   # または --codex / --antigravity
 | Astra・Luna を指定できるサブエージェント | Codex の通常レビューと探索・実装・確認の委任 |
 | Google AI Ultra の個人アカウントでログイン済みの [`agy`](https://antigravity.google/docs/getting-started)（v1.5.24 で現行動作確認） | Antigravity の Carbon レビュー |
 | Fable・Opus を利用できる Claude Code | Claude Code の通常レビュー（設計 Fable・差分 Opus） |
-| `jq`・Python 3 | Claude Code の Haiku への実装委任 |
+| `jq`・`perl`・Python 3 | Claude Code の Haiku への実装委任（`perl` は macOS 標準同梱） |
 | Git・Python 3.9 以降（macOS は Homebrew 版 `git` 推奨） | 3 製品のレビュー、実装・確認の委任、一括整備 |
 
 #### スキル固有の前提
@@ -203,7 +204,7 @@ bash scripts/update-skills.sh --claude   # または --codex / --antigravity
 | Codex | `~/.agents/skills/` | `~/.codex/agents/` | `~/.codex/AGENTS.md`（既存ファイルは `--rules` でマーカー区間を更新） | `~/.local/bin/agent-skills` → `<checkout>/scripts/agent-skills` |
 | Antigravity | `~/.gemini/config/skills/` | `~/.gemini/config/agents/` | `~/.gemini/config/rules/agent-skills.md` | `~/.local/bin/agent-skills` → `<checkout>/scripts/agent-skills` |
 
-- **環境変数**：`CLAUDE_CONFIG_DIR`（Claude Code 配置先）、`CODEX_HOME`（Codex のエージェント・ルール配置先）、`AGENT_SKILLS_BIN_DIR`（専用 CLI 入口）、`XDG_CONFIG_HOME`（CLI 設定ファイル配置先）。
+- **環境変数**：`CLAUDE_CONFIG_DIR`（Claude Code 配置先）、`CODEX_HOME`（Codex のエージェント・ルール配置先）、`AGENT_SKILLS_BIN_DIR`（専用 CLI 入口）、`XDG_CONFIG_HOME`（専用 CLI・レビュー設定の配置先）、`XDG_CACHE_HOME`（`agy` モデル一覧キャッシュ配置先）、`XDG_DATA_HOME`（旧ランタイム配置先）、`XDG_STATE_HOME`（`--backup-replace` の退避先）。
 - **導入オプション**：非既定ブランチ・未コミット変更・worktree からの実行は警告付きで続行する。\
   既存の管理外ファイルやリンクを退避して置き換える場合は `--backup-replace` を付ける。
 - **保護動作**：既存の同名ファイルや管理外のリンクは上書きせず `skip` する（ただし `~/.local/bin/agent-skills` に管理外のファイルや別リンクがある場合は `--backup-replace` なしでは導入全体を停止する）。\
@@ -229,11 +230,31 @@ Antigravity・Codex ではホスト実行スクリプトを専用 CLI `agent-ski
 | `agent-skills update-skills` | メイン checkout の `git fetch` / `merge --ff-only` と再同期 | **常時許可しない（個別承認）** |
 | `agent-skills rename-run` | `artifacts/rename-files/` 配下に実行フォルダを作成 | 個別承認推奨 |
 
-旧バージョンへ戻す場合は、checkout を戻したあとに専用 CLI とランタイムを削除する（レビュー担当の構成変更を含む場合は旧版の `configure-reviews` で再設定する）。
+旧バージョンへ戻す場合は、checkout を戻したあとに自管理の専用 CLI リンクと設定を確認して解除し、戻した版の `scripts/link-skills.sh --<製品>`（Codex で既存 `AGENTS.md` のマーカー同期を使っていた場合は `--rules` を併用）で再導入して `agent-skills version` と `check-skills` で起動・同期状態を確認する。\
+管理外の同名実ファイルや別 checkout のリンクを誤って消さないよう、リンク先が対象 checkout の `scripts/agent-skills` または旧ランタイム `runtime/current/bin/agent-skills` であることを確認して解除した場合のみ `cli.json` を削除する。\
+`--backup-replace` で既存ファイルを退避していた場合は `${XDG_STATE_HOME:-$HOME/.local/state}/agent-skills/backup/` から必要に応じて復元し、レビュー担当の構成変更を含む場合は旧版の `configure-reviews` で再設定する。
 
 ```bash
-rm -f "${AGENT_SKILLS_BIN_DIR:-$HOME/.local/bin}/agent-skills"
-rm -rf "${XDG_DATA_HOME:-$HOME/.local/share}/agent-skills/runtime"
+# 1. リンク先が対象 checkout（または旧ランタイム）を指すときだけ解除し、cli.json と旧 current を削除する
+checkout_root=$(pwd -P)
+bin_dir="${AGENT_SKILLS_BIN_DIR:-$HOME/.local/bin}"
+cfg_dir="${XDG_CONFIG_HOME:-$HOME/.config}"
+data_dir="${XDG_DATA_HOME:-$HOME/.local/share}"
+cli="${bin_dir%/}/agent-skills"
+rt="${data_dir%/}/agent-skills/runtime"
+if [ -L "$cli" ]; then
+  target=$(readlink "$cli")
+  if [ "$target" = "$checkout_root/scripts/agent-skills" ] || [ "$target" = "$rt/current/bin/agent-skills" ]; then
+    rm "$cli"
+    rm -f "${cfg_dir%/}/agent-skills/cli.json"
+    [ "$target" = "$rt/current/bin/agent-skills" ] && [ -d "$rt" ] && [ ! -L "$rt" ] && [ -L "$rt/current" ] && rm "$rt/current"
+  else
+    echo "skip: 対象外のリンクを保持します（以降の手順は確認後に実行してください）: $cli -> $target"
+  fi
+fi
+
+# 2. 戻した版のリンカーで対象製品を再導入し、check-skills で状態を確認する
+scripts/link-skills.sh --antigravity   # Codex（マーカー同期あり）は --codex --rules / Claude は --claude
 ```
 
 </details>
@@ -368,7 +389,7 @@ git diff --check
 <details>
 <summary>配布先を追加する</summary>
 
-[Claude Code](targets/claude-code/target.toml) や [Codex](targets/codex/target.toml) と同じ形式で `targets/<製品>/target.toml` と `execution.md` を追加する。\
+[Claude Code](targets/claude-code/target.toml) や [Codex](targets/codex/target.toml) と同じ形式で `targets/<製品>/target.toml` と `targets/<製品>/skills/<名前>/execution.md` を追加する。\
 サブエージェントを使う場合は `targets/<製品>/agents/` に定義本体を置き、`targets/agent-policies.toml` に方針（`fixed` / `inherit` / `root_mapped`）を登録する。
 
 </details>

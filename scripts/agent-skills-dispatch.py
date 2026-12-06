@@ -12,7 +12,7 @@ HERE = Path(__file__).resolve().parent
 CHECKOUT_DIR = HERE.parent
 if str(HERE) not in sys.path:
     sys.path.insert(0, str(HERE))
-from safe_env import build_safe_path, cli_config_path, resolve_cli, resolve_python
+from safe_env import GIT_ENV_VARS, build_safe_path, clean_child_env, cli_config_path, resolve_cli, resolve_python
 
 # 固定許可サブコマンド表: name -> (interpreter_kind, scope, relative_script_path, description)
 # scope: "any"（導入済み製品で実行）, "product"（省略可の製品一致確認）, "<製品ID>"（特定製品専用）
@@ -78,40 +78,6 @@ PRODUCT_ENV_SUBCOMMANDS = frozenset(
 )
 
 
-def _load_cli_targets() -> list[str]:
-    path = CHECKOUT_DIR / "dist" / "cli-targets.txt"
-    if not path.is_file():
-        return []
-    return [line.strip() for line in path.read_text(encoding="utf-8").splitlines() if line.strip()]
-
-
-def _load_aliases() -> dict[str, str]:
-    path = CHECKOUT_DIR / "dist" / "targets.tsv"
-    aliases: dict[str, str] = {}
-    if not path.is_file():
-        return aliases
-    for line in path.read_text(encoding="utf-8").splitlines():
-        if not line:
-            continue
-        cols = line.split("\t")
-        if len(cols) >= 2:
-            aliases[cols[0]] = cols[1]
-    return aliases
-
-
-def _git_commit() -> str:
-    if not (CHECKOUT_DIR / ".git").exists():
-        return "archive"
-    try:
-        out = subprocess.check_output(
-            ["git", "-C", str(CHECKOUT_DIR), "rev-parse", "--verify", "HEAD"],
-            stderr=subprocess.DEVNULL,
-        )
-        return out.decode("ascii").strip()
-    except (OSError, subprocess.CalledProcessError):
-        return "archive"
-
-
 def load_config() -> dict:
     cfg_path = cli_config_path()
     data: dict = {}
@@ -137,7 +103,6 @@ def load_config() -> dict:
         "aliases": {p: aliases.get(p, p) for p in cli_products},
         "python_bin": python_bin,
         "bash_bin": bash_bin,
-        "commit": _git_commit(),
     }
 
 
@@ -166,7 +131,7 @@ def resolve_script_path(target_product: str, rel_path: str) -> Path | None:
 
 
 def prepare_environment(config: dict, subcommand: str, target_product: str) -> None:
-    for key in ("PYTHONPATH", "PYTHONHOME", "GIT_DIR", "GIT_WORK_TREE", "GIT_INDEX_FILE", "GIT_COMMON_DIR", "GIT_PREFIX"):
+    for key in ("PYTHONPATH", "PYTHONHOME", *GIT_ENV_VARS):
         os.environ.pop(key, None)
     os.environ["PATH"] = build_safe_path(
         os.environ.get("PATH", ""),
@@ -199,7 +164,7 @@ def print_help(config: dict) -> None:
 
 def print_version(config: dict) -> None:
     print(f"checkout: {config['checkout_dir']}")
-    print(f"commit: {config['commit']}")
+    print(f"commit: {_git_commit()}")
     print(f"installed_product: {config['installed_product'] or '未設定'}")
     print(f"python: {config['python_bin']}")
     print(f"bash: {config['bash_bin']}")
@@ -255,13 +220,9 @@ def main(argv: list[str]) -> int:
             )
             return 2
         if target_product != installed:
-            alias = product_alias(config, target_product)
-            print(
-                f"エラー: {target_product} は現在導入されていません。"
-                f"`scripts/link-skills.sh --{alias}` を実行してください。",
-                file=sys.stderr,
+            return _report_uninstalled_product(
+                config, target_product, f"{target_product} は現在導入されていません。"
             )
-            return 1
         exec_args: list[str] = []
     elif scope == "any":
         target_product = installed
@@ -276,13 +237,9 @@ def main(argv: list[str]) -> int:
     else:
         target_product = scope
         if target_product != installed:
-            alias = product_alias(config, target_product)
-            print(
-                f"エラー: {subcommand} は {target_product} 向けのサブコマンドです。"
-                f"`scripts/link-skills.sh --{alias}` を実行してください。",
-                file=sys.stderr,
+            return _report_uninstalled_product(
+                config, target_product, f"{subcommand} は {target_product} 向けのサブコマンドです。"
             )
-            return 1
         exec_args = sub_args
 
     target_path = resolve_script_path(target_product, rel_path)
@@ -296,6 +253,47 @@ def main(argv: list[str]) -> int:
         os.execv(python_bin, [python_bin, "-B", "--", str(target_path), *exec_args])
     bash_bin = config["bash_bin"]
     os.execv(bash_bin, [bash_bin, "--", str(target_path), *exec_args])
+    return 1
+
+
+def _load_cli_targets() -> list[str]:
+    path = CHECKOUT_DIR / "dist" / "cli-targets.txt"
+    if not path.is_file():
+        return []
+    return [line.strip() for line in path.read_text(encoding="utf-8").splitlines() if line.strip()]
+
+
+def _load_aliases() -> dict[str, str]:
+    path = CHECKOUT_DIR / "dist" / "targets.tsv"
+    aliases: dict[str, str] = {}
+    if not path.is_file():
+        return aliases
+    for line in path.read_text(encoding="utf-8").splitlines():
+        if not line:
+            continue
+        cols = line.split("\t")
+        if len(cols) >= 2:
+            aliases[cols[0]] = cols[1]
+    return aliases
+
+
+def _git_commit() -> str:
+    if not (CHECKOUT_DIR / ".git").exists():
+        return "archive"
+    try:
+        out = subprocess.check_output(
+            ["git", "-C", str(CHECKOUT_DIR), "rev-parse", "--verify", "HEAD"],
+            env=clean_child_env(strip_git=True),
+            stderr=subprocess.DEVNULL,
+        )
+        return out.decode("ascii").strip()
+    except (OSError, subprocess.CalledProcessError):
+        return "archive"
+
+
+def _report_uninstalled_product(config: dict, target_product: str, reason: str) -> int:
+    alias = product_alias(config, target_product)
+    print(f"エラー: {reason}`scripts/link-skills.sh --{alias}` を実行してください。", file=sys.stderr)
     return 1
 
 

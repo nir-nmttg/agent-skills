@@ -42,9 +42,23 @@ print(os.path.join(os.path.realpath(p), *rest))
 ' "$1" 2>/dev/null
 }
 
-input=$(cat)
 field() { jq -r "$1 // \"\"" <<<"$input" 2>/dev/null || deny "delegate-implementation の guard.sh: hook の入力を読めないため止めました"; }
+real() { [[ $1 == /* ]] && real_path "$1" || real_path "${cwd:-$PWD}/$1"; }
+
+in_prepared_worktree() {
+  local p=$1
+  [[ -n $wt_root_real && $p == "$wt_root_real"/* ]] || return 1
+  local run=${p#"$wt_root_real"/}
+  run=${run%%/*}
+  [[ -n $run && -f $wt_root_real/$run/worktree.json && $p == "$wt_root_real/$run/worktree"/* ]]
+}
+
+input=$(cat)
 tool=$(field .tool_name) || exit 2
+case $tool in
+  Edit | Write | Bash) ;;
+  *) exit 0 ;;
+esac
 cwd=$(field .cwd) || exit 2
 work_root=$(real_path "${cwd:-$PWD}") || deny "作業ルートを解決できないため止めました"
 
@@ -59,23 +73,13 @@ if [[ -n $wt_root_real ]]; then
     wt_repo=$(jq -r '.repo // ""' "$wj" 2>/dev/null || true)
     if [[ -n $wt_repo ]]; then
       wt_repo_real=$(real_path "$wt_repo" 2>/dev/null || true)
-      if [[ $wt_repo_real == "$work_root" ]]; then
+      if [[ -n $wt_repo_real && ( $work_root == "$wt_repo_real" || $work_root == "$wt_repo_real"/* ) ]]; then
         has_active_worktree=true
         break
       fi
     fi
   done
 fi
-
-real() { [[ $1 == /* ]] && real_path "$1" || real_path "${cwd:-$PWD}/$1"; }
-
-in_prepared_worktree() {
-  local p=$1
-  [[ -n $wt_root_real && $p == "$wt_root_real"/* ]] || return 1
-  local run=${p#"$wt_root_real"/}
-  run=${run%%/*}
-  [[ -n $run && -f $wt_root_real/$run/worktree.json && $p == "$wt_root_real/$run/worktree"/* ]]
-}
 
 case $tool in
   Edit | Write)
@@ -85,7 +89,7 @@ case $tool in
     if $has_active_worktree; then
       in_prepared_worktree "$p" || deny "隔離 worktree 実行中は親リポジトリや worktree 外を編集できません: ${path}"
     else
-      [[ $p == "$work_root"/* ]] || deny "作業ルートの外のファイルは編集できません: ${path}"
+      in_prepared_worktree "$p" || [[ $p == "$work_root"/* ]] || deny "作業ルートの外のファイルは編集できません: ${path}"
     fi
     [[ $p != */.git && $p != */.git/* ]] || deny ".git は編集できません: $path"
     ;;
