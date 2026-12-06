@@ -5,7 +5,7 @@ Claude Code・Codex・Antigravity に、役割分担と品質ゲートを組み�
 | 特徴 | 内容 |
 | --- | --- |
 | **3 製品で共通の開発体験** | Claude Code・Codex・Antigravity に同じスキル体系とパッシブスキル発動ルールを配置し、どの環境でも同じ流れで開発できる |
-| **分業と品質ゲート** | 設計・判断は Root が担い、広い探索・編集・検証は高速ワーカーへ委任する。計画作成後・テスト後・完了報告やコミット前の節目で該当するレビューや画面確認を挟む |
+| **分業と品質ゲート** | 設計・判断は Root が担い、広い探索・編集・検証はサブエージェントへ委任する。計画作成後・テスト後・完了報告やコミット前の節目で該当するレビューや画面確認を挟む |
 | **複数モデルによる並列レビュー** | 導入時（`link-skills.sh`）にログイン済みの Claude・GPT・Gemini CLI を自動検出して並列レビューを設定する（手動調整・実応答確認・単体復帰は `configure-reviews` で行える） |
 
 ## 導入後の開発フロー
@@ -16,7 +16,7 @@ flowchart TD
     accDescr {
         会話全体を通して、mark-session-status による状態表示と report-in-japanese による進捗・質問・報告が随時働く。
         調査・設計では、広い探索を委任して Root が計画を作成し、review-plan で Opus・Astra・Carbon が同じ入力を並列レビューして Root が突合・判断する。
-        実装・検証では、条件に合う編集とテストを各製品の高速ワーカーへ委任する。
+        実装・検証では、条件に合う編集とテストを各製品のサブエージェントへ委任する。
         品質ゲートでは、構造変更があれば review-architecture、Web UI 変更があれば verify-web-ui を通し、完了報告・コミット前に review-changes で Opus・Astra・Carbon が並列レビューして Root が突合・判断する。
         すべて通過したら依頼に応じてコミット・PR を作成し、report-in-japanese で完了報告する。
     }
@@ -94,7 +94,7 @@ flowchart TD
 | 役割 | Claude Code | Codex | Antigravity |
 | --- | --- | --- | --- |
 | 設計・判断・進行（Root） | セッションで選んだモデル | セッションで選んだモデル | セッションで選んだモデル |
-| 探索・編集・確認の委任 | Haiku（推論レベル `max`） | Luna（推論レベル `max`） | Hydrogen（Root と同じ推論レベル） |
+| 探索・編集・確認の委任 | Haiku（推論レベル `max`） | Luna（推論レベル `max`） | カスタムサブエージェント（探索・確認 `flash` / 実装 `pro`） |
 | 設計レビュー（既定） | Opus | Astra | Carbon |
 | 実装・設計適合レビュー（既定） | Opus | Astra | Carbon |
 
@@ -149,7 +149,7 @@ bash scripts/update-skills.sh --claude   # または --codex / --antigravity
   更新・再リンク時にレビュー担当はログイン済み CLI に合わせて自動で再設定される（自動設定を飛ばした場合や手動調整したい場合は `configure-reviews` で `auto`・`save`・`reset` を使う）。
 - スキルの追加・改名・削除後や手動更新後にリンクだけを整えたい場合は、利用する 1 製品を指定して `scripts/link-skills.sh` を再実行する（Codex で既存 `AGENTS.md` のルールも揃える場合は `--rules` を併用する）。\
   たとえば Codex なら `scripts/link-skills.sh --codex --rules` を使う。
-- 再リンクしても反映されない場合は、新しいセッションを始めるか Codex を再起動する（Antigravity CLI のスキル一覧は `/skills reload` でも更新できる）。
+- 再リンクしても反映されない場合は、新しいセッションを始めるか Codex を再起動する（Antigravity CLI のスキル一覧は `/skills reload` でも更新できるが、カスタムサブエージェントの追加・更新の反映には新しいセッションを開始する）。
 
 ### 詳細・環境別の設定
 
@@ -161,7 +161,7 @@ bash scripts/update-skills.sh --claude   # または --codex / --antigravity
 | 前提 | 使う場面 |
 | --- | --- |
 | Astra・Luna を指定できるサブエージェント | Codex の通常レビューと探索・実装・確認の委任 |
-| Google AI Ultra の個人アカウントでログイン済みの [`agy`](https://antigravity.google/docs/getting-started)（`--disable-slash-commands` は v1.1.9 以降、`/skills` 確認・Orchestrator 設定は v1.5.14 以降、現行動作は v1.5.24 で確認） | Antigravity の Carbon・Hydrogen の利用 |
+| Google AI Ultra の個人アカウントでログイン済みの [`agy`](https://antigravity.google/docs/getting-started)（`--disable-slash-commands` は v1.1.9 以降、`/skills` 確認は v1.5.14 以降、現行動作は v1.5.24 で確認） | Antigravity の Carbon レビューの利用 |
 | Opus を利用できる Claude Code | Claude Code の通常レビュー |
 | `perl`・`jq` | Claude Code の Haiku への実装委任（`guard.sh`・`locked.sh`） |
 | Git と Python 3.9 以降（macOS のサンドボックス環境では Apple xcrun シムを避けるため Homebrew 版 `git` を推奨） | 3 製品のレビュー、実装・確認の委任、一括整備 |
@@ -177,7 +177,7 @@ bash scripts/update-skills.sh --claude   # または --codex / --antigravity
 | 現在の会話名を読み書きできるデスクトップ環境 | mark-session-status |
 | 操作可能なブラウザ（Antigravity CLI は Chrome） | verify-web-ui |
 | Python 3.9 以降 | rename-files、`--rules` でのルール同期・切替時のマーカー区間除去、Codex・Antigravity の専用 CLI（`agent-skills`）の配置・実行・診断、Claude Code 切替時の自管理 CLI 解除 |
-| macOS・Linux（WSL を含む） | 3 製品の delegate-implementation の worktree 補助と refactor-codebase |
+| macOS・Linux（WSL を含む） | Claude Code・Codex の delegate-implementation の worktree 補助と 3 製品の refactor-codebase |
 | 未コミットの変更がない Git 作業ツリー | refactor-codebase |
 | `git sparse-checkout check-rules` | 一部のディレクトリだけを展開したスキル集での単独更新 |
 
@@ -213,12 +213,11 @@ Antigravity と Codex では、ホスト実行スクリプトを専用 CLI `agen
 | `agent-skills workflow` | 対象リポジトリのブランチ作成、`artifacts/refactor-codebase/` 記録、Git 読取 | 推奨 |
 | `agent-skills review` | `artifacts/review-*/` 記録、`run` 時に固定入力で設定済み外部 CLI（`agy`・`codex`・`claude`）を起動 | 推奨 |
 | `agent-skills configure-reviews` | `${XDG_CONFIG_HOME:-~/.config}/agent-skills/reviews/<製品>.json` の読取・保存・単体復帰、`auto` 時のログイン確認、`probe` 時の固定確認文による外部 CLI 疎通確認（`probe` を個別承認にしたい場合は `show`・`auto`・`save`・`reset` ごとに許可する） | 推奨 |
-| `agent-skills worktree` | `artifacts/delegate-implementation/` 配下の worktree 作成・差分確認・反映・片づけ（`--discard` による残存変更の破棄を含む） | 推奨 |
+| `agent-skills worktree` | `artifacts/delegate-implementation/` 配下の worktree 作成・差分確認・反映・片づけ（Codex 専用、`--discard` による残存変更の破棄を含む） | 推奨 |
 | `agent-skills changes` | `artifacts/delegate-verification/` 配下の作業ツリー前後比較 | 推奨 |
 | `agent-skills check-skills` | 読み取り専用の導入・リンク・CLI 世代診断のみ | 推奨 |
 | `agent-skills list-github-todos` | `gh api graphql` の読み取りクエリのみ | 任意 |
 | `agent-skills git-pr-state` | `git`・`gh pr view` の読み取りのみ | 任意 |
-| `agent-skills hydrogen` | サンドボックス付き `agy` ワーカー起動（`explore` は読み取り専用、`verify` は確認コマンド実行、`implement` は `--cd` を編集しうる。役割別プレフィックス許可可） | 用途次第（`explore` は推奨） |
 | `agent-skills update-skills` | メイン checkout の `git fetch`・`merge --ff-only` とリンク・ランタイム再同期（例外的にメイン checkout の `update-skills.sh` を実行する） | **常時許可しない（個別承認）** |
 | `agent-skills rename-run` | `artifacts/rename-files/` 配下に実行フォルダを作成 | 個別承認推奨 |
 
@@ -264,7 +263,7 @@ git sparse-checkout add '/.agent-skills-root' '/.gitignore' '/scripts/' '/dist/t
 | mark-session-status | [Claude Code](dist/claude-code/skills/mark-session-status/SKILL.md)・[Codex](dist/codex/skills/mark-session-status/SKILL.md)・[Antigravity](dist/antigravity/skills/mark-session-status/SKILL.md) | セッション名やチャット名に作業段階の絵文字を付ける | デスクトップでの初回・段階変更・ターン終了前 |
 | delegate-exploration | [Claude Code](dist/claude-code/skills/delegate-exploration/SKILL.md)・[Codex](dist/codex/skills/delegate-exploration/SKILL.md)・[Antigravity](dist/antigravity/skills/delegate-exploration/SKILL.md) | 定義・呼び出し元・既存パターンの広い探索を任せる | 検索範囲や調査対象が広いとき |
 | review-plan | [Claude Code](dist/claude-code/skills/review-plan/SKILL.md)・[Codex](dist/codex/skills/review-plan/SKILL.md)・[Antigravity](dist/antigravity/skills/review-plan/SKILL.md) | 設定した担当が設計案を独立して読み、要件・前提・確認方法に抜けや誤りがないか確認する | 選択肢や前提判断を含む計画の提示前・実装前 |
-| delegate-implementation | [Claude Code](dist/claude-code/skills/delegate-implementation/SKILL.md)・[Codex](dist/codex/skills/delegate-implementation/SKILL.md)・[Antigravity](dist/antigravity/skills/delegate-implementation/SKILL.md) | コードや文書の編集を高速ワーカーに任せる | 変更範囲と確認方法が決まった編集 |
+| delegate-implementation | [Claude Code](dist/claude-code/skills/delegate-implementation/SKILL.md)・[Codex](dist/codex/skills/delegate-implementation/SKILL.md)・[Antigravity](dist/antigravity/skills/delegate-implementation/SKILL.md) | コードや文書の編集をサブエージェントに任せる | 変更範囲と確認方法が決まった編集 |
 | delegate-verification | [Claude Code](dist/claude-code/skills/delegate-verification/SKILL.md)・[Codex](dist/codex/skills/delegate-verification/SKILL.md)・[Antigravity](dist/antigravity/skills/delegate-verification/SKILL.md) | テスト・lint・ビルド・CI 出力の確認を任せる | テストの実行や長い失敗ログの切り分け |
 | review-architecture | [Claude Code](dist/claude-code/skills/review-architecture/SKILL.md)・[Codex](dist/codex/skills/review-architecture/SKILL.md)・[Antigravity](dist/antigravity/skills/review-architecture/SKILL.md) | 差分の配置・責務・依存が既存設計に沿っているか確認する | 構造上の判断を含む変更のテスト後・実装レビュー前 |
 | verify-web-ui | [Claude Code](dist/claude-code/skills/verify-web-ui/SKILL.md)・[Codex](dist/codex/skills/verify-web-ui/SKILL.md)・[Antigravity](dist/antigravity/skills/verify-web-ui/SKILL.md) | ブラウザで画面の表示や操作を確かめる | Web アプリの表示・遷移・入力が変わるとき |

@@ -60,7 +60,7 @@ SUBCOMMANDS = {
     ),
     "worktree": (
         "python",
-        "any",
+        "codex",
         "skills/delegate-implementation/scripts/worktree.py",
         "実装委任用 worktree の準備・差分確認・反映・片づけを行う",
     ),
@@ -88,12 +88,6 @@ SUBCOMMANDS = {
         "skills/suggest-next-step/scripts/git-pr-state.sh",
         "現在の Git・PR 状態を読み取り専用で取得する",
     ),
-    "hydrogen": (
-        "python",
-        "antigravity",
-        "skills/delegate-exploration/scripts/run_hydrogen.py",
-        "Antigravity の Hydrogen ワーカーを役割別に起動する",
-    ),
     "update-skills": (
         "bash",
         "product",
@@ -113,11 +107,6 @@ FALLBACK_PATHS = {
     "review": (
         "skills/review-plan/scripts/review.py",
         "skills/review-architecture/scripts/review.py",
-    ),
-    "hydrogen": (
-        "skills/delegate-implementation/scripts/run_hydrogen.py",
-        "skills/delegate-verification/scripts/run_hydrogen.py",
-        "skills/refactor-codebase/scripts/run_hydrogen.py",
     ),
 }
 

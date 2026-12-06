@@ -1,9 +1,10 @@
-"""全製品共通の委任・進捗スクリプトと Antigravity の Hydrogen 委任を確認する。"""
+"""全製品共通の委任・進捗スクリプトと Antigravity のサブエージェント委任を確認する。"""
+import importlib.util
 import json
 import os
 from pathlib import Path
+import re
 import shutil
-import stat
 import subprocess
 import sys
 from tempfile import TemporaryDirectory
@@ -24,11 +25,15 @@ def run(*args, cwd=None, check=True, env=None):
 
 
 class AntigravityDelegation(unittest.TestCase):
-    def test_shared_scripts_and_hydrogen_reference_are_unified(self):
+    def test_shared_scripts_and_antigravity_agents_are_unified(self):
         expected = {
-            "delegate-implementation": {"git_state.py", "worktree.py"},
             "delegate-verification": {"git_state.py", "changes.py"},
             "refactor-codebase": {"git_state.py", "review_config.py", "workflow.py"},
+        }
+        expected_ag_agents = {
+            "delegate-exploration": ["delegate-explorer.md"],
+            "delegate-implementation": ["delegate-implementer.md"],
+            "delegate-verification": ["delegate-checker.md"],
         }
         for skill, scripts in expected.items():
             meta = tomllib.loads((ROOT / f"skills/{skill}/definition.md").read_text().split("+++\n", 2)[1])
@@ -36,47 +41,96 @@ class AntigravityDelegation(unittest.TestCase):
             for filename in scripts:
                 self.assertTrue((ROOT / "scripts" / filename).is_file())
             for target in ("claude-code", "codex", "antigravity"):
-                settings = tomllib.loads((ROOT / f"targets/{target}/skills/{skill}/settings.toml").read_text())
+                settings_path = ROOT / f"targets/{target}/skills/{skill}/settings.toml"
+                settings = tomllib.loads(settings_path.read_text()) if settings_path.is_file() else {}
                 self.assertFalse(scripts & set(settings.get("shared_scripts", [])))
                 if target == "antigravity":
-                    self.assertEqual(settings["target_scripts"], ["run_hydrogen.py"])
-                    self.assertEqual(settings["target_references"], ["hydrogen.md"])
-        exploration = tomllib.loads((ROOT / "targets/antigravity/skills/delegate-exploration/settings.toml").read_text())
-        self.assertEqual(exploration["target_scripts"], ["run_hydrogen.py"])
-        self.assertEqual(exploration["target_references"], ["hydrogen.md"])
-        self.assertTrue((ROOT / "targets/antigravity/scripts/run_hydrogen.py").is_file())
-        self.assertTrue((ROOT / "targets/antigravity/references/hydrogen.md").is_file())
+                    self.assertNotIn("target_scripts", settings)
+                    self.assertNotIn("target_references", settings)
+        impl_meta = tomllib.loads((ROOT / "skills/delegate-implementation/definition.md").read_text().split("+++\n", 2)[1])
+        self.assertNotIn("shared_scripts", impl_meta)
+        self.assertNotIn("host_commands", impl_meta)
+        for target in ("claude-code", "codex"):
+            impl_settings = tomllib.loads((ROOT / f"targets/{target}/skills/delegate-implementation/settings.toml").read_text())
+            self.assertTrue({"git_state.py", "worktree.py"}.issubset(set(impl_settings["shared_scripts"])))
+            self.assertEqual(impl_settings["host_commands"], ["scripts/worktree.py"])
+        for skill, agents in expected_ag_agents.items():
+            settings = tomllib.loads((ROOT / f"targets/antigravity/skills/{skill}/settings.toml").read_text())
+            self.assertEqual(settings["agents"], agents)
+            self.assertNotIn("shared_scripts", settings)
+            self.assertNotIn("host_commands", settings)
+            for agent in agents:
+                self.assertTrue((ROOT / "targets/antigravity/agents" / agent).is_file())
+        self.assertFalse((ROOT / "targets/antigravity/scripts/run_hydrogen.py").exists())
+        self.assertFalse((ROOT / "targets/antigravity/references/hydrogen.md").exists())
 
-    def test_antigravity_instructions_pin_hydrogen_to_root_effort(self):
-        hydrogen_doc = (ROOT / "targets/antigravity/references/hydrogen.md").read_text()
-        self.assertIn("標準 Orchestrator", hydrogen_doc)
-        self.assertIn("二重起動しない", hydrogen_doc)
-        self.assertIn("gemini-4-hydrogen-<Rootのeffort>", hydrogen_doc)
-        for skill, expected_role in (
-            ("delegate-implementation", "implement"),
-            ("delegate-exploration", "explore"),
-            ("delegate-verification", "verify"),
-            ("refactor-codebase", "implement"),
+    def test_antigravity_instructions_use_tiered_custom_subagents(self):
+        expected_models = {
+            "delegate-explorer": "flash",
+            "delegate-checker": "flash",
+            "delegate-implementer": "pro",
+        }
+        expected_tools = {
+            "delegate-explorer": ["read_file", "run_command", "manage_task", "send_message"],
+            "delegate-checker": ["read_file", "run_command", "manage_task", "send_message"],
+            "delegate-implementer": ["read_file", "edit_file", "write_file", "run_command", "manage_task", "send_message"],
+        }
+        for agent_name, tools in expected_tools.items():
+            path = ROOT / f"targets/antigravity/agents/{agent_name}.md"
+            text = path.read_text(encoding="utf-8")
+            frontmatter = text.split("---\n", 2)[1]
+            self.assertIn(f"name: {agent_name}\n", frontmatter)
+            self.assertIn(f"model: {expected_models[agent_name]}\n", frontmatter)
+            self.assertIn("subagent: true\n", frontmatter)
+            self.assertIn("mainAgent: false\n", frontmatter)
+            self.assertIn("commandExecutionPolicy: sandbox\n", frontmatter)
+            self.assertIn("--no-optional-locks", text)
+            listed_tools = re.findall(r"(?m)^  - ([a-z_]+)$", frontmatter)
+            self.assertEqual(listed_tools, tools)
+            if agent_name != "delegate-implementer":
+                self.assertNotIn("write_file", listed_tools)
+                self.assertNotIn("edit_file", listed_tools)
+
+        for skill, agent_name, expected_ws, expected_tier in (
+            ("delegate-exploration", "delegate-explorer", "inherit", "flash"),
+            ("delegate-implementation", "delegate-implementer", "branch", "pro"),
+            ("delegate-verification", "delegate-checker", "inherit", "flash"),
         ):
-            document = (ROOT / f"targets/antigravity/skills/{skill}/execution.md").read_text()
+            document = (ROOT / f"targets/antigravity/skills/{skill}/execution.md").read_text(encoding="utf-8")
             self.assertTrue(document.startswith("## Antigravity での実行\n"))
-            self.assertIn(f"agent-skills hydrogen {expected_role}", document)
-            self.assertIn("references/hydrogen.md", document)
-            self.assertIn("denied_actions", document)
-            self.assertIn("--effort <Rootのeffort>", document)
-            self.assertNotIn("--role", document)
-            self.assertNotIn("--root-model", document)
-            self.assertNotIn("--root-effort", document)
-            self.assertNotIn("--deny-workspace-writes", document)
-        implementation = (ROOT / "targets/antigravity/skills/delegate-implementation/execution.md").read_text()
-        self.assertIn("agent-skills worktree prepare", implementation)
-        self.assertIn("agent-skills worktree diff", implementation)
-        self.assertIn("agent-skills worktree apply <実行フォルダ>", implementation)
-        self.assertNotIn("--cleanup", implementation)
+            self.assertIn("invoke_subagent", document)
+            self.assertIn(f'TypeName: "{agent_name}"', document)
+            self.assertIn(f'Workspace: "{expected_ws}"', document)
+            self.assertIn(f"定義の `{expected_tier}` を使うため `Model` 引数は省略する", document)
+            self.assertNotIn('Model: "inherit"', document)
+            self.assertIn("ワークスペース外", document)
+            self.assertNotIn("agent-skills hydrogen", document)
+            self.assertNotIn("references/hydrogen.md", document)
+
+        implementation = (ROOT / "targets/antigravity/skills/delegate-implementation/execution.md").read_text(encoding="utf-8")
+        self.assertIn("manage_subagents", implementation)
+        self.assertIn("workspaceUris", implementation)
+        self.assertIn("send_message", implementation)
         self.assertIn("recovery.md", implementation)
-        verification = (ROOT / "targets/antigravity/skills/delegate-verification/execution.md").read_text()
+        self.assertIn("--untracked-files=all", implementation)
+        self.assertIn("--no-ext-diff --no-textconv --src-prefix=a/ --dst-prefix=b/", implementation)
+        self.assertIn("破棄すると決めた場合", implementation)
+        self.assertNotIn("agent-skills worktree", implementation)
+
+        verification = (ROOT / "targets/antigravity/skills/delegate-verification/execution.md").read_text(encoding="utf-8")
+        self.assertIn("agent-skills changes snap", verification)
+        self.assertIn("agent-skills changes check <実行フォルダ>", verification)
         self.assertIn("/tmp", verification)
-        self.assertIn("$TMPDIR", verification)
+        self.assertNotIn("$TMPDIR", verification)
+        self.assertIn("send_message", verification)
+        checker = (ROOT / "targets/antigravity/agents/delegate-checker.md").read_text(encoding="utf-8")
+        self.assertNotIn("$TMPDIR", checker)
+
+        refactor = (ROOT / "targets/antigravity/skills/refactor-codebase/execution.md").read_text(encoding="utf-8")
+        self.assertTrue(refactor.startswith("## Antigravity での実行\n"))
+        self.assertIn("delegate-implementation", refactor)
+        self.assertNotIn("agent-skills hydrogen", refactor)
+        self.assertNotIn("references/hydrogen.md", refactor)
 
     def test_delegation_wording_and_apply_cleanup_across_products(self):
         old_phrases = ("短い修正も含めて", "短い編集や短いテストも含めて", "単体テスト1件から")
@@ -93,537 +147,51 @@ class AntigravityDelegation(unittest.TestCase):
         self.assertIn("短い出力で成否が分かる確認は Root", verify_exec)
         refactor_exec = (ROOT / "targets/antigravity/skills/refactor-codebase/execution.md").read_text(encoding="utf-8")
         self.assertIn("[--delegated]", refactor_exec)
-        self.assertIn("Hydrogen に委任した工程のみ `--delegated` を付ける", refactor_exec)
+        self.assertIn("実装を委任した工程のみ `--delegated` を付ける", refactor_exec)
 
         expected_apply = {
             "claude-code": '"${CLAUDE_SKILL_DIR}/scripts/worktree.py" apply <実行フォルダ>',
             "codex": "agent-skills worktree apply <実行フォルダ>",
-            "antigravity": "agent-skills worktree apply <実行フォルダ>",
         }
         for product, snippet in expected_apply.items():
             exec_text = (ROOT / f"targets/{product}/skills/delegate-implementation/execution.md").read_text(encoding="utf-8")
             self.assertIn(snippet, exec_text, f"{product} の execution.md に {snippet} がありません")
             self.assertNotIn("--cleanup", exec_text)
 
-    def write_fake_agy(self, path):
-        path.write_text("""#!/usr/bin/env python3
-import json
-import os
-from pathlib import Path
-import sys
-import time
-
-if sys.argv[1:] == ["models"]:
-    if os.environ.get("FAKE_MODELS_CALLS"):
-        with open(os.environ["FAKE_MODELS_CALLS"], "a", encoding="utf-8") as stream:
-            stream.write("models\\n")
-    if os.environ.get("FAKE_MODELS_SLEEP"):
-        time.sleep(float(os.environ["FAKE_MODELS_SLEEP"]))
-    if os.environ.get("FAKE_MODELS_BAD_UTF8"):
-        sys.stdout.buffer.write(b"\\xff\\xfe\\n" + os.environ["FAKE_MODELS"].encode("utf-8") + b"\\n")
-        sys.stdout.buffer.flush()
-    else:
-        print(os.environ["FAKE_MODELS"])
-    raise SystemExit(int(os.environ.get("FAKE_MODELS_EXIT", "0")))
-
-Path(os.environ["FAKE_CAPTURE"]).write_text(json.dumps({
-    "args": sys.argv[1:],
-    "cwd": os.getcwd(),
-    "git_optional_locks": os.environ.get("GIT_OPTIONAL_LOCKS"),
-    "agent_skills_product": os.environ.get("AGENT_SKILLS_PRODUCT"),
-}))
-if os.environ.get("FAKE_RUN_SLEEP"):
-    time.sleep(float(os.environ["FAKE_RUN_SLEEP"]))
-if os.environ.get("FAKE_STDERR"):
-    sys.stderr.buffer.write(os.environ["FAKE_STDERR"].encode("utf-8"))
-if os.environ.get("FAKE_STDERR_BAD_UTF8"):
-    sys.stderr.buffer.write(b"\\xff\\xfebad-utf8\\n")
-sys.stderr.buffer.flush()
-if os.environ.get("FAKE_STDOUT_BAD_UTF8"):
-    sys.stdout.buffer.write(b"\\xff\\xfe\\n")
-if not os.environ.get("FAKE_OMIT_INIT"):
-    sys.stdout.buffer.write((json.dumps({"event": "init", "init": {"model": os.environ["FAKE_INIT_MODEL"]}}) + "\\n").encode("utf-8"))
-    sys.stdout.buffer.flush()
-if os.environ.get("FAKE_AFTER_INIT_SLEEP"):
-    time.sleep(float(os.environ["FAKE_AFTER_INIT_SLEEP"]))
-if os.environ.get("FAKE_EXTRA_EVENTS"):
-    for raw in json.loads(os.environ["FAKE_EXTRA_EVENTS"]):
-        sys.stdout.buffer.write((json.dumps(raw, ensure_ascii=False) + "\\n").encode("utf-8"))
-result_payload = {
-    "conversation_id": os.environ.get("FAKE_CONV_ID", "conv-1234"),
-    "status": os.environ["FAKE_STATUS"],
-    "response": os.environ["FAKE_RESPONSE"],
-}
-if os.environ.get("FAKE_DENIED_ACTIONS"):
-    result_payload["denied_actions"] = json.loads(os.environ["FAKE_DENIED_ACTIONS"])
-sys.stdout.buffer.write((json.dumps({"event": "result", "result": result_payload}, ensure_ascii=False) + "\\n").encode("utf-8"))
-sys.stdout.buffer.flush()
-raise SystemExit(int(os.environ.get("FAKE_EXIT", "0")))
-""")
-        path.chmod(0o755)
-
-    def test_hydrogen_runner_passes_the_exact_variant_and_checks_stream_results(self):
-        with TemporaryDirectory(prefix="antigravity-runner-") as temp:
-            root = Path(temp)
-            project = root / "project"
-            project.mkdir()
-            prompt = root / "prompt.md"
-            original_prompt = "Implement only the requested change."
-            prompt.write_text(original_prompt)
-            fake_bin = root / "fake-bin"
-            fake_bin.mkdir(mode=0o755)
-            fake_agy = fake_bin / "agy"
-            self.write_fake_agy(fake_agy)
-            capture = root / "capture.json"
-            models_calls = root / "models-calls.log"
-            base_env = {
-                **os.environ,
-                "PATH": f"{fake_bin}{os.pathsep}{os.environ.get('PATH', '')}",
-                "FAKE_MODELS": "gemini-4-hydrogen-low\ngemini-4-hydrogen-medium\ngemini-4-hydrogen-high\ngemini-4-hydrogen-xhigh",
-                "FAKE_MODELS_CALLS": str(models_calls),
-                "FAKE_INIT_MODEL": "gemini-4-hydrogen-high",
-                "FAKE_STATUS": "SUCCESS",
-                "FAKE_RESPONSE": "verified",
-                "FAKE_CAPTURE": str(capture),
-            }
-            runner = ROOT / "targets/antigravity/scripts/run_hydrogen.py"
-
-            def reset_models_calls():
-                models_calls.unlink(missing_ok=True)
-
-            def models_call_count():
-                if not models_calls.exists():
-                    return 0
-                return len(models_calls.read_text(encoding="utf-8").splitlines())
-
-            # 役割未指定・旧引数指定（run / --role / --root-effort / --root-model / --log-dir 等）は終了コード 2 で拒否
-            for bad_args in (
-                ["--effort", "high", "--cd", project, "--prompt-file", prompt],
-                ["run", "--role", "explore", "--effort", "high", "--cd", project, "--prompt-file", prompt],
-                ["explore", "--mode", "plan", "--effort", "high", "--cd", project, "--prompt-file", prompt],
-                ["verify", "--deny-workspace-writes", "--effort", "high", "--cd", project, "--prompt-file", prompt],
-                ["explore", "--root-effort", "high", "--cd", project, "--prompt-file", prompt],
-                ["explore", "--root-model", "gemini-4-neon", "--effort", "high", "--cd", project, "--prompt-file", prompt],
-                ["explore", "--effort", "high", "--cd", project, "--prompt-file", prompt, "--log-dir", root / "logs"],
-                ["explore", "--agy", str(fake_agy), "--effort", "high", "--cd", project, "--prompt-file", prompt],
-            ):
-                bad = run(sys.executable, "-I", "-S", "-B", runner, *bad_args, env=base_env, check=False)
-                self.assertEqual(bad.returncode, 2)
-                self.assertEqual(models_call_count(), 0)
-
-            # 役割ごとの設定・ヘッダ注入・prompt.md 非書き換え・GIT_OPTIONAL_LOCKS=0・AGENT_SKILLS_PRODUCT 除去・事前 agy models 0 回
-            expected_denies = {
-                "explore": ["write_file(*)", "command(*)", "mcp(*)", "read_url(*)", "execute_url(*)", "download_url(*)"],
-                "verify": ["write_file(*)", "mcp(*)", "read_url(*)", "execute_url(*)", "download_url(*)"],
-                "implement": ["mcp(*)", "read_url(*)", "execute_url(*)", "download_url(*)"],
-            }
-            for role, deny_list in expected_denies.items():
-                with self.subTest(role=role):
-                    reset_models_calls()
-                    result = run(sys.executable, "-I", "-S", "-B", runner, role,
-                                 "--effort", "high", "--cd", project, "--prompt-file", prompt,
-                                 env={**base_env, "AGENT_SKILLS_PRODUCT": "antigravity"})
-                    self.assertEqual(result.stdout.strip(), "verified")
-                    self.assertEqual(prompt.read_text(), original_prompt)
-                    self.assertEqual(models_call_count(), 0)
-                    invocation = json.loads(capture.read_text())
-                    self.assertEqual(invocation["cwd"], str(project.resolve()))
-                    self.assertEqual(invocation["git_optional_locks"], "0")
-                    self.assertIsNone(invocation["agent_skills_product"])
-                    args = invocation["args"]
-                    self.assertEqual(args[:4], ["--model", "gemini-4-hydrogen-high", "--sandbox", "--disable-slash-commands"])
-                    self.assertNotIn("--dangerously-skip-permissions", args)
-                    self.assertNotIn("--mode", args)
-                    self.assertEqual(args[args.index("--output-format") + 1], "stream-json")
-                    settings = json.loads(args[args.index("--settings") + 1])
-                    self.assertEqual(settings["toolPermission"], "proceed-in-sandbox")
-                    self.assertEqual(settings["permissions"]["deny"], deny_list)
-                    sent_prompt = args[args.index("-p") + 1]
-                    self.assertTrue(sent_prompt.startswith("[AGENT_SKILLS_WORKER_MODE]\n"))
-                    if role == "implement":
-                        self.assertIn("git mv", sent_prompt)
-                    else:
-                        self.assertNotIn("git mv", sent_prompt)
-                    self.assertTrue(sent_prompt.endswith(original_prompt))
-
-            # Phase 0 実イベント形式: 正常起動後の denied_actions + 長いパス切り詰め + 生ログ保存（agy models は 0 回）
-            long_path = "/outside/" + ("dir/" * 60) + "target.txt"
-            denied_env = {
-                **base_env,
-                "FAKE_RESPONSE": "",
-                "FAKE_CONV_ID": "conv-denied-1",
-                "FAKE_DENIED_ACTIONS": json.dumps([{"action": "write_file", "display_name": "Edit"}]),
-                "FAKE_EXTRA_EVENTS": json.dumps([{
-                    "event": "step_update",
-                    "step_update": {
-                        "conversation_id": "conv-denied-1",
-                        "state": "ERROR",
-                        "step_type": "tool",
-                        "tool_name": "write_file",
-                        "tool_info": {
-                            "name": "write_file",
-                            "parameters": {"Path": long_path},
-                            "error": {"type": "TOOL_ERROR", "message": "user denied permission for write_file"},
-                        },
-                    },
-                }]),
-                "FAKE_STDERR": 'jetski: no output produced — a tool required the "write_file" permission that headless mode cannot prompt for, so it was auto-denied.\n',
-            }
-            reset_models_calls()
-            denied_res = run(sys.executable, "-I", "-S", "-B", runner, "implement",
-                             "--effort", "high", "--cd", project,
-                             "--prompt-file", prompt, env=denied_env, check=False)
-            self.assertNotEqual(denied_res.returncode, 0)
-            self.assertEqual(models_call_count(), 0)
-            self.assertIn("ツール権限が拒否されました", denied_res.stderr)
-            self.assertIn("conv-denied-1", denied_res.stderr)
-            self.assertIn("write_file(Edit)", denied_res.stderr)
-            self.assertIn("…", denied_res.stderr)
-            self.assertIn("生ログ:", denied_res.stderr)
-            log_dirs = list(root.glob("hydrogen-*"))
-            self.assertTrue(log_dirs)
-            self.assertEqual(stat.S_IMODE(log_dirs[0].stat().st_mode), 0o700)
-            self.assertEqual(stat.S_IMODE((log_dirs[0] / "stdout.jsonl").stat().st_mode), 0o600)
-            self.assertEqual(stat.S_IMODE((log_dirs[0] / "stderr.log").stat().st_mode), 0o600)
-
-            # 正常起動後の失敗（SOFT_DENY / 空応答 / init ありタイムアウト / permissions.deny / stderr 拒否）でも agy models は 0 回
-            reset_models_calls()
-            soft_deny = run(sys.executable, "-I", "-S", "-B", runner, "verify",
-                            "--effort", "high", "--cd", project,
-                            "--prompt-file", prompt, env={**base_env, "FAKE_STATUS": "SOFT_DENY"}, check=False)
-            self.assertEqual(soft_deny.returncode, 1)
-            self.assertEqual(models_call_count(), 0)
-            self.assertIn("委任が成功しませんでした", soft_deny.stderr)
-            self.assertNotIn("診断 (agy models):", soft_deny.stderr)
-
-            reset_models_calls()
-            init_timed_out = run(sys.executable, "-I", "-S", "-B", runner, "verify",
-                                 "--effort", "high", "--timeout", "1",
-                                 "--cd", project, "--prompt-file", prompt,
-                                 env={**base_env, "FAKE_AFTER_INIT_SLEEP": "3"}, check=False)
-            self.assertEqual(init_timed_out.returncode, 1)
-            self.assertEqual(models_call_count(), 0)
-            self.assertIn("タイムアウト", init_timed_out.stderr)
-
-            # 起動失敗・非 0 終了時のみ agy models が診断用に 1 回実行される
-            reset_models_calls()
-            nonzero_exit = run(sys.executable, "-I", "-S", "-B", runner, "verify",
-                               "--effort", "high", "--cd", project,
-                               "--prompt-file", prompt,
-                               env={**base_env, "FAKE_EXIT": "3", "FAKE_STDERR": "open /tmp/tool-cache: permission denied\n"},
-                               check=False)
-            self.assertEqual(nonzero_exit.returncode, 3)
-            self.assertEqual(models_call_count(), 1)
-            self.assertIn("委任が成功しませんでした", nonzero_exit.stderr)
-            self.assertNotIn("ツール権限が拒否されました", nonzero_exit.stderr)
-            self.assertNotIn("診断 (agy models):", nonzero_exit.stderr)
-
-            # 対象モデル不在時の起動失敗: 主エラー + 診断行 + 生ログ + 終了コード 1
-            reset_models_calls()
-            missing_effort = run(sys.executable, "-I", "-S", "-B", runner, "explore",
-                                 "--effort", "xhigh", "--cd", project,
-                                 "--prompt-file", prompt,
-                                 env={**base_env, "FAKE_MODELS": "gemini-4-hydrogen-high\n"}, check=False)
-            self.assertEqual(missing_effort.returncode, 1)
-            self.assertEqual(models_call_count(), 1)
-            self.assertIn("指定variantで起動できません", missing_effort.stderr)
-            self.assertIn("診断 (agy models): Hydrogenの同じeffortが利用できません: gemini-4-hydrogen-xhigh", missing_effort.stderr)
-            self.assertIn("生ログ:", missing_effort.stderr)
-
-            # ANSI カラー付き agy models 出力に対象モデルが含まれる場合は 1 回呼ばれても診断行を出さない
-            reset_models_calls()
-            ansi_diag_ok = run(sys.executable, "-I", "-S", "-B", runner, "explore",
-                               "--effort", "high", "--cd", project,
-                               "--prompt-file", prompt,
-                               env={
-                                   **base_env,
-                                   "FAKE_OMIT_INIT": "1",
-                                   "FAKE_MODELS": "\x1b[32mgemini-4-hydrogen-high\x1b[0m\n",
-                               },
-                               check=False)
-            self.assertEqual(ansi_diag_ok.returncode, 1)
-            self.assertEqual(models_call_count(), 1)
-            self.assertIn("actual=取得不能", ansi_diag_ok.stderr)
-            self.assertNotIn("診断 (agy models):", ansi_diag_ok.stderr)
-
-            # ANSI カラー付き agy models 出力に対象モデルが含まれない場合は ANSI 除去して診断行を出す
-            reset_models_calls()
-            ansi_diag_missing = run(sys.executable, "-I", "-S", "-B", runner, "explore",
-                                    "--effort", "high", "--cd", project,
-                                    "--prompt-file", prompt,
-                                    env={
-                                        **base_env,
-                                        "FAKE_OMIT_INIT": "1",
-                                        "FAKE_MODELS": "\x1b[32mgemini-4-hydrogen-low\x1b[0m\n",
-                                    },
-                                    check=False)
-            self.assertEqual(ansi_diag_missing.returncode, 1)
-            self.assertEqual(models_call_count(), 1)
-            self.assertIn("actual=取得不能", ansi_diag_missing.stderr)
-            self.assertIn("診断 (agy models): Hydrogenの同じeffortが利用できません: gemini-4-hydrogen-high", ansi_diag_missing.stderr)
-
-            # 診断 agy models 自体が非 0 終了またはタイムアウトしても主エラー・終了コード・生ログが保たれる
-            reset_models_calls()
-            models_fail = run(sys.executable, "-I", "-S", "-B", runner, "explore",
-                              "--effort", "high", "--cd", project,
-                              "--prompt-file", prompt,
-                              env={**base_env, "FAKE_OMIT_INIT": "1", "FAKE_MODELS_EXIT": "1"},
-                              check=False)
-            self.assertEqual(models_fail.returncode, 1)
-            self.assertEqual(models_call_count(), 1)
-            self.assertIn("actual=取得不能", models_fail.stderr)
-            self.assertIn("診断 (agy models): agy modelsを確認できません", models_fail.stderr)
-            self.assertIn("生ログ:", models_fail.stderr)
-
-            reset_models_calls()
-            models_timeout = run(sys.executable, "-I", "-S", "-B", runner, "explore",
-                                 "--effort", "high", "--models-timeout", "1",
-                                 "--cd", project, "--prompt-file", prompt,
-                                 env={**base_env, "FAKE_OMIT_INIT": "1", "FAKE_MODELS_SLEEP": "3"},
-                                 check=False)
-            self.assertEqual(models_timeout.returncode, 1)
-            self.assertEqual(models_call_count(), 1)
-            self.assertIn("actual=取得不能", models_timeout.stderr)
-            self.assertIn("診断 (agy models): agy modelsがタイムアウトしました (1秒)", models_timeout.stderr)
-            self.assertIn("生ログ:", models_timeout.stderr)
-
-            # モデル不一致と denied_actions が同時発生した場合はモデル不一致を優先（診断 1 回）
-            reset_models_calls()
-            model_priority = run(sys.executable, "-I", "-S", "-B", runner, "implement",
-                                 "--effort", "xhigh", "--cd", project,
-                                 "--prompt-file", prompt, env=denied_env, check=False)
-            self.assertEqual(model_priority.returncode, 1)
-            self.assertEqual(models_call_count(), 1)
-            self.assertIn("指定variantで起動できません", model_priority.stderr)
-
-            # 複数 init の先行モデル不一致と malformed_init、および --timeout 負値拒否を検知
-            reset_models_calls()
-            multi_init = run(sys.executable, "-I", "-S", "-B", runner, "explore",
-                             "--effort", "high", "--cd", project,
-                             "--prompt-file", prompt,
-                             env={
-                                 **base_env,
-                                 "FAKE_INIT_MODEL": "gemini-4-hydrogen-low",
-                                 "FAKE_EXTRA_EVENTS": json.dumps([{"event": "init", "init": {"model": "gemini-4-hydrogen-high"}}]),
-                             },
-                             check=False)
-            self.assertEqual(multi_init.returncode, 1)
-            self.assertEqual(models_call_count(), 1)
-            self.assertIn("指定variantで起動できません", multi_init.stderr)
-
-            reset_models_calls()
-            malformed_init = run(sys.executable, "-I", "-S", "-B", runner, "explore",
-                                 "--effort", "high", "--cd", project,
-                                 "--prompt-file", prompt,
-                                 env={**base_env, "FAKE_EXTRA_EVENTS": json.dumps([{"event": "init", "init": None}])},
-                                 check=False)
-            self.assertEqual(malformed_init.returncode, 1)
-            self.assertEqual(models_call_count(), 1)
-            self.assertIn("init形式異常", malformed_init.stderr)
-
-            neg_timeout = run(sys.executable, "-I", "-S", "-B", runner, "explore",
-                              "--effort", "high", "--timeout", "-1",
-                              "--cd", project, "--prompt-file", prompt, env=base_env, check=False)
-            self.assertEqual(neg_timeout.returncode, 2)
-
-            # permissions.deny ヒット（denied_actions なし・応答ありでも step_update の deny ルール一致で失敗扱い・診断 0 回）
-            deny_rule_env = {
-                **base_env,
-                "FAKE_EXTRA_EVENTS": json.dumps([{
-                    "event": "step_update",
-                    "step_update": {
-                        "conversation_id": "conv-deny-rule",
-                        "state": "ERROR",
-                        "step_type": "tool",
-                        "tool_name": "write_file",
-                        "tool_info": {
-                            "name": "write_file",
-                            "parameters": {"Path": str(project / "new.txt")},
-                            "error": {"type": "TOOL_ERROR", "message": "Permission denied for write_file(...). Matches user-configured deny rule."},
-                        },
-                    },
-                }]),
-            }
-            reset_models_calls()
-            deny_rule_res = run(sys.executable, "-I", "-S", "-B", runner, "explore",
-                                "--effort", "high", "--cd", project,
-                                "--prompt-file", prompt, env=deny_rule_env, check=False)
-            self.assertNotEqual(deny_rule_res.returncode, 0)
-            self.assertEqual(models_call_count(), 0)
-            self.assertIn("ツール権限が拒否されました", deny_rule_res.stderr)
-
-            # stderr の auto-denied 検出 / 拒否なし空応答 / 不正 UTF-8 混入
-            reset_models_calls()
-            stderr_denied = run(sys.executable, "-I", "-S", "-B", runner, "verify",
-                                "--effort", "high", "--cd", project,
-                                "--prompt-file", prompt,
-                                env={**base_env, "FAKE_STDERR": "tool call auto-denied by policy\n"}, check=False)
-            self.assertNotEqual(stderr_denied.returncode, 0)
-            self.assertEqual(models_call_count(), 0)
-            self.assertIn("stderr 検出", stderr_denied.stderr)
-
-            reset_models_calls()
-            empty_resp = run(sys.executable, "-I", "-S", "-B", runner, "verify",
-                             "--effort", "high", "--cd", project,
-                             "--prompt-file", prompt, env={**base_env, "FAKE_RESPONSE": "   "}, check=False)
-            self.assertNotEqual(empty_resp.returncode, 0)
-            self.assertEqual(models_call_count(), 0)
-            self.assertIn("応答が空のため完了とみなしません", empty_resp.stderr)
-
-            reset_models_calls()
-            bad_utf8 = run(sys.executable, "-I", "-S", "-B", runner, "explore",
-                           "--effort", "high", "--cd", project,
-                           "--prompt-file", prompt,
-                           env={**base_env, "FAKE_STDOUT_BAD_UTF8": "1", "FAKE_STDERR_BAD_UTF8": "1"})
-            self.assertEqual(bad_utf8.stdout.strip(), "verified")
-            self.assertEqual(models_call_count(), 0)
-
-            reset_models_calls()
-            bad_models_utf8 = run(sys.executable, "-I", "-S", "-B", runner, "explore",
-                                  "--effort", "high", "--cd", project,
-                                  "--prompt-file", prompt,
-                                  env={**base_env, "FAKE_OMIT_INIT": "1", "FAKE_MODELS_BAD_UTF8": "1"},
-                                  check=False)
-            self.assertEqual(bad_models_utf8.returncode, 1)
-            self.assertEqual(models_call_count(), 1)
-            self.assertNotIn("診断 (agy models):", bad_models_utf8.stderr)
-
-            # --models-timeout 負値拒否 / 非文字列 init.model / 非リスト denied_actions / 空白 stderr フォールバック
-            neg_models_timeout = run(sys.executable, "-I", "-S", "-B", runner, "explore",
-                                     "--effort", "high", "--models-timeout", "-1",
-                                     "--cd", project, "--prompt-file", prompt, env=base_env, check=False)
-            self.assertEqual(neg_models_timeout.returncode, 2)
-
-            reset_models_calls()
-            non_str_init = run(sys.executable, "-I", "-S", "-B", runner, "explore",
-                               "--effort", "high", "--cd", project,
-                               "--prompt-file", prompt,
-                               env={
-                                   **base_env,
-                                   "FAKE_OMIT_INIT": "1",
-                                   "FAKE_EXTRA_EVENTS": json.dumps([{"event": "init", "init": {"model": 12345}}]),
-                               },
-                               check=False)
-            self.assertEqual(non_str_init.returncode, 1)
-            self.assertEqual(models_call_count(), 1)
-            self.assertIn("actual=12345", non_str_init.stderr)
-
-            reset_models_calls()
-            non_list_denied = run(sys.executable, "-I", "-S", "-B", runner, "implement",
-                                  "--effort", "high", "--cd", project,
-                                  "--prompt-file", prompt,
-                                  env={**base_env, "FAKE_DENIED_ACTIONS": json.dumps({"action": "write_file"})},
-                                  check=False)
-            self.assertEqual(non_list_denied.returncode, 1)
-            self.assertEqual(models_call_count(), 0)
-            self.assertIn("ツール権限が拒否されました", non_list_denied.stderr)
-
-            reset_models_calls()
-            long_models_err = "HEAD-" + ("X" * 2000) + "-TAIL"
-            models_stdout_fallback = run(sys.executable, "-I", "-S", "-B", runner, "explore",
-                                         "--effort", "high", "--cd", project,
-                                         "--prompt-file", prompt,
-                                         env={
-                                             **base_env,
-                                             "FAKE_OMIT_INIT": "1",
-                                             "FAKE_MODELS_EXIT": "1",
-                                             "FAKE_MODELS": long_models_err,
-                                         },
-                                         check=False)
-            self.assertEqual(models_stdout_fallback.returncode, 1)
-            self.assertEqual(models_call_count(), 1)
-            self.assertIn("-TAIL", models_stdout_fallback.stderr)
-            self.assertNotIn("HEAD-", models_stdout_fallback.stderr)
-
-            # モデル不一致・init 未取得・init なしタイムアウト（診断 1 回）
-            reset_models_calls()
-            wrong_model = run(sys.executable, "-I", "-S", "-B", runner, "implement",
-                              "--effort", "xhigh", "--cd", project,
-                              "--prompt-file", prompt, env=base_env, check=False)
-            self.assertEqual(wrong_model.returncode, 1)
-            self.assertEqual(models_call_count(), 1)
-            self.assertIn("指定variantで起動できません", wrong_model.stderr)
-            self.assertIn("生ログ:", wrong_model.stderr)
-
-            reset_models_calls()
-            no_init = run(sys.executable, "-I", "-S", "-B", runner, "implement",
-                          "--effort", "high", "--cd", project,
-                          "--prompt-file", prompt, env={**base_env, "FAKE_OMIT_INIT": "1"}, check=False)
-            self.assertEqual(no_init.returncode, 1)
-            self.assertEqual(models_call_count(), 1)
-            self.assertIn("actual=取得不能", no_init.stderr)
-
-            reset_models_calls()
-            timed_out = run(sys.executable, "-I", "-S", "-B", runner, "verify",
-                            "--effort", "high", "--timeout", "1",
-                            "--cd", project, "--prompt-file", prompt,
-                            env={**base_env, "FAKE_RUN_SLEEP": "3", "FAKE_MODELS": "gemini-4-hydrogen-low\n"},
-                            check=False)
-            self.assertEqual(timed_out.returncode, 1)
-            self.assertEqual(models_call_count(), 1)
-            self.assertIn("タイムアウト", timed_out.stderr)
-            self.assertIn("診断 (agy models): Hydrogenの同じeffortが利用できません: gemini-4-hydrogen-high", timed_out.stderr)
-
-            # 失敗ログ境界: --cd 内 prompt は未保存、一般プロジェクトの artifacts/ も未保存、
-            # メイン checkout (.agent-skills-root) の artifacts/ のみ保存可、リンク worktree では無効化
-            inside_prompt = project / "inside-prompt.md"
-            inside_prompt.write_text(original_prompt)
-            inside_fail = run(sys.executable, "-I", "-S", "-B", runner, "explore",
-                              "--effort", "high", "--cd", project,
-                              "--prompt-file", inside_prompt, env={**base_env, "FAKE_RESPONSE": ""}, check=False)
-            self.assertNotEqual(inside_fail.returncode, 0)
-            self.assertFalse(list(project.glob("hydrogen-*")))
-            self.assertIn("保存なし", inside_fail.stderr)
-
-            artifacts_dir = project / "artifacts/delegate-exploration/run-1"
-            artifacts_dir.mkdir(parents=True)
-            art_prompt = artifacts_dir / "prompt.md"
-            art_prompt.write_text(original_prompt)
-            non_root_art_fail = run(sys.executable, "-I", "-S", "-B", runner, "explore",
-                                    "--effort", "high", "--cd", project,
-                                    "--prompt-file", art_prompt, env={**base_env, "FAKE_RESPONSE": ""}, check=False)
-            self.assertNotEqual(non_root_art_fail.returncode, 0)
-            self.assertFalse(list(artifacts_dir.glob("hydrogen-*")))
-
-            (project / ".agent-skills-root").write_text("root\n")
-            art_fail = run(sys.executable, "-I", "-S", "-B", runner, "explore",
-                           "--effort", "high", "--cd", project,
-                           "--prompt-file", art_prompt, env={**base_env, "FAKE_RESPONSE": ""}, check=False)
-            self.assertNotEqual(art_fail.returncode, 0)
-            self.assertTrue(list(artifacts_dir.glob("hydrogen-*/stdout.jsonl")))
-
-            # リンク worktree（.git がファイル）では作業ツリー内 artifacts/ 例外を無効化
-            for old_log in artifacts_dir.glob("hydrogen-*"):
-                shutil.rmtree(old_log)
-            (project / ".git").write_text("gitdir: /tmp/fake-gitdir\n")
-            wt_art_fail = run(sys.executable, "-I", "-S", "-B", runner, "explore",
-                              "--effort", "high", "--cd", project,
-                              "--prompt-file", art_prompt, env={**base_env, "FAKE_RESPONSE": ""}, check=False)
-            self.assertNotEqual(wt_art_fail.returncode, 0)
-            self.assertFalse(list(artifacts_dir.glob("hydrogen-*")))
-
     def test_worker_marker_and_denial_contract_match_across_runners_and_rules(self):
-        import importlib.util
-        rh_spec = importlib.util.spec_from_file_location("run_hydrogen", ROOT / "targets/antigravity/scripts/run_hydrogen.py")
-        run_hydrogen = importlib.util.module_from_spec(rh_spec)
-        rh_spec.loader.exec_module(run_hydrogen)
         rp_spec = importlib.util.spec_from_file_location("review_providers", ROOT / "scripts/review_providers.py")
         review_providers = importlib.util.module_from_spec(rp_spec)
         rp_spec.loader.exec_module(review_providers)
+        ac_spec = importlib.util.spec_from_file_location("agy_client", ROOT / "scripts/agy_client.py")
+        agy_client = importlib.util.module_from_spec(ac_spec)
+        ac_spec.loader.exec_module(agy_client)
 
-        marker = run_hydrogen.WORKER_MARKER
-        self.assertEqual(review_providers.AGY_WORKER_HEADER.splitlines()[0], marker)
-        self.assertIn(marker, (ROOT / "rules/passive-skills.md").read_text(encoding="utf-8"))
-        self.assertEqual(run_hydrogen.STDERR_DENIAL_RE.pattern, review_providers.AGY_STDERR_DENIAL_RE.pattern)
-        self.assertEqual(run_hydrogen.STDERR_DENIAL_RE.flags, review_providers.AGY_STDERR_DENIAL_RE.flags)
+        marker = review_providers.AGY_WORKER_HEADER.splitlines()[0]
+        self.assertEqual(marker, "[AGENT_SKILLS_WORKER_MODE]")
+        passive_rules = (ROOT / "rules/passive-skills.md").read_text(encoding="utf-8")
+        self.assertIn(marker, passive_rules)
+        self.assertIn("カスタムサブエージェント", passive_rules)
+        self.assertEqual(agy_client.AGY_STDERR_DENIAL_RE.pattern, review_providers.AGY_STDERR_DENIAL_RE.pattern)
+        self.assertEqual(agy_client.AGY_STDERR_DENIAL_RE.flags, review_providers.AGY_STDERR_DENIAL_RE.flags)
         sample_denied = [{"action": "write_file", "display_name": "Edit"}, {"action": "read_file"}, "raw"]
         self.assertEqual(
-            run_hydrogen.format_denied_actions(sample_denied),
+            agy_client.format_denied_actions(sample_denied),
             review_providers._format_denied_actions(sample_denied),
         )
-        for role in ("explore", "verify", "implement"):
-            header = run_hydrogen.build_worker_header(role)
-            self.assertIn(".git ファイルおよび .git/ 配下はヘッドレス権限で拒否されるため、read_file 等で直接読まないこと。", header)
+        # agy_client のエッジケース（ANSI 除去・不正 UTF-8・モデル一覧・JSONL 解析・非リスト型 denied_actions 正規化）
+        self.assertEqual(agy_client.strip_ansi(b"\x1b[32mgemini-4-carbon-high\x1b[0m"), "gemini-4-carbon-high")
+        self.assertEqual(
+            agy_client.parse_agy_model_list(b"\xff\xfe\n\x1b[32mgemini-4-carbon-high\x1b[0m\tGemini 4 Carbon\n"),
+            {"\ufffd\ufffd", "gemini-4-carbon-high"},
+        )
+        self.assertEqual(
+            agy_client.parse_json_lines(b'\xff\xfe\nnot json\n{"event":"init"}\n[]\n'),
+            [{"event": "init"}],
+        )
+        self.assertEqual(agy_client.normalize_denied_actions({"action": "write_file"}), [{"action": "write_file"}])
+        self.assertEqual(agy_client.normalize_denied_actions(None), [])
+        self.assertTrue(agy_client.AGY_STDERR_DENIAL_RE.search("tool call auto-denied by policy"))
+        self.assertTrue(agy_client.AGY_STEP_PERMISSION_ERROR_RE.search("Matches user-configured deny rule."))
 
     def make_repo(self, parent):
         repo = parent / "project"

@@ -1,5 +1,2 @@
-description = "テスト全体・lint・ビルド・CI の長い出力や失敗の切り分けを、Root と同じ推論レベルの Hydrogen に任せる。検証や結果の調査に使う。"
-shared_scripts = ["safe_env.py", "agy_client.py"]
-target_scripts = ["run_hydrogen.py"]
-target_references = ["hydrogen.md"]
-host_commands = ["scripts/run_hydrogen.py"]
+description = "テスト全体・lint・ビルド・CI の長い出力や失敗の切り分けを、delegate-checker サブエージェントに任せる。検証や結果の調査に使う。"
+agents = ["delegate-checker.md"]

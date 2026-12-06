@@ -1,4 +1,0 @@
-shared_scripts = ["safe_env.py", "agy_client.py"]
-target_scripts = ["run_hydrogen.py"]
-target_references = ["hydrogen.md"]
-host_commands = ["scripts/run_hydrogen.py"]

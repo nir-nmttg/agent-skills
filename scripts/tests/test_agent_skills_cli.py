@@ -140,20 +140,22 @@ class AgentSkillsCliIntegrationTests(unittest.TestCase):
         self.assertEqual(upd_help.returncode, 0, upd_help.stderr)
         self.assertIn("使い方: agent-skills update-skills [product]", upd_help.stdout)
 
-        # Codex 単体導入時に Antigravity 専用や未導入製品を拒否
+        # Codex 単体導入時に未導入製品を拒否、Codex 専用 worktree は利用可能
+        self.assertEqual(run_cmd(cli, "worktree", "--help", env=env).returncode, 0)
         uninstalled_check = run_cmd(cli, "check-skills", "antigravity", env=env)
         self.assertEqual(uninstalled_check.returncode, 1)
         self.assertIn("--antigravity", uninstalled_check.stderr)
         uninstalled_upd = run_cmd(cli, "update-skills", "antigravity", env=env)
         self.assertEqual(uninstalled_upd.returncode, 1)
         self.assertIn("--antigravity", uninstalled_upd.stderr)
-        uninstalled_h = run_cmd(cli, "hydrogen", "--help", env=env)
-        self.assertEqual(uninstalled_h.returncode, 1)
-        self.assertIn("--antigravity", uninstalled_h.stderr)
 
-        # 全サブコマンドの CLI 経由スモーク（--help / 実入口）
+        # Antigravity 切替後: check-skills と共通サブコマンドのスモーク、および Codex 専用 worktree の拒否
         self.assertEqual(self.link("--antigravity").returncode, 0)
-        for subcmd in ("workflow", "review", "configure-reviews", "worktree", "changes", "hydrogen"):
+        self.assertEqual(run_cmd(cli, "check-skills", env=env).returncode, 0)
+        ag_worktree = run_cmd(cli, "worktree", "--help", env=env)
+        self.assertEqual(ag_worktree.returncode, 1)
+        self.assertIn("--codex", ag_worktree.stderr)
+        for subcmd in ("workflow", "review", "configure-reviews", "changes"):
             with self.subTest(smoke=subcmd):
                 smoke = run_cmd(cli, subcmd, "--help", env=env)
                 self.assertEqual(smoke.returncode, 0, f"{subcmd}: {smoke.stderr}")
@@ -781,16 +783,14 @@ class BuildChecksAndPython39CompatibilityTests(unittest.TestCase):
         dispatch_mod = load("ag_dispatch_check", "scripts/agent-skills-dispatch.py")
         runtime_mod = load("ag_runtime_check", "scripts/runtime-install.py")
         providers_mod = load("ag_providers_check", "scripts/review_providers.py")
-        hydrogen_mod = load("ag_hydrogen_check", "targets/antigravity/scripts/run_hydrogen.py")
         check_skills_mod = load("ag_check_skills_check", "scripts/check_skills.py")
 
-        # 全 5 箇所が共通 scripts/safe_env.py の関数を共有していること
+        # 全 4 箇所が共通 scripts/safe_env.py の関数を共有していること
         safe_env_file = (REPO_ROOT / "scripts/safe_env.py").resolve()
         for fn in (
             dispatch_mod.build_safe_path,
             runtime_mod.is_safe_exec_dir,
             providers_mod.resolve_cli,
-            hydrogen_mod.resolve_cli,
             check_skills_mod.clean_child_env,
         ):
             self.assertEqual(Path(fn.__code__.co_filename).resolve(), safe_env_file)
