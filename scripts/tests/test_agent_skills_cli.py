@@ -146,7 +146,7 @@ class AgentSkillsCliIntegrationTests(unittest.TestCase):
         self.assertIn("--antigravity", uninstalled_h.stderr)
 
         # 全サブコマンドの CLI 経由スモーク（--help / 実入口）
-        self.assertEqual(self.link("--all").returncode, 0)
+        self.assertEqual(self.link("--antigravity").returncode, 0)
         for subcmd in ("workflow", "review", "configure-reviews", "probe-reviews", "worktree", "changes", "hydrogen"):
             with self.subTest(smoke=subcmd):
                 smoke = run_cmd(cli, subcmd, "--help", env=env)
@@ -161,7 +161,7 @@ class AgentSkillsCliIntegrationTests(unittest.TestCase):
         self.assertEqual(home_cwd_res.returncode, 0, home_cwd_res.stderr)
 
     def test_launcher_env_and_path_hardening_across_all_stages(self) -> None:
-        res = self.link("--all")
+        res = self.link("--codex")
         self.assertEqual(res.returncode, 0, res.stderr)
         cli = self.bin_dir / "agent-skills"
 
@@ -246,7 +246,7 @@ class AgentSkillsCliIntegrationTests(unittest.TestCase):
     def test_review_snapshot_self_contained_templates_without_checkout_skills_dir(self) -> None:
         # checkout には dist/ と scripts/ しかなく skills/ が一切存在しない（sparse checkout 相当）
         self.assertFalse((self.repo / "skills").exists())
-        res = self.link("--all")
+        res = self.link("--antigravity")
         self.assertEqual(res.returncode, 0, res.stderr)
         cli = self.bin_dir / "agent-skills"
         env = self.base_env()
@@ -377,86 +377,187 @@ class AgentSkillsCliIntegrationTests(unittest.TestCase):
         self.assertIn("既定ブランチ", branch_denied.stderr)
         run_cmd("git", "checkout", "-q", "main", cwd=self.repo, check=True)
 
-        # 3. 世代保持（current + 直前 1 世代のみ保持、2 世代前と非生存ステージ削除、無関係な g* は保護）＆部分リンクマージ
+        # 3. 世代保持（current + 直前 1 世代のみ保持、2 世代前と非生存ステージ削除、無関係な g* は保護）＆単一製品切替
         runtime_root = self.xdg_data / "agent-skills/runtime"
         stale_stage = runtime_root / ".stage.999999.deadbeef"
         stale_stage.mkdir(parents=True)
         unrelated_g = runtime_root / "g-unrelated-user-dir"
         unrelated_g.mkdir(parents=True)
         (unrelated_g / "keep.txt").write_text("keep\n", encoding="utf-8")
-        self.assertEqual(self.link("--antigravity").returncode, 0)  # gen 2 (codex + antigravity merged)
-        self.assertEqual(self.link("--codex").returncode, 0)        # gen 3 (latest = codex or antigravity)
+        self.assertEqual(self.link("--antigravity").returncode, 0)
+        cfg_ag = json.loads((runtime_root / "current/bin/config.json").read_text(encoding="utf-8"))
+        self.assertEqual(cfg_ag["installed_products"], ["antigravity"])
+        self.assertEqual(cfg_ag["latest_product"], "antigravity")
+
+        self.assertEqual(self.link("--codex").returncode, 0)
         self.assertFalse(stale_stage.exists())
         self.assertTrue((unrelated_g / "keep.txt").is_file(), "無関係な g* ディレクトリが誤削除されました")
         gen_dirs = sorted(p.name for p in runtime_root.iterdir() if p.is_dir() and p.name.startswith("g0"))
         self.assertEqual(len(gen_dirs), 2, f"current + 直前1世代のみ残るべき: {gen_dirs}")
         cfg = json.loads((runtime_root / "current/bin/config.json").read_text(encoding="utf-8"))
-        self.assertEqual(cfg["installed_products"], ["antigravity", "codex"])
-        # 両製品とも checkout に揃っているため同世代へマージされ ID 昇順で決定的選択される
-        self.assertEqual(cfg["latest_product"], "antigravity")
+        self.assertEqual(cfg["installed_products"], ["codex"])
+        self.assertEqual(cfg["latest_product"], "codex")
         self.assertNotIn("claude-code", cfg["installed_products"])
+        self.assertFalse((self.home / ".gemini/config/skills/check-skills").exists())
 
-        # 同一 checkout への --takeover-runtime 再指定では既導入製品が消えないこと
+        # 同一 checkout への --takeover-runtime 再指定でも単一製品構成を維持すること
         same_takeover = self.link("--codex", "--takeover-runtime")
         self.assertEqual(same_takeover.returncode, 0, same_takeover.stderr)
         cfg_same = json.loads((runtime_root / "current/bin/config.json").read_text(encoding="utf-8"))
-        self.assertEqual(cfg_same["installed_products"], ["antigravity", "codex"])
+        self.assertEqual(cfg_same["installed_products"], ["codex"])
 
-        # sparse checkout 相当で dist/antigravity を外した状態で --codex を更新すると
-        # antigravity は旧世代を維持し、latest_product はより新しい世代の codex になる
-        run_cmd("git", "sparse-checkout", "init", "--cone", cwd=self.repo, check=True)
-        run_cmd("git", "sparse-checkout", "set", "scripts", "dist/codex", cwd=self.repo, check=True)
-        self.assertEqual(self.link("--codex").returncode, 0)
-        cfg_sparse = json.loads((runtime_root / "current/bin/config.json").read_text(encoding="utf-8"))
-        self.assertEqual(cfg_sparse["installed_products"], ["antigravity", "codex"])
-        self.assertEqual(cfg_sparse["latest_product"], "codex")
-
-        # 旧スナップショットが破損した状態で引き継ごうとすると拒否されること
-        snap_ag = runtime_root / "current/dist/antigravity/skills/list-github-todos/SKILL.md"
-        snap_ag.write_text("tampered\n", encoding="utf-8")
-        corrupt_carry = self.link("--codex")
-        self.assertEqual(corrupt_carry.returncode, 1)
-        self.assertIn("破損", corrupt_carry.stderr)
-        run_cmd("git", "sparse-checkout", "disable", cwd=self.repo, check=True)
-        # 正常な --all で復旧して以降のテストへ進む
-        self.assertEqual(self.link("--all").returncode, 0)
-
-        # 4. 別 checkout 保護（存続中は --takeover-runtime でも拒否）と移動後の分割 --takeover-runtime 復旧
+        # 4. 別 checkout 保護（存続中は --takeover-runtime でも拒否）と移動後の --takeover-runtime による貼り替え・他製品旧リンク解除
         repo2 = self.base / "checkout-moved"
         self._copy_repo(repo2)
         self._init_git(repo2)
-        alive_refused = self.link("--all", "--takeover-runtime", repo=repo2)
+        alive_refused = self.link("--antigravity", "--takeover-runtime", repo=repo2)
         self.assertEqual(alive_refused.returncode, 1)
         self.assertIn("現在も存在します", alive_refused.stderr)
+        self.assertIn("--antigravity --takeover-runtime", alive_refused.stderr)
 
+        # 旧 checkout のリンクを codex に向け、壊れた antigravity/claude リンクも用意してから旧 checkout を削除する
+        (self.home / ".gemini/config/skills").mkdir(parents=True, exist_ok=True)
+        (self.home / ".gemini/config/skills/check-skills").symlink_to(self.repo / "dist/antigravity/skills/check-skills")
+        (self.claude_config / "skills").mkdir(parents=True, exist_ok=True)
+        (self.claude_config / "skills/check-skills").symlink_to(self.repo / "dist/claude-code/skills/check-skills")
         shutil.rmtree(self.repo)
-        missing_refused = self.link("--all", repo=repo2)
+        missing_refused = self.link("--antigravity", repo=repo2)
         self.assertEqual(missing_refused.returncode, 1)
-        self.assertIn("--takeover-runtime", missing_refused.stderr)
+        self.assertIn("--antigravity --takeover-runtime", missing_refused.stderr)
 
-        # 分割実行: 先に --antigravity --takeover-runtime → 続けて --codex と --claude でも壊れたリンクが貼り替わる
         t1 = self.link("--antigravity", "--takeover-runtime", repo=repo2)
         self.assertEqual(t1.returncode, 0, t1.stderr)
         self.assertIn("relinked  check-skills", t1.stdout)
+        self.assertIn("unlinked  check-skills", t1.stdout)
+        self.assertFalse((self.home / ".agents/skills/check-skills").is_symlink())
+        self.assertFalse((self.claude_config / "skills/check-skills").is_symlink())
         cfg_t1 = json.loads((runtime_root / "current/bin/config.json").read_text(encoding="utf-8"))
-        # takeover 時は旧 checkout 由来の codex を引き継がない
         self.assertEqual(cfg_t1["installed_products"], ["antigravity"])
 
         t2 = self.link("--codex", repo=repo2)
         self.assertEqual(t2.returncode, 0, t2.stderr)
-        self.assertIn("relinked  check-skills", t2.stdout)
         self.assertEqual(
             os.readlink(self.home / ".agents/skills/check-skills"),
             str((repo2 / "dist/codex/skills/check-skills").resolve()),
         )
+        self.assertFalse((self.home / ".gemini/config/skills/check-skills").is_symlink())
 
         t3 = self.link("--claude", repo=repo2)
         self.assertEqual(t3.returncode, 0, t3.stderr)
-        self.assertIn("relinked  check-skills", t3.stdout)
+        self.assertFalse((self.home / ".agents/skills/check-skills").is_symlink())
+        self.assertFalse((self.bin_dir / "agent-skills").exists())
         self.assertEqual(
             os.readlink(self.claude_config / "skills/check-skills"),
             str((repo2 / "dist/claude-code/skills/check-skills").resolve()),
         )
+
+    def test_claude_switch_deactivates_self_managed_cli_and_protects_other_owners(self) -> None:
+        runtime_root = self.xdg_data / "agent-skills/runtime"
+        entry_link = self.bin_dir / "agent-skills"
+
+        # 1. 未導入時は runtime_root ディレクトリや .runtime.lock を作らない
+        self.assertEqual(self.link("--claude").returncode, 0)
+        self.assertFalse(runtime_root.exists())
+        self.assertFalse(entry_link.exists())
+
+        # 2. --codex → --claude 切替で自管理 CLI 入口と世代を解除し、.runtime.lock / runtime_root は残す
+        self.assertEqual(self.link("--codex").returncode, 0)
+        self.assertTrue(entry_link.is_symlink())
+        self.assertTrue((runtime_root / "current").is_symlink())
+
+        deact = self.link("--claude")
+        self.assertEqual(deact.returncode, 0, deact.stderr)
+        self.assertIn("[cli]", deact.stdout)
+        self.assertIn("unlinked  agent-skills", deact.stdout)
+        self.assertFalse(entry_link.is_symlink())
+        self.assertFalse((runtime_root / "current").is_symlink())
+        self.assertEqual([p for p in runtime_root.iterdir() if p.name.startswith("g0")], [])
+        self.assertTrue((runtime_root / ".runtime.lock").exists())
+        self.assertFalse((self.home / ".agents/skills/check-skills").is_symlink())
+        # 再実行しても冪等に成功する
+        self.assertEqual(self.link("--claude").returncode, 0)
+
+        # 3. runtime_root 不存在で壊れた自管理 entry_link だけある場合はディレクトリを作らず entry_link のみ解除
+        shutil.rmtree(runtime_root)
+        self.bin_dir.mkdir(parents=True, exist_ok=True)
+        entry_link.symlink_to(runtime_root / "current/bin/agent-skills")
+        broken_clean = self.link("--claude")
+        self.assertEqual(broken_clean.returncode, 0, broken_clean.stderr)
+        self.assertFalse(entry_link.is_symlink())
+        self.assertFalse(runtime_root.exists())
+
+        # 4. 別 checkout 所有（other_alive）は --claude 単体で保持し、--takeover-runtime 明示時はエラー停止
+        repo2 = self.base / "checkout-other"
+        self._copy_repo(repo2)
+        self._init_git(repo2)
+        self.assertEqual(self.link("--codex", repo=repo2).returncode, 0)
+
+        keep_alive = self.link("--claude")
+        self.assertEqual(keep_alive.returncode, 0, keep_alive.stderr)
+        self.assertTrue(entry_link.is_symlink())
+        self.assertTrue((runtime_root / "current").is_symlink())
+        self.assertNotIn("unlinked  agent-skills", keep_alive.stdout)
+
+        deny_alive = self.link("--claude", "--takeover-runtime")
+        self.assertEqual(deny_alive.returncode, 1)
+        self.assertIn("現在も存在します", deny_alive.stderr)
+        self.assertTrue(entry_link.is_symlink())
+
+        # 5. other_missing: --takeover-runtime なしは案内付き保持、ありで一括解除
+        shutil.rmtree(repo2)
+        keep_missing = self.link("--claude")
+        self.assertEqual(keep_missing.returncode, 0, keep_missing.stderr)
+        self.assertIn("--claude --takeover-runtime", keep_missing.stderr)
+        self.assertTrue(entry_link.is_symlink())
+
+        takeover_clean = self.link("--claude", "--takeover-runtime")
+        self.assertEqual(takeover_clean.returncode, 0, takeover_clean.stderr)
+        self.assertIn("unlinked  agent-skills", takeover_clean.stdout)
+        self.assertFalse(entry_link.is_symlink())
+        self.assertFalse((runtime_root / "current").is_symlink())
+        self.assertEqual([p for p in runtime_root.iterdir() if p.name.startswith("g0")], [])
+
+        # 6. current が先に消えた中断後の再実行でも残存する自管理世代が片付くこと、および破損世代・他者実体の保護
+        self.assertEqual(self.link("--codex").returncode, 0)
+        leftover_gen = (runtime_root / "current").resolve()
+        (runtime_root / "current").unlink()
+        entry_link.unlink()
+        resume_clean = self.link("--claude")
+        self.assertEqual(resume_clean.returncode, 0, resume_clean.stderr)
+        self.assertIn("unlinked  runtime", resume_clean.stdout)
+        self.assertNotIn("unlinked  agent-skills", resume_clean.stdout)
+        self.assertFalse(leftover_gen.exists(), "current 欠損後も再実行で自管理世代を片付けるべき")
+
+        self.assertEqual(self.link("--codex").returncode, 0)
+        cur_gen = (runtime_root / "current").resolve()
+        (cur_gen / ".agent-skills-checkout").unlink()
+        entry_link.unlink()
+        entry_link.write_text("#!/bin/sh\necho foreign\n", encoding="utf-8")
+        entry_link.chmod(0o755)
+
+        corrupt_takeover = self.link("--claude", "--takeover-runtime")
+        self.assertEqual(corrupt_takeover.returncode, 0, corrupt_takeover.stderr)
+        self.assertTrue(cur_gen.is_dir(), "破損メタデータの世代ディレクトリは削除しない")
+        self.assertTrue((runtime_root / "current").is_symlink(), "破損メタデータ世代を指す current は削除しない")
+        self.assertTrue(entry_link.is_file() and not entry_link.is_symlink(), "他者実体バイナリは保護する")
+        self.assertNotIn("unlinked  agent-skills", corrupt_takeover.stdout)
+
+        # .agent-skills-checkout が自 checkout でも .agent-skills-meta が壊れた JSON の世代は保護する
+        entry_link.unlink()
+        (runtime_root / "current").unlink()
+        shutil.rmtree(cur_gen)
+        self.assertEqual(self.link("--codex").returncode, 0)
+        bad_json_gen = (runtime_root / "current").resolve()
+        (bad_json_gen / ".agent-skills-meta").write_text("{broken json", encoding="utf-8")
+        res_bad_json = self.link("--claude")
+        self.assertEqual(res_bad_json.returncode, 0, res_bad_json.stderr)
+        self.assertTrue(bad_json_gen.is_dir(), "JSON が破損した世代ディレクトリは削除しない")
+        shutil.rmtree(bad_json_gen)
+
+        # .runtime.lock のみ残る空の runtime ディレクトリでは再度の --claude がそのまま通過する
+        repeat_claude = self.link("--claude")
+        self.assertEqual(repeat_claude.returncode, 0, repeat_claude.stderr)
+        self.assertNotIn("unlinked  runtime", repeat_claude.stdout)
 
     def test_archive_distribution_and_legacy_updater_upgrade_path(self) -> None:
         # 非 Git アーカイブ配布
@@ -482,7 +583,7 @@ class AgentSkillsCliIntegrationTests(unittest.TestCase):
         up = run_cmd(
             "bash",
             self.repo / "scripts/update-skills.sh",
-            "--all",
+            "--codex",
             cwd=self.repo,
             env=self.base_env(
                 {

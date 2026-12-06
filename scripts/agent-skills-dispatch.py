@@ -370,7 +370,11 @@ def main(argv: list[str]) -> int:
     elif scope == "latest":
         target_product = config.get("latest_product") or ""
         if not target_product or target_product not in installed_products:
-            print("エラー: CLI 対象の導入済み製品がありません。`scripts/link-skills.sh` を再実行してください。", file=sys.stderr)
+            print(
+                "エラー: CLI 対象の導入済み製品がありません。"
+                "メイン checkout で `scripts/link-skills.sh --<製品>`（例: `scripts/link-skills.sh --antigravity`）を再実行してください。",
+                file=sys.stderr,
+            )
             return 1
         exec_args = sub_args
     else:

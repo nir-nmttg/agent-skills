@@ -6,6 +6,7 @@ import os
 from pathlib import Path
 import shutil
 import subprocess
+import sys
 import tempfile
 import unittest
 
@@ -36,9 +37,9 @@ class PreflightTests(unittest.TestCase):
         self.write("scripts/update-skills.sh", "#!/usr/bin/env bash\nprintf '%s\\n' \"$@\" > \"$UPDATE_ARGS_FILE\"\n")
         self.write(
             "dist/targets.tsv",
-            "claude-code\tclaude-runtime\tCLAUDE_CONFIG_DIR\t.claude\tskills\tCLAUDE_CONFIG_DIR\t.claude\tagents\n"
-            "codex\tcodex-runtime\t-\t.agents\tskills\tCODEX_HOME\t.codex\tagents\n"
-            "antigravity\tantigravity\t-\t.gemini\tconfig/skills\t-\t.gemini\tconfig/agents\n",
+            "claude-code\tclaude-runtime\tCLAUDE_CONFIG_DIR\t.claude\tskills\tCLAUDE_CONFIG_DIR\t.claude\tagents\tCLAUDE_CONFIG_DIR\t.claude\trules\tlink\n"
+            "codex\tcodex-runtime\t-\t.agents\tskills\tCODEX_HOME\t.codex\tagents\tCODEX_HOME\t.codex\tAGENTS.md\tmarker\n"
+            "antigravity\tantigravity\t-\t.gemini\tconfig/skills\t-\t.gemini\tconfig/agents\t-\t.gemini\tconfig/rules\tlink\n",
         )
         self.write("dist/cli-targets.txt", "antigravity\ncodex\n")
         self._install_target("claude-code")
@@ -72,6 +73,8 @@ class PreflightTests(unittest.TestCase):
             file_rows.append(f"skills/{name}/SKILL.md")
         self.write(f"dist/{target}/agents/checker.md", "agent definition\n")
         file_rows.append("agents/checker.md")
+        self.write(f"dist/{target}/rules/agent-skills.md", "# test rules v1\n")
+        file_rows.append("rules/agent-skills.md")
 
         preflight_scripts = self.repo / f"dist/{target}/skills/check-skills/scripts"
         preflight_scripts.mkdir(parents=True, exist_ok=True)
@@ -99,6 +102,9 @@ class PreflightTests(unittest.TestCase):
         agents_base = self._agents_destination(target)
         agents_base.mkdir(parents=True, exist_ok=True)
         (agents_base / "checker.md").symlink_to(self.repo / f"dist/{target}/agents/checker.md")
+        rules_dest = self._rules_destination(target)
+        rules_dest.parent.mkdir(parents=True, exist_ok=True)
+        rules_dest.symlink_to(self.repo / f"dist/{target}/rules/agent-skills.md")
 
     def _skills_destination(self, target: str) -> Path:
         if target == "claude-code":
@@ -113,6 +119,13 @@ class PreflightTests(unittest.TestCase):
         if target == "antigravity":
             return self.gemini_config / "agents"
         return self.codex_home / ".codex/agents"
+
+    def _rules_destination(self, target: str) -> Path:
+        if target == "claude-code":
+            return self.claude_config / "rules/agent-skills.md"
+        if target == "antigravity":
+            return self.home / ".gemini/config/rules/agent-skills.md"
+        return self.codex_home / "AGENTS.md"
 
     def _install_command_stubs(self) -> None:
         stubs = {
@@ -317,6 +330,62 @@ class PreflightTests(unittest.TestCase):
         self.assertNotIn("configure-reviews", broken_blocked)
         for name in ("review-plan", "review-changes", "review-architecture", "refactor-codebase"):
             self.assertIn(f"{name}（review-settings）", broken_blocked)
+
+    def test_rules_diagnostics_across_codex_antigravity_and_claude_code(self) -> None:
+        # 1. Codex: symlink / 未リンク / マーカー同期済み / 読み取り専用同期済み / 未同期 / 破損 / 別リンク
+        codex_rules = self._rules_destination("codex")
+        codex_src = self.repo / "dist/codex/rules/agent-skills.md"
+        out_linked = self.check("codex")
+        self.assertIn("| rules | agent-skills.md | AGENTS.md | ✅ リンク済み |", out_linked)
+        self.assertNotIn("| agents | agent-skills.md |", out_linked)
+
+        codex_rules.unlink()
+        self.assertIn("| rules | agent-skills.md | AGENTS.md | 未リンク |", self.check("codex"))
+
+        configure_rules = ROOT / "scripts/configure-rules.py"
+        codex_rules.write_text("# user rules\n", encoding="utf-8")
+        subprocess.run(
+            [sys.executable, "-I", "-S", "-B", str(configure_rules), str(codex_src), str(codex_rules)],
+            check=True,
+        )
+        self.assertIn("| rules | agent-skills.md | AGENTS.md | ✅ マーカー同期済み |", self.check("codex"))
+
+        codex_rules.chmod(0o444)
+        self.assertIn("| rules | agent-skills.md | AGENTS.md | ✅ マーカー同期済み |", self.check("codex"))
+        codex_rules.chmod(0o644)
+
+        codex_rules.write_text("<!-- agent-skills:start -->\n# stale\n<!-- agent-skills:end -->\n", encoding="utf-8")
+        self.assertIn("| rules | agent-skills.md | AGENTS.md | ⚠️ ルール未同期（--rules で更新） |", self.check("codex"))
+
+        codex_rules.write_text("<!-- agent-skills:start -->\nbroken\n", encoding="utf-8")
+        self.assertIn("| rules | agent-skills.md | AGENTS.md | ⚠️ マーカー不正 |", self.check("codex"))
+
+        other_rule = self.base / "other-codex-rule.md"
+        other_rule.write_text("other\n", encoding="utf-8")
+        codex_rules.unlink()
+        codex_rules.symlink_to(other_rule)
+        self.assertIn("| rules | agent-skills.md | AGENTS.md | ⚠️ 同名の項目を確認 |", self.check("codex"))
+
+        # 2. Antigravity: リンク済み / 未リンク / 別項目衝突
+        ag_rules = self._rules_destination("antigravity")
+        self.assertIn("| agent-skills.md | ✅ 配布先へリンク済み |", self.check("antigravity"))
+        ag_rules.unlink()
+        self.assertIn("| agent-skills.md | 未リンク |", self.check("antigravity"))
+        ag_rules.write_text("conflict\n", encoding="utf-8")
+        self.assertIn("| agent-skills.md | ⚠️ 同名の項目を確認 |", self.check("antigravity"))
+
+        # 3. Claude Code: リンク済み / 未リンク / 別項目衝突
+        claude_rules = self._rules_destination("claude-code")
+        self.assertIn("すべてリンク済み", self.check("claude-code"))
+        claude_rules.unlink()
+        out_claude_missing = self.check("claude-code")
+        self.assertIn("未リンク: agent-skills.md", out_claude_missing)
+        self.assertIn("Claude が実行できるコマンド", out_claude_missing)
+        claude_rules.write_text("conflict\n", encoding="utf-8")
+        out_claude_conflict = self.check("claude-code")
+        self.assertIn("未リンク: agent-skills.md", out_claude_conflict)
+        self.assertIn("内容とリンク先を確認する", out_claude_conflict)
+        self.assertNotIn("Claude が実行できるコマンド", out_claude_conflict)
 
 
 if __name__ == "__main__":

@@ -21,6 +21,7 @@ if ! dist_find_target_id "$targets_file" claude-code; then
 fi
 skills_dir="$repo_root/dist/$DIST_ID/skills"
 agents_src="$repo_root/dist/$DIST_ID/agents"
+rules_src="$repo_root/dist/$DIST_ID/rules"
 if ! dist_package_ready "$repo_root" "$DIST_ID" >/dev/null; then
   echo "エラー: Claude Code 用の配布物を読み込めません。上記の診断を確認してください。"
   exit 0
@@ -32,6 +33,12 @@ link_dir=$(dist_destination "$DIST_SKILLS_ENV" "$DIST_SKILLS_DEFAULT" "$DIST_SKI
 claude_agents_dir=$(dist_destination "$DIST_AGENTS_ENV" "$DIST_AGENTS_DEFAULT" "$DIST_AGENTS_SUBDIR") || {
   echo "エラー: Claude Code の agent 導入先を解決できません。" >&2; exit 1;
 }
+rules_dir=""
+if [[ ${DIST_RULES_MODE:-} == link ]]; then
+  rules_dir=$(dist_destination "$DIST_RULES_ENV" "$DIST_RULES_DEFAULT" "$DIST_RULES_SUBDIR") || {
+    echo "エラー: Claude Code のルール導入先を解決できません。" >&2; exit 1;
+  }
+fi
 
 has() { command -v "$1" >/dev/null 2>&1; }
 ver() { "$@" 2>/dev/null | head -1 | sed 's/|/\\|/g'; }
@@ -210,6 +217,28 @@ else
   add agents-link ng "\`$agents_dir\` へのリンク" "未リンク: ${unlinked_agents[*]}" "$agent_users"
 fi
 
+if [[ ${DIST_RULES_MODE:-} == link && -d $rules_src ]]; then
+  found_rules=false
+  unlinked_rules=()
+  for f in "$rules_src"/*.md; do
+    [[ -f $f ]] || continue
+    tracked "$f" || continue
+    found_rules=true
+    name=$(basename "$f")
+    if [[ ! -L $rules_dir/$name || ! $rules_dir/$name -ef $f ]]; then
+      unlinked_rules+=("$name")
+      record_missing_link "$rules_dir/$name"
+    fi
+  done
+  if $found_rules; then
+    if ((${#unlinked_rules[@]} == 0)); then
+      add rules-link ok "\`$rules_dir\` へのリンク" "すべてリンク済み" "パッシブスキル発動ルール"
+    else
+      add rules-link ng "\`$rules_dir\` へのリンク" "未リンク: ${unlinked_rules[*]}" "パッシブスキル発動ルール"
+    fi
+  fi
+fi
+
 # --- git で追跡していないスキル（新しくリンクされず、すでにあるリンクは残る） --------
 
 if $check_tracked; then
@@ -339,7 +368,7 @@ fi
 if $can_link && $main_checkout; then
   printf -v link_cmd 'bash %q --%s' "$repo_root/scripts/link-skills.sh" "$link_alias"
   auto+=("$link_cmd")
-  notes+=("- \`link-skills.sh --$link_alias\` は、このスキル集のスキルとサブエージェントをユーザー用ディレクトリにリンクする。新しいサブエージェントは次のセッションから使える。")
+  notes+=("- \`link-skills.sh --$link_alias\` は、Claude Code 用のスキル・サブエージェント・ルールをユーザー用ディレクトリにリンクし、他製品の自管理リンクや専用 CLI を解除する。新しいサブエージェントは次のセッションから使える。")
 fi
 if ((${#auto[@]} > 0)); then
   echo
