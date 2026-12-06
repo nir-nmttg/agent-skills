@@ -6,8 +6,8 @@
 
 | 担当 | 起動方法 | 結果の記録 |
 | --- | --- | --- |
-| Opus | Agent の `subagent_type` に `opus-reviewer` を指定し、`prompt.md` の絶対パスを渡す。`model` は省略し、`effort` は親に合わせる（空・`auto` は `high`）。 | 返答を `<実行フォルダ>/opus/answer.md` に保存し、`review.py record <実行フォルダ> opus --effort "${CLAUDE_EFFORT}"` で `status.json` に記録する（失敗時は `--failed --reason "<理由>"`）。 |
+| Opus | Agent の `subagent_type` に `opus-reviewer` を指定し、`prompt.md` の絶対パスを渡す。`model` は省略し、`effort` は親に合わせる（空・`auto` は `high`、`ultra` は `max`）。 | 返答を `<実行フォルダ>/opus/answer.md` に保存し、`review.py record <実行フォルダ> opus --effort "${CLAUDE_EFFORT}"` で `status.json` に記録する（失敗時は `--failed --reason "<理由>"`）。 |
 | `root`（修正箇所の再レビュー） | Agent の `subagent_type` に `followup-reviewer`（親モデル継承・読み取り専用）を指定し、`prompt.md` の絶対パスを渡す。`model` は省略し、`effort` は親に合わせる（空・`auto` は `high`）。 | 返答を `<実行フォルダ>/root/answer.md` に保存し、`review.py record <実行フォルダ> root --effort "${CLAUDE_EFFORT}" [--model <Rootのモデル名>]` で `status.json` に記録する（失敗時は `--failed --reason "<理由>"`）。 |
 | それ以外の担当 | `python3 -I -S -B "${CLAUDE_SKILL_DIR}/scripts/review.py" run <実行フォルダ> --effort "${CLAUDE_EFFORT}" [--timeout <秒>]`（単独指定時は `--only <担当>`）を実行する。 | `<実行フォルダ>/<担当>/answer.md` と `status.json` に自動保存される。 |
 
-`status.json` で予定した担当全員の成否と適用された推論レベルを確認し、完了した担当の `answer.md` を読む。返答が得られなかった担当は未確認として報告し、一時障害で保存設定を変更しない。修正後の再レビュー手順と入力制約は [再レビューの要否と範囲](review-followup.md) に従う。
+`status.json` で予定した担当全員の成否・要求値・Root 系統（`root_family`）・内部ティア（`effort_tier`）・適用値（`effective_effort`）を確認し、完了した担当の `answer.md` を読む。返答が得られなかった担当は未確認として報告し、一時障害で保存設定を変更しない。推論レベルの変換規則は [担当と経路](reviewers.md)、修正後の再レビュー手順と入力制約は [再レビューの要否と範囲](review-followup.md) に従う。

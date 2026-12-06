@@ -37,7 +37,8 @@ from review_providers import (
     check_prompt_limit,
     get_agy_availability,
     invoke,
-    native_effective_effort,
+    plan_reviewer_target,
+    planned_row_fields,
     resolve_agy,
     resolve_requested_effort,
     reviewer_model,
@@ -808,17 +809,15 @@ def record_native(args: argparse.Namespace) -> int:
     product = info["product"]
     prompt, digest, _ = load_frozen_prompt(run, info)
     reviewer = args.reviewer
-    provider, model = reviewer_model(reviewer, product)
+    provider, _ = reviewer_model(reviewer, product)
     if provider != "agent":
         raise ValueError(f"{reviewer} は外部 CLI 担当です。run で実行してください")
-    if args.model:
-        if reviewer != FOLLOWUP_NATIVE_REVIEWER:
-            raise ValueError("--model は再レビュー担当 root の記録時だけ指定してください")
-        model = args.model.strip() or model
+    if args.model and reviewer != FOLLOWUP_NATIVE_REVIEWER:
+        raise ValueError("--model は再レビュー担当 root の記録時だけ指定してください")
     requested_effort = resolve_requested_effort(product, args.effort)
     if not requested_effort:
         raise ValueError("現在の Root の推論レベルを --effort で指定してください")
-    effective = native_effective_effort(product, model, requested_effort)
+    planned = plan_reviewer_target(reviewer, product, requested_effort, root_model=args.model)
 
     with lock_file(run / "status.lock", blocking=True):
         _, latest_info = run_path(run)
@@ -834,11 +833,8 @@ def record_native(args: argparse.Namespace) -> int:
         answer_file = answer_dir / "answer.md"
 
         row: dict = {
-            "reviewer": reviewer,
-            "provider": provider,
-            "model": model,
-            "requested_effort": requested_effort,
-            "effective_effort": effective,
+            **planned_row_fields(reviewer, planned, requested_effort, include_root_model=False),
+            "effective_effort": planned.target.effort,
             "prompt_sha256": digest,
         }
         if args.failed:

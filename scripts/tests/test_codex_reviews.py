@@ -25,25 +25,22 @@ def candidates(product, kind):
 '''
 
 
-PROVIDERS_STUB = r'''import argparse, json, os
+PROVIDERS_STUB = r'''from __future__ import annotations
+import json, os
 from pathlib import Path
-CODEX_MODELS = {"astra": "gpt-6.2-astra"}
-CLAUDE_MODELS = {"opus": "claude-opus-5-5"}
-AGY_MODELS = {"carbon": "gemini-4-carbon"}
-EFFORTS = ("low", "medium", "high", "xhigh", "max", "ultra")
-CLAUDE_EFFORTS = ("low", "medium", "high", "xhigh", "max")
-def normalize_effort(value):
-    if not isinstance(value, str):
-        return None
-    mapped = "xhigh" if value.strip().lower() == "extra" else value.strip().lower()
-    return mapped if mapped in EFFORTS else None
-def effort_arg(value):
-    normalized = normalize_effort(value)
-    if not normalized:
-        raise argparse.ArgumentTypeError(value)
-    return normalized
+
+from _real_providers import (  # noqa: F401
+    EFFORTS,
+    FOLLOWUP_NATIVE_REVIEWER,
+    normalize_effort,
+    plan_reviewer_target,
+    planned_row_fields,
+    reviewer_model,
+)
+
 def active_effort():
     return normalize_effort(os.environ.get("FAKE_EFFORT"))
+
 def resolve_requested_effort(product, raw):
     if raw is not None:
         if product == "claude-code" and raw.strip().lower() in ("", "auto"):
@@ -55,40 +52,37 @@ def resolve_requested_effort(product, raw):
     if product == "codex":
         return active_effort()
     return None
-def native_effective_effort(product, base_model, requested):
-    if product == "claude-code":
-        req_index = EFFORTS.index(requested)
-        supported = [level for level in CLAUDE_EFFORTS if EFFORTS.index(level) <= req_index]
-        return supported[-1]
-    return requested
+
 def resolve_agy():
     return None
-def reviewer_model(name, product="antigravity"):
-    if name == "root":
-        return "agent", "root"
-    if name in CLAUDE_MODELS:
-        return ("agent" if product == "claude-code" else "claude"), CLAUDE_MODELS[name]
-    if name in AGY_MODELS:
-        return "agy", AGY_MODELS[name]
-    return ("agent" if product == "codex" else "codex"), CODEX_MODELS[name]
+
 def check_prompt_limit(provider, prompt, allow_read=None):
     if provider == "agy" and len(prompt.encode("utf-8")) > 160_000:
         return "agy limit exceeded"
     return None
+
 def get_agy_availability(command, reviewers, run, product="antigravity"):
     (Path(run) / "availability.json").write_text(json.dumps({"command": command, "reviewers": reviewers, "product": product}), encoding="utf-8")
     return set(), ""
+
 def invoke(name, prompt, effort, run, available, catalog_error, product="antigravity", materials_dir=None, root_model=None, timeout=None):
     folder = Path(run) / name
     folder.mkdir(exist_ok=True)
     calls = list(folder.glob("invoke-*.json"))
-    effective = "high" if name == "carbon" and effort in ("xhigh", "max", "ultra") else effort
+    planned = plan_reviewer_target(name, product, effort, root_model=root_model)
     capture = {"reviewer": name, "prompt": prompt, "effort": effort, "available": sorted(available), "catalog_error": catalog_error, "product": product, "materials_dir": str(materials_dir) if materials_dir else None, "root_model": root_model, "timeout": timeout}
     (folder / ("invoke-%d.json" % len(calls))).write_text(json.dumps(capture), encoding="utf-8")
     failed = name in os.environ.get("FAKE_FAIL_REVIEWERS", "").split(",")
     if not failed:
         (folder / "answer.md").write_text("review for " + name, encoding="utf-8")
-    return {"reviewer": name, "provider": "test", "model": name, "requested_effort": effort, "effort": effective, "effective_effort": effective, "status": "failed" if failed else "completed", **({"reason": "simulated provider failure"} if failed else {})}
+    row = {
+        **planned_row_fields(name, planned, effort),
+        "effective_effort": planned.target.effort,
+        "status": "failed" if failed else "completed",
+    }
+    if failed:
+        row["reason"] = "simulated provider failure"
+    return row
 '''
 
 
@@ -112,6 +106,9 @@ class CodexReviewRunnerTests(unittest.TestCase):
         self.script_dir.mkdir(parents=True)
         shutil.copy2(ROOT / "scripts/review.py", self.script_dir / "review.py")
         shutil.copy2(ROOT / "scripts/git_state.py", self.script_dir / "git_state.py")
+        shutil.copy2(ROOT / "scripts/agy_client.py", self.script_dir / "agy_client.py")
+        shutil.copy2(ROOT / "scripts/safe_env.py", self.script_dir / "safe_env.py")
+        shutil.copy2(ROOT / "scripts/review_providers.py", self.script_dir / "_real_providers.py")
         (self.script_dir / "review_config.py").write_text(OMNI_STUB, encoding="utf-8")
         (self.script_dir / "review_providers.py").write_text(PROVIDERS_STUB, encoding="utf-8")
         for kind in ("review-plan", "review-changes", "review-architecture"):
@@ -192,8 +189,16 @@ class CodexReviewRunnerTests(unittest.TestCase):
         by_name = {row["reviewer"]: row for row in status["results"]}
         self.assertEqual(by_name["astra"]["provider"], "agent")
         self.assertEqual(by_name["astra"]["model"], "gpt-6.2-astra")
+        self.assertEqual(by_name["astra"]["root_family"], "codex")
+        self.assertEqual(by_name["astra"]["effort_tier"], "T3")
         self.assertEqual(by_name["astra"]["effective_effort"], "high")
+        self.assertNotIn("root_model", by_name["astra"])
         self.assertNotIn("effort", by_name["astra"])
+
+        self.record(run_dir, "astra", "--effort", "ultra")
+        ultra_astra = {row["reviewer"]: row for row in json.loads((run_dir / "status.json").read_text(encoding="utf-8"))["results"]}["astra"]
+        self.assertEqual(ultra_astra["effort_tier"], "T6")
+        self.assertEqual(ultra_astra["effective_effort"], "ultra")
 
         self.assertEqual(self.record(run_dir, "astra", "--stdin", input_text="x\n", check=False).returncode, 2)
         self.assertEqual(self.record(run_dir, "astra", "--answer", str(run_dir / "astra/answer.md"), check=False).returncode, 2)
@@ -325,7 +330,17 @@ class CodexReviewRunnerTests(unittest.TestCase):
         self.assertEqual(fix_status["status"], "completed")
         self.assertEqual(fix_status["results"][0]["reviewer"], "root")
         self.assertEqual(fix_status["results"][0]["model"], "gpt-6.2-astra")
+        self.assertEqual(fix_status["results"][0]["root_family"], "codex")
+        self.assertEqual(fix_status["results"][0]["effort_tier"], "T3")
         self.assertEqual(fix_status["results"][0]["effective_effort"], "high")
+        self.assertNotIn("root_model", fix_status["results"][0])
+        self.record(fix_run, "root")
+        omitted_root = json.loads((fix_run / "status.json").read_text(encoding="utf-8"))["results"][0]
+        self.assertEqual(omitted_root["model"], "root")
+        self.assertEqual(omitted_root["root_family"], "codex")
+        self.assertEqual(omitted_root["effort_tier"], "T3")
+        self.assertEqual(omitted_root["effective_effort"], "high")
+        self.assertNotIn("root_model", omitted_root)
         (first / "astra").mkdir(exist_ok=True)
         (first / "astra/answer.md").write_text("bad\n", encoding="utf-8")
         rejected_model = self.record(first, "astra", "--model", "gpt-6.2-astra", check=False)
@@ -386,6 +401,34 @@ class CodexReviewRunnerTests(unittest.TestCase):
         self.assertEqual(blocked.returncode, 2)
         self.assertIn("現在の上限を超えています", blocked.stderr)
         self.assertEqual(json.loads((legacy / "status.json").read_text(encoding="utf-8"))["status"], "incomplete")
+
+        # 3. 正常サイズの旧版 completed 行（effort_tier / root_family 欠損）を読み込みスキップして完了できる
+        legacy_ok = self.new_run("review-changes", "legacy-ok", "--team", "astra", "--team", "carbon")
+        small_prompt = "x" * 100 + "\n"
+        small_digest = hashlib.sha256(small_prompt.encode("utf-8")).hexdigest()
+        (legacy_ok / "prompt.md").write_text(small_prompt, encoding="utf-8")
+        ok_info = json.loads((legacy_ok / "run.json").read_text(encoding="utf-8"))
+        ok_info["prompt_sha256"] = small_digest
+        (legacy_ok / "run.json").write_text(json.dumps(ok_info), encoding="utf-8")
+        (legacy_ok / "status.json").write_text(json.dumps({
+            "product": "codex",
+            "kind": "review-changes",
+            "reviewers": ["astra", "carbon"],
+            "prompt_sha256": small_digest,
+            "status": "incomplete",
+            "results": [
+                {"reviewer": "astra", "status": "pending"},
+                {"reviewer": "carbon", "provider": "agy", "model": "gemini-4-carbon-medium", "requested_effort": "high", "effective_effort": "medium", "status": "completed", "prompt_sha256": small_digest},
+            ],
+        }), encoding="utf-8")
+        (legacy_ok / "astra").mkdir(exist_ok=True)
+        (legacy_ok / "astra/answer.md").write_text("astra review\n", encoding="utf-8")
+        self.record(legacy_ok, "astra")
+        migrated = json.loads((legacy_ok / "status.json").read_text(encoding="utf-8"))
+        self.assertEqual(migrated["status"], "completed")
+        self.assertNotIn("effort_tier", migrated["results"][1])
+        self.assertEqual(migrated["results"][0]["root_family"], "codex")
+        self.assertEqual(migrated["results"][0]["effort_tier"], "T3")
 
 
 if __name__ == "__main__":

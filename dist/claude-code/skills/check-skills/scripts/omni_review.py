@@ -148,44 +148,47 @@ def probe_reviewers(product: str, raw_effort: str | None, root_model: str | None
         available, agy_error = review_providers.get_agy_availability(agy_command, names, run, product)
 
         def check(name: str) -> dict:
-            provider, model = routes[name]
+            planned = review_providers.plan_reviewer_target(name, product, effort, root_model=root_model)
+            provider = planned.provider
+            base = review_providers.planned_row_fields(name, planned, effort)
             if provider == "agent":
                 return {
-                    "reviewer": name, "model": model, "provider": provider,
-                    "status": "needs_agent", "requested_effort": effort,
+                    **base,
+                    "status": "needs_agent",
+                    "effective_effort": planned.target.effort,
                 }
             if provider in ("claude", "codex"):
                 state, _ = login_states[provider]
                 if state == "not_installed":
                     return {
-                        "reviewer": name, "provider": provider, "model": model,
-                        "status": "unavailable", "error_kind": "not_installed",
-                        "requested_effort": effort,
+                        **base,
+                        "status": "unavailable",
+                        "error_kind": "not_installed",
                         "reason": f"{provider} CLI が見つかりません",
                     }
                 if state == "needs_login":
                     login_cmd = review_providers.LOGIN_COMMANDS[provider]
                     return {
-                        "reviewer": name, "provider": provider, "model": model,
-                        "status": "needs_login", "error_kind": "needs_login",
+                        **base,
+                        "status": "needs_login",
+                        "error_kind": "needs_login",
                         "login_command": login_cmd,
-                        "requested_effort": effort,
                         "reason": f"{provider} CLI が未ログインです。`{login_cmd}` でログインしてください",
                     }
             elif provider == "agy":
                 if not agy_command:
                     return {
-                        "reviewer": name, "provider": provider, "model": model,
-                        "status": "unavailable", "error_kind": "not_installed",
-                        "requested_effort": effort,
+                        **base,
+                        "status": "unavailable",
+                        "error_kind": "not_installed",
                         "reason": agy_error or "agy が PATH または ~/.local/bin/agy にありません",
                     }
                 if agy_error:
                     return {
-                        "reviewer": name, "provider": provider, "model": model,
-                        "status": "needs_login", "error_kind": "needs_login",
+                        **base,
+                        "status": "needs_login",
+                        "error_kind": "needs_login",
                         "login_command": review_providers.LOGIN_COMMANDS["agy"],
-                        "requested_effort": effort,
                         "reason": f"{agy_error}。`agy` を起動してログインとネットワーク接続を確認してください",
                     }
             result = review_providers.invoke(

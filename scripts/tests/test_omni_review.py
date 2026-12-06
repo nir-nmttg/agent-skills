@@ -140,7 +140,10 @@ class OmniSetup(unittest.TestCase):
         followup_status = json.loads((followup / "status.json").read_text())
         self.assertEqual(followup_status["status"], "completed")
         self.assertEqual(followup_status["results"][0]["model"], "claude-opus-5-5")
-        self.assertEqual(followup_status["results"][0]["effective_effort"], "max")
+        self.assertEqual(followup_status["results"][0]["root_family"], "claude")
+        self.assertEqual(followup_status["results"][0]["effort_tier"], "T6")
+        self.assertEqual(followup_status["results"][0]["effective_effort"], "ultra")
+        self.assertNotIn("root_model", followup_status["results"][0])
 
         configured = start("next")
         self.assertEqual(json.loads((configured / "run.json").read_text())["reviewers"], ["carbon", "astra"])
@@ -196,7 +199,7 @@ class OmniSetup(unittest.TestCase):
             "    raise SystemExit(0)\n"
             "model = sys.argv[sys.argv.index('--model') + 1]\n"
             "effort = sys.argv[sys.argv.index('--effort') + 1]\n"
-            "assert effort == 'high', effort\n"
+            "assert effort in ('high', 'xhigh'), effort\n"
             "assert '--tools' in sys.argv and sys.argv[sys.argv.index('--tools')+1] == ''\n"
             "assert 'OMNI_REVIEW_OK' in sys.stdin.read()\n"
             "assert not list(pathlib.Path.cwd().iterdir())\n"
@@ -211,24 +214,48 @@ class OmniSetup(unittest.TestCase):
             if product == "claude-code":
                 self.assertEqual(set(rows), {"opus", "astra", "carbon"})
                 self.assertEqual(rows["opus"]["status"], "needs_agent")
+                self.assertEqual(rows["opus"]["model"], "claude-opus-5-5")
+                self.assertEqual(rows["opus"]["root_family"], "claude")
+                self.assertEqual(rows["opus"]["effort_tier"], "T3")
                 self.assertEqual(rows["opus"]["requested_effort"], "high")
+                self.assertEqual(rows["opus"]["effective_effort"], "high")
+                self.assertNotIn("root_model", rows["opus"])
                 self.assertEqual(rows["astra"]["provider"], "codex")
+                self.assertEqual(rows["carbon"]["model"], "gemini-4-carbon-medium")
+                self.assertEqual(rows["carbon"]["root_family"], "claude")
+                self.assertEqual(rows["carbon"]["effort_tier"], "T3")
             elif product == "codex":
                 self.assertEqual(set(rows), {"astra", "opus", "carbon"})
                 self.assertEqual(rows["astra"]["provider"], "agent")
                 self.assertEqual(rows["astra"]["status"], "needs_agent")
+                self.assertEqual(rows["astra"]["model"], "gpt-6.2-astra")
+                self.assertEqual(rows["astra"]["root_family"], "codex")
+                self.assertEqual(rows["astra"]["effort_tier"], "T3")
                 self.assertEqual(rows["astra"]["requested_effort"], "high")
+                self.assertEqual(rows["astra"]["effective_effort"], "high")
                 self.assertEqual(rows["opus"]["provider"], "claude")
                 self.assertEqual(rows["opus"]["status"], "completed")
+                self.assertEqual(rows["opus"]["root_family"], "codex")
+                self.assertEqual(rows["opus"]["effort_tier"], "T3")
                 self.assertEqual(rows["opus"]["requested_effort"], "high")
                 self.assertEqual(rows["opus"]["effective_effort"], "high")
+                self.assertEqual(rows["carbon"]["model"], "gemini-4-carbon-medium")
+                self.assertEqual(rows["carbon"]["root_family"], "codex")
+                self.assertEqual(rows["carbon"]["effort_tier"], "T3")
             else:
                 self.assertEqual(set(rows), {"carbon", "astra", "opus"})
                 self.assertEqual(rows["opus"]["provider"], "claude")
                 self.assertEqual(rows["opus"]["status"], "completed")
+                self.assertEqual(rows["opus"]["root_family"], "gemini")
+                self.assertEqual(rows["opus"]["effort_tier"], "T4")
                 self.assertEqual(rows["opus"]["requested_effort"], "high")
-                self.assertEqual(rows["opus"]["effective_effort"], "high")
+                self.assertEqual(rows["opus"]["effective_effort"], "xhigh")
                 self.assertEqual(rows["astra"]["provider"], "codex")
+                self.assertEqual(rows["astra"]["root_family"], "gemini")
+                self.assertEqual(rows["astra"]["effort_tier"], "T4")
+                self.assertEqual(rows["carbon"]["model"], "gemini-4-carbon-high")
+                self.assertEqual(rows["carbon"]["root_family"], "gemini")
+                self.assertEqual(rows["carbon"]["effort_tier"], "T4")
             self.assertEqual(rows["carbon"]["phases"], ["plan", "diff"])
             self.assertEqual(rows["opus"]["phases"], ["plan", "diff"])
             self.assertEqual(rows["astra"]["phases"], ["plan", "diff"])
@@ -277,13 +304,20 @@ class OmniSetup(unittest.TestCase):
         self.assertEqual(rows["opus"]["status"], "completed")
         self.assertEqual(rows["opus"]["effective_effort"], "xhigh")
 
-        # Antigravity で Gemini Root（既定）は high→Carbon high、非 Gemini Root（Opus）は相対変換で high→Carbon medium
+        # Antigravity で Gemini Root（既定）は high→Carbon high / Opus xhigh、非 Gemini Root（Opus）は相対変換で high→Carbon medium / Opus high
         ag_gemini_high = {r["reviewer"]: r for r in map(json.loads, self.config(
             "antigravity", "probe", "--effort", "high").splitlines())}
         self.assertEqual(ag_gemini_high["carbon"]["effective_effort"], "high")
+        self.assertEqual(ag_gemini_high["opus"]["effective_effort"], "xhigh")
+        self.assertEqual(ag_gemini_high["carbon"]["root_family"], "gemini")
+        self.assertEqual(ag_gemini_high["carbon"]["effort_tier"], "T4")
         ag_opus_high = {r["reviewer"]: r for r in map(json.loads, self.config(
             "antigravity", "probe", "--effort", "high", "--root-model", "claude-opus-5-5").splitlines())}
         self.assertEqual(ag_opus_high["carbon"]["effective_effort"], "medium")
+        self.assertEqual(ag_opus_high["opus"]["effective_effort"], "high")
+        self.assertEqual(ag_opus_high["carbon"]["root_family"], "claude")
+        self.assertEqual(ag_opus_high["carbon"]["effort_tier"], "T3")
+        self.assertEqual(ag_opus_high["carbon"]["root_model"], "claude-opus-5-5")
 
         ultra_rows = {r["reviewer"]: r for r in map(json.loads, self.config(
             "antigravity", "probe", "--effort", "ultra").splitlines())}
@@ -306,10 +340,21 @@ class OmniSetup(unittest.TestCase):
         not_installed = {r["reviewer"]: r for r in map(json.loads, self.config(
             "antigravity", "probe", "--effort", "high").splitlines())}
         self.assertEqual(set(not_installed), {"carbon", "opus", "astra"})
-        for name in ("carbon", "opus", "astra"):
+        for name, expected_model in (("carbon", "gemini-4-carbon-high"), ("opus", "claude-opus-5-5"), ("astra", "gpt-6.2-astra")):
             self.assertEqual(not_installed[name]["status"], "unavailable")
             self.assertEqual(not_installed[name]["error_kind"], "not_installed")
+            self.assertEqual(not_installed[name]["model"], expected_model)
+            self.assertEqual(not_installed[name]["root_family"], "gemini")
+            self.assertEqual(not_installed[name]["effort_tier"], "T4")
+            self.assertNotIn("effective_effort", not_installed[name])
+            self.assertNotIn("root_model", not_installed[name])
             self.assertNotIn("login_command", not_installed[name])
+        not_installed_opus = {r["reviewer"]: r for r in map(json.loads, self.config(
+            "antigravity", "probe", "--effort", "high", "--root-model", "claude-opus-5-5").splitlines())}
+        self.assertEqual(not_installed_opus["carbon"]["model"], "gemini-4-carbon-medium")
+        self.assertEqual(not_installed_opus["carbon"]["root_family"], "claude")
+        self.assertEqual(not_installed_opus["carbon"]["effort_tier"], "T3")
+        self.assertEqual(not_installed_opus["carbon"]["root_model"], "claude-opus-5-5")
 
         # 2) 各 CLI は導入済みだが未ログイン（claude auth status / codex login status / agy models が失敗）
         claude = self.bin / "claude"
@@ -339,13 +384,25 @@ class OmniSetup(unittest.TestCase):
 
         unlogged = {r["reviewer"]: r for r in map(json.loads, self.config(
             "antigravity", "probe", "--effort", "high").splitlines())}
-        for name, cmd in (("opus", "claude auth login"),
-                          ("astra", "codex login"),
-                          ("carbon", "agy")):
+        for name, cmd, expected_model in (
+            ("opus", "claude auth login", "claude-opus-5-5"),
+            ("astra", "codex login", "gpt-6.2-astra"),
+            ("carbon", "agy", "gemini-4-carbon-high"),
+        ):
             self.assertEqual(unlogged[name]["status"], "needs_login")
             self.assertEqual(unlogged[name]["error_kind"], "needs_login")
             self.assertEqual(unlogged[name]["login_command"], cmd)
+            self.assertEqual(unlogged[name]["model"], expected_model)
+            self.assertEqual(unlogged[name]["root_family"], "gemini")
+            self.assertEqual(unlogged[name]["effort_tier"], "T4")
+            self.assertNotIn("effective_effort", unlogged[name])
             self.assertIn(cmd, unlogged[name]["reason"])
+        unlogged_opus = {r["reviewer"]: r for r in map(json.loads, self.config(
+            "antigravity", "probe", "--effort", "high", "--root-model", "claude-opus-5-5").splitlines())}
+        self.assertEqual(unlogged_opus["carbon"]["model"], "gemini-4-carbon-medium")
+        self.assertEqual(unlogged_opus["carbon"]["root_family"], "claude")
+        self.assertEqual(unlogged_opus["carbon"]["effort_tier"], "T3")
+        self.assertEqual(unlogged_opus["carbon"]["root_model"], "claude-opus-5-5")
 
         # 3) ログイン済みだが実行エラー（応答不正）→ failed + error_kind=execution_error
         claude.write_text(
@@ -443,6 +500,25 @@ class OmniSetup(unittest.TestCase):
         self.assertEqual(json.loads(self.config("codex", "auto"))["plan"], ["astra", "opus", "carbon"])
         self.assertEqual(json.loads(self.config("antigravity", "auto"))["plan"], ["carbon", "opus"])
         self.assertEqual(json.loads(self.config("claude-code", "auto"))["plan"], ["opus", "carbon"])
+
+        # 到達不能な表外上位モデル (xhigh) のみ掲載時は model_unavailable 扱いとなり採用されない
+        agy.write_text(
+            f"#!{sys.executable}\n"
+            "import sys\n"
+            "assert sys.argv[1:] == ['models'], sys.argv\n"
+            "print('gemini-4-carbon-xhigh')\n",
+            encoding="utf-8",
+        )
+        agy.chmod(0o755)
+        self.assertEqual(json.loads(self.config("codex", "auto"))["plan"], ["astra", "opus"])
+        agy.write_text(
+            f"#!{sys.executable}\n"
+            "import sys\n"
+            "assert sys.argv[1:] == ['models'], sys.argv\n"
+            "print('gemini-4-carbon-high')\n",
+            encoding="utf-8",
+        )
+        agy.chmod(0o755)
 
         # 3) 廃止担当（terra）を含む無効な既存設定も auto で上書き復旧できる
         codex_cfg = self.root / "config/agent-skills/reviews/codex.json"

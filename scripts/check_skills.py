@@ -17,7 +17,7 @@ if str(HERE) not in sys.path:
     sys.path.insert(0, str(HERE))
 from agy_client import query_agy_models, strip_ansi
 from review_config import PRODUCTS, read_config
-from review_providers import EFFORTS, cli_login_state, get_agy_availability, resolve_agy, reviewer_model
+from review_providers import agy_known_targets, agy_reachable_models, cli_login_state, get_agy_availability, resolve_agy, reviewer_model
 from safe_env import clean_child_env
 
 SAFE_ID_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]*$")
@@ -337,8 +337,20 @@ def print_review_diagnostics(product: str) -> None:
             available, agy_error = get_agy_availability(resolve_agy(), names, Path(directory), product)
     for name, (provider, model) in routes.items():
         if provider == "agy":
-            levels = [level for level in EFFORTS if f"{model}-{level}" in available]
-            state = f"モデル一覧に掲載（対応: {'/'.join(levels)}）" if levels else agy_error or "モデル一覧にありません"
+            reachable = agy_reachable_models(name)
+            reachable_levels = list(dict.fromkeys(
+                target.effort for target in agy_known_targets(name)
+                if target.model in available and target.model in reachable
+            ))
+            known_levels = list(dict.fromkeys(
+                target.effort for target in agy_known_targets(name) if target.model in available
+            ))
+            if reachable_levels:
+                state = f"モデル一覧に掲載（対応: {'/'.join(reachable_levels)}）"
+            elif known_levels:
+                state = f"対応モデルなし（表外のみ掲載: {'/'.join(known_levels)}）"
+            else:
+                state = agy_error or "モデル一覧にありません"
         elif provider == "agent":
             if product == "claude-code":
                 state = f"Claude Code の Agent 一覧で {name}-reviewer を確認"
