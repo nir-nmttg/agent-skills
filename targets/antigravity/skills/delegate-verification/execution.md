@@ -1,6 +1,6 @@
 ## Antigravity での実行
 
-短い出力で成否が分かる確認は Root が行い、テスト全体・複数検査・長い CI ログの切り分けを Root と同じ推論レベルの Gemini 4 Hydrogen に任せる。Root のモデル・推論レベルを確認できない場合は委任を開始しない。標準 Orchestrator の handoff 判定と `agent-skills hydrogen` の成否判定（`denied_actions` や権限拒否・空応答時は未完了扱い）は [Hydrogen への委任条件](references/hydrogen.md) に従う。
+短い出力で成否が分かる確認は Root が行い、テスト全体・複数検査・長い CI ログの切り分けを `delegate-checker` サブエージェントに任せる。前後比較には専用 CLI `agent-skills changes` を使う。対象ディレクトリ（`--cd <dir>` 等）が現在のワークスペース外を指す場合や専用定義を利用できない場合は委任せず親エージェントが直接確認する。
 
 1. 実行前の作業ツリーとステージを記録する。
 
@@ -8,13 +8,9 @@
    agent-skills changes snap [--cd <dir>]
    ```
 
-2. 実行フォルダにコマンド・条件・ログ保存先を記した `prompt.md` を置き、標準 Orchestrator を使わない場合は `agent-skills hydrogen verify` を起動する（`write_file(*)` と外部通信/MCP を遮断し、ログ出力はファイル書き込みツールではなくコマンドのリダイレクトで `/tmp` または `$TMPDIR` などプロジェクト外へ出す。シェルから動くテストの副作用は `agent-skills changes check` で確認する）。
+2. `invoke_subagent` で `TypeName: "delegate-checker"`・`Workspace: "inherit"` を指定し（定義の `flash` を使うため `Model` 引数は省略する）、作業場所の絶対パス、サンドボックス内で書き込み可能な `/tmp` 配下の一意なログ保存先（例: `/tmp/agent-skills-verify-<run-id>`）、コマンドと確認条件を渡す。CI ログの切り分けでは、親エージェントがホスト側で `gh` を使って `/tmp` 配下へ保存したログファイルを `delegate-checker` に渡して解析させる（サンドボックス内では外部通信・`gh` 認証を使えない）。
 
-   ```bash
-   agent-skills hydrogen verify --effort <Rootのeffort> --cd <対象ディレクトリ> --prompt-file <実行フォルダ>/prompt.md
-   ```
-
-3. 終了後に状態を比較する。失敗項目だけを再実行する場合は先に `snap` で状態を取り直す。
+3. 終了後に状態を比較する。失敗項目だけ同じサブエージェントへ `send_message` で再実行する場合は、先に `snap` で現在の状態を取り直してから再度 `check` する。
 
    ```bash
    agent-skills changes check <実行フォルダ>

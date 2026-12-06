@@ -9,13 +9,13 @@ Claude Code・Codex・Antigravity 向けの汎用スキルを管理する。特�
 | スキルの目的・判断・通常手順 | `skills/<名前>/definition.md` | 各製品の `SKILL.md` |
 | 一つのスキルで使う資料・処理 | `skills/<名前>/{references,scripts,assets}/` | 当該スキルの同名ディレクトリ |
 | 製品別の表示・ツール・実行章 | `targets/<製品>/skills/<名前>/{settings.toml,execution.md}` | 製品の本文・frontmatter・UI 設定 |
-| サブエージェント | `targets/claude-code/agents/*.md`・`targets/codex/agents/*.toml` | `dist/<製品>/agents/` |
+| サブエージェント | `targets/claude-code/agents/*.md`・`targets/codex/agents/*.toml`・`targets/antigravity/agents/*.md` | `dist/<製品>/agents/` |
 | パッシブスキル発動ルール | `rules/passive-skills.md` | `dist/<製品>/rules/agent-skills.md` |
 
 - `definition.md` の先頭を `+++` で囲み、TOML で `name`、`description`、`invocation`（`auto` / `manual`）を書く。共通原稿にはそのスキルに共通の判断を一度だけ書く。製品別の実行章を使う場合だけ `{{execution}}` を末尾の独立した行に一つ置く。
 - `targets/<製品>/skills/<名前>/execution.md` の先頭見出しは `targets/<製品>/target.toml` の `display_name` に合わせた `## <display_name> での実行` に統一する。Codex・Antigravity のホスト実行コマンドは専用 CLI `agent-skills <サブコマンド>` に統一し（`check-skills`・`update-skills` の `PATH` 未解決時フォールバックと非ホストの `scripts/rename-files.py` を除く）、スキル相対スクリプト参照は `scripts/<ファイル名>` に統一して `<このスキル>`・`<review.py>`・`$SKILL_DIR`・`./scripts/` などの修飾付き表記を使わない。リファレンス参照は全環境で Markdown リンク `[ラベル](references/<ファイル名>.md)` に統一し、バッククォート参照を使わない。
 - ホスト（サンドボックス外）実行が必要なコマンドは `host_commands = ["scripts/..."]` で宣言する（共通は `definition.md`、製品固有のみ `settings.toml`、重複禁止）。`targets/<製品>/target.toml` に `host_execution_note`（`{commands}` を含む 1 行）が定義されている製品だけ、生成時に実行章の末尾へ自動追記する。`cli_host_commands = true` を設定した製品（Antigravity・Codex）では、`build-skills.py` の `CLI_COMMANDS` を通じて `agent-skills <サブコマンド>` 表記へ自動変換し、対象製品一覧を `dist/cli-targets.txt` へ生成する。
-- 複数スキルで共有するルートの資料は `references = ["資料名.md"]`、同じ製品で必要な別スキルは `requires = ["スキル名"]` で宣言する。製品ごとの追加依存は `settings.toml` に書き（`definition.md` と重複させない）、必要なサブエージェントは `agents` に定義のファイル名を列挙する。共用スクリプトは `shared_scripts`（リポジトリ直下の `scripts/`）または `target_scripts`（製品の `scripts/`）にファイル名を列挙する。製品内の複数スキルで使う資料は `targets/<製品>/references/` に置き、`target_references` に列挙する（レビュー手順は `review-workflow.md`・`reviewers.md`、Antigravity の Hydrogen 規約は `hydrogen.md`）。生成時に依存・規約を検査して必要な資材だけを同梱し、CI で配布物を再生成して照合する。導入時は選択した製品一式の展開を確認し、スキル間の依存は再解決しない。
+- 複数スキルで共有するルートの資料は `references = ["資料名.md"]`、同じ製品で必要な別スキルは `requires = ["スキル名"]` で宣言する。製品ごとの追加依存は `settings.toml` に書き（`definition.md` と重複させない）、必要なサブエージェントは `agents` に定義のファイル名を列挙する。共用スクリプトは `shared_scripts`（リポジトリ直下の `scripts/`）または `target_scripts`（製品の `scripts/`）にファイル名を列挙する。製品内の複数スキルで使う資料は `targets/<製品>/references/` に置き、`target_references` に列挙する（レビュー手順は `review-workflow.md`・`reviewers.md`）。生成時に依存・規約を検査して必要な資材だけを同梱し、CI で配布物を再生成して照合する。導入時は選択した製品一式の展開を確認し、スキル間の依存は再解決しない。
 - 登録済み製品は `targets/<製品>/target.toml` の配置・配布形式を使う。対象を絞る場合は `include_skills` にスキル名を列挙し、必須依存を含める。メイン checkout の `dist/<製品>/{skills,agents,rules}/` をユーザーのディレクトリにリンクする（Codex のルールは `~/.codex/AGENTS.md` が未作成ならリンク、既存ファイルがある場合は `--rules` でマーカー区間を更新）。
 - Claude Code と Antigravity は `/スキル名`、Codex は `$スキル名` で呼ぶ。`manual` から Claude Code・Antigravity の `disable-model-invocation: true` と Codex の `policy.allow_implicit_invocation: false` を生成する。
 - 名前は kebab-case にし、フォルダ名と frontmatter の `name` を一致させる。
@@ -26,13 +26,13 @@ Claude Code・Codex・Antigravity 向けの汎用スキルを管理する。特�
 
 ## 別のモデルに任せるとき
 
-- 原則として、自社モデルは各製品のネイティブのサブエージェントツールで呼び出し、他社モデルは CLI で呼び出す。Claude Code・Codex はこの方式に統一する。Antigravity はツール側で具体的なモデル名と推論レベルを固定できないため、Carbon・Hydrogen を厳密に固定する呼び出しに `agy` CLI（標準 Orchestrator で条件が一致する委任は handoff）を使う。
+- 原則として、自社モデルは各製品のネイティブのサブエージェントツールで呼び出し、他社モデルは CLI で呼び出す。Claude Code・Codex はこの方式に統一する。Antigravity でも探索・実装・確認の委任はカスタムサブエージェント（`targets/antigravity/agents/*.md`）と `invoke_subagent` に統一し、具体的なモデル名と推論レベルを厳密に固定する Carbon レビューのみ `agy` CLI を使う。
 - Claude スキルで別の Claude に作業を任せるときは、`targets/claude-code/agents/` に定義したサブエージェントを Agent ツールで呼ぶ。`claude -p` で別のセッションを起動しない。リポジトリのフォルダのセッションでしかできない作業（worktree への移動、PR の Auto-fix）を任せるときだけは、デスクトップアプリのツール（`mcp__ccd_session__start_session`）でそのフォルダのセッションを起動してよい。
 - Codex CLI（`codex exec`）は、他社製品（Claude Code・Antigravity）から GPT モデルを呼ぶレビューにだけ使う。`codex exec` を使うスキルには `-c model_context_window=1000000 -c model_auto_compact_token_limit=900000` を付け、1M コンテキストで動かす。
-- サブエージェントの定義は、ファイル名と定義の `name` を一致させ、`model` にはフルのモデル ID（例: `claude-haiku-5-5`、`gpt-6-luna`）を使う。利用するツールは役割に必要なものに絞り、description に呼び出し元のスキルを書く。
+- サブエージェントの定義は、ファイル名と定義の `name` を一致させ、`model` には Claude Code・Codex ではフルのモデル ID（例: `claude-haiku-5-5`、`gpt-6-luna`）、Antigravity では役割に応じたモデルティア（探索・確認は `flash`、実装は `pro`、`subagent: true`・`mainAgent: false`）を使う。利用するツールは役割に必要なものに絞り、description に呼び出し元のスキルを書く。
 - Claude Code のスキルから呼ぶときは `subagent_type` を必ず指定し、`model` 引数は渡さない（別名しか受け付けず、親と同じ系統なら親のモデルになって固定が外れる）。推論レベルを親に合わせるときだけ `effort` 引数を渡す。
 - Codex では探索・実装・確認を `luna-*`（`gpt-6-luna` / `max`）、自社レビューを `astra-reviewer` のサブエージェントで呼ぶ。全製品のレビュー（設計・実装・設計適合）では、すべての担当に Root の現在の推論レベルを渡し、対象モデルの上限を超える場合だけそのモデルの上限で実行して記録する。他製品から使う Claude 系（Opus）は Claude Code CLI で起動する。
-- Antigravity の Root はセッションで選択したモデルを使い、委任対象の実装・テストはその時点の Root と同じ推論レベルの Hydrogen に任せる（小さく簡単に確認できる編集や短い確認は Root が直接行う）。通常の設計・実装・設計適合レビューは Carbon が担当する。
+- Antigravity の Root はセッションで選択したモデルを使い、委任対象の探索・実装・確認はカスタムサブエージェント（`delegate-explorer` `flash`・`delegate-implementer` `pro`・`delegate-checker` `flash`）を `invoke_subagent` で `Model` 引数を省略して呼び出す（小さく簡単に確認できる編集や短い確認は Root が直接行う）。通常の設計・実装・設計適合レビューは Carbon が担当する。
 - 各製品の通常レビューは設定ファイル未作成時は自製品だけで完結させる（Claude Code は Opus、Codex は Astra、Antigravity は Carbon）。`scripts/link-skills.sh` の導入・更新時と `configure-reviews` の `auto` では、ログイン済みの外部 CLI を自動検出して製品ごとの設定ファイル（`${XDG_CONFIG_HOME:-~/.config}/agent-skills/reviews/<製品>.json`）を上書き保存する。全製品で共通の `scripts/review.py` を使い、固定した `prompt.md` に対し自社サブエージェント（`record` で記録）と外部 CLI 担当（`run` で並列実行）を並列起動して `status.json` に集約する。保存した担当は通常レビュー・一括整備・前提確認のすべてで同じ選択を使う。予定した担当全員の完了を確認し、委任実装を含む変更や一括整備の工程では未完了のまま完了・コミットしない。
 - レビュー・テストなど品質のゲートを自分の判断で使う条件は、「そのゲートが見つける欠陥が起きうる」と「そのゲートでその欠陥を見つけられる」の両方を満たす状況で決め、当たるか迷ったら使う。使わない条件は、どちらかを満たさない場合（意味や動作を変えない修正、そのゲートでは確かめられない変更）と、ユーザーが不要と言ったときにする。使うかどうかは変更の内容で決め、ファイル数・行数などの規模は、レビューを手厚くする目安にする。同じ依頼を別のモデルに渡すゲートは見落としを補い合い、ほかのゲートは見つける欠陥が違うので、条件に当たるものはすべて使う。再レビューの要否・範囲・上限は [共通基準](references/review-followup.md) に従う。修正箇所の確認は 1 体で行い、初回応答済みから自製品の既定担当（Claude Code: Opus、Codex: Astra、Antigravity: Carbon）を優先し、初回に不在または未応答のときだけ他の初回応答済み担当から選ぶ。作り方や要件の解釈が変わって全体を見直す場合は、初回と同じ担当全員で行う。
 - 安全のための仕組みは、メインの権限モード（auto モードの分類器）では判断できない、スキル固有のこと（作業場所の境界など）と、正しさに要ることに絞る。

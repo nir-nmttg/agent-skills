@@ -1,4 +1,6 @@
 description = "要件と確認方法が決まったコード・文書の編集を GPT-6 Luna（max）に任せる。独立した実装を Git worktree で進め、メインが差分を確認して反映する。"
 short_description = "[--cd <dir>] <実装内容> Luna に実装を任せて差分を反映"
 default_prompt = "$delegate-implementation を使って、要件の決まった変更を Luna に任せてください。"
+shared_scripts = ["git_state.py", "worktree.py"]
+host_commands = ["scripts/worktree.py"]
 agents = ["luna-implementer.toml"]

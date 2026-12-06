@@ -4,8 +4,8 @@
 #
 # 使い方: scripts/check-descriptions.sh
 #   - 1 行に「種類（auto / manual / agent） 文字数/上限 名前」を出力する
-#   - 上限: 自動で使う・確認されるスキルは 200 文字、明示的に呼び出すスキルとサブエージェント（Claude・Codex）は 120 文字
-#   - サブエージェント（dist/claude-code/agents/*.md・dist/codex/agents/*.toml）は、name とファイル名の一致と、model がフルのモデル ID 形式かも確かめる
+#   - 上限: 自動で使う・確認されるスキルは 200 文字、明示的に呼び出すスキルとサブエージェント（Claude・Codex・Antigravity）は 120 文字
+#   - サブエージェント（dist/claude-code/agents/*.md・dist/codex/agents/*.toml・dist/antigravity/agents/*.md）は、name とファイル名の一致と、model（Claude・Codex はフルのモデル ID、Antigravity はモデルティア）も確かめる
 #   - Codex の agents/openai.yaml に short_description・default_prompt がないか、display_name があれば指摘する
 #   - 上限超え、サブエージェントの name・model 不正、または openai.yaml の指摘があれば終了コード 1
 set -euo pipefail
@@ -126,6 +126,40 @@ print("\t".join(str(data.get(k, "")).replace("\t", " ").replace("\n", " ") for k
   fi
   printf '%-6s %3d/%d  %s%s\n' agent "${#desc}" "$manual_limit" "codex-agent/$file_name" "$mark"
 done
-echo "自動選択用 description の合計: Claude ${claude_context} 文字 / Codex ${codex_context} 文字 / Antigravity ${antigravity_context} 文字 / Claude のサブエージェント ${agent_context} 文字 / Codex のサブエージェント ${codex_agent_context} 文字"
+antigravity_agent_context=0
+for f in "$repo_root"/dist/antigravity/agents/*.md; do
+  [[ -f "$f" ]] || continue
+  file_name=$(basename "$f" .md)
+  frontmatter=$(awk '/^---$/ { n++; next } n == 1' "$f")
+  desc=$(sed -n 's/^description:[[:space:]]*//p' <<<"$frontmatter")
+  agent_name=$(sed -n 's/^name:[[:space:]]*//p' <<<"$frontmatter")
+  model=$(sed -n 's/^model:[[:space:]]*//p' <<<"$frontmatter")
+  subagent_flag=$(sed -n 's/^subagent:[[:space:]]*//p' <<<"$frontmatter")
+  main_agent_flag=$(sed -n 's/^mainAgent:[[:space:]]*//p' <<<"$frontmatter")
+  antigravity_agent_context=$((antigravity_agent_context + ${#desc}))
+  mark=""
+  if (( ${#desc} > manual_limit )); then
+    mark+="  ← 上限超え"
+    over=1
+  fi
+  if [[ "$agent_name" != "$file_name" ]]; then
+    mark+="  ← name（${agent_name:-なし}）がファイル名と違う"
+    over=1
+  fi
+  if [[ ! "$model" =~ ^(inherit|flash_lite|flash|pro)$ ]]; then
+    mark+="  ← model が Antigravity のモデルティアではない（${model:-なし}）"
+    over=1
+  fi
+  if [[ "$subagent_flag" != "true" ]]; then
+    mark+="  ← subagent が true ではない（${subagent_flag:-なし}）"
+    over=1
+  fi
+  if [[ "$main_agent_flag" != "false" ]]; then
+    mark+="  ← mainAgent が false ではない（${main_agent_flag:-なし}）"
+    over=1
+  fi
+  printf '%-6s %3d/%d  %s%s\n' agent "${#desc}" "$manual_limit" "antigravity-agent/$file_name" "$mark"
+done
+echo "自動選択用 description の合計: Claude ${claude_context} 文字 / Codex ${codex_context} 文字 / Antigravity ${antigravity_context} 文字 / Claude のサブエージェント ${agent_context} 文字 / Codex のサブエージェント ${codex_agent_context} 文字 / Antigravity のサブエージェント ${antigravity_agent_context} 文字"
 
 exit "$over"

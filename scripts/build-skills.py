@@ -45,7 +45,6 @@ CLI_COMMANDS = {
     "scripts/update.sh": "agent-skills update-skills",
     "scripts/github-todo.sh": "agent-skills list-github-todos",
     "scripts/git-pr-state.sh": "agent-skills git-pr-state",
-    "scripts/run_hydrogen.py": "agent-skills hydrogen",
     "scripts/new-rename-files-run.sh": "agent-skills rename-run",
 }
 CLI_FALLBACK_ALLOWED = {

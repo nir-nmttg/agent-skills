@@ -3,8 +3,6 @@ name = "delegate-implementation"
 description = "要件・変更範囲・確認方法が決まったコードや文書の編集を、独立した Git worktree 単位で委任し差分を確認する。"
 invocation = "auto"
 requires = ["review-changes"]
-shared_scripts = ["git_state.py", "worktree.py"]
-host_commands = ["scripts/worktree.py"]
 +++
 
 # 実装を委任する

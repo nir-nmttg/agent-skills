@@ -201,8 +201,11 @@ class Distribution(unittest.TestCase):
         claude_review = (self.dist / "claude-code/skills/review-changes/SKILL.md").read_text()
         self.assertNotIn("サンドボックス外（ホスト）で実行する", claude_review)
         ag_delegate = (self.dist / "antigravity/skills/delegate-implementation/SKILL.md").read_text()
-        self.assertIn("`agent-skills worktree`", ag_delegate)
-        self.assertIn("`agent-skills hydrogen`", ag_delegate)
+        self.assertIn('Workspace: "branch"', ag_delegate)
+        self.assertNotIn("`agent-skills worktree`", ag_delegate)
+        self.assertNotIn("`agent-skills hydrogen`", ag_delegate)
+        codex_delegate = (self.dist / "codex/skills/delegate-implementation/SKILL.md").read_text()
+        self.assertIn("`agent-skills worktree`", codex_delegate)
 
         # host_commands の負の検証（重複・存在しないスクリプト・パストラバーサル・{{execution}} なし）
         impl_settings = self.repo / "targets/antigravity/skills/review-changes/settings.toml"
@@ -275,6 +278,22 @@ class Distribution(unittest.TestCase):
                 self.assertEqual(config["sandbox_mode"], "read-only")
             else:
                 self.assertEqual(config["model_reasoning_effort"], "max")
+        expected_ag_models = {
+            "delegate-checker": "flash",
+            "delegate-explorer": "flash",
+            "delegate-implementer": "pro",
+        }
+        ag_agents = sorted((self.dist / "antigravity/agents").glob("*.md"))
+        self.assertEqual(
+            [agent.name for agent in ag_agents],
+            ["delegate-checker.md", "delegate-explorer.md", "delegate-implementer.md"],
+        )
+        for agent in ag_agents:
+            frontmatter = agent.read_text().split("---\n", 2)[1]
+            self.assertIn(f"name: {agent.stem}\n", frontmatter)
+            self.assertIn(f"model: {expected_ag_models[agent.stem]}\n", frontmatter)
+            self.assertIn("subagent: true\n", frontmatter)
+            self.assertIn("mainAgent: false\n", frontmatter)
 
     def test_antigravity_packages_all_skills_in_open_skill_format(self):
         packages = sorted((self.dist / "antigravity/skills").glob("*/SKILL.md"))
@@ -363,7 +382,7 @@ class Distribution(unittest.TestCase):
 
     def test_dist_excludes_retired_reviewers(self):
         retired = re.compile(
-            r"(?<![A-Za-z0-9_])(?:fable|sol|neon|terra|claude-fable-5-2|gpt-6\.2-sol|gpt-6\.1-terra|gemini-4-neon|fable-reviewer|sol-reviewer|terra-reviewer)(?![A-Za-z0-9_])",
+            r"(?<![A-Za-z0-9_])(?:fable|sol|neon|terra|hydrogen|claude-fable-5-2|gpt-6\.2-sol|gpt-6\.1-terra|gemini-4-neon|gemini-4-hydrogen|fable-reviewer|sol-reviewer|terra-reviewer|run_hydrogen)(?![A-Za-z0-9_])",
             re.IGNORECASE,
         )
         hits = []
@@ -378,7 +397,7 @@ class Distribution(unittest.TestCase):
             matches = retired.findall(text)
             if matches:
                 hits.append(f"{rel}: {sorted(set(matches))}")
-        self.assertEqual(hits, [], "配布物に廃止済みのレビュー担当が残っています:\n" + "\n".join(hits))
+        self.assertEqual(hits, [], "配布物に廃止済みの担当・委任方式が残っています:\n" + "\n".join(hits))
 
 
 if __name__ == "__main__":
