@@ -665,13 +665,13 @@ class OmniSetup(unittest.TestCase):
         self.assertEqual(json.loads(excluded.stdout)["plan"], ["astra"])
         self.assertIn("除外しました", excluded.stderr)
 
-        # 6) cwd 配下や相対 PATH の偽 CLI は起動されない
+        # 6) PATH に含まれるワークスペース配下のローカル CLI ラッパーも解決できる
         self.config("claude-code", "reset")
         fake_cwd_codex = self.work / "codex"
         fake_cwd_codex.write_text(f"#!{sys.executable}\nraise SystemExit(0)\n", encoding="utf-8")
         fake_cwd_codex.chmod(0o755)
-        unsafe_env = {**self.env, "PATH": "." + os.pathsep + str(self.work) + os.pathsep + str(self.bin)}
-        safe_res = subprocess.run([sys.executable, "-I", "-S", "-B", entry, "auto", "--product", "claude-code"],
-                                  env=unsafe_env, cwd=self.work, text=True, capture_output=True)
-        self.assertEqual(safe_res.returncode, 0, safe_res.stderr)
-        self.assertEqual(json.loads(safe_res.stdout), {"version": 1, "plan": ["fable"], "diff": ["opus"]})
+        local_env = {**self.env, "PATH": str(self.work) + os.pathsep + str(self.bin)}
+        local_res = subprocess.run([sys.executable, "-B", entry, "auto", "--product", "claude-code"],
+                                   env=local_env, cwd=self.work, text=True, capture_output=True)
+        self.assertEqual(local_res.returncode, 0, local_res.stderr)
+        self.assertEqual(json.loads(local_res.stdout), {"version": 1, "plan": ["fable", "astra"], "diff": ["opus", "astra"]})

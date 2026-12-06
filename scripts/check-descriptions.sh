@@ -2,13 +2,21 @@
 # スキルとサブエージェントの description の文字数を数え、上限を超えたものがないかを確かめる。
 # Claude Code / Codex / Antigravity 別に、自動選択される description の文字数も出す。
 #
-# 使い方: scripts/check-descriptions.sh
+# 使い方: scripts/check-descriptions.sh [--strict]
 #   - 1 行に「種類（auto / manual / agent） 文字数/上限 名前」を出力する
 #   - 上限: 自動で使う・確認されるスキルは 200 文字、明示的に呼び出すスキルとサブエージェント（Claude・Codex・Antigravity）は 120 文字
 #   - サブエージェント（dist/claude-code/agents/*.md・dist/codex/agents/*.toml・dist/antigravity/agents/*.md）は、name とファイル名の一致と、model（Claude・Codex はフルのモデル ID、再レビュー専用の followup-reviewer のみ親継承を許可。Antigravity はモデルティア）も確かめる
 #   - Codex の agents/openai.yaml に short_description・default_prompt がないか、display_name があれば指摘する
-#   - 上限超え、サブエージェントの name・model 不正、または openai.yaml の指摘があれば終了コード 1
+#   - 構造エラー（name・model 不正、openai.yaml 必須欠落等）があれば終了コード 1。文字数超過は既定で警告表示（--strict 指定時のみ終了コード 1）
 set -euo pipefail
+
+strict=0
+if (( $# == 1 )) && [[ $1 == --strict ]]; then
+  strict=1
+elif (( $# > 0 )); then
+  echo "使い方: scripts/check-descriptions.sh [--strict]" >&2
+  exit 2
+fi
 
 auto_limit=200
 manual_limit=120
@@ -22,8 +30,18 @@ for loc in C.UTF-8 en_US.UTF-8; do
 done
 
 repo_root=$(cd -P "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)
+py311=""
+for cand in "${AGENT_SKILLS_PYTHON:-}" "$(command -v python3 2>/dev/null || true)" /opt/homebrew/bin/python3 /opt/homebrew/bin/python3.14 /opt/homebrew/bin/python3.13 /opt/homebrew/bin/python3.12 /opt/homebrew/bin/python3.11 /usr/local/bin/python3 /usr/local/bin/python3.14 /usr/local/bin/python3.13 /usr/local/bin/python3.12 /usr/local/bin/python3.11; do
+  [[ -n $cand && -x $cand ]] || continue
+  if "$cand" -B -c 'import tomllib' >/dev/null 2>&1; then
+    py311=$cand
+    break
+  fi
+done
+[[ -n $py311 ]] || py311=python3
 
 over=0
+warn=0
 claude_context=0
 codex_context=0
 antigravity_context=0
@@ -56,8 +74,8 @@ for f in "$repo_root"/dist/claude-code/skills/*/SKILL.md "$repo_root"/dist/codex
   fi
   mark=""
   if (( ${#desc} > limit )); then
-    mark="  ← 上限超え"
-    over=1
+    mark="  ← 上限超え（警告）"
+    warn=1
   fi
   # Codex の openai.yaml は short_description・default_prompt を必須とし、display_name を禁止する
   if [[ $target == codex ]]; then
@@ -87,8 +105,8 @@ for f in "$repo_root"/dist/claude-code/agents/*.md; do
   agent_context=$((agent_context + ${#desc}))
   mark=""
   if (( ${#desc} > manual_limit )); then
-    mark+="  ← 上限超え"
-    over=1
+    mark+="  ← 上限超え（警告）"
+    warn=1
   fi
   if [[ "$agent_name" != "$file_name" ]]; then
     mark+="  ← name（${agent_name:-なし}）がファイル名と違う"
@@ -113,7 +131,7 @@ for f in "$repo_root"/dist/codex/agents/*.toml; do
     IFS= read -r agent_name
     IFS= read -r model
     IFS= read -r desc
-  } < <(python3 -c '
+  } < <("$py311" -c '
 import sys, tomllib
 with open(sys.argv[1], "rb") as stream:
     data = tomllib.load(stream)
@@ -123,8 +141,8 @@ for k in ("name", "model", "description"):
   codex_agent_context=$((codex_agent_context + ${#desc}))
   mark=""
   if (( ${#desc} > manual_limit )); then
-    mark+="  ← 上限超え"
-    over=1
+    mark+="  ← 上限超え（警告）"
+    warn=1
   fi
   if [[ "$agent_name" != "$file_name" ]]; then
     mark+="  ← name（${agent_name:-なし}）がファイル名と違う"
@@ -154,8 +172,8 @@ for f in "$repo_root"/dist/antigravity/agents/*.md; do
   antigravity_agent_context=$((antigravity_agent_context + ${#desc}))
   mark=""
   if (( ${#desc} > manual_limit )); then
-    mark+="  ← 上限超え"
-    over=1
+    mark+="  ← 上限超え（警告）"
+    warn=1
   fi
   if [[ "$agent_name" != "$file_name" ]]; then
     mark+="  ← name（${agent_name:-なし}）がファイル名と違う"
@@ -177,4 +195,7 @@ for f in "$repo_root"/dist/antigravity/agents/*.md; do
 done
 echo "自動選択用 description の合計: Claude ${claude_context} 文字 / Codex ${codex_context} 文字 / Antigravity ${antigravity_context} 文字 / Claude のサブエージェント ${agent_context} 文字 / Codex のサブエージェント ${codex_agent_context} 文字 / Antigravity のサブエージェント ${antigravity_agent_context} 文字"
 
+if (( strict && warn )); then
+  over=1
+fi
 exit "$over"

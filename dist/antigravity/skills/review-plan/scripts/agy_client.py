@@ -3,10 +3,12 @@
 from __future__ import annotations
 
 import json
+import os
 from pathlib import Path
 import re
 import subprocess
 import sys
+import time
 
 HERE = Path(__file__).resolve().parent
 if str(HERE) not in sys.path:
@@ -66,12 +68,63 @@ def parse_agy_model_list(stdout: bytes) -> set[str]:
     return {line.strip().split()[0] for line in text.splitlines() if line.strip()}
 
 
+AGY_MODELS_CACHE_TTL_SECONDS = 600
+
+
+def _agy_models_cache_path() -> Path:
+    xdg_cache = os.environ.get("XDG_CACHE_HOME", "").strip()
+    if xdg_cache:
+        return Path(xdg_cache) / "agent-skills" / "agy-models.json"
+    return Path.home() / ".cache" / "agent-skills" / "agy-models.json"
+
+
+def _agy_command_signature(command: str) -> str:
+    try:
+        resolved = Path(command).resolve(strict=True)
+        st = resolved.stat()
+        return f"{resolved}:{st.st_mtime_ns}:{st.st_size}"
+    except OSError:
+        return command
+
+
+def invalidate_agy_models_cache(command: str | None = None) -> None:
+    cache_path = _agy_models_cache_path()
+    if not cache_path.is_file():
+        return
+    if command is None:
+        cache_path.unlink(missing_ok=True)
+        return
+    try:
+        data = json.loads(cache_path.read_text(encoding="utf-8"))
+        if isinstance(data, dict) and data.get("signature") == _agy_command_signature(command):
+            cache_path.unlink(missing_ok=True)
+    except (OSError, json.JSONDecodeError):
+        cache_path.unlink(missing_ok=True)
+
+
 def query_agy_models(
     command: str,
     *,
     timeout: int = 120,
     cwd: Path | None = None,
+    use_cache: bool = True,
+    ttl_seconds: int = AGY_MODELS_CACHE_TTL_SECONDS,
 ) -> tuple[str, bytes, bytes, str]:
+    sig = _agy_command_signature(command)
+    cache_path = _agy_models_cache_path()
+    if use_cache and ttl_seconds > 0 and not os.environ.get("FAKE_AGY_MODELS") and cache_path.is_file():
+        try:
+            cached = json.loads(cache_path.read_text(encoding="utf-8"))
+            if (
+                isinstance(cached, dict)
+                and cached.get("signature") == sig
+                and time.time() - float(cached.get("timestamp", 0)) <= ttl_seconds
+                and isinstance(cached.get("stdout"), str)
+            ):
+                return "ok", cached["stdout"].encode("utf-8"), b"", ""
+        except (OSError, ValueError, json.JSONDecodeError):
+            pass
+
     env = clean_child_env({"GIT_OPTIONAL_LOCKS": "0"})
     try:
         result = subprocess.run(
@@ -88,4 +141,22 @@ def query_agy_models(
         return "indeterminate", result.stdout, result.stderr, f"agy models がシグナル終了しました (exit={result.returncode})"
     if result.returncode > 0:
         return "nonzero", result.stdout, result.stderr, f"agy models が失敗しました (exit={result.returncode})"
+    if use_cache and ttl_seconds > 0:
+        try:
+            cache_path.parent.mkdir(parents=True, exist_ok=True)
+            tmp = cache_path.with_name(cache_path.name + ".tmp")
+            tmp.write_text(
+                json.dumps(
+                    {
+                        "signature": sig,
+                        "timestamp": time.time(),
+                        "stdout": result.stdout.decode("utf-8", errors="replace"),
+                    },
+                    ensure_ascii=False,
+                ) + "\n",
+                encoding="utf-8",
+            )
+            tmp.replace(cache_path)
+        except OSError:
+            pass
     return "ok", result.stdout, result.stderr, ""

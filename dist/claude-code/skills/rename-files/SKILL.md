@@ -5,7 +5,7 @@ disable-model-invocation: true
 argument-hint: "<フォルダの絶対パス>"
 allowed-tools:
   - "Bash(bash \"${CLAUDE_SKILL_DIR}/scripts/new-rename-files-run.sh\")"
-  - "Bash(python3 \"${CLAUDE_SKILL_DIR}/scripts/rename-files.py\" inventory *)"
+  - "Bash(python3 \"${CLAUDE_SKILL_DIR}/scripts/rename-files.py\" *)"
 ---
 
 # 内容からファイル名を整える

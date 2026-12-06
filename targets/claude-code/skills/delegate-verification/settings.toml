@@ -1,4 +1,4 @@
 description = "テスト・lint・ビルド・CI の長い出力や失敗の切り分けを Haiku 5.5 に任せ、成否・場所・原因の見立てを受け取る。確認の実行や結果の調査で使う。"
 argument-hint = "[--cd <リポジトリ>] [実行するコマンドや範囲]"
-allowed-tools = "Bash(python3 -I -S -B *delegate-verification/scripts/changes.py*), Read, Grep, Glob"
+allowed-tools = "Bash(git status*), Bash(git diff*), Read, Grep, Glob"
 agents = ["haiku-checker.md"]

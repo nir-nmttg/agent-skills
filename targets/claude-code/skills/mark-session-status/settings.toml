@@ -1,2 +1,0 @@
-description = "Claude Code デスクトップのセッション名に作業段階の絵文字を付ける。初回・段階変更・ターン終了時に使う。"
-allowed-tools = "mcp__ccd_session_mgmt__get_session, mcp__ccd_session_mgmt__set_session_title"

@@ -1,6 +1,6 @@
 ## Claude Code での実行
 
-委任はメインセッションが auto モードで動作していると確認できる場合に限る。`haiku-implementer` と worktree 境界を検査する `guard.sh` hook を使う。
+`haiku-implementer` と作業ルート境界・破壊的操作を検査する `guard.sh` hook を使う。単発・非並行かつ担当ファイルが clean な場合は worktree を作らず直接委任してもよい（並行作業時や担当ファイルに未コミット変更がある場合は下記の手順で worktree を準備する）。
 
 1. `guard.sh --self-check` で hook とサブエージェントのリンクを確かめ、独立した worktree と指示書雛形を準備する。依存フォルダをリンクするため `--link-deps` を付ける（依存のインストールや更新は委任しない）。
 

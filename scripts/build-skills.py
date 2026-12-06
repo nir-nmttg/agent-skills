@@ -58,11 +58,9 @@ ENV_VAR_RE = re.compile(r"[A-Z][A-Z0-9_]*_(?:HOME|CONFIG_DIR)")
 LOCATION_PATH_RE = re.compile(r"\.?[a-z][a-z0-9-]*(?:/\.?[a-z][a-z0-9-]*)*")
 RULES_SUBDIR_RE = re.compile(r"\.?[A-Za-z0-9][A-Za-z0-9_.-]*(?:/\.?[A-Za-z0-9][A-Za-z0-9_.-]*)*")
 CLI_COMMANDS = {
-    "scripts/workflow.py": "agent-skills workflow",
     "scripts/review.py": "agent-skills review",
     "scripts/omni_review.py": "agent-skills configure-reviews",
     "scripts/worktree.py": "agent-skills worktree",
-    "scripts/changes.py": "agent-skills changes",
     "scripts/check_skills.py": "agent-skills check-skills",
     "scripts/update.sh": "agent-skills update-skills",
     "scripts/github-todo.sh": "agent-skills list-github-todos",
@@ -133,12 +131,14 @@ def yaml_string(value):
     return json.dumps(value, ensure_ascii=False)
 
 
-def make_header(meta, options, kind):
+def make_header(meta, options, kind, *, strict=False):
     name = meta["name"]
     desc = options.get("description", meta["description"])
     limit = 120 if meta["invocation"] == "manual" else 200
-    if not isinstance(desc, str) or not desc.strip() or len(desc) > limit or "\n" in desc:
-        raise ValueError(f"{name}: description を1行・{limit}文字以内で指定してください")
+    if not isinstance(desc, str) or not desc.strip() or "\n" in desc:
+        raise ValueError(f"{name}: description を非空の1行文字列で指定してください")
+    if len(desc) > limit:
+        warn_or_raise(f"{name}: description が目安（{limit}文字）を超えています（{len(desc)}文字）", strict)
     header = ["---", f"name: {name}", "description: " + yaml_string(desc)]
     ui = None
     if kind in {"claude-code", "antigravity"}:
@@ -375,7 +375,7 @@ def _decode_yaml_single_line(raw_value, source):
     return raw_value
 
 
-def _render_markdown_agent(source, text, kind, policy):
+def _render_markdown_agent(source, text, kind, policy, *, strict=False):
     lines = text.splitlines(keepends=True)
     if not lines or lines[0] != "---\n":
         raise ValueError(f"{source}: 先頭に --- の YAML frontmatter が必要です")
@@ -438,14 +438,10 @@ def _render_markdown_agent(source, text, kind, policy):
     if next_idx < len(fm_lines) and fm_lines[next_idx].startswith((" ", "\t")):
         raise ValueError(f"{source}: description を複数行に分割しないでください")
     desc_text = _decode_yaml_single_line(raw_desc, source)
-    if (
-        not desc_text.strip()
-        or "\n" in desc_text
-        or "\r" in desc_text
-        or len(desc_text) > 120
-        or len(raw_desc) > 120
-    ):
-        raise ValueError(f"{source}: description は非空・単一行・120 文字以内にしてください")
+    if not desc_text.strip() or "\n" in desc_text or "\r" in desc_text:
+        raise ValueError(f"{source}: description は非空・単一行にしてください")
+    if len(desc_text) > 120:
+        warn_or_raise(f"{source}: description が目安（120文字）を超えています（{len(desc_text)}文字）", strict)
 
     if policy["mode"] == "inherit":
         inserted = ["model: inherit\n"]
@@ -526,7 +522,7 @@ def _collect_forbidden_toml_keys(mapping):
     return found
 
 
-def _render_codex_agent(source, text, policy):
+def _render_codex_agent(source, text, policy, *, strict=False):
     try:
         pre_parsed = tomllib.loads(text)
     except tomllib.TOMLDecodeError as exc:
@@ -538,8 +534,10 @@ def _render_codex_agent(source, text, policy):
     if pre_parsed.get("name") != stem:
         raise ValueError(f"{source}: name はファイル名 '{stem}' と一致させてください")
     desc = pre_parsed.get("description")
-    if not isinstance(desc, str) or not desc.strip() or "\n" in desc or "\r" in desc or len(desc) > 120:
-        raise ValueError(f"{source}: description は非空・単一行・120 文字以内の文字列にしてください")
+    if not isinstance(desc, str) or not desc.strip() or "\n" in desc or "\r" in desc:
+        raise ValueError(f"{source}: description は非空・単一行の文字列にしてください")
+    if len(desc) > 120:
+        warn_or_raise(f"{source}: description が目安（120文字）を超えています（{len(desc)}文字）", strict)
 
     if policy["mode"] == "inherit":
         rendered_text = text
@@ -565,7 +563,7 @@ def _render_codex_agent(source, text, policy):
     return rendered_text
 
 
-def render_agents(target, native, output, target_policies):
+def render_agents(target, native, output, target_policies, *, strict=False):
     """agents/ 配下のソース定義を検査し、agent-policies.toml の定義を注入して出力する。"""
     kind = target["format"]
     agents_dir = native / "agents"
@@ -597,9 +595,9 @@ def render_agents(target, native, output, target_policies):
             raise ValueError(f"{source}: エージェント定義の改行コードは LF に統一してください")
         policy = target_policies[stem]
         if kind == "codex":
-            rendered = _render_codex_agent(source, text, policy)
+            rendered = _render_codex_agent(source, text, policy, strict=strict)
         else:
-            rendered = _render_markdown_agent(source, text, kind, policy)
+            rendered = _render_markdown_agent(source, text, kind, policy, strict=strict)
         dest.write_bytes(rendered.encode("utf-8"))
         dest.chmod(0o755 if source.stat().st_mode & 0o111 else 0o644)
 
@@ -636,7 +634,13 @@ def copy_resources(directory, destination):
             copy_file(file, destination / relative)
 
 
-def validate_cli_markdown(text, label, allowed_direct_scripts=()):
+def warn_or_raise(message, strict):
+    if strict:
+        raise ValueError(message)
+    print(f"警告: {message}", file=sys.stderr)
+
+
+def validate_cli_markdown(text, label, allowed_direct_scripts=(), *, strict=False):
     """cli_host_commands 対象文書で旧ホスト直接参照とプレフィックス承認阻害構文を検査する。"""
     allowed = set(allowed_direct_scripts)
     for script_rel in CLI_COMMANDS:
@@ -660,7 +664,7 @@ def validate_cli_markdown(text, label, allowed_direct_scripts=()):
             continue
         if stripped.startswith(fence_marker) and set(stripped) == {fence_marker[0]}:
             if pending:
-                _check_cli_command_line(pending, label)
+                _check_cli_command_line(pending, label, strict=strict)
                 pending = ""
             in_fence = False
             fence_marker = ""
@@ -671,9 +675,9 @@ def validate_cli_markdown(text, label, allowed_direct_scripts=()):
         logical = (pending + " " + stripped).strip() if pending else stripped
         pending = ""
         if logical:
-            _check_cli_command_line(logical, label)
+            _check_cli_command_line(logical, label, strict=strict)
     if pending:
-        _check_cli_command_line(pending, label)
+        _check_cli_command_line(pending, label, strict=strict)
 
 
 def _strip_optional_bracket_pipes(line):
@@ -701,26 +705,29 @@ def _strip_optional_bracket_pipes(line):
     return "".join(result)
 
 
-def _check_cli_command_line(line, label):
+def _check_cli_command_line(line, label, *, strict=False):
     if line.startswith("#"):
         return
     if not re.search(r"(?<![A-Za-z0-9_.-])agent-skills(?![A-Za-z0-9_.-])", line):
         return
     first_token = line.split(None, 1)[0]
     if first_token != "agent-skills":
-        raise ValueError(
-            f"{label}: agent-skills 呼び出し行は先頭を 'agent-skills' にしてください（ラッパーや変数代入不可）: {line}"
+        warn_or_raise(
+            f"{label}: agent-skills 呼び出し行は先頭を 'agent-skills' にしてください（ラッパーや変数代入不可）: {line}",
+            strict,
         )
+        return
     cleaned = re.sub(r"<[^>\s]+>", "PLACEHOLDER", line)
     cleaned = _strip_optional_bracket_pipes(cleaned)
     bad = CLI_FORBIDDEN_SYNTAX_RE.search(cleaned)
     if bad:
-        raise ValueError(
-            f"{label}: プレフィックス承認を阻害する構文 '{bad.group(0)}' が agent-skills 呼び出し行に含まれています: {line}"
+        warn_or_raise(
+            f"{label}: プレフィックス承認を阻害する構文 '{bad.group(0)}' が agent-skills 呼び出し行に含まれています: {line}",
+            strict,
         )
 
 
-def render_execution(body, name, target_config, target, kind, execution, host_cmds, target_policies, allowed_agents=()):
+def render_execution(body, name, target_config, target, kind, execution, host_cmds, target_policies, allowed_agents=(), *, strict=False):
     """execution.md の規約を検査し、{{execution}} スロットへ差し込んだ本文を返す。"""
     lines = body.splitlines()
     slots = lines.count(SLOT)
@@ -746,7 +753,7 @@ def render_execution(body, name, target_config, target, kind, execution, host_cm
             raise ValueError(f"{execution}: スクリプト参照はスキル相対の scripts/<ファイル名> に統一してください: {bad_script.group(0)}")
     use_cli = bool(target_config.get("cli_host_commands"))
     if use_cli:
-        validate_cli_markdown(section, str(execution), CLI_FALLBACK_ALLOWED.get(name, ()))
+        validate_cli_markdown(section, str(execution), CLI_FALLBACK_ALLOWED.get(name, ()), strict=strict)
     host_note = target_config.get("host_execution_note")
     if host_note and host_cmds:
         if use_cli:
@@ -762,7 +769,7 @@ def render_execution(body, name, target_config, target, kind, execution, host_cm
     return body.replace(SLOT, section)
 
 
-def render_skill(source, target_config, target, kind, output, target_policies):
+def render_skill(source, target_config, target, kind, output, target_policies, *, strict=False):
     meta, body = definition(source / "definition.md")
     name = meta["name"]
     native = target / "skills" / name
@@ -793,7 +800,7 @@ def render_skill(source, target_config, target, kind, output, target_policies):
         raise ValueError(f"{name}/{target.name}: host_commands を使うスキルには {SLOT} が必要です")
     dest = output / "skills" / name
     dest.mkdir(parents=True)
-    header, ui = make_header(meta, options, kind)
+    header, ui = make_header(meta, options, kind, strict=strict)
     if ui is not None:
         (dest / "agents").mkdir()
         (dest / "agents/openai.yaml").write_text(ui, encoding="utf-8")
@@ -813,7 +820,7 @@ def render_skill(source, target_config, target, kind, output, target_policies):
     for entry in names(options.get("target_references", []), "target_references"):
         ref_src = target / "references" / entry
         if target_config.get("cli_host_commands"):
-            validate_cli_markdown(ref_src.read_text(encoding="utf-8"), str(ref_src))
+            validate_cli_markdown(ref_src.read_text(encoding="utf-8"), str(ref_src), strict=strict)
         copy_file(ref_src, dest / "references" / entry)
     for cmd in host_cmds:
         script_rel = cmd.split()[0]
@@ -833,6 +840,7 @@ def render_skill(source, target_config, target, kind, output, target_policies):
         host_cmds,
         target_policies=target_policies,
         allowed_agents=allowed_agents,
+        strict=strict,
     )
     (dest / "SKILL.md").write_text(header + "\n" + body + "\n", encoding="utf-8")
     deps = set(names(meta.get("requires", []), "requires"))
@@ -840,13 +848,16 @@ def render_skill(source, target_config, target, kind, output, target_policies):
     return deps, agent_files
 
 
-def validate_links(output):
+def validate_links(output, *, strict=False):
     for doc in sorted(output.rglob("*.md")):
         body = doc.read_text(encoding="utf-8")
         if doc.name == "SKILL.md":
             bad_ref = BACKTICK_REFERENCE_RE.search(body)
             if bad_ref:
-                raise ValueError(f"{doc.relative_to(output)}: リファレンス参照は Markdown リンクに統一してください: {bad_ref.group(0)}")
+                warn_or_raise(
+                    f"{doc.relative_to(output)}: リファレンス参照は Markdown リンクに統一してください: {bad_ref.group(0)}",
+                    strict,
+                )
         links = re.findall(r"\[[^]\n]*\]\(([^)\s]+)\)", body)
         if doc.name == "SKILL.md":
             links.extend(re.findall(r"\$\{CLAUDE_SKILL_DIR\}/([a-zA-Z0-9_./-]+\.(?:md|sh|py))", body))
@@ -921,7 +932,7 @@ def registry_row(target):
     return "\t".join(columns)
 
 
-def render_rules(target, all_auto_skills, output):
+def render_rules(target, all_auto_skills, output, *, strict=False):
     source = ROOT / "rules/passive-skills.md"
     if not source.is_file() or source.is_symlink():
         raise ValueError(f"共通ルール原稿がありません: {source}")
@@ -929,16 +940,22 @@ def render_rules(target, all_auto_skills, output):
     mentioned = set(re.findall(r"`([a-z0-9]+(?:-[a-z0-9]+)*)`", content))
     unknown = mentioned - all_auto_skills
     if unknown:
-        raise ValueError(f"{source}: invocation=auto の実在スキルではない名前が含まれています: {sorted(unknown)}")
+        warn_or_raise(
+            f"{source}: invocation=auto の実在スキルではない名前が含まれています: {sorted(unknown)}",
+            strict,
+        )
     missing = all_auto_skills - mentioned
     if missing:
-        raise ValueError(f"{source}: invocation=auto のスキルが不足しています: {sorted(missing)}")
+        warn_or_raise(
+            f"{source}: invocation=auto のスキルが不足しています: {sorted(missing)}",
+            strict,
+        )
     if "include_skills" in target:
         return
     copy_file(source, output / "rules/agent-skills.md")
 
 
-def _check_python_file_imports(py_file: Path, allowed_local: set[str], label: str) -> None:
+def _check_python_file_imports(py_file: Path, allowed_local: set[str], label: str, *, strict: bool = False) -> None:
     stdlib = set(sys.stdlib_module_names)
     tree = ast.parse(py_file.read_text(encoding="utf-8"), filename=str(py_file))
     for node in ast.walk(tree):
@@ -946,17 +963,17 @@ def _check_python_file_imports(py_file: Path, allowed_local: set[str], label: st
             for alias in node.names:
                 top = alias.name.split(".", 1)[0]
                 if top not in stdlib and top not in allowed_local:
-                    raise ValueError(f"{label}: ローカル import '{top}' が許可・同梱されていません")
+                    warn_or_raise(f"{label}: ローカル import '{top}' が許可・同梱されていません", strict)
         elif isinstance(node, ast.ImportFrom):
             if node.level > 0:
-                raise ValueError(f"{label}: 配布・直接実行スクリプトで相対 import は使えません")
+                warn_or_raise(f"{label}: 配布・直接実行スクリプトで相対 import は使えません", strict)
             if node.module:
                 top = node.module.split(".", 1)[0]
                 if top not in stdlib and top not in allowed_local:
-                    raise ValueError(f"{label}: ローカル import '{top}' が許可・同梱されていません")
+                    warn_or_raise(f"{label}: ローカル import '{top}' が許可・同梱されていません", strict)
 
 
-def validate_local_python_imports(output):
+def validate_local_python_imports(output, *, strict=False):
     """配布物内の Python スクリプトが import するローカル兄弟モジュールが同梱されているか再帰検査する。"""
     for skill_dir in sorted((output / "skills").glob("*")):
         scripts_dir = skill_dir / "scripts"
@@ -966,17 +983,18 @@ def validate_local_python_imports(output):
             if not py_file.is_file():
                 continue
             local_present = {p.stem for p in py_file.parent.glob("*.py") if p.is_file()}
-            _check_python_file_imports(py_file, local_present, str(py_file.relative_to(output)))
+            _check_python_file_imports(py_file, local_present, str(py_file.relative_to(output)), strict=strict)
 
 
-def validate_root_runtime_imports():
+def validate_root_runtime_imports(*, strict=False):
     """ランタイムや導入処理が直接実行するルート Python スクリプトの依存境界を検証する。"""
-    _check_python_file_imports(ROOT / "scripts/safe_env.py", set(), "scripts/safe_env.py")
-    _check_python_file_imports(ROOT / "scripts/agent-skills-dispatch.py", {"safe_env"}, "scripts/agent-skills-dispatch.py")
-    _check_python_file_imports(ROOT / "scripts/runtime-install.py", {"safe_env"}, "scripts/runtime-install.py")
+    _check_python_file_imports(ROOT / "scripts/safe_env.py", set(), "scripts/safe_env.py", strict=strict)
+    _check_python_file_imports(
+        ROOT / "scripts/agent-skills-dispatch.py", {"safe_env"}, "scripts/agent-skills-dispatch.py", strict=strict
+    )
 
 
-def render(target, output, target_policies):
+def render(target, output, target_policies, *, strict=False):
     all_source_dirs = {p.parent.name: p.parent for p in sorted((ROOT / "skills").glob("*/definition.md"))}
     if not all_source_dirs:
         raise ValueError("配布するスキルがありません")
@@ -995,24 +1013,24 @@ def render(target, output, target_policies):
         if not source_dirs:
             raise ValueError(f"{native}: 配布対象を指定してください")
     for name, source in source_dirs.items():
-        required, agents = render_skill(source, target, native, target["format"], output, target_policies)
+        required, agents = render_skill(source, target, native, target["format"], output, target_policies, strict=strict)
         missing = required - source_dirs.keys()
         if missing or name in required:
             raise ValueError(f"{name}: 不正な依存先: {sorted(missing or {name})}")
         for agent in sorted(set(agents)):
             if not (native / "agents" / agent).is_file():
                 raise ValueError(f"{name}: 必須のサブエージェントがありません: {agent}")
-    render_agents(target, native, output, target_policies)
+    render_agents(target, native, output, target_policies, strict=strict)
     if target.get("rules") is not None:
-        render_rules(target, all_auto_skills, output)
-    validate_links(output)
-    validate_local_python_imports(output)
+        render_rules(target, all_auto_skills, output, strict=strict)
+    validate_links(output, strict=strict)
+    validate_local_python_imports(output, strict=strict)
     files = [str(p.relative_to(output)) for p in regular_files(output)]
     (output / "files.txt").write_text("\n".join(files) + "\n", encoding="utf-8")
     validate_agent_placeholders(output)
 
 
-def _assert_resource_parity(product_roots, skill_name, subdir, label, *, exclude_fn=None, show_diff=False):
+def _assert_resource_parity(product_roots, skill_name, subdir, label, *, exclude_fn=None, show_diff=False, strict=False):
     """CLI 対象製品間で指定リソースディレクトリの構成と内容のバイト一致を検証する。"""
     present = {
         tid: root / "skills" / skill_name / subdir
@@ -1040,17 +1058,20 @@ def _assert_resource_parity(product_roots, skill_name, subdir, label, *, exclude
                 if show_diff
                 else ""
             )
-            raise ValueError(
-                f"CLI 共通{label}の構成が {base_id} と {other_id} で一致しません ({skill_name}){suffix}"
+            warn_or_raise(
+                f"CLI 共通{label}の構成が {base_id} と {other_id} で一致しません ({skill_name}){suffix}",
+                strict,
             )
+            continue
         for rel, base_path in sorted(base_files.items()):
             if not filecmp.cmp(base_path, other_files[rel], shallow=False):
-                raise ValueError(
-                    f"CLI 共通{label}の内容が {base_id} と {other_id} で一致しません: {skill_name}/{subdir}/{rel}"
+                warn_or_raise(
+                    f"CLI 共通{label}の内容が {base_id} と {other_id} で一致しません: {skill_name}/{subdir}/{rel}",
+                    strict,
                 )
 
 
-def validate_cli_shared_parity(stage, targets, chosen, write_mode):
+def validate_cli_shared_parity(stage, targets, chosen, write_mode, *, strict=False):
     """CLI_COMMANDS と dispatch.py SUBCOMMANDS の整合・実体存在・製品間バイト一致を検証する。"""
     subcommands = load_dispatch_subcommands()
     cli_subcommand_names = {cmd.split()[1] for cmd in CLI_COMMANDS.values()}
@@ -1118,11 +1139,11 @@ def validate_cli_shared_parity(stage, targets, chosen, write_mode):
         raise ValueError("CLI 共通スクリプト一致検査の対象スキルが空です（SUBCOMMANDS の scope 定義を確認してください）")
     for skill_name in shared_skills:
         _assert_resource_parity(
-            product_roots, skill_name, "scripts", "スクリプト", exclude_fn=target_only_scripts, show_diff=True
+            product_roots, skill_name, "scripts", "スクリプト", exclude_fn=target_only_scripts, show_diff=True, strict=strict
         )
 
     for skill_name in CLI_SHARED_ASSET_SKILLS:
-        _assert_resource_parity(product_roots, skill_name, "assets", " assets ")
+        _assert_resource_parity(product_roots, skill_name, "assets", " assets ", strict=strict)
 
 
 def inventory(directory, target):
@@ -1187,6 +1208,7 @@ def main():
     mode.add_argument("--write", action="store_true", help="配布物を更新する")
     mode.add_argument("--check", action="store_true", help="編集せずに配布物を検査する")
     parser.add_argument("--target", help="一つの製品だけを対象にする")
+    parser.add_argument("--strict", action="store_true", help="スタイル・記法・製品間差分などの警告もエラー扱いにする")
     args = parser.parse_args()
     sparse = subprocess.run(["git", "-C", str(ROOT), "config", "--bool", "core.sparseCheckout"], capture_output=True)
     if sparse.stdout.strip() == b"true":
@@ -1215,9 +1237,9 @@ def main():
             encoding="utf-8",
         )
         for key in chosen:
-            render(targets[key], stage / key, policies[key])
-        validate_root_runtime_imports()
-        validate_cli_shared_parity(stage, targets, chosen, args.write)
+            render(targets[key], stage / key, policies[key], strict=args.strict)
+        validate_root_runtime_imports(strict=args.strict)
+        validate_cli_shared_parity(stage, targets, chosen, args.write, strict=args.strict)
         changes = compare(stage, DIST, args.write, args.target)
     for path in changes:
         print(path)

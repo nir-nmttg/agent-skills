@@ -1,6 +1,0 @@
-interface:
-  short_description: "現在のチャット名に作業段階や待ち状態が分かる絵文字を付ける"
-  default_prompt: "$mark-session-status を使って、このチャット名に作業の状態を表示してください。"
-
-policy:
-  allow_implicit_invocation: true

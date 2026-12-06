@@ -11,9 +11,6 @@ from tempfile import TemporaryDirectory
 import tomllib
 import unittest
 
-sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
-import workflow
-
 ROOT = Path(__file__).resolve().parents[2]
 
 
@@ -26,10 +23,7 @@ def run(*args, cwd=None, check=True, env=None):
 
 class AntigravityDelegation(unittest.TestCase):
     def test_shared_scripts_and_antigravity_agents_are_unified(self):
-        expected = {
-            "delegate-verification": {"git_state.py", "changes.py"},
-            "refactor-codebase": {"git_state.py", "review_config.py", "workflow.py"},
-        }
+        expected = {}
         expected_ag_agents = {
             "delegate-exploration": ["delegate-explorer.md"],
             "delegate-implementation": ["delegate-implementer.md"],
@@ -138,11 +132,10 @@ class AntigravityDelegation(unittest.TestCase):
         self.assertNotIn("agent-skills worktree", implementation)
 
         verification = (ROOT / "targets/antigravity/skills/delegate-verification/execution.md").read_text(encoding="utf-8")
-        self.assertIn("agent-skills changes snap", verification)
-        self.assertIn("agent-skills changes check <実行フォルダ>", verification)
+        self.assertIn("git status --short", verification)
+        self.assertNotIn("agent-skills changes", verification)
         self.assertIn("/tmp", verification)
         self.assertNotIn("$TMPDIR", verification)
-        self.assertIn("send_message", verification)
         checker = (ROOT / "targets/antigravity/agents/delegate-checker.md").read_text(encoding="utf-8")
         self.assertNotIn("$TMPDIR", checker)
 
@@ -166,8 +159,8 @@ class AntigravityDelegation(unittest.TestCase):
         verify_exec = (ROOT / "targets/antigravity/skills/delegate-verification/execution.md").read_text(encoding="utf-8")
         self.assertIn("短い出力で成否が分かる確認は Root", verify_exec)
         refactor_exec = (ROOT / "targets/antigravity/skills/refactor-codebase/execution.md").read_text(encoding="utf-8")
-        self.assertIn("[--delegated]", refactor_exec)
-        self.assertIn("実装を委任した工程のみ `--delegated` を付ける", refactor_exec)
+        self.assertIn("review-changes", refactor_exec)
+        self.assertNotIn("agent-skills workflow", refactor_exec)
 
         expected_apply = {
             "claude-code": '"${CLAUDE_SKILL_DIR}/scripts/worktree.py" apply <実行フォルダ>',
@@ -223,195 +216,6 @@ class AntigravityDelegation(unittest.TestCase):
             "-c", "commit.gpgSign=false", "commit", "-q", "--allow-empty", "-m", "initial", cwd=repo)
         return repo
 
-    def test_unified_workflow_review_gate_for_all_clients(self):
-        with TemporaryDirectory(prefix="unified-review-gate-") as temp:
-            root = Path(temp)
-            repo = root / "project"
-            repo.mkdir()
-            approved = {"tree": "candidate-tree", "working": "candidate-tree", "paths": ["src/a.py", "tests/a_test.py"]}
-            for client, team in (
-                ("claude-code", ["opus"]),
-                ("codex", ["astra", "opus"]),
-                ("antigravity", ["carbon", "opus", "astra"]),
-            ):
-                with self.subTest(client=client):
-                    record_dir = root / f"review-{client}"
-                    record_dir.mkdir()
-                    review = {
-                        "product": client,
-                        "kind": "review-changes",
-                        "status": "completed",
-                        "reviewers": team,
-                        "source_repository": str(repo),
-                        "source_head": "head-before-step",
-                        "diff_base": "head-before-step",
-                        "target_commit": None,
-                        "candidate_tree": "candidate-tree",
-                        "candidate_files": ["src/a.py", "tests/a_test.py"],
-                        "scope": "uncommitted candidate",
-                        "prompt_sha256": "a" * 64,
-                        "results": [
-                            {"reviewer": reviewer, "status": "completed", "prompt_sha256": "a" * 64}
-                            for reviewer in team
-                        ],
-                    }
-                    (record_dir / "status.json").write_text(json.dumps(review))
-                    workflow.check_review(record_dir, client, repo, "head-before-step", approved)
-
-                    # 別製品の結果は拒否される
-                    other = "codex" if client != "codex" else "claude-code"
-                    with self.assertRaisesRegex(ValueError, "product"):
-                        workflow.check_review(record_dir, other, repo, "head-before-step", approved)
-
-                    for changes, pattern in (
-                        ({"diff_base": "old-head"}, "diff_base"),
-                        ({"source_head": "old-head"}, "source_head"),
-                        ({"candidate_tree": "old-tree"}, "candidate_tree"),
-                    ):
-                        (record_dir / "status.json").write_text(json.dumps(dict(review, **changes)))
-                        with self.assertRaisesRegex(ValueError, pattern):
-                            workflow.check_review(record_dir, client, repo, "head-before-step", approved)
-
-                    # SHA-256 欠落・担当不足・対象ファイル絞り込みはすべて拒否
-                    incomplete_hash = [dict(row) for row in review["results"]]
-                    del incomplete_hash[0]["prompt_sha256"]
-                    (record_dir / "status.json").write_text(json.dumps(dict(review, results=incomplete_hash)))
-                    with self.assertRaisesRegex(ValueError, "SHA-256"):
-                        workflow.check_review(record_dir, client, repo, "head-before-step", approved)
-
-                    (record_dir / "status.json").write_text(json.dumps(dict(review, candidate_files=["src/a.py"])))
-                    with self.assertRaisesRegex(ValueError, "候補全体"):
-                        workflow.check_review(record_dir, client, repo, "head-before-step", approved)
-
-    def test_cleanup_requires_full_checks_and_review_before_commit(self):
-        with TemporaryDirectory(prefix="unified-cleanup-gate-") as temp:
-            root = Path(temp)
-            repo = self.make_repo(root)
-            skills = root / "agent-skills"
-            (skills / "scripts").mkdir(parents=True)
-            (skills / ".agent-skills-root").write_text("test\n")
-            for name in ("git_state.py", "review_config.py", "workflow.py"):
-                shutil.copy2(ROOT / "scripts" / name, skills / "scripts" / name)
-            xdg_cfg = root / "xdg-config"
-            cfg_file = xdg_cfg / "agent-skills/reviews/claude-code.json"
-            cfg_file.parent.mkdir(parents=True)
-            cfg_file.write_text(json.dumps({"version": 1, "plan": ["opus", "astra"], "diff": ["opus", "astra"]}))
-            wf_env = {**os.environ, "XDG_CONFIG_HOME": str(xdg_cfg)}
-            workflow_path = skills / "scripts/workflow.py"
-            command = [sys.executable, "-I", "-S", "-B", str(workflow_path)]
-            started = run(*command, "start", "review-gate", "--product", "claude-code", "--steps", "1", "--cd", repo, cwd=repo, env=wf_env)
-            run_dir = Path(started.stdout.strip())
-            self.assertEqual(run_dir.parent.name, "claude-code")
-            baseline = run_dir / "baseline.json"
-            baseline.write_text(json.dumps({"unit": {"status": "passed"}}))
-            run(*command, "baseline", run_dir, baseline, cwd=repo, env=wf_env)
-            # 廃止された begin --team は終了コード 2 で拒否
-            invalid_team = run(*command, "begin", run_dir, "1", "--team", "opus", cwd=repo, env=wf_env, check=False)
-            self.assertEqual(invalid_team.returncode, 2)
-            run(*command, "begin", run_dir, "1", cwd=repo, env=wf_env)
-
-            changed = repo / "src.py"
-            changed.write_text("value = 1\n")
-            run("git", "add", "--", changed, cwd=repo)
-            # 未追跡ファイルがある状態では --path 省略 candidate を拒否する
-            stray = repo / "stray.py"
-            stray.write_text("untracked\n")
-            untracked_err = run(*command, "candidate", run_dir, cwd=repo, env=wf_env, check=False)
-            self.assertEqual(untracked_err.returncode, 2)
-            stray.unlink()
-            # --path 省略でステージ済みファイル全体を候補として記録できる
-            candidate = run(*command, "candidate", run_dir, cwd=repo, env=wf_env)
-            tree = candidate.stdout.strip()
-            checks = run_dir / "checks.json"
-            checks.write_text(json.dumps({"tree": tree, "checks": {"unit": {"status": "passed"}}}))
-            review_dir = run_dir / "review-run"
-            review_dir.mkdir()
-            status = review_dir / "status.json"
-            source_head = json.loads((run_dir / "progress.json").read_text())["head"]
-            record = {
-                "product": "claude-code",
-                "kind": "review-changes",
-                "status": "completed",
-                "reviewers": ["opus", "astra"],
-                "source_repository": str(repo.resolve()),
-                "source_head": source_head,
-                "diff_base": source_head,
-                "target_commit": None,
-                "candidate_tree": tree,
-                "candidate_files": ["src.py"],
-                "scope": "candidate",
-                "prompt_sha256": "b" * 64,
-                "results": [
-                    {"reviewer": reviewer, "status": "completed", "prompt_sha256": "b" * 64}
-                    for reviewer in ("opus", "astra")
-                ],
-            }
-            status.write_text(json.dumps(dict(record, results=record["results"][:1])))
-            note = "採用: src.pyの根拠と挙動を確認"
-            unavailable_checks = run_dir / "unavailable-checks.json"
-            unavailable_checks.write_text(json.dumps({"tree": tree, "checks": {
-                "unit": {"status": "unavailable", "reason": "実行環境がない"}
-            }}))
-            unavailable = run(*command, "ready", run_dir, unavailable_checks, "--review", "completed",
-                              "--review-record", review_dir, "--delegated", "--note", note, cwd=repo, check=False)
-            self.assertNotEqual(unavailable.returncode, 0)
-            self.assertIn("変更前に成功", unavailable.stderr)
-
-            incomplete = run(*command, "ready", run_dir, checks, "--review", "completed", "--review-record", review_dir,
-                             "--delegated", "--note", note, cwd=repo, check=False)
-            self.assertNotEqual(incomplete.returncode, 0)
-            self.assertIn("全員の結果が揃っていません", incomplete.stderr)
-
-            status.write_text(json.dumps(dict(record, candidate_files=["unreviewed.py"])))
-            narrowed = run(*command, "ready", run_dir, checks, "--review", "completed", "--review-record", review_dir,
-                           "--delegated", "--note", note, cwd=repo, check=False)
-            self.assertNotEqual(narrowed.returncode, 0)
-            self.assertIn("候補", narrowed.stderr)
-
-            unavailable_review = run(*command, "ready", run_dir, checks, "--review", "unavailable",
-                                     "--note", "未応答", cwd=repo, check=False)
-            self.assertNotEqual(unavailable_review.returncode, 0)
-            self.assertIn("未完了", unavailable_review.stderr)
-
-            status.write_text(json.dumps(dict(record, reviewers=["opus"], results=record["results"][:1])))
-            shrunk_team = run(*command, "ready", run_dir, checks, "--review", "completed",
-                              "--review-record", review_dir, "--note", note, cwd=repo, check=False)
-            self.assertNotEqual(shrunk_team.returncode, 0)
-            self.assertIn("予定担当と一致しません", shrunk_team.stderr)
-
-            status.write_text(json.dumps(record))
-            ready = run(*command, "ready", run_dir, checks, "--review", "completed", "--review-record", review_dir,
-                        "--delegated", "--note", note, cwd=repo)
-            self.assertIn("検証とレビュー", ready.stdout)
-            run("git", "--literal-pathspecs", "commit", "--only", "-m", "step 1", "--", "src.py", cwd=repo)
-            run(*command, "resume", run_dir, cwd=repo)
-            final = json.loads((run_dir / "progress.json").read_text())
-            self.assertEqual(final["steps"]["1"]["status"], "完了")
-            self.assertEqual(final["head"], run("git", "rev-parse", "HEAD", cwd=repo).stdout.strip())
-
-    def test_cleanup_workflow_is_client_scoped_and_resumes_with_steps(self):
-        for client in ("claude-code", "codex", "antigravity"):
-            with self.subTest(client=client), TemporaryDirectory(prefix=f"{client}-delegation-") as temp:
-                root = Path(temp)
-                repo = self.make_repo(root)
-                skills = root / "agent-skills"
-                (skills / "scripts").mkdir(parents=True)
-                (skills / ".agent-skills-root").write_text("test\n")
-                for name in ("git_state.py", "review_config.py", "workflow.py"):
-                    shutil.copy2(ROOT / "scripts" / name, skills / "scripts" / name)
-                wf = skills / "scripts/workflow.py"
-                started = run(sys.executable, "-I", "-S", "-B", wf, "start", "--product", client,
-                              "--steps", "1,3", "smoke", "--cd", repo, cwd=repo)
-                run_dir = Path(started.stdout.strip())
-                state = json.loads((run_dir / "progress.json").read_text())
-                self.assertEqual(run_dir.parent.name, client)
-                self.assertEqual(state["product"], client)
-                self.assertEqual(list(state["steps"]), ["1", "3"])
-                self.assertTrue(state["branch"].startswith(f"{client}/refactor-codebase/"))
-                resumed = run(sys.executable, "-I", "-S", "-B", wf, "resume", run_dir, cwd=repo)
-                self.assertIn("progress.json", resumed.stdout)
-                self.assertEqual(json.loads((run_dir / "progress.json").read_text()), state)
-
     def test_worktree_and_changes_support_product_scoping_link_deps_and_snap(self):
         with TemporaryDirectory(prefix="delegation-scripts-") as temp:
             root = Path(temp)
@@ -432,7 +236,7 @@ class AntigravityDelegation(unittest.TestCase):
             skills = root / "agent-skills"
             (skills / "scripts").mkdir(parents=True)
             (skills / ".agent-skills-root").write_text("test\n")
-            for name in ("git_state.py", "worktree.py", "changes.py"):
+            for name in ("git_state.py", "worktree.py"):
                 shutil.copy2(ROOT / "scripts" / name, skills / "scripts" / name)
 
             wt = skills / "scripts/worktree.py"
@@ -453,19 +257,6 @@ class AntigravityDelegation(unittest.TestCase):
             self.assertEqual(run(sys.executable, "-I", "-S", "-B", wt, "cleanup", wt_run, cwd=repo, check=False).returncode, 2)
             run(sys.executable, "-I", "-S", "-B", wt, "cleanup", "--discard", wt_run, cwd=repo)
             self.assertFalse((wt_run / "worktree").exists())
-
-            ch = skills / "scripts/changes.py"
-            ch_run = Path(run(sys.executable, "-I", "-S", "-B", ch, "snap", "--product", "codex",
-                              "--cd", repo, cwd=repo).stdout.strip())
-            self.assertEqual(ch_run.parent.name, "codex")
-            # 既存実行フォルダへの snap と --cd / --product の併用は拒否される
-            self.assertEqual(run(sys.executable, "-I", "-S", "-B", ch, "snap", ch_run, "--cd", repo, cwd=repo, check=False).returncode, 2)
-            (repo / "app.py").write_text("x = 3\n")
-            # 変化ありは 1、エラー（存在しないフォルダ等）は 2 で区別できる
-            self.assertEqual(run(sys.executable, "-I", "-S", "-B", ch, "check", ch_run, cwd=repo, check=False).returncode, 1)
-            self.assertEqual(run(sys.executable, "-I", "-S", "-B", ch, "check", root / "missing", cwd=repo, check=False).returncode, 2)
-            run(sys.executable, "-I", "-S", "-B", ch, "snap", ch_run, cwd=repo)
-            self.assertEqual(run(sys.executable, "-I", "-S", "-B", ch, "check", ch_run, cwd=repo).returncode, 0)
 
     def test_worktree_applies_plain_mv_and_rm_without_git_write(self):
         with TemporaryDirectory(prefix="worktree-mv-rm-") as temp:
@@ -560,7 +351,7 @@ class AntigravityDelegation(unittest.TestCase):
             run(sys.executable, "-I", "-S", "-B", wt, "cleanup", "--discard", run3, cwd=repo3)
             self.assertFalse((run3 / "worktree").exists())
 
-            # 3b. 中断マーカー（applying / 旧 pending.json）が残っている場合は重複文脈でも二重適用を拒否する
+            # 3b. 中断マーカー（applying）残留時、全反映済みなら安全に確定・片づけでき、部分反映・競合なら停止する
             repo3b, run3b = setup_repo_and_run("interrupted-double")
             (repo3b / "dup.txt").write_text("block\nblock\n")
             run("git", "add", "dup.txt", cwd=repo3b)
@@ -569,19 +360,14 @@ class AntigravityDelegation(unittest.TestCase):
                              "--cd", repo3b, cwd=repo3b).stdout.strip())
             (run3b / "worktree/dup.txt").write_text("block\n")
             run(sys.executable, "-I", "-S", "-B", wt, "diff", run3b, cwd=repo3b)
-            # 1回適用された後に applied.patch 確定前で落ちた状態を再現
+            # 1回適用された後に applied.patch 確定前で落ちた状態 → reverse check で反映済みと確定して片づく
             (repo3b / "dup.txt").write_text("block\n")
             (run3b / "applying").write_text("in_progress\n")
-            blocked = run(sys.executable, "-I", "-S", "-B", wt, "apply", run3b, cwd=repo3b, check=False)
-            self.assertEqual(blocked.returncode, 2)
-            self.assertIn("二重適用を防ぐため", blocked.stderr)
+            recovered = run(sys.executable, "-I", "-S", "-B", wt, "apply", run3b, cwd=repo3b, check=False)
+            self.assertEqual(recovered.returncode, 0, recovered.stderr)
+            self.assertTrue((run3b / "applied.patch").is_file())
+            self.assertFalse((run3b / "worktree").exists())
             self.assertEqual((repo3b / "dup.txt").read_text(), "block\n")
-            # 旧 pending.json でも同様に拒否する
-            (run3b / "applying").unlink()
-            (run3b / "pending.json").write_text("{}\n")
-            blocked_legacy = run(sys.executable, "-I", "-S", "-B", wt, "apply", run3b, cwd=repo3b, check=False)
-            self.assertEqual(blocked_legacy.returncode, 2)
-            self.assertIn("二重適用を防ぐため", blocked_legacy.stderr)
 
             # 3c. 未解決マージ競合（unmerged index）がある場合は apply を拒否する
             repo3c, run3c = setup_repo_and_run("unmerged-index")

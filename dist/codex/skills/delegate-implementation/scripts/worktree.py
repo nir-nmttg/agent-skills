@@ -200,6 +200,26 @@ def verify_worktree_state(repo, worktree, state):
         raise ValueError("反映先が委任先と同じ Git リポジトリか確認できません")
 
 
+IGNORED_CACHE_NAMES = frozenset({
+    "__pycache__",
+    ".pytest_cache",
+    ".mypy_cache",
+    ".ruff_cache",
+    ".coverage",
+    ".DS_Store",
+    ".tox",
+    ".nox",
+})
+
+
+def _is_regeneratable_ignored(rel: str) -> bool:
+    parts = Path(rel).parts
+    for part in parts:
+        if part in IGNORED_CACHE_NAMES or part.endswith(".egg-info") or part.endswith(".pyc"):
+            return True
+    return False
+
+
 def _find_uncollected_worktree_entries(worktree, linked):
     linked_set = set(linked)
     problems = []
@@ -214,6 +234,8 @@ def _find_uncollected_worktree_entries(worktree, linked):
             continue
         rel = os.fsdecode(entry[3:]).rstrip("/")
         if rel in linked_set or any(rel.startswith(name + "/") for name in linked_set):
+            continue
+        if _is_regeneratable_ignored(rel):
             continue
         ignored.append(rel)
     if ignored:
@@ -253,7 +275,7 @@ def cleanup_worktree(repo, worktree, state, applied, *, discard=False, require_e
         target = worktree / name
         if target.is_symlink():
             target.unlink()
-    git(repo, *disable_filters(repo), "worktree", "remove", *(("--force",) if (current_patch or discard) else ()), "--", worktree)
+    git(repo, *disable_filters(repo), "worktree", "remove", "--force", "--", worktree)
     print(f"worktree を片づけました ({worktree})")
 
 
@@ -285,12 +307,6 @@ def inspect(run, command, *, discard=False, cleanup=False):
     elif command == "apply":
         if applied.exists():
             raise ValueError("反映済みです。作業ツリーを確認してから cleanup を使ってください")
-        if applying.exists() or legacy_pending.exists():
-            quoted_run = shlex.quote(str(run))
-            raise ValueError(
-                "前回の反映が途中で中断されています（二重適用を防ぐため自動再適用しません）。"
-                f"保存済み差分（diff.patch）と本体を照合し、反映済みを確認できた場合のみ `{cmd_label()} cleanup --discard {quoted_run}` で片づけてください"
-            )
         if not patch or not saved.is_file() or saved.read_bytes() != patch:
             raise ValueError("確認した差分と一致しません。diff を取り直してレビューしてください")
         if git(repo, "ls-files", "--unmerged"):
@@ -298,6 +314,40 @@ def inspect(run, command, *, discard=False, cleanup=False):
         branch = git(repo, "rev-parse", "--symbolic-full-name", "HEAD").decode().strip()
         if branch != state["branch"] or rev(repo, "HEAD") != state["head"]:
             raise ValueError("反映先のブランチまたは HEAD が変わりました。差分を確認してください")
+        if applying.exists() or legacy_pending.exists():
+            quoted_run = shlex.quote(str(run))
+            filters = disable_filters(repo)
+            apply_options = (*filters, "-c", "apply.ignoreWhitespace=no",
+                             "apply", "--binary", "--whitespace=nowarn", "-p1")
+            # 順方向チェックが通るなら未反映なので安全に再適用。順方向が失敗し逆方向のみ通る場合だけ反映済みと確定する。
+            can_forward_apply = False
+            already_applied = False
+            try:
+                git(repo, *apply_options, "--check", "-", input=patch)
+                can_forward_apply = True
+            except subprocess.CalledProcessError:
+                try:
+                    git(repo, *apply_options, "--reverse", "--check", "-", input=patch)
+                    already_applied = True
+                except subprocess.CalledProcessError:
+                    pass
+            if already_applied:
+                temporary = run / "applied.tmp"
+                temporary.write_bytes(patch)
+                temporary.replace(applied)
+                applying.unlink(missing_ok=True)
+                legacy_pending.unlink(missing_ok=True)
+                print(applied)
+                if cleanup:
+                    cleanup_worktree(repo, worktree, state, applied, require_exact_patch=True)
+                return
+            if not can_forward_apply:
+                raise ValueError(
+                    "前回の反映が途中で中断され、部分的に反映された状態です（両側を保持して停止しました）。"
+                    f"保存済み差分（diff.patch）と本体を照合し、解消後に `{cmd_label()} cleanup --discard {quoted_run}` で片づけてください"
+                )
+            applying.unlink(missing_ok=True)
+            legacy_pending.unlink(missing_ok=True)
         apply_patch(repo, patch, run=run)
         temporary = run / "applied.tmp"
         temporary.write_bytes(patch)

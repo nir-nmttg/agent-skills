@@ -2,7 +2,7 @@
 name: verify-web-ui
 description: "Web の表示・遷移・入力が変わる変更で、テスト後・実装レビュー前に必ず起動し、開発環境で組み込みブラウザを操作して挙動を確かめる。"
 argument-hint: "[確かめたいことや画面のパス]"
-allowed-tools: "mcp__Claude_Browser__preview_start, mcp__Claude_Browser__preview_stop, mcp__Claude_Browser__preview_list, mcp__Claude_Browser__tabs_close, mcp__Claude_Browser__preview_logs, mcp__Claude_Browser__read_page, mcp__Claude_Browser__get_page_text, mcp__Claude_Browser__find, mcp__Claude_Browser__read_console_messages, mcp__Claude_Browser__read_network_requests, mcp__Claude_Browser__tabs_context, Read, Grep, Glob"
+allowed-tools: "Bash(lsof *), Bash(ps *), mcp__Claude_Browser__preview_start, mcp__Claude_Browser__preview_stop, mcp__Claude_Browser__preview_list, mcp__Claude_Browser__tabs_close, mcp__Claude_Browser__preview_logs, mcp__Claude_Browser__read_page, mcp__Claude_Browser__get_page_text, mcp__Claude_Browser__find, mcp__Claude_Browser__read_console_messages, mcp__Claude_Browser__read_network_requests, mcp__Claude_Browser__tabs_context, Read, Grep, Glob"
 ---
 
 # Web の画面で動作を確かめる
@@ -20,6 +20,6 @@ Web の表示・遷移・入力が変わるときや、画面での確認を頼�
 
 組み込みブラウザ操作は `built-in-browser` に従い、テストの担当は `delegate-verification` の基準で決める。起動コマンドと DB・キャッシュ・外部 API の接続先を確認し、パスワードやトークンは報告に含めない。
 
-- `preview_list` で同じ作業場所から起動したサーバーを探して再利用する。新たに起動する前に `lsof -nP -iTCP -sTCP:LISTEN` と `lsof -a -p <PID> -d cwd` で待受プロセスと作業場所を照合し、同じ作業場所でユーザーのサーバーが動いていれば停止や二重起動をせず未検証とする。
-- 既存の `.claude/launch.json` があれば使い、追加が必要なら未追跡ファイルだけに設定を加えて空きポートで `preview_start` を使う。DB など必要なサービスが止まっている場合は未検証とする。
+- `preview_list` または `lsof -nP -iTCP -sTCP:LISTEN`・`lsof -a -p <PID> -d cwd`・`ps` で待受プロセスと作業場所（cwd）を照合し、**同じ対象リポジトリ（および worktree）から起動中のローカル開発サーバーであればそのまま検証対象として再利用する**（再起動が必要なときだけ確認する）。別リポジトリや別 worktree のサーバーが同一ポートを使っている場合は別ポートで起動する。
+- 既存の `.claude/launch.json` があれば使い、追加が必要なら未追跡ファイルに設定を加えて空きポートで `preview_start` を使う。ローカル開発 DB が止まっている場合は [ローカル開発環境の再構築・DB 操作の扱い](references/development-rebuild.md) に従って起動・確認できる。
 - 明示依頼で手動サインインが必要なら組み込みブラウザへの引き継ぎを依頼する。終了時は自分が起動したサーバー・タブ・追加した起動設定だけを片づける。

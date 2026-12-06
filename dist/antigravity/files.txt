@@ -10,7 +10,6 @@ skills/check-skills/scripts/agy_client.py
 skills/check-skills/scripts/check_skills.py
 skills/check-skills/scripts/review_config.py
 skills/check-skills/scripts/review_providers.py
-skills/check-skills/scripts/runtime-install.py
 skills/check-skills/scripts/safe_env.py
 skills/configure-reviews/SKILL.md
 skills/configure-reviews/assets/probe.md
@@ -24,18 +23,11 @@ skills/delegate-implementation/SKILL.md
 skills/delegate-implementation/references/recovery.md
 skills/delegate-verification/SKILL.md
 skills/delegate-verification/references/checks.md
-skills/delegate-verification/scripts/changes.py
-skills/delegate-verification/scripts/git_state.py
 skills/list-github-todos/SKILL.md
 skills/list-github-todos/scripts/github-todo.sh
-skills/mark-session-status/SKILL.md
-skills/mark-session-status/references/mark-session-status.md
 skills/refactor-codebase/SKILL.md
 skills/refactor-codebase/references/pr-merge.md
 skills/refactor-codebase/references/refactoring.md
-skills/refactor-codebase/scripts/git_state.py
-skills/refactor-codebase/scripts/review_config.py
-skills/refactor-codebase/scripts/workflow.py
 skills/refine-tests/SKILL.md
 skills/refine-tests/references/refactoring.md
 skills/rename-files/SKILL.md

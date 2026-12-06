@@ -317,7 +317,7 @@ class Distribution(unittest.TestCase):
 
     def test_antigravity_packages_all_skills_in_open_skill_format(self):
         packages = sorted((self.dist / "antigravity/skills").glob("*/SKILL.md"))
-        self.assertEqual(len(packages), 22)
+        self.assertEqual(len(packages), 21)
         manual = 0
         for package in packages:
             meta = tomllib.loads((self.repo / "skills" / package.parent.name / "definition.md").read_text().split("+++\n", 2)[1])
@@ -370,34 +370,13 @@ class Distribution(unittest.TestCase):
                 self.assertNotEqual(failed.returncode, 0)
                 self.assertIn("未ログイン", failed.stderr)
 
-    def test_cleanup_step_five_from_public_link(self):
-        project = self.workspace / "project"
-        project.mkdir()
-        run("git", "init", "-q", cwd=project)
-        run("git", "-c", "user.name=test", "-c", "user.email=test@example.invalid",
-            "-c", "commit.gpgSign=false", "commit", "-q", "--allow-empty", "-m", "initial", cwd=project)
+    def test_refactor_codebase_links_step_skills_without_workflow_script(self):
         link = self.workspace / "refactor-codebase"
         link.symlink_to(self.dist / "codex/skills/refactor-codebase")
-        output = run(sys.executable, "-I", "-S", "-B", link / "scripts/workflow.py",
-                     "start", "--product", "codex", "--steps", "5", "smoke", cwd=project)
-        runs = list((self.repo / "artifacts/refactor-codebase/codex").glob("*/progress.json"))
-        self.assertEqual(len(runs), 1, output.stdout)
-        self.assertEqual(json.loads(runs[0].read_text())["steps"]["5"]["name"], "reorder-declarations")
+        self.assertFalse((link / "scripts/workflow.py").exists())
         step = link.resolve().parent / "reorder-declarations"
         self.assertTrue((step / "SKILL.md").is_file())
         self.assertTrue((step / "references/refactoring.md").is_file())
-        command = [sys.executable, "-I", "-S", "-B", link / "scripts/workflow.py"]
-        folder = runs[0].parent
-        checks = {"unit": {"status": "passed"}}
-        check_file = folder / "checks.json"
-        check_file.write_text(json.dumps(checks))
-        run(*command, "baseline", folder, check_file, cwd=project)
-        run(*command, "begin", folder, "5", cwd=project)
-        run(*command, "candidate", folder, cwd=project)
-        tree = json.loads(runs[0].read_text())["steps"]["5"]["candidate"]["tree"]
-        check_file.write_text(json.dumps({"tree": tree, "checks": checks}))
-        run(*command, "ready", folder, check_file, "--note", "変更不要", cwd=project)
-        self.assertEqual(json.loads(runs[0].read_text())["steps"]["5"]["status"], "変更不要")
         self.build("--check")
 
     def test_dist_excludes_retired_reviewers(self):
@@ -697,10 +676,6 @@ class Distribution(unittest.TestCase):
             orig_ag_agent.decode("utf-8").replace(
                 "description: delegate-verification から呼ばれ、指定範囲のテストやログを確認し、失敗箇所と原因の見立てを返す",
                 'description: "閉じ忘れの説明',
-            ).encode("utf-8"),
-            orig_ag_agent.decode("utf-8").replace(
-                "description: delegate-verification から呼ばれ、指定範囲のテストやログを確認し、失敗箇所と原因の見立てを返す",
-                'description: "' + ("あ" * 119) + '"',
             ).encode("utf-8"),
             orig_ag_agent.decode("utf-8").replace("subagent: true\n", "").encode("utf-8"),
             orig_ag_agent.decode("utf-8").replace("mainAgent: false\n", "mainAgent: false\nmainAgent: true\n").encode("utf-8"),
