@@ -107,10 +107,18 @@ resolve_physical_path() {
 # 全対象の配布物と導入先を確かめてから、最初のリンクを変更する。
 plan=$(mktemp "${TMPDIR:-/tmp}/agent-skills-links.XXXXXX")
 stage_dir=
+installer_stage=
+auto_stage=
 cleanup_link_state() {
   rm -f "$plan"
   if [[ -n ${stage_dir:-} && -d $stage_dir ]]; then
     rm -rf "$stage_dir"
+  fi
+  if [[ -n ${installer_stage:-} && -d $installer_stage ]]; then
+    rm -rf "$installer_stage"
+  fi
+  if [[ -n ${auto_stage:-} && -d $auto_stage ]]; then
+    rm -rf "$auto_stage"
   fi
 }
 trap cleanup_link_state EXIT
@@ -294,8 +302,19 @@ is_self_managed_entry_link() {
   [[ $current_target == "$expected_target" || $current_target == "$expected_resolved" ]]
 }
 
+isolate_runtime_installer() {
+  if [[ -n ${installer_stage:-} && -f $installer_stage/runtime-install.py ]]; then
+    return 0
+  fi
+  installer_stage=$(mktemp -d "${TMPDIR:-/tmp}/agent-skills-installer.XXXXXX") || return 1
+  cat -- "$root/scripts/runtime-install.py" > "$installer_stage/runtime-install.py" || return 1
+  cat -- "$root/scripts/safe_env.py" > "$installer_stage/safe_env.py" || return 1
+  runtime_installer="$installer_stage/runtime-install.py"
+}
+
 inspect_runtime_state() {
   local rt_root=$1 inspect_kv key val
+  isolate_runtime_installer || return 1
   local inspect_args=(--runtime-root "$rt_root" --checkout "$root" --format kv)
   if $takeover_runtime; then
     inspect_args+=(--takeover-runtime)
@@ -316,7 +335,7 @@ inspect_runtime_state() {
 }
 
 if (( ${#selected_cli_products[@]} > 0 )); then
-  for cli_file in scripts/agent-skills.in scripts/agent-skills-dispatch.py scripts/runtime-install.py; do
+  for cli_file in scripts/agent-skills.in scripts/agent-skills-dispatch.py scripts/runtime-install.py scripts/safe_env.py; do
     if [[ ! -f $root/$cli_file || ! -r $root/$cli_file || -L $root/$cli_file ]] || ! dist_is_tracked "$cli_file"; then
       echo "専用 CLI の導入に必要なファイルがありません: $cli_file" >&2
       if $DIST_SPARSE; then
@@ -464,8 +483,9 @@ else
   fi
   if $has_runtime_state || $is_self_managed_entry; then
     if [[ ! -f $runtime_installer || ! -r $runtime_installer || -L $runtime_installer ]] ||
-      ! dist_is_tracked scripts/runtime-install.py; then
-      echo "エラー: 既存の専用 CLI ランタイムを検査・解除できないため停止しました（scripts/runtime-install.py を確認してください）。" >&2
+      [[ ! -f $root/scripts/safe_env.py || ! -r $root/scripts/safe_env.py || -L $root/scripts/safe_env.py ]] ||
+      ! dist_is_tracked scripts/runtime-install.py || ! dist_is_tracked scripts/safe_env.py; then
+      echo "エラー: 既存の専用 CLI ランタイムを検査・解除できないため停止しました（scripts/runtime-install.py・scripts/safe_env.py を確認してください）。" >&2
       exit 1
     fi
     py39=$(find_python39) || {
@@ -787,37 +807,57 @@ fi
 
 # ログイン済み CLI に合わせたレビュー担当の自動設定（失敗してもリンク導入は維持する）
 configure_reviews_auto() {
-  local id=$1 omni_script="$root/scripts/omni_review.py" providers_script="$root/scripts/review_providers.py"
-  local py_reviews plan_team diff_team
+  local id=$1 omni_script="$root/scripts/omni_review.py"
+  local py_reviews auto_json summary helper_file
   case $id in
     claude-code | codex | antigravity) ;;
     *) return 0 ;;
   esac
-  if [[ ! -e $omni_script && ! -L $omni_script && ! -e $providers_script && ! -L $providers_script ]]; then
+  if [[ ! -e $omni_script && ! -L $omni_script ]]; then
     return 0
   fi
-  if [[ ! -f $omni_script || ! -r $omni_script || -L $omni_script ]] ||
-    [[ ! -f $providers_script || ! -r $providers_script || -L $providers_script ]] ||
-    ! dist_is_tracked scripts/omni_review.py || ! dist_is_tracked scripts/review_providers.py; then
-    echo "警告: レビュー担当の自動設定用スクリプトを検証できないため自動設定を飛ばしました（${id}）。必要に応じて configure-reviews で設定してください。" >&2
-    return 0
-  fi
+  for helper_file in scripts/review_config.py scripts/omni_review.py scripts/review_providers.py scripts/safe_env.py scripts/agy_client.py; do
+    if [[ ! -f $root/$helper_file || ! -r $root/$helper_file || -L $root/$helper_file ]] ||
+      ! dist_is_tracked "$helper_file"; then
+      echo "警告: レビュー担当の自動設定用スクリプトを検証できないため自動設定を飛ばしました（${id}）。必要に応じて configure-reviews で設定してください。" >&2
+      return 0
+    fi
+  done
   py_reviews=$(find_python39 2>/dev/null || true)
   if [[ -z $py_reviews ]]; then
     echo "警告: Python 3.9 以降が見つからないためレビュー担当の自動設定を飛ばしました（${id}）。必要に応じて configure-reviews で設定してください。" >&2
     return 0
   fi
-  if "$py_reviews" -I -S -B -- "$omni_script" auto "$id" >/dev/null; then
-    plan_team=$("$py_reviews" -I -S -B -- "$omni_script" team "$id" review-plan 2>/dev/null || true)
-    diff_team=$("$py_reviews" -I -S -B -- "$omni_script" team "$id" review-changes 2>/dev/null || true)
-    echo "[reviews] $id"
-    if [[ -n $plan_team && $plan_team == "$diff_team" ]]; then
-      echo "configured  ${plan_team// /・}"
-    elif [[ -n $plan_team || -n $diff_team ]]; then
-      echo "configured  plan: ${plan_team// /・} / diff: ${diff_team// /・}"
-    else
-      echo "configured  設定済み"
+  local auto_rc=0 helper_base
+  auto_stage=$(mktemp -d "${TMPDIR:-/tmp}/agent-skills-auto.XXXXXX") || {
+    echo "警告: 一時ディレクトリを作成できないためレビュー担当の自動設定を飛ばしました（${id}）。" >&2
+    return 0
+  }
+  for helper_file in scripts/review_config.py scripts/omni_review.py scripts/review_providers.py scripts/safe_env.py scripts/agy_client.py; do
+    helper_base=${helper_file##*/}
+    if ! cat -- "$root/$helper_file" > "$auto_stage/$helper_base"; then
+      rm -rf -- "$auto_stage"
+      auto_stage=
+      echo "警告: 自動設定用スクリプトの隔離コピーに失敗したため自動設定を飛ばしました（${id}）。" >&2
+      return 0
     fi
+  done
+  if auto_json=$("$py_reviews" -I -S -B -- "$auto_stage/omni_review.py" auto --product "$id"); then
+    auto_rc=0
+  else
+    auto_rc=$?
+  fi
+  rm -rf -- "$auto_stage"
+  auto_stage=
+  if (( auto_rc == 0 )); then
+    summary=$("$py_reviews" -I -S -B -c '
+import json, sys
+cfg = json.loads(sys.argv[1])
+p, d = "・".join(cfg.get("plan", [])), "・".join(cfg.get("diff", []))
+print(p if p and p == d else (f"plan: {p} / diff: {d}" if (p or d) else "設定済み"))
+' "$auto_json" 2>/dev/null || echo "設定済み")
+    echo "[reviews] $id"
+    echo "configured  $summary"
   else
     echo "警告: ${id} のレビュー担当を自動設定できませんでした。configure-reviews の auto で再設定するか、reset で単体に戻してください。" >&2
   fi

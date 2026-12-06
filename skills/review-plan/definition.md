@@ -3,7 +3,7 @@ name = "review-plan"
 description = "複数の選択肢や前提判断を含む設計案・実装計画を提示または実装する前に必ず起動し、独立レビューで要件と根拠を確かめる。"
 invocation = "auto"
 references = ["review-judgment.md", "review-followup.md"]
-shared_scripts = ["git_state.py", "omni_review.py", "review_providers.py", "review.py"]
+shared_scripts = ["git_state.py", "safe_env.py", "agy_client.py", "review_config.py", "review_providers.py", "review.py"]
 host_commands = ["scripts/review.py"]
 +++
 

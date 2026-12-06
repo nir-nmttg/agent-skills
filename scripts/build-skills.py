@@ -39,18 +39,17 @@ CLI_COMMANDS = {
     "scripts/workflow.py": "agent-skills workflow",
     "scripts/review.py": "agent-skills review",
     "scripts/omni_review.py": "agent-skills configure-reviews",
-    "scripts/probe.py": "agent-skills probe-reviews",
     "scripts/worktree.py": "agent-skills worktree",
     "scripts/changes.py": "agent-skills changes",
-    "scripts/check.sh": "agent-skills check-skills {target_id}",
-    "scripts/update.sh": "agent-skills update-skills {target_id}",
+    "scripts/check_skills.py": "agent-skills check-skills",
+    "scripts/update.sh": "agent-skills update-skills",
     "scripts/github-todo.sh": "agent-skills list-github-todos",
     "scripts/git-pr-state.sh": "agent-skills git-pr-state",
     "scripts/run_hydrogen.py": "agent-skills hydrogen",
     "scripts/new-rename-files-run.sh": "agent-skills rename-run",
 }
 CLI_FALLBACK_ALLOWED = {
-    "check-skills": {"scripts/check.sh"},
+    "check-skills": {"scripts/check_skills.py"},
     "update-skills": {"scripts/update.sh"},
 }
 CLI_SHARED_ASSET_SKILLS = ("review-plan", "review-changes", "review-architecture")
@@ -459,6 +458,44 @@ def render_rules(target, all_auto_skills, output):
     copy_file(source, output / "rules/agent-skills.md")
 
 
+def _check_python_file_imports(py_file: Path, allowed_local: set[str], label: str) -> None:
+    stdlib = set(sys.stdlib_module_names)
+    tree = ast.parse(py_file.read_text(encoding="utf-8"), filename=str(py_file))
+    for node in ast.walk(tree):
+        if isinstance(node, ast.Import):
+            for alias in node.names:
+                top = alias.name.split(".", 1)[0]
+                if top not in stdlib and top not in allowed_local:
+                    raise ValueError(f"{label}: ローカル import '{top}' が許可・同梱されていません")
+        elif isinstance(node, ast.ImportFrom):
+            if node.level > 0:
+                raise ValueError(f"{label}: 配布・直接実行スクリプトで相対 import は使えません")
+            if node.module:
+                top = node.module.split(".", 1)[0]
+                if top not in stdlib and top not in allowed_local:
+                    raise ValueError(f"{label}: ローカル import '{top}' が許可・同梱されていません")
+
+
+def validate_local_python_imports(output):
+    """配布物内の Python スクリプトが import するローカル兄弟モジュールが同梱されているか再帰検査する。"""
+    for skill_dir in sorted((output / "skills").glob("*")):
+        scripts_dir = skill_dir / "scripts"
+        if not scripts_dir.is_dir():
+            continue
+        for py_file in sorted(scripts_dir.rglob("*.py")):
+            if not py_file.is_file():
+                continue
+            local_present = {p.stem for p in py_file.parent.glob("*.py") if p.is_file()}
+            _check_python_file_imports(py_file, local_present, str(py_file.relative_to(output)))
+
+
+def validate_root_runtime_imports():
+    """ランタイムや導入処理が直接実行するルート Python スクリプトの依存境界を検証する。"""
+    _check_python_file_imports(ROOT / "scripts/safe_env.py", set(), "scripts/safe_env.py")
+    _check_python_file_imports(ROOT / "scripts/agent-skills-dispatch.py", {"safe_env"}, "scripts/agent-skills-dispatch.py")
+    _check_python_file_imports(ROOT / "scripts/runtime-install.py", {"safe_env"}, "scripts/runtime-install.py")
+
+
 def render(target, output):
     all_source_dirs = {p.parent.name: p.parent for p in sorted((ROOT / "skills").glob("*/definition.md"))}
     if not all_source_dirs:
@@ -489,6 +526,7 @@ def render(target, output):
     if target.get("rules") is not None:
         render_rules(target, all_auto_skills, output)
     validate_links(output)
+    validate_local_python_imports(output)
     files = [str(p.relative_to(output)) for p in regular_files(output)]
     (output / "files.txt").write_text("\n".join(files) + "\n", encoding="utf-8")
 
@@ -550,13 +588,18 @@ def validate_cli_shared_parity(stage, targets, chosen, write_mode):
             )
 
     cli_ids = [tid for tid, cfg in targets.items() if cfg.get("cli_host_commands")]
+    valid_scopes = {"any", "product", *targets.keys()}
+    for name, (_, scope, _, _) in sorted(subcommands.items()):
+        if scope not in valid_scopes:
+            raise ValueError(f"SUBCOMMANDS[{name}] に未定義の scope が指定されています: {scope}")
+
     # include_skills 未設定の CLI 製品では SUBCOMMANDS の全実行先が stage 内に実在することを確認
     for tid in cli_ids:
         if tid not in chosen or "include_skills" in targets[tid]:
             continue
         prod_stage = stage / tid
         for name, (_, scope, rel_path, _) in sorted(subcommands.items()):
-            if scope in ("latest", "product") or scope == tid:
+            if scope in ("any", "product") or scope == tid:
                 target_file = prod_stage / rel_path
                 if not target_file.is_file():
                     raise ValueError(f"{tid}: SUBCOMMANDS[{name}] の実行先が配布物にありません: {rel_path}")
@@ -580,15 +623,18 @@ def validate_cli_shared_parity(stage, targets, chosen, write_mode):
         if settings.is_file():
             opts = read_toml(settings)
             excluded.update(opts.get("target_scripts", []))
+            excluded.update(opts.get("shared_scripts", []))
         return excluded
 
     shared_skills = sorted(
         {
             Path(rel_path).parts[1]
             for _, scope, rel_path, _ in subcommands.values()
-            if scope == "latest" and len(Path(rel_path).parts) >= 3 and Path(rel_path).parts[0] == "skills"
+            if scope in ("any", "product") and len(Path(rel_path).parts) >= 3 and Path(rel_path).parts[0] == "skills"
         }
     )
+    if not shared_skills:
+        raise ValueError("CLI 共通スクリプト一致検査の対象スキルが空です（SUBCOMMANDS の scope 定義を確認してください）")
     for skill_name in shared_skills:
         _assert_resource_parity(
             product_roots, skill_name, "scripts", "スクリプト", exclude_fn=target_only_scripts, show_diff=True
@@ -688,6 +734,7 @@ def main():
         )
         for key in chosen:
             render(targets[key], stage / key)
+        validate_root_runtime_imports()
         validate_cli_shared_parity(stage, targets, chosen, args.write)
         changes = compare(stage, DIST, args.write, args.target)
     for path in changes:

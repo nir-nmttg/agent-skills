@@ -3,7 +3,7 @@
 未設定時の担当は Carbon。`/configure-reviews` で差分用担当を保存していればその組み合わせを使う。その回だけ担当を指定する場合は `--team`（複数可）を渡す。
 
 ```bash
-agent-skills review new-run --product antigravity review-architecture <slug> [--team <担当>]
+agent-skills review new-run review-architecture <slug> [--team <担当>]
 ```
 
 実行フォルダの `constraints.md` に決定済みの配置・責務・依存の制約を書く。比較対象の既存コードや文書は `--reference` で添える。

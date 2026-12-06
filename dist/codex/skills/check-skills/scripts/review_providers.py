@@ -2,16 +2,28 @@
 """製品ごとの認証経路で、固定した入力を独立したレビュー担当に渡す。"""
 from __future__ import annotations
 
-import argparse
 import json
 import os
 from pathlib import Path
 import re
 import shutil
-import stat
 import subprocess
 import sys
 import tempfile
+
+HERE = Path(__file__).resolve().parent
+if str(HERE) not in sys.path:
+    sys.path.insert(0, str(HERE))
+from agy_client import (
+    AGY_STDERR_DENIAL_RE,
+    AGY_STEP_PERMISSION_ERROR_RE,
+    format_denied_actions as _format_denied_actions,
+    normalize_denied_actions,
+    parse_agy_model_list,
+    parse_json_lines,
+    query_agy_models as _query_agy_models,
+)
+from safe_env import clean_child_env, resolve_cli
 
 
 AGY_MODELS = {"carbon": "gemini-4-carbon"}
@@ -41,14 +53,6 @@ AGY_STATIC_WORKER_HEADER = (
     "あなたは親エージェントから起動された読み取り専用の静的レビュー担当です。以下の制約を最優先で厳守してください。\n"
     "- システム一覧にある SKILL.md やルールの read_file を含め、一切のツール呼び出し・ファイル参照・コマンド実行・スキル発動を行わず、このプロンプト本文のみに基づいて回答すること。\n"
 )
-AGY_STDERR_DENIAL_RE = re.compile(
-    r'\bauto[- ]?denied\b|\bsoft[- ]?denied\b|\btool\s+(?:call\s+|execution\s+|use\s+)?(?:was\s+)?denied\b|required\s+the\s+"[^"]+"\s+permission',
-    re.I,
-)
-AGY_STEP_PERMISSION_ERROR_RE = re.compile(
-    r"permission check failed|matches user-configured deny rule|user denied permission",
-    re.I,
-)
 AGY_TRUNCATED_RE = re.compile(r"<truncated\s+\d+\s+bytes>", re.I)
 
 
@@ -58,15 +62,6 @@ def normalize_effort(value: str | None) -> str | None:
     lowered = value.strip().lower()
     mapped = EFFORT_ALIASES.get(lowered, lowered)
     return mapped if mapped in EFFORTS else None
-
-
-def effort_arg(value: str) -> str:
-    normalized = normalize_effort(value)
-    if not normalized:
-        raise argparse.ArgumentTypeError(
-            f"推論レベル '{value}' には対応していません（{' / '.join(EFFORTS)}）"
-        )
-    return normalized
 
 
 def active_effort():
@@ -104,92 +99,8 @@ def active_effort():
     return normalize_effort(effort) if session_matches else None
 
 
-def _is_broad_root(candidate: Path) -> bool:
-    if candidate == candidate.parent:
-        return True
-    try:
-        home = Path.home()
-        home_resolved = home.resolve()
-        if home.is_relative_to(candidate) or home_resolved.is_relative_to(candidate):
-            return True
-    except (OSError, RuntimeError):
-        pass
-    return False
-
-
-def _is_safe_fallback_dir(directory: Path) -> bool:
-    if not str(directory).startswith("/"):
-        return False
-    try:
-        resolved = directory.resolve(strict=True)
-        st = os.stat(resolved)
-    except OSError:
-        return False
-    if not stat.S_ISDIR(st.st_mode):
-        return False
-    euid = os.geteuid()
-    if st.st_uid not in (0, euid):
-        return False
-    if st.st_mode & 0o002:
-        return False
-    if st.st_uid != euid and (st.st_mode & 0o020):
-        return False
-    try:
-        cwd = Path.cwd()
-        roots: list[Path] = []
-        for base in (cwd, cwd.resolve()):
-            if not _is_broad_root(base):
-                roots.append(base)
-            for anc in (base, *base.parents):
-                if (anc / ".git").exists():
-                    if not _is_broad_root(anc):
-                        roots.append(anc)
-                    try:
-                        anc_res = anc.resolve()
-                        if not _is_broad_root(anc_res):
-                            roots.append(anc_res)
-                    except OSError:
-                        pass
-                    break
-        for root in roots:
-            if directory.is_relative_to(root) or resolved.is_relative_to(root):
-                return False
-    except OSError:
-        pass
-    return True
-
-
-def resolve_cli(provider: str) -> str | None:
-    path_env = os.environ.get("PATH", "")
-    for raw_dir in path_env.split(os.pathsep):
-        if not raw_dir:
-            continue
-        directory = Path(raw_dir)
-        if not _is_safe_fallback_dir(directory):
-            continue
-        candidate = directory / provider
-        if candidate.is_file() and os.access(candidate, os.X_OK):
-            return str(candidate)
-    candidate = Path.home() / ".local/bin" / provider
-    if not _is_safe_fallback_dir(candidate.parent):
-        return None
-    return str(candidate) if candidate.is_file() and os.access(candidate, os.X_OK) else None
-
-
 def resolve_agy() -> str | None:
     return resolve_cli("agy")
-
-
-def parse_json_lines(data: bytes) -> list[dict]:
-    events = []
-    for line in data.decode("utf-8", errors="replace").splitlines():
-        try:
-            item = json.loads(line)
-        except json.JSONDecodeError:
-            continue
-        if isinstance(item, dict):
-            events.append(item)
-    return events
 
 
 def failure_detail(message: str, stderr: bytes) -> str:
@@ -249,18 +160,6 @@ def native_effective_effort(product: str, base_model: str, requested: str) -> st
     provider = "claude" if product == "claude-code" else "codex"
     _, effective = resolve_effort(provider, base_model, requested, set())
     return effective or requested
-
-
-def _format_denied_actions(denied_actions: list) -> str:
-    formatted = []
-    for item in denied_actions:
-        if isinstance(item, dict):
-            action = item.get("action") or item.get("display_name") or str(item)
-            display = item.get("display_name")
-            formatted.append(f"{action}({display})" if display and display != action else str(action))
-        else:
-            formatted.append(str(item))
-    return ", ".join(formatted)
 
 
 def agy_request_payload(prompt: str, *, allow_read: bool = True) -> bytes:
@@ -361,7 +260,9 @@ def invoke_agy(
     args = [command, "--input-format", "stream-json", "--output-format", "stream-json",
             "--sandbox", "--disable-slash-commands", "--settings", settings, "--model", model]
     try:
-        result = subprocess.run(args, cwd=workspace, input=payload, capture_output=True, timeout=900)
+        result = subprocess.run(
+            args, cwd=workspace, env=clean_child_env(), input=payload, capture_output=True, timeout=900
+        )
     except subprocess.TimeoutExpired as error:
         return False, failure_detail(str(error), error.stderr or b"")
     except OSError as error:
@@ -373,9 +274,10 @@ def invoke_agy(
 
     # 1. result.denied_actions 非空
     raw_denied = final.get("denied_actions") if isinstance(final, dict) else None
-    if isinstance(raw_denied, list) and raw_denied:
+    denied_actions = normalize_denied_actions(raw_denied)
+    if denied_actions:
         return False, failure_detail(
-            f"agy でツール権限が拒否されました (denied_actions: {_format_denied_actions(raw_denied)})",
+            f"agy でツール権限が拒否されました (denied_actions: {_format_denied_actions(denied_actions)})",
             result.stderr,
         )
 
@@ -467,7 +369,9 @@ def invoke_claude(
             "--strict-mcp-config", "--mcp-config", '{"mcpServers":{}}', "--no-session-persistence", "--disable-slash-commands",
             "--input-format", "text", "--output-format", "json"]
     try:
-        result = subprocess.run(args, cwd=workspace, input=prompt.encode("utf-8"), capture_output=True, timeout=900)
+        result = subprocess.run(
+            args, cwd=workspace, env=clean_child_env(), input=prompt.encode("utf-8"), capture_output=True, timeout=900
+        )
     except (OSError, subprocess.TimeoutExpired) as error:
         return False, str(error)
     (attempt_dir / "stdout.json").write_bytes(result.stdout)
@@ -512,8 +416,7 @@ def invoke_codex(
             "-c", "skills.bundled.enabled=false", "-c", "features.plugins=false", "-c", "features.apps=false",
             "-c", "features.hooks=false", "-c", "agents.enabled=false", "--json",
             "--output-last-message", str(answer), "-"]
-    env = os.environ.copy()
-    env["GIT_CEILING_DIRECTORIES"] = str(workspace)
+    env = clean_child_env({"GIT_CEILING_DIRECTORIES": str(workspace)})
     try:
         result = subprocess.run(args, cwd=workspace, input=prompt.encode("utf-8"), capture_output=True, timeout=900, env=env)
     except (OSError, subprocess.TimeoutExpired) as error:
@@ -566,7 +469,6 @@ def invoke(name, prompt, effort, run, available, catalog_error, product="antigra
         result["reason"] = catalog_error or f"指定モデル {base_model}-{requested}（またはそれ以下の推論レベル）が agy models にありません"
         return result
     result["model"] = model
-    result["effort"] = effective
     result["effective_effort"] = effective
 
     folder = run / name
@@ -605,6 +507,7 @@ def cli_login_state(provider: str, timeout: int = 20) -> tuple[str, str | None]:
     try:
         checked = subprocess.run(
             [command, *args],
+            env=clean_child_env(),
             timeout=timeout,
             stdin=subprocess.DEVNULL,
             stdout=subprocess.DEVNULL,
@@ -615,23 +518,6 @@ def cli_login_state(provider: str, timeout: int = 20) -> tuple[str, str | None]:
     if checked.returncode < 0:
         return "unknown", command
     return ("logged_in" if checked.returncode == 0 else "needs_login"), command
-
-
-def _query_agy_models(command: str, timeout: int = 120) -> tuple[str, bytes, bytes, str]:
-    try:
-        result = subprocess.run(
-            [command, "models"],
-            stdin=subprocess.DEVNULL,
-            capture_output=True,
-            timeout=timeout,
-        )
-    except (OSError, subprocess.TimeoutExpired) as error:
-        return "indeterminate", b"", b"", f"agy models を確認できません: {error}"
-    if result.returncode < 0:
-        return "indeterminate", result.stdout, result.stderr, f"agy models がシグナル終了しました (exit={result.returncode})"
-    if result.returncode > 0:
-        return "nonzero", result.stdout, result.stderr, f"agy models が失敗しました (exit={result.returncode})"
-    return "ok", result.stdout, result.stderr, ""
 
 
 def probe_login_state(name: str, product: str = "antigravity") -> tuple[str, str]:
@@ -656,8 +542,7 @@ def probe_login_state(name: str, product: str = "antigravity") -> tuple[str, str
                 return "indeterminate", error
             if status == "nonzero":
                 return "not_logged_in", "needs_login"
-            text = re.sub(rb"\x1b\[[0-9;]*m", b"", stdout).decode("utf-8", errors="replace")
-            found = {line.strip().split()[0] for line in text.splitlines() if line.strip()}
+            found = parse_agy_model_list(stdout)
             base = AGY_MODELS[name]
             if any(f"{base}-{level}" in found for level in EFFORTS):
                 return "logged_in", ""
@@ -685,30 +570,6 @@ def get_agy_availability(
         (batch / "agy-models.stderr").write_bytes(stderr)
     if status != "ok":
         return set(), error
-    text = re.sub(rb"\x1b\[[0-9;]*m", b"", stdout).decode("utf-8", errors="replace")
-    found = {line.strip().split()[0] for line in text.splitlines() if line.strip()}
+    found = parse_agy_model_list(stdout)
     wanted = {f"{base}-{level}" for base in bases for level in EFFORTS}
     return wanted & found, ""
-
-
-def main():
-    parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("command", choices=["run"])
-    parser.add_argument("product", choices=["claude-code", "codex", "antigravity"])
-    parser.add_argument("name", choices=sorted(AGY_MODELS.keys() | CODEX_MODELS.keys() | CLAUDE_MODELS.keys()))
-    parser.add_argument("prompt", type=Path)
-    parser.add_argument("output", type=Path)
-    parser.add_argument("--effort", type=effort_arg)
-    parser.add_argument("--materials-dir", type=Path)
-    args = parser.parse_args()
-    args.output.mkdir(parents=True, exist_ok=True)
-    available, error = get_agy_availability(resolve_agy(), [args.name], args.output, args.product)
-    result = invoke(args.name, args.prompt.read_text(encoding="utf-8"), args.effort,
-                    args.output.resolve(), available, error, args.product,
-                    materials_dir=args.materials_dir)
-    print(json.dumps(result, ensure_ascii=False))
-    return 0 if result["status"] == "completed" else 1
-
-
-if __name__ == "__main__":
-    sys.exit(main())

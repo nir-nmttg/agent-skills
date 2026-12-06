@@ -63,12 +63,22 @@ dist_is_tracked() {
 # dist_targets <targets.tsv> <callback>
 # callback の引数: id alias skills_env skills_default skills_subdir agents_env agents_default agents_subdir [rules_env rules_default rules_subdir rules_mode]
 dist_targets() {
-  local file=$1 callback=$2 id alias se sd ss ae ad ass re rd rs rm extra count=0
+  local file=$1 callback=$2 raw_line id alias se sd ss ae ad ass re rd rs rm extra count=0
+  local seen_ids=$'\n' seen_aliases=$'\n'
   local env_re='^[A-Z][A-Z0-9_]*_(HOME|CONFIG_DIR)$'
   local path_re='^\.?[a-z][a-z0-9-]*(/\.?[a-z][a-z0-9-]*)*$'
   local rules_subdir_re='^\.?[A-Za-z0-9][A-Za-z0-9_.-]*(/\.?[A-Za-z0-9][A-Za-z0-9_.-]*)*$'
-  while IFS=$'\t' read -r id alias se sd ss ae ad ass re rd rs rm extra || [[ -n $id ]]; do
-    [[ -n $id ]] || continue
+  while IFS= read -r raw_line || [[ -n $raw_line ]]; do
+    [[ -n $raw_line ]] || continue
+    if [[ $raw_line == *$'\r'* ]]; then
+      echo "エラー: $file に不正な改行コード（CR）が含まれています。" >&2
+      return 1
+    fi
+    if [[ $raw_line == $'\t'* || $raw_line == *$'\t' || $raw_line == *$'\t\t'* ]]; then
+      echo "エラー: $file に空の列があります。" >&2
+      return 1
+    fi
+    IFS=$'\t' read -r id alias se sd ss ae ad ass re rd rs rm extra <<< "$raw_line"
     [[ -z $extra ]] || { echo "エラー: $file の列数が不正です。" >&2; return 1; }
     re=${re:--}; rd=${rd:--}; rs=${rs:--}; rm=${rm:--}
     dist_safe_id "$id" && dist_safe_id "$alias" &&
@@ -87,6 +97,12 @@ dist_targets() {
         echo "エラー: $file に不正な target 設定があります。" >&2
         return 1
       }
+    if [[ $seen_ids == *$'\n'"$id"$'\n'* || $seen_aliases == *$'\n'"$alias"$'\n'* ]]; then
+      echo "エラー: $file に重複した target 設定があります。" >&2
+      return 1
+    fi
+    seen_ids+="${id}"$'\n'
+    seen_aliases+="${alias}"$'\n'
     count=$((count + 1))
     "$callback" "$id" "$alias" "$se" "$sd" "$ss" "$ae" "$ad" "$ass" "$re" "$rd" "$rs" "$rm" || return 1
   done < "$file"
@@ -189,10 +205,14 @@ dist_package_ready() {
 
 # 公開ディレクトリの checker と、そこから読み込むファイルを実行前に照合する。
 dist_preflight_script() {
-  local root=$1 id=$2 unit="dist/$2/skills/check-skills/scripts" file
-  local required=(check.sh repo-root.sh dist-common.sh)
+  local root=$1 id=$2 unit="dist/$2/skills/check-skills/scripts" file entry
+  local required=()
   if dist_is_cli_target "$root" "$id"; then
-    required+=(runtime-install.py)
+    entry="check_skills.py"
+    required=(check_skills.py safe_env.py agy_client.py review_config.py review_providers.py runtime-install.py)
+  else
+    entry="check.sh"
+    required=(check.sh repo-root.sh dist-common.sh check_skills.py safe_env.py agy_client.py review_config.py omni_review.py review_providers.py)
   fi
   if (dist_find_target_id "$root/dist/targets.tsv" "$id" 2>/dev/null && [[ ${DIST_RULES_MODE:-} == marker ]]); then
     required+=(configure-rules.py)
@@ -207,7 +227,7 @@ dist_preflight_script() {
       echo "導入確認のファイルを確認してください: $unit/$file" >&2; return 1
     fi
   done
-  printf '%s/%s/check.sh' "$root" "$unit"
+  printf '%s/%s/%s' "$root" "$unit" "$entry"
 }
 
 # CLI 移行対象製品一覧（dist/cli-targets.txt）を読み取る。

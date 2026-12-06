@@ -32,7 +32,7 @@ class AntigravityReviews(unittest.TestCase):
         (self.skills / ".agent-skills-root").write_text("test\n", encoding="utf-8")
         runner_dir = self.skills / "scripts"
         runner_dir.mkdir(parents=True)
-        for name in ("review.py", "git_state.py", "omni_review.py", "review_providers.py"):
+        for name in ("review.py", "git_state.py", "safe_env.py", "agy_client.py", "review_config.py", "omni_review.py", "review_providers.py"):
             shutil.copy2(SOURCE_ROOT / "scripts" / name, runner_dir / name)
         for kind in ("review-plan", "review-changes", "review-architecture"):
             shutil.copytree(SOURCE_ROOT / "skills" / kind / "assets", self.skills / "skills" / kind / "assets")
@@ -137,7 +137,7 @@ class AntigravityReviews(unittest.TestCase):
         tree = self.candidate_tree()
         run(sys.executable, "-I", "-S", "-B", self.runner, "prepare", run_dir,
             "--cd", self.project, "--uncommitted", "--candidate-tree", tree,
-            "--source-head", self.head, "--team", "carbon", "--team", "opus", "--team", "astra", env=self.env)
+            "--source-head", self.head, env=self.env)
         self.env["FAKE_AGY_MODELS"] = "gemini-4-carbon-high\ngemini-4-carbon-xhigh"
         partial = run(sys.executable, "-I", "-S", "-B", self.runner, "run", run_dir, "--only", "carbon",
                       "--effort", "high", cwd=self.project, env=self.env, check=False)
@@ -270,7 +270,7 @@ class AntigravityReviews(unittest.TestCase):
         self.assertEqual(final_status["results"][0]["model"], "gemini-4-carbon-low")
         self.assertEqual(final_status["results"][0]["effective_effort"], "low")
         self.assertEqual(final_status["results"][1]["effective_effort"], "high")
-        self.assertEqual(final_status["results"][2]["effort"], "high")
+        self.assertEqual(final_status["results"][2]["effective_effort"], "high")
         self.assertTrue(all(r["prompt_sha256"] == initial["prompt_sha256"] for r in final_status["results"]))
 
         prompt = (run_dir / "prompt.md").read_text(encoding="utf-8")
@@ -791,6 +791,21 @@ class AntigravityReviews(unittest.TestCase):
         ok, reason = providers.invoke_agy(str(step_err_stub), "gemini-4-carbon-high", "p", ws_sp, att_sp, materials_dir=ws_sp / "materials")
         self.assertFalse(ok)
         self.assertIn("ツール権限エラー", reason)
+
+        # agy: dict 形式の denied_actions も拒否として検出する
+        dict_deny_stub = self.base / "agy-dict-deny"
+        dict_deny_stub.write_text(
+            f"#!{sys.executable}\nimport json\n"
+            "print(json.dumps({'event': 'init', 'init': {'model': 'gemini-4-carbon-high'}}))\n"
+            "print(json.dumps({'event': 'result', 'result': {'status': 'SUCCESS', 'response': 'ok', 'denied_actions': {'action': 'write_file'}}}))\n",
+            encoding="utf-8",
+        )
+        dict_deny_stub.chmod(0o755)
+        att_dd = self.base / "agy-att-dd"
+        att_dd.mkdir()
+        ok, reason = providers.invoke_agy(str(dict_deny_stub), "gemini-4-carbon-high", "p", ws_sp, att_dd, materials_dir=ws_sp / "materials")
+        self.assertFalse(ok)
+        self.assertIn("denied_actions", reason)
 
         # claude: permission_denials 非空なら failed
         claude_deny_stub = self.base / "claude-perm-deny"

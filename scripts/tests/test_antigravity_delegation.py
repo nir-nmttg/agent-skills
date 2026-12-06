@@ -28,7 +28,7 @@ class AntigravityDelegation(unittest.TestCase):
         expected = {
             "delegate-implementation": {"git_state.py", "worktree.py"},
             "delegate-verification": {"git_state.py", "changes.py"},
-            "refactor-codebase": {"git_state.py", "omni_review.py", "workflow.py"},
+            "refactor-codebase": {"git_state.py", "review_config.py", "workflow.py"},
         }
         for skill, scripts in expected.items():
             meta = tomllib.loads((ROOT / f"skills/{skill}/definition.md").read_text().split("+++\n", 2)[1])
@@ -60,17 +60,19 @@ class AntigravityDelegation(unittest.TestCase):
         ):
             document = (ROOT / f"targets/antigravity/skills/{skill}/execution.md").read_text()
             self.assertTrue(document.startswith("## Antigravity での実行\n"))
-            self.assertIn("agent-skills hydrogen", document)
+            self.assertIn(f"agent-skills hydrogen {expected_role}", document)
             self.assertIn("references/hydrogen.md", document)
-            self.assertIn(f"--role {expected_role}", document)
             self.assertIn("denied_actions", document)
-            self.assertIn("--root-model <選択中のRootモデル>", document)
-            self.assertIn("--root-effort <Rootのeffort>", document)
+            self.assertIn("--effort <Rootのeffort>", document)
+            self.assertNotIn("--role", document)
+            self.assertNotIn("--root-model", document)
+            self.assertNotIn("--root-effort", document)
             self.assertNotIn("--deny-workspace-writes", document)
         implementation = (ROOT / "targets/antigravity/skills/delegate-implementation/execution.md").read_text()
-        self.assertIn("agent-skills worktree prepare --product antigravity", implementation)
+        self.assertIn("agent-skills worktree prepare", implementation)
         self.assertIn("agent-skills worktree diff", implementation)
-        self.assertIn("agent-skills worktree apply --cleanup", implementation)
+        self.assertIn("agent-skills worktree apply <実行フォルダ>", implementation)
+        self.assertNotIn("--cleanup", implementation)
         self.assertIn("recovery.md", implementation)
         verification = (ROOT / "targets/antigravity/skills/delegate-verification/execution.md").read_text()
         self.assertIn("/tmp", verification)
@@ -93,14 +95,15 @@ class AntigravityDelegation(unittest.TestCase):
         self.assertIn("[--delegated]", refactor_exec)
         self.assertIn("Hydrogen に委任した工程のみ `--delegated` を付ける", refactor_exec)
 
-        expected_apply_cleanup = {
-            "claude-code": '"${CLAUDE_SKILL_DIR}/scripts/worktree.py" apply --cleanup',
-            "codex": "agent-skills worktree apply --cleanup",
-            "antigravity": "agent-skills worktree apply --cleanup",
+        expected_apply = {
+            "claude-code": '"${CLAUDE_SKILL_DIR}/scripts/worktree.py" apply <実行フォルダ>',
+            "codex": "agent-skills worktree apply <実行フォルダ>",
+            "antigravity": "agent-skills worktree apply <実行フォルダ>",
         }
-        for product, snippet in expected_apply_cleanup.items():
+        for product, snippet in expected_apply.items():
             exec_text = (ROOT / f"targets/{product}/skills/delegate-implementation/execution.md").read_text(encoding="utf-8")
             self.assertIn(snippet, exec_text, f"{product} の execution.md に {snippet} がありません")
+            self.assertNotIn("--cleanup", exec_text)
 
     def write_fake_agy(self, path):
         path.write_text("""#!/usr/bin/env python3
@@ -127,6 +130,7 @@ Path(os.environ["FAKE_CAPTURE"]).write_text(json.dumps({
     "args": sys.argv[1:],
     "cwd": os.getcwd(),
     "git_optional_locks": os.environ.get("GIT_OPTIONAL_LOCKS"),
+    "agent_skills_product": os.environ.get("AGENT_SKILLS_PRODUCT"),
 }))
 if os.environ.get("FAKE_RUN_SLEEP"):
     time.sleep(float(os.environ["FAKE_RUN_SLEEP"]))
@@ -166,12 +170,15 @@ raise SystemExit(int(os.environ.get("FAKE_EXIT", "0")))
             prompt = root / "prompt.md"
             original_prompt = "Implement only the requested change."
             prompt.write_text(original_prompt)
-            fake_agy = root / "agy"
+            fake_bin = root / "fake-bin"
+            fake_bin.mkdir(mode=0o755)
+            fake_agy = fake_bin / "agy"
             self.write_fake_agy(fake_agy)
             capture = root / "capture.json"
             models_calls = root / "models-calls.log"
             base_env = {
                 **os.environ,
+                "PATH": f"{fake_bin}{os.pathsep}{os.environ.get('PATH', '')}",
                 "FAKE_MODELS": "gemini-4-hydrogen-low\ngemini-4-hydrogen-medium\ngemini-4-hydrogen-high\ngemini-4-hydrogen-xhigh",
                 "FAKE_MODELS_CALLS": str(models_calls),
                 "FAKE_INIT_MODEL": "gemini-4-hydrogen-high",
@@ -189,17 +196,22 @@ raise SystemExit(int(os.environ.get("FAKE_EXIT", "0")))
                     return 0
                 return len(models_calls.read_text(encoding="utf-8").splitlines())
 
-            # --role 未指定・旧引数指定は終了コード 2 で拒否
+            # 役割未指定・旧引数指定（run / --role / --root-effort / --root-model / --log-dir 等）は終了コード 2 で拒否
             for bad_args in (
-                ["--root-effort", "high", "--cd", project, "--prompt-file", prompt],
-                ["--role", "explore", "--mode", "plan", "--root-effort", "high", "--cd", project, "--prompt-file", prompt],
-                ["--role", "verify", "--deny-workspace-writes", "--root-effort", "high", "--cd", project, "--prompt-file", prompt],
+                ["--effort", "high", "--cd", project, "--prompt-file", prompt],
+                ["run", "--role", "explore", "--effort", "high", "--cd", project, "--prompt-file", prompt],
+                ["explore", "--mode", "plan", "--effort", "high", "--cd", project, "--prompt-file", prompt],
+                ["verify", "--deny-workspace-writes", "--effort", "high", "--cd", project, "--prompt-file", prompt],
+                ["explore", "--root-effort", "high", "--cd", project, "--prompt-file", prompt],
+                ["explore", "--root-model", "gemini-4-neon", "--effort", "high", "--cd", project, "--prompt-file", prompt],
+                ["explore", "--effort", "high", "--cd", project, "--prompt-file", prompt, "--log-dir", root / "logs"],
+                ["explore", "--agy", str(fake_agy), "--effort", "high", "--cd", project, "--prompt-file", prompt],
             ):
-                bad = run(sys.executable, "-I", "-S", "-B", runner, "run", "--agy", fake_agy, *bad_args, env=base_env, check=False)
+                bad = run(sys.executable, "-I", "-S", "-B", runner, *bad_args, env=base_env, check=False)
                 self.assertEqual(bad.returncode, 2)
                 self.assertEqual(models_call_count(), 0)
 
-            # 役割ごとの設定・ヘッダ注入・prompt.md 非書き換え・GIT_OPTIONAL_LOCKS=0・事前 agy models 0 回
+            # 役割ごとの設定・ヘッダ注入・prompt.md 非書き換え・GIT_OPTIONAL_LOCKS=0・AGENT_SKILLS_PRODUCT 除去・事前 agy models 0 回
             expected_denies = {
                 "explore": ["write_file(*)", "command(*)", "mcp(*)", "read_url(*)", "execute_url(*)", "download_url(*)"],
                 "verify": ["write_file(*)", "mcp(*)", "read_url(*)", "execute_url(*)", "download_url(*)"],
@@ -208,16 +220,16 @@ raise SystemExit(int(os.environ.get("FAKE_EXIT", "0")))
             for role, deny_list in expected_denies.items():
                 with self.subTest(role=role):
                     reset_models_calls()
-                    result = run(sys.executable, "-I", "-S", "-B", runner, "run", "--agy", fake_agy,
-                                 "--role", role, "--root-model", "gemini-4-neon", "--root-effort", "high",
-                                 "--cd", project, "--prompt-file", prompt, env=base_env)
+                    result = run(sys.executable, "-I", "-S", "-B", runner, role,
+                                 "--effort", "high", "--cd", project, "--prompt-file", prompt,
+                                 env={**base_env, "AGENT_SKILLS_PRODUCT": "antigravity"})
                     self.assertEqual(result.stdout.strip(), "verified")
-                    self.assertIn("Root: gemini-4-neon / effort: high / role: " + role, result.stderr)
                     self.assertEqual(prompt.read_text(), original_prompt)
                     self.assertEqual(models_call_count(), 0)
                     invocation = json.loads(capture.read_text())
                     self.assertEqual(invocation["cwd"], str(project.resolve()))
                     self.assertEqual(invocation["git_optional_locks"], "0")
+                    self.assertIsNone(invocation["agent_skills_product"])
                     args = invocation["args"]
                     self.assertEqual(args[:4], ["--model", "gemini-4-hydrogen-high", "--sandbox", "--disable-slash-commands"])
                     self.assertNotIn("--dangerously-skip-permissions", args)
@@ -258,8 +270,8 @@ raise SystemExit(int(os.environ.get("FAKE_EXIT", "0")))
                 "FAKE_STDERR": 'jetski: no output produced — a tool required the "write_file" permission that headless mode cannot prompt for, so it was auto-denied.\n',
             }
             reset_models_calls()
-            denied_res = run(sys.executable, "-I", "-S", "-B", runner, "run", "--agy", fake_agy,
-                             "--role", "implement", "--root-effort", "high", "--cd", project,
+            denied_res = run(sys.executable, "-I", "-S", "-B", runner, "implement",
+                             "--effort", "high", "--cd", project,
                              "--prompt-file", prompt, env=denied_env, check=False)
             self.assertNotEqual(denied_res.returncode, 0)
             self.assertEqual(models_call_count(), 0)
@@ -276,8 +288,8 @@ raise SystemExit(int(os.environ.get("FAKE_EXIT", "0")))
 
             # 正常起動後の失敗（SOFT_DENY / 空応答 / init ありタイムアウト / permissions.deny / stderr 拒否）でも agy models は 0 回
             reset_models_calls()
-            soft_deny = run(sys.executable, "-I", "-S", "-B", runner, "run", "--agy", fake_agy,
-                            "--role", "verify", "--root-effort", "high", "--cd", project,
+            soft_deny = run(sys.executable, "-I", "-S", "-B", runner, "verify",
+                            "--effort", "high", "--cd", project,
                             "--prompt-file", prompt, env={**base_env, "FAKE_STATUS": "SOFT_DENY"}, check=False)
             self.assertEqual(soft_deny.returncode, 1)
             self.assertEqual(models_call_count(), 0)
@@ -285,8 +297,8 @@ raise SystemExit(int(os.environ.get("FAKE_EXIT", "0")))
             self.assertNotIn("診断 (agy models):", soft_deny.stderr)
 
             reset_models_calls()
-            init_timed_out = run(sys.executable, "-I", "-S", "-B", runner, "run", "--agy", fake_agy,
-                                 "--role", "verify", "--root-effort", "high", "--timeout", "1",
+            init_timed_out = run(sys.executable, "-I", "-S", "-B", runner, "verify",
+                                 "--effort", "high", "--timeout", "1",
                                  "--cd", project, "--prompt-file", prompt,
                                  env={**base_env, "FAKE_AFTER_INIT_SLEEP": "3"}, check=False)
             self.assertEqual(init_timed_out.returncode, 1)
@@ -295,8 +307,8 @@ raise SystemExit(int(os.environ.get("FAKE_EXIT", "0")))
 
             # 起動失敗・非 0 終了時のみ agy models が診断用に 1 回実行される
             reset_models_calls()
-            nonzero_exit = run(sys.executable, "-I", "-S", "-B", runner, "run", "--agy", fake_agy,
-                               "--role", "verify", "--root-effort", "high", "--cd", project,
+            nonzero_exit = run(sys.executable, "-I", "-S", "-B", runner, "verify",
+                               "--effort", "high", "--cd", project,
                                "--prompt-file", prompt,
                                env={**base_env, "FAKE_EXIT": "3", "FAKE_STDERR": "open /tmp/tool-cache: permission denied\n"},
                                check=False)
@@ -308,8 +320,8 @@ raise SystemExit(int(os.environ.get("FAKE_EXIT", "0")))
 
             # 対象モデル不在時の起動失敗: 主エラー + 診断行 + 生ログ + 終了コード 1
             reset_models_calls()
-            missing_effort = run(sys.executable, "-I", "-S", "-B", runner, "run", "--agy", fake_agy,
-                                 "--role", "explore", "--root-effort", "xhigh", "--cd", project,
+            missing_effort = run(sys.executable, "-I", "-S", "-B", runner, "explore",
+                                 "--effort", "xhigh", "--cd", project,
                                  "--prompt-file", prompt,
                                  env={**base_env, "FAKE_MODELS": "gemini-4-hydrogen-high\n"}, check=False)
             self.assertEqual(missing_effort.returncode, 1)
@@ -320,8 +332,8 @@ raise SystemExit(int(os.environ.get("FAKE_EXIT", "0")))
 
             # ANSI カラー付き agy models 出力に対象モデルが含まれる場合は 1 回呼ばれても診断行を出さない
             reset_models_calls()
-            ansi_diag_ok = run(sys.executable, "-I", "-S", "-B", runner, "run", "--agy", fake_agy,
-                               "--role", "explore", "--root-effort", "high", "--cd", project,
+            ansi_diag_ok = run(sys.executable, "-I", "-S", "-B", runner, "explore",
+                               "--effort", "high", "--cd", project,
                                "--prompt-file", prompt,
                                env={
                                    **base_env,
@@ -336,8 +348,8 @@ raise SystemExit(int(os.environ.get("FAKE_EXIT", "0")))
 
             # ANSI カラー付き agy models 出力に対象モデルが含まれない場合は ANSI 除去して診断行を出す
             reset_models_calls()
-            ansi_diag_missing = run(sys.executable, "-I", "-S", "-B", runner, "run", "--agy", fake_agy,
-                                    "--role", "explore", "--root-effort", "high", "--cd", project,
+            ansi_diag_missing = run(sys.executable, "-I", "-S", "-B", runner, "explore",
+                                    "--effort", "high", "--cd", project,
                                     "--prompt-file", prompt,
                                     env={
                                         **base_env,
@@ -352,8 +364,8 @@ raise SystemExit(int(os.environ.get("FAKE_EXIT", "0")))
 
             # 診断 agy models 自体が非 0 終了またはタイムアウトしても主エラー・終了コード・生ログが保たれる
             reset_models_calls()
-            models_fail = run(sys.executable, "-I", "-S", "-B", runner, "run", "--agy", fake_agy,
-                              "--role", "explore", "--root-effort", "high", "--cd", project,
+            models_fail = run(sys.executable, "-I", "-S", "-B", runner, "explore",
+                              "--effort", "high", "--cd", project,
                               "--prompt-file", prompt,
                               env={**base_env, "FAKE_OMIT_INIT": "1", "FAKE_MODELS_EXIT": "1"},
                               check=False)
@@ -364,8 +376,8 @@ raise SystemExit(int(os.environ.get("FAKE_EXIT", "0")))
             self.assertIn("生ログ:", models_fail.stderr)
 
             reset_models_calls()
-            models_timeout = run(sys.executable, "-I", "-S", "-B", runner, "run", "--agy", fake_agy,
-                                 "--role", "explore", "--root-effort", "high", "--models-timeout", "1",
+            models_timeout = run(sys.executable, "-I", "-S", "-B", runner, "explore",
+                                 "--effort", "high", "--models-timeout", "1",
                                  "--cd", project, "--prompt-file", prompt,
                                  env={**base_env, "FAKE_OMIT_INIT": "1", "FAKE_MODELS_SLEEP": "3"},
                                  check=False)
@@ -377,8 +389,8 @@ raise SystemExit(int(os.environ.get("FAKE_EXIT", "0")))
 
             # モデル不一致と denied_actions が同時発生した場合はモデル不一致を優先（診断 1 回）
             reset_models_calls()
-            model_priority = run(sys.executable, "-I", "-S", "-B", runner, "run", "--agy", fake_agy,
-                                 "--role", "implement", "--root-effort", "xhigh", "--cd", project,
+            model_priority = run(sys.executable, "-I", "-S", "-B", runner, "implement",
+                                 "--effort", "xhigh", "--cd", project,
                                  "--prompt-file", prompt, env=denied_env, check=False)
             self.assertEqual(model_priority.returncode, 1)
             self.assertEqual(models_call_count(), 1)
@@ -386,8 +398,8 @@ raise SystemExit(int(os.environ.get("FAKE_EXIT", "0")))
 
             # 複数 init の先行モデル不一致と malformed_init、および --timeout 負値拒否を検知
             reset_models_calls()
-            multi_init = run(sys.executable, "-I", "-S", "-B", runner, "run", "--agy", fake_agy,
-                             "--role", "explore", "--root-effort", "high", "--cd", project,
+            multi_init = run(sys.executable, "-I", "-S", "-B", runner, "explore",
+                             "--effort", "high", "--cd", project,
                              "--prompt-file", prompt,
                              env={
                                  **base_env,
@@ -400,8 +412,8 @@ raise SystemExit(int(os.environ.get("FAKE_EXIT", "0")))
             self.assertIn("指定variantで起動できません", multi_init.stderr)
 
             reset_models_calls()
-            malformed_init = run(sys.executable, "-I", "-S", "-B", runner, "run", "--agy", fake_agy,
-                                 "--role", "explore", "--root-effort", "high", "--cd", project,
+            malformed_init = run(sys.executable, "-I", "-S", "-B", runner, "explore",
+                                 "--effort", "high", "--cd", project,
                                  "--prompt-file", prompt,
                                  env={**base_env, "FAKE_EXTRA_EVENTS": json.dumps([{"event": "init", "init": None}])},
                                  check=False)
@@ -409,8 +421,8 @@ raise SystemExit(int(os.environ.get("FAKE_EXIT", "0")))
             self.assertEqual(models_call_count(), 1)
             self.assertIn("init形式異常", malformed_init.stderr)
 
-            neg_timeout = run(sys.executable, "-I", "-S", "-B", runner, "run", "--agy", fake_agy,
-                              "--role", "explore", "--root-effort", "high", "--timeout", "-1",
+            neg_timeout = run(sys.executable, "-I", "-S", "-B", runner, "explore",
+                              "--effort", "high", "--timeout", "-1",
                               "--cd", project, "--prompt-file", prompt, env=base_env, check=False)
             self.assertEqual(neg_timeout.returncode, 2)
 
@@ -433,8 +445,8 @@ raise SystemExit(int(os.environ.get("FAKE_EXIT", "0")))
                 }]),
             }
             reset_models_calls()
-            deny_rule_res = run(sys.executable, "-I", "-S", "-B", runner, "run", "--agy", fake_agy,
-                                "--role", "explore", "--root-effort", "high", "--cd", project,
+            deny_rule_res = run(sys.executable, "-I", "-S", "-B", runner, "explore",
+                                "--effort", "high", "--cd", project,
                                 "--prompt-file", prompt, env=deny_rule_env, check=False)
             self.assertNotEqual(deny_rule_res.returncode, 0)
             self.assertEqual(models_call_count(), 0)
@@ -442,8 +454,8 @@ raise SystemExit(int(os.environ.get("FAKE_EXIT", "0")))
 
             # stderr の auto-denied 検出 / 拒否なし空応答 / 不正 UTF-8 混入
             reset_models_calls()
-            stderr_denied = run(sys.executable, "-I", "-S", "-B", runner, "run", "--agy", fake_agy,
-                                "--role", "verify", "--root-effort", "high", "--cd", project,
+            stderr_denied = run(sys.executable, "-I", "-S", "-B", runner, "verify",
+                                "--effort", "high", "--cd", project,
                                 "--prompt-file", prompt,
                                 env={**base_env, "FAKE_STDERR": "tool call auto-denied by policy\n"}, check=False)
             self.assertNotEqual(stderr_denied.returncode, 0)
@@ -451,24 +463,24 @@ raise SystemExit(int(os.environ.get("FAKE_EXIT", "0")))
             self.assertIn("stderr 検出", stderr_denied.stderr)
 
             reset_models_calls()
-            empty_resp = run(sys.executable, "-I", "-S", "-B", runner, "run", "--agy", fake_agy,
-                             "--role", "verify", "--root-effort", "high", "--cd", project,
+            empty_resp = run(sys.executable, "-I", "-S", "-B", runner, "verify",
+                             "--effort", "high", "--cd", project,
                              "--prompt-file", prompt, env={**base_env, "FAKE_RESPONSE": "   "}, check=False)
             self.assertNotEqual(empty_resp.returncode, 0)
             self.assertEqual(models_call_count(), 0)
             self.assertIn("応答が空のため完了とみなしません", empty_resp.stderr)
 
             reset_models_calls()
-            bad_utf8 = run(sys.executable, "-I", "-S", "-B", runner, "run", "--agy", fake_agy,
-                           "--role", "explore", "--root-effort", "high", "--cd", project,
+            bad_utf8 = run(sys.executable, "-I", "-S", "-B", runner, "explore",
+                           "--effort", "high", "--cd", project,
                            "--prompt-file", prompt,
                            env={**base_env, "FAKE_STDOUT_BAD_UTF8": "1", "FAKE_STDERR_BAD_UTF8": "1"})
             self.assertEqual(bad_utf8.stdout.strip(), "verified")
             self.assertEqual(models_call_count(), 0)
 
             reset_models_calls()
-            bad_models_utf8 = run(sys.executable, "-I", "-S", "-B", runner, "run", "--agy", fake_agy,
-                                  "--role", "explore", "--root-effort", "high", "--cd", project,
+            bad_models_utf8 = run(sys.executable, "-I", "-S", "-B", runner, "explore",
+                                  "--effort", "high", "--cd", project,
                                   "--prompt-file", prompt,
                                   env={**base_env, "FAKE_OMIT_INIT": "1", "FAKE_MODELS_BAD_UTF8": "1"},
                                   check=False)
@@ -477,14 +489,14 @@ raise SystemExit(int(os.environ.get("FAKE_EXIT", "0")))
             self.assertNotIn("診断 (agy models):", bad_models_utf8.stderr)
 
             # --models-timeout 負値拒否 / 非文字列 init.model / 非リスト denied_actions / 空白 stderr フォールバック
-            neg_models_timeout = run(sys.executable, "-I", "-S", "-B", runner, "run", "--agy", fake_agy,
-                                     "--role", "explore", "--root-effort", "high", "--models-timeout", "-1",
+            neg_models_timeout = run(sys.executable, "-I", "-S", "-B", runner, "explore",
+                                     "--effort", "high", "--models-timeout", "-1",
                                      "--cd", project, "--prompt-file", prompt, env=base_env, check=False)
             self.assertEqual(neg_models_timeout.returncode, 2)
 
             reset_models_calls()
-            non_str_init = run(sys.executable, "-I", "-S", "-B", runner, "run", "--agy", fake_agy,
-                               "--role", "explore", "--root-effort", "high", "--cd", project,
+            non_str_init = run(sys.executable, "-I", "-S", "-B", runner, "explore",
+                               "--effort", "high", "--cd", project,
                                "--prompt-file", prompt,
                                env={
                                    **base_env,
@@ -497,8 +509,8 @@ raise SystemExit(int(os.environ.get("FAKE_EXIT", "0")))
             self.assertIn("actual=12345", non_str_init.stderr)
 
             reset_models_calls()
-            non_list_denied = run(sys.executable, "-I", "-S", "-B", runner, "run", "--agy", fake_agy,
-                                  "--role", "implement", "--root-effort", "high", "--cd", project,
+            non_list_denied = run(sys.executable, "-I", "-S", "-B", runner, "implement",
+                                  "--effort", "high", "--cd", project,
                                   "--prompt-file", prompt,
                                   env={**base_env, "FAKE_DENIED_ACTIONS": json.dumps({"action": "write_file"})},
                                   check=False)
@@ -508,8 +520,8 @@ raise SystemExit(int(os.environ.get("FAKE_EXIT", "0")))
 
             reset_models_calls()
             long_models_err = "HEAD-" + ("X" * 2000) + "-TAIL"
-            models_stdout_fallback = run(sys.executable, "-I", "-S", "-B", runner, "run", "--agy", fake_agy,
-                                         "--role", "explore", "--root-effort", "high", "--cd", project,
+            models_stdout_fallback = run(sys.executable, "-I", "-S", "-B", runner, "explore",
+                                         "--effort", "high", "--cd", project,
                                          "--prompt-file", prompt,
                                          env={
                                              **base_env,
@@ -525,8 +537,8 @@ raise SystemExit(int(os.environ.get("FAKE_EXIT", "0")))
 
             # モデル不一致・init 未取得・init なしタイムアウト（診断 1 回）
             reset_models_calls()
-            wrong_model = run(sys.executable, "-I", "-S", "-B", runner, "run", "--agy", fake_agy,
-                              "--role", "implement", "--root-effort", "xhigh", "--cd", project,
+            wrong_model = run(sys.executable, "-I", "-S", "-B", runner, "implement",
+                              "--effort", "xhigh", "--cd", project,
                               "--prompt-file", prompt, env=base_env, check=False)
             self.assertEqual(wrong_model.returncode, 1)
             self.assertEqual(models_call_count(), 1)
@@ -534,16 +546,16 @@ raise SystemExit(int(os.environ.get("FAKE_EXIT", "0")))
             self.assertIn("生ログ:", wrong_model.stderr)
 
             reset_models_calls()
-            no_init = run(sys.executable, "-I", "-S", "-B", runner, "run", "--agy", fake_agy,
-                          "--role", "implement", "--root-effort", "high", "--cd", project,
+            no_init = run(sys.executable, "-I", "-S", "-B", runner, "implement",
+                          "--effort", "high", "--cd", project,
                           "--prompt-file", prompt, env={**base_env, "FAKE_OMIT_INIT": "1"}, check=False)
             self.assertEqual(no_init.returncode, 1)
             self.assertEqual(models_call_count(), 1)
             self.assertIn("actual=取得不能", no_init.stderr)
 
             reset_models_calls()
-            timed_out = run(sys.executable, "-I", "-S", "-B", runner, "run", "--agy", fake_agy,
-                            "--role", "verify", "--root-effort", "high", "--timeout", "1",
+            timed_out = run(sys.executable, "-I", "-S", "-B", runner, "verify",
+                            "--effort", "high", "--timeout", "1",
                             "--cd", project, "--prompt-file", prompt,
                             env={**base_env, "FAKE_RUN_SLEEP": "3", "FAKE_MODELS": "gemini-4-hydrogen-low\n"},
                             check=False)
@@ -552,64 +564,43 @@ raise SystemExit(int(os.environ.get("FAKE_EXIT", "0")))
             self.assertIn("タイムアウト", timed_out.stderr)
             self.assertIn("診断 (agy models): Hydrogenの同じeffortが利用できません: gemini-4-hydrogen-high", timed_out.stderr)
 
-            # --log-dir 境界: --cd 内は終了コード 2 で拒否、--cd 外は成功時も保存、--cd 内 prompt は未保存
+            # 失敗ログ境界: --cd 内 prompt は未保存、一般プロジェクトの artifacts/ も未保存、
+            # メイン checkout (.agent-skills-root) の artifacts/ のみ保存可、リンク worktree では無効化
             inside_prompt = project / "inside-prompt.md"
             inside_prompt.write_text(original_prompt)
-            bad_logdir = run(sys.executable, "-I", "-S", "-B", runner, "run", "--agy", fake_agy,
-                             "--role", "explore", "--root-effort", "high", "--cd", project,
-                             "--prompt-file", prompt, "--log-dir", project / "logs", env=base_env, check=False)
-            self.assertEqual(bad_logdir.returncode, 2)
-            inside_fail = run(sys.executable, "-I", "-S", "-B", runner, "run", "--agy", fake_agy,
-                              "--role", "explore", "--root-effort", "high", "--cd", project,
+            inside_fail = run(sys.executable, "-I", "-S", "-B", runner, "explore",
+                              "--effort", "high", "--cd", project,
                               "--prompt-file", inside_prompt, env={**base_env, "FAKE_RESPONSE": ""}, check=False)
             self.assertNotEqual(inside_fail.returncode, 0)
             self.assertFalse(list(project.glob("hydrogen-*")))
             self.assertIn("保存なし", inside_fail.stderr)
-            not_a_dir = root / "not-a-dir.txt"
-            not_a_dir.write_text("file")
-            file_logdir = run(sys.executable, "-I", "-S", "-B", runner, "run", "--agy", fake_agy,
-                              "--role", "explore", "--root-effort", "high", "--cd", project,
-                              "--prompt-file", prompt, "--log-dir", not_a_dir, env=base_env, check=False)
-            self.assertEqual(file_logdir.returncode, 2)
-            ext_logdir = root / "explicit-logs"
-            ok_logged = run(sys.executable, "-I", "-S", "-B", runner, "run", "--agy", fake_agy,
-                            "--role", "explore", "--root-effort", "high", "--cd", project,
-                            "--prompt-file", inside_prompt, "--log-dir", ext_logdir, env=base_env)
-            self.assertEqual(ok_logged.stdout.strip(), "verified")
-            self.assertTrue(list(ext_logdir.glob("hydrogen-*/stdout.jsonl")))
-            # 一般プロジェクトの artifacts/（.agent-skills-root なし）には自動保存せず --log-dir でも拒否
+
             artifacts_dir = project / "artifacts/delegate-exploration/run-1"
             artifacts_dir.mkdir(parents=True)
             art_prompt = artifacts_dir / "prompt.md"
             art_prompt.write_text(original_prompt)
-            non_root_art_fail = run(sys.executable, "-I", "-S", "-B", runner, "run", "--agy", fake_agy,
-                                    "--role", "explore", "--root-effort", "high", "--cd", project,
+            non_root_art_fail = run(sys.executable, "-I", "-S", "-B", runner, "explore",
+                                    "--effort", "high", "--cd", project,
                                     "--prompt-file", art_prompt, env={**base_env, "FAKE_RESPONSE": ""}, check=False)
             self.assertNotEqual(non_root_art_fail.returncode, 0)
             self.assertFalse(list(artifacts_dir.glob("hydrogen-*")))
-            non_root_logdir = run(sys.executable, "-I", "-S", "-B", runner, "run", "--agy", fake_agy,
-                                  "--role", "explore", "--root-effort", "high", "--cd", project,
-                                  "--prompt-file", art_prompt, "--log-dir", artifacts_dir, env=base_env, check=False)
-            self.assertEqual(non_root_logdir.returncode, 2)
 
-            # .agent-skills-root がある agent-skills リポジトリの artifacts/ 配下は既定・--log-dir とも保存可
             (project / ".agent-skills-root").write_text("root\n")
-            art_fail = run(sys.executable, "-I", "-S", "-B", runner, "run", "--agy", fake_agy,
-                           "--role", "explore", "--root-effort", "high", "--cd", project,
+            art_fail = run(sys.executable, "-I", "-S", "-B", runner, "explore",
+                           "--effort", "high", "--cd", project,
                            "--prompt-file", art_prompt, env={**base_env, "FAKE_RESPONSE": ""}, check=False)
             self.assertNotEqual(art_fail.returncode, 0)
             self.assertTrue(list(artifacts_dir.glob("hydrogen-*/stdout.jsonl")))
-            art_ok = run(sys.executable, "-I", "-S", "-B", runner, "run", "--agy", fake_agy,
-                         "--role", "explore", "--root-effort", "high", "--cd", project,
-                         "--prompt-file", art_prompt, "--log-dir", artifacts_dir, env=base_env)
-            self.assertEqual(art_ok.stdout.strip(), "verified")
 
             # リンク worktree（.git がファイル）では作業ツリー内 artifacts/ 例外を無効化
+            for old_log in artifacts_dir.glob("hydrogen-*"):
+                shutil.rmtree(old_log)
             (project / ".git").write_text("gitdir: /tmp/fake-gitdir\n")
-            wt_logdir = run(sys.executable, "-I", "-S", "-B", runner, "run", "--agy", fake_agy,
-                            "--role", "explore", "--root-effort", "high", "--cd", project,
-                            "--prompt-file", art_prompt, "--log-dir", artifacts_dir, env=base_env, check=False)
-            self.assertEqual(wt_logdir.returncode, 2)
+            wt_art_fail = run(sys.executable, "-I", "-S", "-B", runner, "explore",
+                              "--effort", "high", "--cd", project,
+                              "--prompt-file", art_prompt, env={**base_env, "FAKE_RESPONSE": ""}, check=False)
+            self.assertNotEqual(wt_art_fail.returncode, 0)
+            self.assertFalse(list(artifacts_dir.glob("hydrogen-*")))
 
     def test_worker_marker_and_denial_contract_match_across_runners_and_rules(self):
         import importlib.util
@@ -711,24 +702,37 @@ raise SystemExit(int(os.environ.get("FAKE_EXIT", "0")))
             skills = root / "agent-skills"
             (skills / "scripts").mkdir(parents=True)
             (skills / ".agent-skills-root").write_text("test\n")
-            for name in ("git_state.py", "omni_review.py", "workflow.py"):
+            for name in ("git_state.py", "review_config.py", "workflow.py"):
                 shutil.copy2(ROOT / "scripts" / name, skills / "scripts" / name)
+            xdg_cfg = root / "xdg-config"
+            cfg_file = xdg_cfg / "agent-skills/reviews/claude-code.json"
+            cfg_file.parent.mkdir(parents=True)
+            cfg_file.write_text(json.dumps({"version": 1, "plan": ["opus", "astra"], "diff": ["opus", "astra"]}))
+            wf_env = {**os.environ, "XDG_CONFIG_HOME": str(xdg_cfg)}
             workflow_path = skills / "scripts/workflow.py"
             command = [sys.executable, "-I", "-S", "-B", str(workflow_path)]
-            started = run(*command, "start", "review-gate", "--product", "claude-code", "--steps", "1", "--cd", repo, cwd=repo)
+            started = run(*command, "start", "review-gate", "--product", "claude-code", "--steps", "1", "--cd", repo, cwd=repo, env=wf_env)
             run_dir = Path(started.stdout.strip())
             self.assertEqual(run_dir.parent.name, "claude-code")
             baseline = run_dir / "baseline.json"
             baseline.write_text(json.dumps({"unit": {"status": "passed"}}))
-            run(*command, "baseline", run_dir, baseline, cwd=repo)
-            invalid_team = run(*command, "begin", run_dir, "1", "--team", "unknown-reviewer", cwd=repo, check=False)
+            run(*command, "baseline", run_dir, baseline, cwd=repo, env=wf_env)
+            # 廃止された begin --team は終了コード 2 で拒否
+            invalid_team = run(*command, "begin", run_dir, "1", "--team", "opus", cwd=repo, env=wf_env, check=False)
             self.assertEqual(invalid_team.returncode, 2)
-            run(*command, "begin", run_dir, "1", "--team", "opus", "--team", "astra", cwd=repo)
+            run(*command, "begin", run_dir, "1", cwd=repo, env=wf_env)
 
             changed = repo / "src.py"
             changed.write_text("value = 1\n")
             run("git", "add", "--", changed, cwd=repo)
-            candidate = run(*command, "candidate", run_dir, "--path", "src.py", cwd=repo)
+            # 未追跡ファイルがある状態では --path 省略 candidate を拒否する
+            stray = repo / "stray.py"
+            stray.write_text("untracked\n")
+            untracked_err = run(*command, "candidate", run_dir, cwd=repo, env=wf_env, check=False)
+            self.assertEqual(untracked_err.returncode, 2)
+            stray.unlink()
+            # --path 省略でステージ済みファイル全体を候補として記録できる
+            candidate = run(*command, "candidate", run_dir, cwd=repo, env=wf_env)
             tree = candidate.stdout.strip()
             checks = run_dir / "checks.json"
             checks.write_text(json.dumps({"tree": tree, "checks": {"unit": {"status": "passed"}}}))
@@ -805,7 +809,7 @@ raise SystemExit(int(os.environ.get("FAKE_EXIT", "0")))
                 skills = root / "agent-skills"
                 (skills / "scripts").mkdir(parents=True)
                 (skills / ".agent-skills-root").write_text("test\n")
-                for name in ("git_state.py", "omni_review.py", "workflow.py"):
+                for name in ("git_state.py", "review_config.py", "workflow.py"):
                     shutil.copy2(ROOT / "scripts" / name, skills / "scripts" / name)
                 wf = skills / "scripts/workflow.py"
                 started = run(sys.executable, "-I", "-S", "-B", wf, "start", "--product", client,
@@ -863,9 +867,11 @@ raise SystemExit(int(os.environ.get("FAKE_EXIT", "0")))
             self.assertFalse((wt_run / "worktree").exists())
 
             ch = skills / "scripts/changes.py"
-            ch_run = Path(run(sys.executable, "-I", "-S", "-B", ch, "prepare", "--product", "codex",
+            ch_run = Path(run(sys.executable, "-I", "-S", "-B", ch, "snap", "--product", "codex",
                               "--cd", repo, cwd=repo).stdout.strip())
             self.assertEqual(ch_run.parent.name, "codex")
+            # 既存実行フォルダへの snap と --cd / --product の併用は拒否される
+            self.assertEqual(run(sys.executable, "-I", "-S", "-B", ch, "snap", ch_run, "--cd", repo, cwd=repo, check=False).returncode, 2)
             (repo / "app.py").write_text("x = 3\n")
             # 変化ありは 1、エラー（存在しないフォルダ等）は 2 で区別できる
             self.assertEqual(run(sys.executable, "-I", "-S", "-B", ch, "check", ch_run, cwd=repo, check=False).returncode, 1)
@@ -900,10 +906,11 @@ raise SystemExit(int(os.environ.get("FAKE_EXIT", "0")))
             self.assertEqual(run(sys.executable, "-I", "-S", "-B", wt, "cleanup", wt_run, cwd=repo, check=False).returncode, 2)
             self.assertTrue((wt_run / "worktree/new_name.py").is_file())
 
-            run(sys.executable, "-I", "-S", "-B", wt, "apply", wt_run, cwd=repo)
+            run(sys.executable, "-I", "-S", "-B", wt, "apply", "--keep", wt_run, cwd=repo)
             self.assertFalse((repo / "old_name.py").exists())
             self.assertFalse((repo / "remove_me.py").exists())
             self.assertEqual((repo / "new_name.py").read_text(), "VALUE = 1\n")
+            self.assertTrue((wt_run / "worktree").is_dir())
             run(sys.executable, "-I", "-S", "-B", wt, "cleanup", wt_run, cwd=repo)
             self.assertFalse((wt_run / "worktree").exists())
 
@@ -928,14 +935,14 @@ raise SystemExit(int(os.environ.get("FAKE_EXIT", "0")))
                                   "--cd", repo, cwd=repo).stdout.strip())
                 return repo, wt_run
 
-            # 1. 正常系: apply --cleanup で反映・applied.patch 作成・pending.json 不在・worktree 削除まで完了
+            # 1. 正常系: 既定 apply で反映・applied.patch 作成・worktree 削除まで完了（旧 --cleanup は拒否）
             repo1, run1 = setup_repo_and_run("ok")
             (run1 / "worktree/app.py").write_text("x = 2\n")
             run(sys.executable, "-I", "-S", "-B", wt, "diff", run1, cwd=repo1)
-            ok = run(sys.executable, "-I", "-S", "-B", wt, "apply", "--cleanup", run1, cwd=repo1)
+            self.assertEqual(run(sys.executable, "-I", "-S", "-B", wt, "apply", "--cleanup", run1, cwd=repo1, check=False).returncode, 2)
+            ok = run(sys.executable, "-I", "-S", "-B", wt, "apply", run1, cwd=repo1)
             self.assertEqual((repo1 / "app.py").read_text(), "x = 2\n")
             self.assertTrue((run1 / "applied.patch").is_file())
-            self.assertFalse((run1 / "pending.json").exists())
             self.assertFalse((run1 / "worktree").exists())
             self.assertIn("worktree を片づけました", ok.stdout)
 
@@ -944,40 +951,111 @@ raise SystemExit(int(os.environ.get("FAKE_EXIT", "0")))
             (run2 / "worktree/app.py").write_text("x = 2\n")
             run(sys.executable, "-I", "-S", "-B", wt, "diff", run2, cwd=repo2)
             (repo2 / "app.py").write_text("x = 999\n")
-            conflict = run(sys.executable, "-I", "-S", "-B", wt, "apply", "--cleanup", run2, cwd=repo2, check=False)
+            conflict = run(sys.executable, "-I", "-S", "-B", wt, "apply", run2, cwd=repo2, check=False)
             self.assertEqual(conflict.returncode, 2)
             self.assertFalse((run2 / "applied.patch").exists())
             self.assertTrue((run2 / "worktree").is_dir())
 
-            # 3. 中断再試行系: pending.json が残った状態から apply --cleanup で確定・片づけまで完了
-            repo3, run3 = setup_repo_and_run("resume")
+            # 3. 反映済み再試行系: 既に同内容が適用済みなら --reverse --check で検知し cleanup --discard を案内する
+            repo3, run3 = setup_repo_and_run("already-applied")
             (run3 / "worktree/app.py").write_text("x = 3\n")
             run(sys.executable, "-I", "-S", "-B", wt, "diff", run3, cwd=repo3)
-            interrupt_script = (
-                "import subprocess, sys\n"
-                "from pathlib import Path\n"
-                "sys.path.insert(0, str(Path(sys.argv[1]).parent))\n"
-                "import worktree\n"
-                "orig_git = worktree.git\n"
-                "def fake_git(repo, *args, **kwargs):\n"
-                "    if 'apply' in args and '--check' not in args and '--cached' not in args:\n"
-                "        raise subprocess.CalledProcessError(1, ['git', 'apply'], stderr=b'simulated crash')\n"
-                "    return orig_git(repo, *args, **kwargs)\n"
-                "worktree.git = fake_git\n"
-                "sys.argv = ['worktree.py', 'apply', '--cleanup', sys.argv[2]]\n"
-                "raise SystemExit(worktree.main())\n"
-            )
-            crashed = run(sys.executable, "-I", "-S", "-B", "-c", interrupt_script, wt, run3, cwd=repo3, check=False)
-            self.assertEqual(crashed.returncode, 2)
-            self.assertTrue((run3 / "pending.json").is_file())
-            self.assertFalse((run3 / "applied.patch").exists())
+            (repo3 / "app.py").write_text("x = 3\n")
+            already = run(sys.executable, "-I", "-S", "-B", wt, "apply", run3, cwd=repo3, check=False)
+            self.assertEqual(already.returncode, 2)
+            self.assertIn("すでに反映済み", already.stderr)
+            self.assertIn("cleanup --discard", already.stderr)
             self.assertTrue((run3 / "worktree").is_dir())
-            resumed = run(sys.executable, "-I", "-S", "-B", wt, "apply", "--cleanup", run3, cwd=repo3)
-            self.assertEqual((repo3 / "app.py").read_text(), "x = 3\n")
-            self.assertTrue((run3 / "applied.patch").is_file())
-            self.assertFalse((run3 / "pending.json").exists())
+            # applied.patch がないため通常の cleanup は拒否し、確認後の cleanup --discard で片づけられる
+            plain_clean = run(sys.executable, "-I", "-S", "-B", wt, "cleanup", run3, cwd=repo3, check=False)
+            self.assertEqual(plain_clean.returncode, 2)
+            run(sys.executable, "-I", "-S", "-B", wt, "cleanup", "--discard", run3, cwd=repo3)
             self.assertFalse((run3 / "worktree").exists())
-            self.assertIn("worktree を片づけました", resumed.stdout)
+
+            # 3b. 中断マーカー（applying / 旧 pending.json）が残っている場合は重複文脈でも二重適用を拒否する
+            repo3b, run3b = setup_repo_and_run("interrupted-double")
+            (repo3b / "dup.txt").write_text("block\nblock\n")
+            run("git", "add", "dup.txt", cwd=repo3b)
+            run("git", "commit", "-qm", "seed dup", cwd=repo3b)
+            run3b = Path(run(sys.executable, "-I", "-S", "-B", wt, "prepare", "--product", "antigravity",
+                             "--cd", repo3b, cwd=repo3b).stdout.strip())
+            (run3b / "worktree/dup.txt").write_text("block\n")
+            run(sys.executable, "-I", "-S", "-B", wt, "diff", run3b, cwd=repo3b)
+            # 1回適用された後に applied.patch 確定前で落ちた状態を再現
+            (repo3b / "dup.txt").write_text("block\n")
+            (run3b / "applying").write_text("in_progress\n")
+            blocked = run(sys.executable, "-I", "-S", "-B", wt, "apply", run3b, cwd=repo3b, check=False)
+            self.assertEqual(blocked.returncode, 2)
+            self.assertIn("二重適用を防ぐため", blocked.stderr)
+            self.assertEqual((repo3b / "dup.txt").read_text(), "block\n")
+            # 旧 pending.json でも同様に拒否する
+            (run3b / "applying").unlink()
+            (run3b / "pending.json").write_text("{}\n")
+            blocked_legacy = run(sys.executable, "-I", "-S", "-B", wt, "apply", run3b, cwd=repo3b, check=False)
+            self.assertEqual(blocked_legacy.returncode, 2)
+            self.assertIn("二重適用を防ぐため", blocked_legacy.stderr)
+
+            # 3c. 未解決マージ競合（unmerged index）がある場合は apply を拒否する
+            repo3c, run3c = setup_repo_and_run("unmerged-index")
+            (run3c / "worktree/app.py").write_text("x = 9\n")
+            run(sys.executable, "-I", "-S", "-B", wt, "diff", run3c, cwd=repo3c)
+            base_blob = run("git", "rev-parse", "HEAD:app.py", cwd=repo3c).stdout.strip()
+            subprocess.run(
+                ["git", "update-index", "--index-info"],
+                cwd=repo3c,
+                input=f"100644 {base_blob} 1\tconflict.txt\n100644 {base_blob} 2\tconflict.txt\n",
+                text=True,
+                check=True,
+            )
+            unmerged_res = run(sys.executable, "-I", "-S", "-B", wt, "apply", run3c, cwd=repo3c, check=False)
+            self.assertEqual(unmerged_res.returncode, 2)
+            self.assertIn("未解決のマージ競合", unmerged_res.stderr)
+
+            # 4c. 自動片づけ前に ignore 対象ファイルや依存リンク置換が残っていれば worktree を保護する
+            sub_ign = root / "ignored-protect"
+            sub_ign.mkdir()
+            repo_ign = self.make_repo(sub_ign)
+            (repo_ign / ".gitignore").write_text("*.local\nnode_modules/\n")
+            (repo_ign / "node_modules").mkdir()
+            (repo_ign / "app.py").write_text("x = 1\n")
+            run("git", "add", ".gitignore", "app.py", cwd=repo_ign)
+            run("git", "commit", "-qm", "seed ignore", cwd=repo_ign)
+            run_ign = Path(run(sys.executable, "-I", "-S", "-B", wt, "prepare", "--product", "claude-code",
+                               "--cd", repo_ign, "--link-deps", cwd=repo_ign).stdout.strip())
+            (run_ign / "worktree/app.py").write_text("x = 77\n")
+            (run_ign / "worktree/secret.local").write_text("keep me\n")
+            run(sys.executable, "-I", "-S", "-B", wt, "diff", run_ign, cwd=repo_ign)
+            ign_res = run(sys.executable, "-I", "-S", "-B", wt, "apply", run_ign, cwd=repo_ign, check=False)
+            self.assertEqual(ign_res.returncode, 2)
+            self.assertIn("ignore 対象ファイル", ign_res.stderr)
+            self.assertEqual((repo_ign / "app.py").read_text(), "x = 77\n")
+            self.assertTrue((run_ign / "applied.patch").is_file())
+            self.assertTrue((run_ign / "worktree/secret.local").is_file())
+            # 通常の cleanup でも未回収の ignore 対象を保護し、--discard のみ破棄する
+            plain_ign_clean = run(sys.executable, "-I", "-S", "-B", wt, "cleanup", run_ign, cwd=repo_ign, check=False)
+            self.assertEqual(plain_ign_clean.returncode, 2)
+            self.assertIn("ignore 対象ファイル", plain_ign_clean.stderr)
+            self.assertTrue((run_ign / "worktree/secret.local").is_file())
+            run(sys.executable, "-I", "-S", "-B", wt, "cleanup", "--discard", run_ign, cwd=repo_ign)
+            self.assertFalse((run_ign / "worktree").exists())
+
+            # 依存リンクを実ディレクトリへ置き換えた場合も自動片づけ・通常 cleanup を拒否する
+            run_rep = Path(run(sys.executable, "-I", "-S", "-B", wt, "prepare", "--product", "claude-code",
+                               "--cd", repo_ign, "--link-deps", cwd=repo_ign).stdout.strip())
+            (run_rep / "worktree/node_modules").unlink()
+            (run_rep / "worktree/node_modules").mkdir()
+            (run_rep / "worktree/node_modules/real.txt").write_text("replaced\n")
+            (run_rep / "worktree/app.py").write_text("x = 88\n")
+            run(sys.executable, "-I", "-S", "-B", wt, "diff", run_rep, cwd=repo_ign)
+            rep_res = run(sys.executable, "-I", "-S", "-B", wt, "apply", run_rep, cwd=repo_ign, check=False)
+            self.assertEqual(rep_res.returncode, 2)
+            self.assertIn("依存リンクが実体へ置き換わっています", rep_res.stderr)
+            self.assertTrue((run_rep / "worktree/node_modules/real.txt").is_file())
+            plain_rep_clean = run(sys.executable, "-I", "-S", "-B", wt, "cleanup", run_rep, cwd=repo_ign, check=False)
+            self.assertEqual(plain_rep_clean.returncode, 2)
+            self.assertTrue((run_rep / "worktree/node_modules/real.txt").is_file())
+            run(sys.executable, "-I", "-S", "-B", wt, "cleanup", "--discard", run_rep, cwd=repo_ign)
+            self.assertFalse((run_rep / "worktree").exists())
 
             # 4. 反映後追加編集の保護系: 削除直前の再照合で追加編集を検知し worktree を保護
             repo4, run4 = setup_repo_and_run("post-edit")
@@ -989,11 +1067,12 @@ raise SystemExit(int(os.environ.get("FAKE_EXIT", "0")))
                 "sys.path.insert(0, str(Path(sys.argv[1]).parent))\n"
                 "import worktree\n"
                 "orig_apply_patch = worktree.apply_patch\n"
-                "def hooked_apply_patch(repo, run_dir, patch, base_tree, final_tree):\n"
-                "    orig_apply_patch(repo, run_dir, patch, base_tree, final_tree)\n"
-                "    (run_dir / 'worktree/extra.py').write_text('extra = 1\\n')\n"
+                "target_run = Path(sys.argv[2])\n"
+                "def hooked_apply_patch(repo, patch, run=None):\n"
+                "    orig_apply_patch(repo, patch, run=run)\n"
+                "    (target_run / 'worktree/extra.py').write_text('extra = 1\\n')\n"
                 "worktree.apply_patch = hooked_apply_patch\n"
-                "sys.argv = ['worktree.py', 'apply', '--cleanup', sys.argv[2]]\n"
+                "sys.argv = ['worktree.py', 'apply', sys.argv[2]]\n"
                 "raise SystemExit(worktree.main())\n"
             )
             post_edit = run(sys.executable, "-I", "-S", "-B", "-c", post_edit_script, wt, run4, cwd=repo4, check=False)
@@ -1003,10 +1082,9 @@ raise SystemExit(int(os.environ.get("FAKE_EXIT", "0")))
             self.assertNotIn("差分は反映済みですが worktree の片づけに失敗しました", post_edit.stderr)
             self.assertEqual((repo4 / "app.py").read_text(), "x = 4\n")
             self.assertTrue((run4 / "applied.patch").is_file())
-            self.assertFalse((run4 / "pending.json").exists())
             self.assertEqual((run4 / "worktree/extra.py").read_text(), "extra = 1\n")
 
-            # 4b. --link-deps 付き apply --cleanup の正常系（シンボリックリンク解除→worktree 削除）
+            # 4b. --link-deps 付き apply の正常系（シンボリックリンク解除→worktree 削除）
             sub_deps = root / "link-deps-cleanup"
             sub_deps.mkdir()
             repo_deps = self.make_repo(sub_deps)
@@ -1021,7 +1099,7 @@ raise SystemExit(int(os.environ.get("FAKE_EXIT", "0")))
             self.assertTrue((run_deps / "worktree/node_modules").is_symlink())
             (run_deps / "worktree/app.py").write_text("x = 42\n")
             run(sys.executable, "-I", "-S", "-B", wt, "diff", run_deps, cwd=repo_deps)
-            deps_ok = run(sys.executable, "-I", "-S", "-B", wt, "apply", "--cleanup", run_deps, cwd=repo_deps)
+            deps_ok = run(sys.executable, "-I", "-S", "-B", wt, "apply", run_deps, cwd=repo_deps)
             self.assertEqual((repo_deps / "app.py").read_text(), "x = 42\n")
             self.assertFalse((run_deps / "worktree").exists())
             self.assertTrue((repo_deps / "node_modules/pkg.txt").is_file())
@@ -1032,7 +1110,7 @@ raise SystemExit(int(os.environ.get("FAKE_EXIT", "0")))
             (run5 / "worktree/app.py").write_text("x = 5\n")
             run(sys.executable, "-I", "-S", "-B", wt, "diff", run5, cwd=repo5)
             run("git", "worktree", "lock", run5 / "worktree", cwd=repo5)
-            locked_res = run(sys.executable, "-I", "-S", "-B", wt, "apply", "--cleanup", run5, cwd=repo5, check=False)
+            locked_res = run(sys.executable, "-I", "-S", "-B", wt, "apply", run5, cwd=repo5, check=False)
             self.assertEqual(locked_res.returncode, 2)
             self.assertIn("差分は反映済みですが worktree の片づけに失敗しました", locked_res.stderr)
             self.assertIn("worktree.py cleanup", locked_res.stderr)
@@ -1040,10 +1118,9 @@ raise SystemExit(int(os.environ.get("FAKE_EXIT", "0")))
             self.assertIn("locked", locked_res.stderr)
             self.assertEqual((repo5 / "app.py").read_text(), "x = 5\n")
             self.assertTrue((run5 / "applied.patch").is_file())
-            self.assertFalse((run5 / "pending.json").exists())
             self.assertTrue((run5 / "worktree").is_dir())
 
-            reapply = run(sys.executable, "-I", "-S", "-B", wt, "apply", "--cleanup", run5, cwd=repo5, check=False)
+            reapply = run(sys.executable, "-I", "-S", "-B", wt, "apply", run5, cwd=repo5, check=False)
             self.assertEqual(reapply.returncode, 2)
             self.assertIn("反映済みです", reapply.stderr)
 

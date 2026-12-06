@@ -211,7 +211,7 @@ link() {
   if [[ -n "$default_branch" ]] && git -C "$repo_root" show-ref --verify --quiet "refs/remotes/origin/$default_branch" 2>/dev/null; then
     git -C "$repo_root" symbolic-ref refs/remotes/origin/HEAD "refs/remotes/origin/$default_branch" 2>/dev/null || true
   fi
-  out=$( (unset AGENT_SKILLS_RUNTIME_DIR; "${AGENT_SKILLS_BASH:-bash}" "$script" "$current_mode" </dev/null 2>&1) )
+  out=$( (unset AGENT_SKILLS_RUNTIME_DIR AGENT_SKILLS_PRODUCT; "${AGENT_SKILLS_BASH:-bash}" "$script" "$current_mode" </dev/null 2>&1) )
   status=$?
   if ((status != 0)); then
     echo "リンクに失敗しました（終了コード ${status}）。"
@@ -256,19 +256,27 @@ check_target() {
   esac
   echo "### $label"
   echo
-  checker=$(dist_preflight_script "$repo_root" "$id") || return 0
+  if ! checker=$(dist_preflight_script "$repo_root" "$id"); then
+    echo "導入確認をスキップしました（チェッカー構成の変更を含みます）。更新後に \`agent-skills check-skills\`（Claude Code は \`/check-skills\`）を再実行してください。"
+    echo
+    return 0
+  fi
   run_check "$checker"
   echo
 }
 
-# run_check <check.sh>
+# run_check <check.sh|check_skills.py>
 run_check() {
   local script=$1 out status
   if [[ ! -f $script ]]; then
     echo "\`$script\` が見つかりません。"
     return
   fi
-  out=$( (unset AGENT_SKILLS_RUNTIME_DIR; "${AGENT_SKILLS_BASH:-bash}" "$script" </dev/null 2>&1) )
+  if [[ $script == *.py ]]; then
+    out=$( (unset AGENT_SKILLS_RUNTIME_DIR AGENT_SKILLS_PRODUCT; "${AGENT_SKILLS_PYTHON:-python3}" -I -S -B -- "$script" </dev/null 2>&1) )
+  else
+    out=$( (unset AGENT_SKILLS_RUNTIME_DIR AGENT_SKILLS_PRODUCT; "${AGENT_SKILLS_BASH:-bash}" "$script" </dev/null 2>&1) )
+  fi
   status=$?
   LC_ALL=C sed 's/^## /#### /' <<<"$out"
   ((status == 0)) || echo "（確認スクリプトが終了コード $status で終わりました）"

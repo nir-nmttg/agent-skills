@@ -1,2 +1,3 @@
 description = "Antigravity の配布・リンク、設定済みレビュー担当と必要なローカル CLI 状態を確認し、未確認事項を報告する。"
 shared_scripts = ["runtime-install.py"]
+host_commands = ["scripts/check_skills.py"]

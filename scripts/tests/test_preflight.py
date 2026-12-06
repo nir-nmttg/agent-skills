@@ -87,8 +87,7 @@ class PreflightTests(unittest.TestCase):
 
         update_scripts = self.repo / f"dist/{target}/skills/update-skills/scripts"
         update_scripts.mkdir(parents=True, exist_ok=True)
-        native_update = ROOT / "targets" / target / "skills/update-skills/scripts/update.sh"
-        shutil.copy2(native_update, update_scripts / "update.sh")
+        shutil.copy2(ROOT / "skills/update-skills/scripts/update.sh", update_scripts / "update.sh")
         for name in ("repo-root.sh", "dist-common.sh"):
             shutil.copy2(ROOT / "scripts" / name, update_scripts / name)
             file_rows.append(f"skills/update-skills/scripts/{name}")
@@ -174,11 +173,14 @@ class PreflightTests(unittest.TestCase):
         return env
 
     def check(self, target: str, overrides=None) -> str:
-        script = self.repo / f"dist/{target}/skills/check-skills/scripts/check.sh"
         env = self.env()
         env.update(overrides or {})
+        if target == "claude-code":
+            cmd = ["bash", str(self.repo / f"dist/{target}/skills/check-skills/scripts/check.sh")]
+        else:
+            cmd = [sys.executable, "-I", "-S", "-B", str(self.repo / f"dist/{target}/skills/check-skills/scripts/check_skills.py")]
         result = subprocess.run(
-            ["bash", str(script)],
+            cmd,
             check=False,
             capture_output=True,
             text=True,
@@ -271,9 +273,9 @@ class PreflightTests(unittest.TestCase):
 
     def test_update_does_not_execute_a_replaced_preflight(self) -> None:
         self.copy_file(ROOT / "scripts/update-skills.sh", "scripts/update-skills.sh")
-        checker = self.repo / "dist/codex/skills/check-skills/scripts/check.sh"
+        checker = self.repo / "dist/codex/skills/check-skills/scripts/check_skills.py"
         checker.unlink()
-        other = self.write("other-check.sh", "echo external-check-executed\n")
+        other = self.write("other-check.py", "print('external-check-executed')\n")
         checker.symlink_to(other)
         result = subprocess.run(["bash", "scripts/update-skills.sh", "--codex-runtime"],
                                 cwd=self.repo, env=self.env(), capture_output=True, text=True)
@@ -439,6 +441,50 @@ class PreflightTests(unittest.TestCase):
         self.assertIn("未リンク: agent-skills.md", out_claude_conflict)
         self.assertIn("内容とリンク先を確認する", out_claude_conflict)
         self.assertNotIn("Claude が実行できるコマンド", out_claude_conflict)
+
+    def test_check_skills_targets_tsv_validation_matches_dist_common(self):
+        import importlib.util
+
+        spec = importlib.util.spec_from_file_location("check_skills_mod", ROOT / "scripts/check_skills.py")
+        mod = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(mod)
+
+        valid_line = "codex\tcodex\t-\t.agents\tskills\tCODEX_HOME\t.codex\tagents\tCODEX_HOME\t.codex\tAGENTS.md\tmarker\n"
+        cases = [
+            ("valid", valid_line, True),
+            ("extra_column", valid_line.rstrip("\n") + "\textra\n", False),
+            ("bad_env", valid_line.replace("CODEX_HOME", "BAD_VAR", 1), False),
+            ("bad_path", valid_line.replace(".agents", "../escape", 1), False),
+            ("bad_rules_mode", valid_line.replace("\tmarker", "\tinvalid"), False),
+            ("consecutive_tabs", valid_line.replace("\t.agents\t", "\t\t.agents\t"), False),
+            ("trailing_tab", valid_line.rstrip("\n") + "\t\n", False),
+            ("duplicate_id", valid_line + valid_line.replace("\tcodex\t", "\tcodex2\t", 1), False),
+            ("duplicate_alias", valid_line + valid_line.replace("codex\t", "codex2\t", 1), False),
+            ("crlf", valid_line.replace("\n", "\r\n"), False),
+            ("embedded_cr", "codex\tcodex\t-\t.agents\tskills\tCODEX_HOME\t.codex\tagents\t-\t.cod\rex\tAGENTS.md\t-\n", False),
+            ("empty", "", False),
+        ]
+        for label, content, expect_ok in cases:
+            with self.subTest(case=label):
+                tsv = self.base / f"targets-{label}.tsv"
+                tsv.write_text(content, encoding="utf-8")
+                py_ok = mod.load_target_row(tsv, "codex") is not None
+                sh_res = subprocess.run(
+                    [
+                        "bash",
+                        "-c",
+                        f'source "{ROOT}/scripts/dist-common.sh" && dist_find_target_id "$1" codex',
+                        "_",
+                        str(tsv),
+                    ],
+                    capture_output=True,
+                    text=True,
+                    check=False,
+                )
+                sh_ok = sh_res.returncode == 0
+                self.assertEqual(py_ok, expect_ok, f"Python mismatch for {label}")
+                self.assertEqual(sh_ok, expect_ok, f"Bash mismatch for {label}")
+                self.assertEqual(py_ok, sh_ok, f"Parity mismatch for {label}")
 
 
 if __name__ == "__main__":

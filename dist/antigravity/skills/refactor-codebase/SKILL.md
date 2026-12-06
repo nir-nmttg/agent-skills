@@ -32,7 +32,7 @@ disable-model-invocation: true
 広く機械的な編集や長い確認は Root と同じ推論レベルの Gemini 4 Hydrogen に任せる。Root のモデル・推論レベルを確認できない場合は委任を開始しない。標準 Orchestrator の handoff 判定と `agent-skills hydrogen` の成否判定（`denied_actions` や権限拒否・空応答時は未完了扱い）は [Hydrogen への委任条件](references/hydrogen.md) に従う。
 
 ```bash
-agent-skills workflow start --product antigravity [--cd <dir>] [--steps 1,3] <slug>
+agent-skills workflow start [--cd <dir>] [--steps 1,3] <slug>
 agent-skills workflow resume <実行フォルダ>
 ```
 
@@ -42,10 +42,10 @@ agent-skills workflow resume <実行フォルダ>
    agent-skills workflow baseline <実行フォルダ> <変更前の確認.json>
    ```
 
-2. 工程ごとに `begin` で開始時の SHA を記録する。一工程につき一つのレビュー可能な candidate とコミットを計画し、広く機械的な変更（多数の呼び出し元の置き換え、ファイルをまたぐ抽出、宣言の大量移動など）を Hydrogen に委任する場合、標準 Orchestrator を使わないときは工程ごとの依頼を `step-<番号>.prompt.md` に書いて `agent-skills hydrogen` に `--role implement` を付けて実行する（小さく簡単な変更は Root が直接行い、工程 5 を委任した場合は移動以外の変更がないことを差分で確かめる）。
+2. 工程ごとに `begin` で開始時の SHA を記録する。一工程につき一つのレビュー可能な candidate とコミットを計画し、広く機械的な変更（多数の呼び出し元の置き換え、ファイルをまたぐ抽出、宣言の大量移動など）を Hydrogen に委任する場合、標準 Orchestrator を使わないときは工程ごとの依頼を `step-<番号>.prompt.md` に書いて `agent-skills hydrogen implement` を実行する（小さく簡単な変更は Root が直接行い、工程 5 を委任した場合は移動以外の変更がないことを差分で確かめる）。
 
    ```bash
-   agent-skills hydrogen run --role implement --root-model <選択中のRootモデル> --root-effort <Rootのeffort> --cd <対象リポジトリ> --prompt-file <実行フォルダ>/step-<番号>.prompt.md
+   agent-skills hydrogen implement --effort <Rootのeffort> --cd <対象リポジトリ> --prompt-file <実行フォルダ>/step-<番号>.prompt.md
    ```
 
 3. Root が差分を読み、今回の変更だけをステージして `candidate` で記録する。変更後の確認結果 JSON は `{"tree": "<候補のツリーID>", "checks": {...}}` の形式で保存する。

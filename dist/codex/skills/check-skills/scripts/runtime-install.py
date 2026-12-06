@@ -17,12 +17,11 @@ import stat
 import subprocess
 import sys
 
-TRUSTED_BIN_DIRS = (
-    "/opt/homebrew/bin",
-    "/usr/local/bin",
-    "/usr/bin",
-    "/bin",
-)
+HERE = Path(__file__).resolve().parent
+if str(HERE) not in sys.path:
+    sys.path.insert(0, str(HERE))
+from safe_env import TRUSTED_BIN_DIRS, is_safe_exec_dir, is_safe_executable, is_safe_owner_and_mode
+
 PYTHON_CANDIDATES = (
     "python3",
     "python3.14",
@@ -35,96 +34,6 @@ PYTHON_CANDIDATES = (
 SHEBANG_UNSAFE_RE = re.compile(r"[\s\x00-\x1f\x7f]")
 GEN_DIR_RE = re.compile(r"^g\d{6}-\d{14}-[0-9a-f]{8}$")
 STAGE_OR_CUR_RE = re.compile(r"^\.(?:stage|current)\.(\d+)\.[0-9a-f]{8}$")
-
-
-def nearest_git_root(cwd: Path) -> Path | None:
-    for candidate in (cwd, *cwd.parents):
-        if (candidate / ".git").exists():
-            return candidate
-    return None
-
-
-def _is_broad_root(candidate: Path) -> bool:
-    if candidate == candidate.parent:
-        return True
-    try:
-        home = Path.home()
-        home_resolved = home.resolve()
-        if home.is_relative_to(candidate) or home_resolved.is_relative_to(candidate):
-            return True
-    except (OSError, RuntimeError):
-        pass
-    return False
-
-
-def forbidden_workspace_roots() -> list[Path]:
-    roots: list[Path] = []
-    try:
-        cwd = Path.cwd()
-        cwd_resolved = cwd.resolve()
-        for base in (cwd, cwd_resolved):
-            if not _is_broad_root(base):
-                roots.append(base)
-            git_root = nearest_git_root(base)
-            if git_root is not None:
-                if not _is_broad_root(git_root):
-                    roots.append(git_root)
-                try:
-                    git_resolved = git_root.resolve()
-                    if not _is_broad_root(git_resolved):
-                        roots.append(git_resolved)
-                except OSError:
-                    pass
-    except OSError:
-        pass
-    return roots
-
-
-def _is_safe_owner_and_mode(st: os.stat_result, euid: int) -> bool:
-    if st.st_uid not in (0, euid):
-        return False
-    if st.st_mode & 0o002:
-        return False
-    if st.st_uid != euid and (st.st_mode & 0o020):
-        return False
-    return True
-
-
-def is_safe_exec_dir(raw_dir: str, *, check_workspace: bool = True) -> bool:
-    if not raw_dir or not raw_dir.startswith("/"):
-        return False
-    candidate = Path(raw_dir)
-    try:
-        resolved = candidate.resolve(strict=True)
-        st = os.stat(resolved)
-    except OSError:
-        return False
-    if not stat.S_ISDIR(st.st_mode) or not _is_safe_owner_and_mode(st, os.geteuid()):
-        return False
-    if check_workspace:
-        for root in forbidden_workspace_roots():
-            if candidate.is_relative_to(root) or resolved.is_relative_to(root):
-                return False
-    return True
-
-
-def is_safe_executable(path: Path, *, check_workspace: bool = False, require_trusted_dir: bool = False) -> bool:
-    if not str(path).startswith("/"):
-        return False
-    if require_trusted_dir and str(path.parent) not in TRUSTED_BIN_DIRS:
-        return False
-    if not is_safe_exec_dir(str(path.parent), check_workspace=check_workspace):
-        return False
-    try:
-        resolved = path.resolve(strict=True)
-        st = os.stat(resolved)
-    except OSError:
-        return False
-    if not stat.S_ISREG(st.st_mode):
-        return False
-    if not os.access(path, os.X_OK):
-        return False
-    return _is_safe_owner_and_mode(st, os.geteuid())
 
 
 def probe_python39(candidate: Path, *, require_trusted_dir: bool = True) -> bool:
@@ -479,10 +388,12 @@ def cmd_stage(args: argparse.Namespace) -> int:
 
         stage_dir = runtime_root_resolved / f".stage.{owner_pid}.{secrets.token_hex(4)}"
         stage_dir.mkdir(parents=True, exist_ok=False)
+        stage_dir.chmod(0o755)
         try:
             commit = git_commit_or_archive(checkout)
             dist_dst = stage_dir / "dist"
             dist_dst.mkdir(parents=True, exist_ok=True)
+            dist_dst.chmod(0o755)
             shutil.copyfile(checkout / "dist/targets.tsv", dist_dst / "targets.tsv")
             shutil.copyfile(checkout / "dist/cli-targets.txt", dist_dst / "cli-targets.txt")
 
@@ -512,9 +423,13 @@ def cmd_stage(args: argparse.Namespace) -> int:
 
             bin_dir = stage_dir / "bin"
             bin_dir.mkdir(parents=True, exist_ok=True)
+            bin_dir.chmod(0o755)
             dispatch_dst = bin_dir / "dispatch.py"
             shutil.copyfile(checkout / "scripts/agent-skills-dispatch.py", dispatch_dst)
             dispatch_dst.chmod(0o644)
+            safe_env_dst = bin_dir / "safe_env.py"
+            shutil.copyfile(checkout / "scripts/safe_env.py", safe_env_dst)
+            safe_env_dst.chmod(0o644)
 
             aliases = load_targets_aliases(checkout / "dist/targets.tsv")
             config_obj = {
@@ -526,14 +441,15 @@ def cmd_stage(args: argparse.Namespace) -> int:
                 "generation_id": gen_id,
                 "commit": commit,
                 "cli_products": sorted(cli_targets),
-                "installed_products": sorted(products_meta.keys()),
-                "latest_product": latest_product,
+                "installed_product": latest_product,
                 "aliases": {p: aliases.get(p, p) for p in cli_targets},
             }
-            (bin_dir / "config.json").write_text(
+            config_dst = bin_dir / "config.json"
+            config_dst.write_text(
                 json.dumps(config_obj, ensure_ascii=False, indent=2) + "\n",
                 encoding="utf-8",
             )
+            config_dst.chmod(0o644)
 
             launcher_text = render_launcher(
                 checkout / "scripts/agent-skills.in",
@@ -989,11 +905,30 @@ def _diagnose_impl(args: argparse.Namespace) -> int:
             if not owner_matches:
                 issues.append(f"別 checkout のランタイムです（登録先: `{owner_path}` / 現在: `{checkout}`）。")
 
-        # ランチャー・ディスパッチャ・設定の実在と非 symlink を確認
-        for rel_bin in ("bin/agent-skills", "bin/dispatch.py", "bin/config.json"):
+        # ランチャー・ディスパッチャ・共通ヘルパー・設定の実在と非 symlink・所有者/権限を確認
+        euid = os.geteuid()
+        bin_dir_snap = active_dir / "bin"
+        try:
+            bin_st = os.lstat(bin_dir_snap)
+            if (
+                stat.S_ISLNK(bin_st.st_mode)
+                or not stat.S_ISDIR(bin_st.st_mode)
+                or not is_safe_owner_and_mode(bin_st, euid, allow_owner_group_write=False)
+            ):
+                issues.append(f"スナップショット権限異常: `bin/` の所有者または権限が安全ではありません（`scripts/link-skills.sh --{alias}` で再構築してください）。")
+        except OSError:
+            issues.append(f"スナップショット破損: `bin/` が見つかりません（`scripts/link-skills.sh --{alias}` で再構築してください）。")
+        for rel_bin in ("bin/agent-skills", "bin/dispatch.py", "bin/safe_env.py", "bin/config.json"):
             bin_file = active_dir / rel_bin
-            if bin_file.is_symlink() or not bin_file.is_file():
+            try:
+                st = os.lstat(bin_file)
+            except OSError:
                 issues.append(f"スナップショット破損: `{rel_bin}` が見つかりません（`scripts/link-skills.sh --{alias}` で再構築してください）。")
+                continue
+            if stat.S_ISLNK(st.st_mode) or not stat.S_ISREG(st.st_mode):
+                issues.append(f"スナップショット破損: `{rel_bin}` が通常ファイルではありません（`scripts/link-skills.sh --{alias}` で再構築してください）。")
+            elif not is_safe_owner_and_mode(st, euid, allow_owner_group_write=False):
+                issues.append(f"スナップショット権限異常: `{rel_bin}` の所有者または権限が安全ではありません（`scripts/link-skills.sh --{alias}` で再構築してください）。")
 
         config_path = active_dir / "bin/config.json"
         if config_path.is_file() and not config_path.is_symlink():
@@ -1001,6 +936,23 @@ def _diagnose_impl(args: argparse.Namespace) -> int:
                 cfg = json.loads(config_path.read_text(encoding="utf-8"))
                 if not isinstance(cfg, dict):
                     raise ValueError("config.json がオブジェクトではありません")
+                installed_prod = cfg.get("installed_product")
+                cli_prods = cfg.get("cli_products") if isinstance(cfg.get("cli_products"), list) else []
+                meta_products = meta.get("products", {}) if isinstance(meta.get("products"), dict) else {}
+                if not isinstance(installed_prod, str) or not installed_prod:
+                    issues.append(f"旧形式のランタイム設定です（`scripts/link-skills.sh --{alias}` で再同期してください）。")
+                elif (
+                    installed_prod != product
+                    or installed_prod not in cli_prods
+                    or installed_prod not in meta_products
+                    or (active_dir / "dist").is_symlink()
+                    or (active_dir / "dist" / installed_prod).is_symlink()
+                    or not (active_dir / "dist" / installed_prod).is_dir()
+                ):
+                    issues.append(
+                        f"ランタイム設定不整合: `installed_product`（`{installed_prod}`）が配置済み製品（`{product}`）と一致しません"
+                        f"（`scripts/link-skills.sh --{alias}` で再同期してください）。"
+                    )
                 py_bin = cfg.get("python_bin", "")
                 sh_bin = cfg.get("bash_bin", "")
                 if not isinstance(py_bin, str) or not py_bin or not probe_python39(Path(py_bin), require_trusted_dir=True):

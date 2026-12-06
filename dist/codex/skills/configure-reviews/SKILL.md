@@ -25,15 +25,16 @@ description: "ログイン済み CLI の自動設定や応答確認をもとに�
 専用 CLI `agent-skills` を使って実行する。
 
 ```bash
-agent-skills configure-reviews show codex
-agent-skills configure-reviews auto codex
-agent-skills probe-reviews codex
-agent-skills configure-reviews save codex --plan <設計担当名...> --diff <差分担当名...>
-agent-skills configure-reviews reset codex
+agent-skills configure-reviews show
+agent-skills configure-reviews auto
+agent-skills configure-reviews probe
+agent-skills configure-reviews save --team <担当名...>
+agent-skills configure-reviews save --plan <設計担当名...> --diff <差分担当名...>
+agent-skills configure-reviews reset
 ```
 
 接続確認の推論レベルは Root から自動取得する。別途現在の値が分かる場合は `--effort <level>` を指定できる。
 
 `needs_agent` の担当は Codex のサブエージェントで確認する。`astra-reviewer` を指定し、`reasoning_effort` は Root に合わせる。入力はこのスキルの `assets/probe.md` の絶対パスだけとし、そのファイルだけを読んで回答するよう伝える。`OMNI_REVIEW_OK` と応答した担当を利用可能とする。
 
-以下はネットワーク・認証・ホーム配下の設定・Git 一時領域へのアクセスが必要なため、サンドボックス外（ホスト）で実行する: `agent-skills configure-reviews`・`agent-skills probe-reviews`
+以下はネットワーク・認証・ホーム配下の設定・Git 一時領域へのアクセスが必要なため、サンドボックス外（ホスト）で実行する: `agent-skills configure-reviews`

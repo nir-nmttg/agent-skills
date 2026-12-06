@@ -1,0 +1,659 @@
+#!/usr/bin/env python3
+"""導入済み製品のスキル配布・リンク・レビュー担当・専用 CLI 状態を読み取り専用で診断する（Python 3.9 互換）。"""
+from __future__ import annotations
+
+import argparse
+import json
+import os
+from pathlib import Path
+import re
+import shutil
+import subprocess
+import sys
+from tempfile import TemporaryDirectory
+
+HERE = Path(__file__).resolve().parent
+if str(HERE) not in sys.path:
+    sys.path.insert(0, str(HERE))
+from agy_client import query_agy_models, strip_ansi
+from review_config import PRODUCTS, read_config
+from review_providers import EFFORTS, cli_login_state, get_agy_availability, resolve_agy, reviewer_model
+from safe_env import clean_child_env
+
+SAFE_ID_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]*$")
+TARGET_ENV_RE = re.compile(r"^[A-Z][A-Z0-9_]*_(HOME|CONFIG_DIR)$")
+TARGET_PATH_RE = re.compile(r"^\.?[a-z][a-z0-9-]*(/\.?[a-z][a-z0-9-]*)*$")
+TARGET_RULES_SUBDIR_RE = re.compile(r"^\.?[A-Za-z0-9][A-Za-z0-9_.-]*(/\.?[A-Za-z0-9][A-Za-z0-9_.-]*)*$")
+
+
+def resolve_repo_root() -> Path:
+    for parent in (HERE, *HERE.parents):
+        marker = parent / ".agent-skills-root"
+        if marker.is_file() and not marker.is_symlink():
+            return parent
+        pointer = parent / ".agent-skills-checkout"
+        if pointer.is_file() and not pointer.is_symlink():
+            lines = pointer.read_text(encoding="utf-8").splitlines()
+            if not lines or not lines[0].strip():
+                raise ValueError("スキル集の参照先が空です。メイン checkout から再リンクしてください")
+            target = Path(lines[0].strip())
+            if not target.is_absolute() or not target.is_dir():
+                raise ValueError(f"スキル集のメイン checkout が見つかりません: {target}")
+            resolved = target.resolve()
+            t_marker = resolved / ".agent-skills-root"
+            if t_marker.is_symlink() or not t_marker.is_file():
+                raise ValueError(f"スキル集のルートを確認できません: {resolved}")
+            return resolved
+    raise ValueError("スキル集のルートが見つかりません。メイン checkout からリンクしてください")
+
+
+def detect_product_from_path() -> str | None:
+    # dist/<product>/skills/check-skills/scripts/check_skills.py
+    if len(HERE.parents) >= 3 and HERE.parent.name == "check-skills" and HERE.parents[1].name == "skills":
+        candidate = HERE.parents[2].name
+        if candidate in PRODUCTS:
+            return candidate
+    return None
+
+
+def resolve_target_product(explicit: str | None) -> str:
+    path_product = detect_product_from_path()
+    env_product = os.environ.get("AGENT_SKILLS_PRODUCT") or ""
+    if explicit:
+        if path_product and explicit != path_product:
+            raise ValueError(f"配置先製品（{path_product}）と指定製品（{explicit}）が一致しません")
+        return explicit
+    if path_product:
+        if env_product and env_product != path_product:
+            raise ValueError(f"配置先製品（{path_product}）と環境変数 AGENT_SKILLS_PRODUCT（{env_product}）が一致しません")
+        return path_product
+    if env_product in PRODUCTS:
+        return env_product
+    raise ValueError(f"対象製品を特定できません。--product で指定してください（候補: {', '.join(PRODUCTS)}）")
+
+
+def _parse_targets_tsv(targets_tsv: Path) -> list[dict[str, str]] | None:
+    if not targets_tsv.is_file() or targets_tsv.is_symlink():
+        return None
+    raw = targets_tsv.read_bytes().decode("utf-8")
+    if "\r" in raw:
+        print(f"エラー: {targets_tsv} に不正な改行コード（CR）が含まれています。", file=sys.stderr)
+        return None
+    rows: list[dict[str, str]] = []
+    seen_ids: set[str] = set()
+    seen_aliases: set[str] = set()
+    for line in raw.split("\n"):
+        if not line:
+            continue
+        cols = line.split("\t")
+        if any(col == "" for col in cols):
+            print(f"エラー: {targets_tsv} に空の列があります。", file=sys.stderr)
+            return None
+        if len(cols) < 8 or len(cols) > 12:
+            print(f"エラー: {targets_tsv} の列数が不正です。", file=sys.stderr)
+            return None
+        while len(cols) < 12:
+            cols.append("-")
+        tid, alias, se, sd, ss, ae, ad, ass, re_env, rd, rs, rm = cols
+        valid = (
+            bool(SAFE_ID_RE.fullmatch(tid))
+            and bool(SAFE_ID_RE.fullmatch(alias))
+            and (se == "-" or bool(TARGET_ENV_RE.fullmatch(se)))
+            and (ae == "-" or bool(TARGET_ENV_RE.fullmatch(ae)))
+            and (re_env == "-" or bool(TARGET_ENV_RE.fullmatch(re_env)))
+            and bool(TARGET_PATH_RE.fullmatch(sd))
+            and bool(TARGET_PATH_RE.fullmatch(ss))
+            and bool(TARGET_PATH_RE.fullmatch(ad))
+            and bool(TARGET_PATH_RE.fullmatch(ass))
+            and (
+                rm == "-"
+                or (
+                    rm in ("link", "marker")
+                    and bool(TARGET_PATH_RE.fullmatch(rd))
+                    and bool(TARGET_RULES_SUBDIR_RE.fullmatch(rs))
+                )
+            )
+        )
+        if not valid:
+            print(f"エラー: {targets_tsv} に不正な target 設定があります。", file=sys.stderr)
+            return None
+        if tid in seen_ids or alias in seen_aliases:
+            print(f"エラー: {targets_tsv} に重複した target 設定があります。", file=sys.stderr)
+            return None
+        seen_ids.add(tid)
+        seen_aliases.add(alias)
+        rows.append(
+            {
+                "id": tid,
+                "alias": alias,
+                "skills_env": se,
+                "skills_default": sd,
+                "skills_subdir": ss,
+                "agents_env": ae,
+                "agents_default": ad,
+                "agents_subdir": ass,
+                "rules_env": re_env,
+                "rules_default": rd,
+                "rules_subdir": rs,
+                "rules_mode": rm,
+            }
+        )
+    if not rows:
+        print(f"エラー: {targets_tsv} に配布先がありません。", file=sys.stderr)
+        return None
+    return rows
+
+
+def load_target_row(targets_tsv: Path, target_id: str) -> dict[str, str] | None:
+    rows = _parse_targets_tsv(targets_tsv)
+    if rows is None:
+        return None
+    for row in rows:
+        if row["id"] == target_id:
+            return row
+    return None
+
+
+def resolve_destination(env_name: str, default_rel: str, subdir: str) -> Path | None:
+    if env_name != "-" and os.environ.get(env_name):
+        base = os.environ[env_name].rstrip("/")
+    elif os.environ.get("HOME"):
+        base = os.environ["HOME"].rstrip("/") + "/" + default_rel
+    else:
+        return None
+    return Path(f"{base}/{subdir}")
+
+
+def resolve_runtime_and_bin() -> tuple[Path, Path] | None:
+    home = os.environ.get("HOME", "").rstrip("/")
+    xdg_data = os.environ.get("XDG_DATA_HOME", "").rstrip("/")
+    bin_env = os.environ.get("AGENT_SKILLS_BIN_DIR", "").rstrip("/")
+    if xdg_data:
+        runtime_root = Path(f"{xdg_data}/agent-skills/runtime")
+    elif home:
+        runtime_root = Path(f"{home}/.local/share/agent-skills/runtime")
+    else:
+        return None
+    if bin_env:
+        bin_dir = Path(bin_env)
+    elif home:
+        bin_dir = Path(f"{home}/.local/bin")
+    else:
+        return None
+    return runtime_root, bin_dir
+
+
+def is_safe_rel_path(rel: str) -> bool:
+    if not rel or rel.startswith("/") or "\t" in rel or "\r" in rel or "\0" in rel:
+        return False
+    parts = Path(rel).parts
+    return bool(parts) and all(part not in ("", ".", "..") for part in parts)
+
+
+def package_entries(repo_root: Path, target_id: str) -> list[tuple[str, str]] | None:
+    dist_dir = repo_root / "dist"
+    base = dist_dir / target_id
+    manifest = base / "files.txt"
+    if dist_dir.is_symlink() or base.is_symlink() or manifest.is_symlink() or not manifest.is_file() or manifest.stat().st_size == 0:
+        print(f"{target_id} の配布目録を取得してください: dist/{target_id}/files.txt", file=sys.stderr)
+        return None
+
+    tracked: list[str] | None = None
+    if (repo_root / ".git").exists() and shutil.which("git"):
+        res = subprocess.run(
+            ["git", "-C", str(repo_root), "ls-files", "-z"],
+            env=clean_child_env(),
+            capture_output=True,
+            check=False,
+        )
+        if res.returncode == 0:
+            all_tracked = {os.fsdecode(item) for item in res.stdout.split(b"\0") if item}
+            if f"dist/{target_id}/files.txt" not in all_tracked:
+                print(f"{target_id} の配布目録を取得してください: dist/{target_id}/files.txt", file=sys.stderr)
+                return None
+            prefix = f"dist/{target_id}/"
+            tracked = sorted(
+                path[len(prefix) :]
+                for path in all_tracked
+                if path.startswith((prefix + "skills/", prefix + "agents/", prefix + "rules/"))
+            )
+
+    expected = tracked if tracked is not None else sorted(
+        line for line in manifest.read_text(encoding="utf-8").splitlines() if line
+    )
+
+    actual: list[str] = []
+    for folder in ("skills", "agents", "rules"):
+        root_sub = base / folder
+        if root_sub.is_symlink():
+            actual.append(folder)
+            continue
+        if not root_sub.exists():
+            continue
+        for walk_root, dirs, files in os.walk(root_sub, followlinks=False):
+            walk_path = Path(walk_root)
+            for dirname in list(dirs):
+                if (walk_path / dirname).is_symlink():
+                    actual.append((walk_path / dirname).relative_to(base).as_posix())
+                    dirs.remove(dirname)
+            for filename in files:
+                actual.append((walk_path / filename).relative_to(base).as_posix())
+    actual.sort()
+
+    if not expected or expected != actual:
+        print(f"{target_id} の配布ファイルが不足しているか、配布外のファイルがあります。", file=sys.stderr)
+        return None
+
+    entries: list[tuple[str, str]] = []
+    has_skill = False
+    for rel in expected:
+        if not is_safe_rel_path(rel):
+            print(f"不正な配布パス: {rel}", file=sys.stderr)
+            return None
+        full = base / rel
+        if full.is_symlink() or not full.is_file() or not os.access(full, os.R_OK):
+            print(f"製品の配布物が不足しています: dist/{target_id}/{rel}", file=sys.stderr)
+            return None
+        parts = Path(rel).parts
+        if len(parts) == 3 and parts[0] == "skills" and parts[2] == "SKILL.md":
+            if not SAFE_ID_RE.fullmatch(parts[1]):
+                return None
+            has_skill = True
+            entries.append(("skills", parts[1]))
+        elif len(parts) == 2 and parts[0] == "agents":
+            if not SAFE_ID_RE.fullmatch(parts[1]):
+                return None
+            entries.append(("agents", parts[1]))
+        elif len(parts) == 2 and parts[0] == "rules":
+            if not SAFE_ID_RE.fullmatch(parts[1]):
+                return None
+            entries.append(("rules", parts[1]))
+        elif parts[0] != "skills":
+            print(f"不正な配布パス: {rel}", file=sys.stderr)
+            return None
+
+    if not has_skill:
+        print(f"{target_id} の配布物に SKILL.md がありません。", file=sys.stderr)
+        return None
+    return entries
+
+
+def is_apple_xcrun_git(git_path: str) -> bool:
+    if not git_path:
+        return False
+    try:
+        os_name = subprocess.run(["uname", "-s"], env=clean_child_env(), capture_output=True, text=True, check=False).stdout.strip()
+    except OSError:
+        os_name = ""
+    if os_name != "Darwin":
+        return False
+    if git_path == "/usr/bin/git":
+        return True
+    try:
+        return os.path.samefile(git_path, "/usr/bin/git")
+    except OSError:
+        return False
+
+
+def link_status(dest: Path, source: Path, *, linked_label: str = "✅ リンク済み") -> str:
+    if dest.is_symlink():
+        try:
+            if os.path.samefile(dest, source):
+                return linked_label
+        except OSError:
+            pass
+        return "⚠️ 同名の項目を確認"
+    if dest.exists():
+        return "⚠️ 同名の項目を確認"
+    return "未リンク"
+
+
+def print_review_diagnostics(product: str) -> None:
+    print("\n**現在のレビュー担当**\n")
+    try:
+        config = read_config(product)
+    except (ValueError, OSError) as error:
+        print(f"設定を確認できません: {error}")
+        return
+    print("設計: " + "・".join(config["plan"]))
+    print("実装・設計適合: " + "・".join(config["diff"]))
+    names = list(dict.fromkeys(config["plan"] + config["diff"]))
+    routes = {name: reviewer_model(name, product) for name in names}
+    providers = {provider for provider, _ in routes.values()}
+    login_map = {
+        "not_installed": "CLI が見つかりません",
+        "logged_in": "ログイン済み",
+        "needs_login": "未ログインまたは確認できません",
+        "unknown": "ログイン状態を確認できません",
+    }
+    checks = {
+        provider: login_map[cli_login_state(provider)[0]]
+        for provider in sorted(providers & {"codex", "claude"})
+    }
+    available: set[str] = set()
+    agy_error = ""
+    if "agy" in providers:
+        with TemporaryDirectory(prefix="preflight-models-") as directory:
+            available, agy_error = get_agy_availability(resolve_agy(), names, Path(directory), product)
+    for name, (provider, model) in routes.items():
+        if provider == "agy":
+            levels = [level for level in EFFORTS if f"{model}-{level}" in available]
+            state = f"モデル一覧に掲載（対応: {'/'.join(levels)}）" if levels else agy_error or "モデル一覧にありません"
+        elif provider == "agent":
+            if product == "claude-code":
+                state = f"Claude Code の Agent 一覧で {name}-reviewer を確認"
+            else:
+                state = f"Codex のサブエージェント一覧で {name}-reviewer を確認"
+        else:
+            state = checks[provider]
+        print(f"- {name} ({provider}, {model}): {state}")
+    print("実際の応答は configure-reviews で確認できます。")
+
+
+def print_runtime_diagnostics(product: str, repo_root: Path, alias: str) -> None:
+    resolved = resolve_runtime_and_bin()
+    if resolved is None:
+        print("\n### 専用 CLI (`agent-skills`)\n")
+        print("- 状態: ⚠️ 要確認（HOME または XDG_DATA_HOME / AGENT_SKILLS_BIN_DIR が未設定のため診断できません）")
+        return
+    runtime_root, bin_dir = resolved
+    installer = HERE / "runtime-install.py"
+    if installer.is_symlink() or not installer.is_file():
+        print("\n### 専用 CLI (`agent-skills`)\n")
+        print("- 状態: ⚠️ 要確認（`runtime-install.py` が見つからないため診断できません）")
+        return
+    res = subprocess.run(
+        [
+            sys.executable, "-I", "-S", "-B", "--", str(installer), "diagnose",
+            "--product", product,
+            "--checkout", str(repo_root),
+            "--runtime-root", str(runtime_root),
+            "--bin-dir", str(bin_dir),
+            "--alias", alias,
+        ],
+        capture_output=True,
+        text=True,
+        errors="replace",
+        check=False,
+    )
+    if res.stdout:
+        print(res.stdout, end="" if res.stdout.endswith("\n") else "\n")
+    elif res.stderr:
+        print(res.stderr, end="" if res.stderr.endswith("\n") else "\n")
+
+
+def real_skill_path(raw_path: str) -> Path:
+    path = Path(raw_path).expanduser()
+    if not path.is_absolute():
+        path = Path.cwd() / path
+    if path.name == "SKILL.md":
+        path = path.parent
+    return path.resolve()
+
+
+def query_antigravity_skills(agy: str, skills_root: Path, skill_names: list[str]) -> tuple[dict[str, str] | None, str]:
+    try:
+        ver_res = subprocess.run([agy, "--version"], env=clean_child_env(), capture_output=True, text=True, errors="replace", timeout=30, check=False)
+    except (OSError, subprocess.TimeoutExpired):
+        return None, "`agy` 1.5.14 以降を確認できないため、Antigravity の採用元と呼び出し区分は未確認です。"
+    ver_match = re.search(r"([0-9]+\.[0-9]+\.[0-9]+)", ver_res.stdout or "")
+    if not ver_match:
+        return None, "`agy` 1.5.14 以降を確認できないため、Antigravity の採用元と呼び出し区分は未確認です。"
+    parts = tuple(int(part) for part in ver_match.group(1).split("."))
+    if parts < (1, 5, 14):
+        return None, "`agy` 1.5.14 以降を確認できないため、Antigravity の採用元と呼び出し区分は未確認です。"
+
+    try:
+        res = subprocess.run(
+            [agy, "-p", "/skills", "--output-format", "json", "--settings", '{"disableSlashCommands":false}'],
+            env=clean_child_env(),
+            capture_output=True,
+            timeout=30,
+            check=False,
+        )
+    except (OSError, subprocess.TimeoutExpired):
+        return None, "`/skills` を読み取れなかったため、採用元と呼び出し区分は未確認です。"
+    if res.returncode != 0:
+        return None, "`/skills` を読み取れなかったため、採用元と呼び出し区分は未確認です。"
+    try:
+        skills = json.loads(res.stdout.decode("utf-8"))["command"]["data"]["skills"]
+    except (UnicodeDecodeError, json.JSONDecodeError, TypeError, KeyError):
+        return None, "CLI の応答に command.data.skills がないため、採用元は未確認です。"
+    if not isinstance(skills, list):
+        return None, "CLI の skills 一覧が不正なため、採用元は未確認です。"
+
+    statuses: dict[str, str] = {}
+    for name in sorted(skill_names):
+        try:
+            expected_path = (skills_root / name).resolve()
+            parts = (expected_path / "SKILL.md").read_text(encoding="utf-8").split("---", 2)
+            if len(parts) < 3:
+                raise ValueError("frontmatter なし")
+            frontmatter = parts[1]
+            expected_invocable = "disable-model-invocation: true" not in frontmatter
+        except (OSError, UnicodeDecodeError, ValueError, RuntimeError):
+            statuses[name] = "⚠️ 配布定義を確認できません"
+            continue
+        matches = [entry for entry in skills if isinstance(entry, dict) and entry.get("name") == name]
+        if not matches:
+            statuses[name] = "未検出（Antigravity の一覧にありません）"
+        elif len(matches) > 1:
+            statuses[name] = f"⚠️ 同名競合（一覧に {len(matches)} 件）"
+        else:
+            entry = matches[0]
+            try:
+                actual_path = real_skill_path(entry["path"]) if isinstance(entry.get("path"), str) else None
+            except (OSError, ValueError, RuntimeError):
+                actual_path = None
+            invocable = entry.get("model_invocable")
+            path_matches = actual_path == expected_path
+            mode_matches = isinstance(invocable, bool) and invocable == expected_invocable
+            if path_matches and mode_matches:
+                statuses[name] = "✅ 採用元・呼び出し区分が一致"
+            else:
+                problems: list[str] = []
+                if not path_matches:
+                    problems.append(f"採用元 `{actual_path or '未確認'}`")
+                if not mode_matches:
+                    problems.append("呼び出し区分が配布定義と不一致または未確認")
+                statuses[name] = "⚠️ 同名競合 / " + "; ".join(problems)
+    return statuses, ""
+
+
+def check_antigravity(repo_root: Path, row: dict[str, str], entries: list[tuple[str, str]]) -> int:
+    print("**Antigravity スキルの基本確認**\n")
+    skills_link = resolve_destination(row["skills_env"], row["skills_default"], row["skills_subdir"])
+    if skills_link is None:
+        print("Antigravity のスキル導入先を解決できません。", file=sys.stderr)
+        return 1
+    print(f"対象: `dist/{row['id']}/skills` / global skills: `{skills_link}`\n")
+
+    git_path = shutil.which("git") or ""
+    if not git_path:
+        print("Git: ❌ 未導入（`brew install git` 等で導入してください）\n")
+    elif is_apple_xcrun_git(git_path):
+        print(f"Git: ⚠️ `{git_path}`（Apple xcrun シム。サンドボックス内で `xcrun_db` エラーが出やすいため、`brew install git` で Homebrew 版を導入し `PATH` で `/usr/bin` より前に配置することを推奨）\n")
+    else:
+        print(f"Git: ✅ `{git_path}`\n")
+
+    skill_names = [name for kind, name in entries if kind == "skills"]
+    agy = resolve_agy()
+    adopted_map: dict[str, str] | None = None
+    adopted_note = ""
+    model_list: str | None = None
+    if agy:
+        state, models_out, _, _ = query_agy_models(agy, timeout=30)
+        if state == "ok":
+            model_list = strip_ansi(models_out).strip()
+        adopted_map, adopted_note = query_antigravity_skills(agy, repo_root / "dist" / row["id"] / "skills", skill_names)
+
+    if adopted_map is not None:
+        print("| スキル | 既定位置のリンク | Antigravity の採用状態 |")
+        print("| --- | --- | --- |")
+        for name in skill_names:
+            src = repo_root / "dist" / row["id"] / "skills" / name
+            lstat = link_status(skills_link / name, src, linked_label="✅ 配布先へリンク済み")
+            print(f"| {name} | {lstat} | {adopted_map.get(name, '未確認')} |")
+    else:
+        print("| スキル | 既定位置のリンク |")
+        print("| --- | --- |")
+        for name in skill_names:
+            src = repo_root / "dist" / row["id"] / "skills" / name
+            lstat = link_status(skills_link / name, src, linked_label="✅ 配布先へリンク済み")
+            print(f"| {name} | {lstat} |")
+
+    rule_names = [name for kind, name in entries if kind == "rules"]
+    if row["rules_mode"] == "link" and rule_names:
+        rules_link = resolve_destination(row["rules_env"], row["rules_default"], row["rules_subdir"])
+        if rules_link is None:
+            print("Antigravity のルール導入先を解決できません。", file=sys.stderr)
+            return 1
+        print(f"\nglobal rules: `{rules_link}`\n")
+        print("| ルール | 既定位置のリンク |")
+        print("| --- | --- |")
+        for name in rule_names:
+            src = repo_root / "dist" / row["id"] / "rules" / name
+            print(f"| {name} | {link_status(rules_link / name, src, linked_label='✅ 配布先へリンク済み')} |")
+
+    if not agy:
+        print("\n`agy` CLI は PATH と `~/.local/bin/agy` に見つかりません。モデル一覧と Antigravity の採用状態は未確認です。")
+    else:
+        print("\n### Antigravity CLI\n")
+        print(f"使用する CLI: `{agy}`")
+        if model_list is not None:
+            print("`agy models` に表示されたモデル:\n")
+            print("```text")
+            print(model_list)
+            print("```")
+        else:
+            print("`agy models` でモデル一覧を確認できませんでした。")
+        if adopted_note:
+            print(f"\n{adopted_note}")
+        print("\nモデルの実行権限・実行環境・本体 workflow の動作は未確認です。モデル実行やレビューは行っていません。")
+
+    print_review_diagnostics("antigravity")
+    print_runtime_diagnostics("antigravity", repo_root, row["alias"])
+    return 0
+
+
+def codex_rule_status(source: Path, dest: Path) -> str:
+    helper = HERE / "configure-rules.py"
+    if helper.is_file() and not helper.is_symlink():
+        res = subprocess.run(
+            [sys.executable, "-I", "-S", "-B", "--", str(helper), "--status", str(source), str(dest)],
+            capture_output=True,
+            text=True,
+            errors="replace",
+            check=False,
+        )
+        status = res.stdout.strip() if res.returncode == 0 else "unreadable"
+        return {
+            "linked": "✅ リンク済み",
+            "synced": "✅ マーカー同期済み",
+            "outdated": "⚠️ ルール未同期（--rules で更新）",
+            "invalid": "⚠️ マーカー不正",
+            "other-link": "⚠️ 同名の項目を確認",
+            "not-regular": "⚠️ 同名の項目を確認",
+            "missing": "未リンク",
+        }.get(status, "⚠️ 要確認")
+    return link_status(dest, source)
+
+
+def check_codex(repo_root: Path, row: dict[str, str], entries: list[tuple[str, str]]) -> int:
+    print("**Codex 配布スキルの基本確認**\n")
+    skills_link = resolve_destination(row["skills_env"], row["skills_default"], row["skills_subdir"])
+    agents_link = resolve_destination(row["agents_env"], row["agents_default"], row["agents_subdir"])
+    rules_link = (
+        resolve_destination(row["rules_env"], row["rules_default"], row["rules_subdir"])
+        if row["rules_mode"] != "-"
+        else None
+    )
+    if skills_link is None or agents_link is None:
+        print("Codex の導入先を解決できません。", file=sys.stderr)
+        return 1
+
+    print(f"対象: `dist/{row['id']}/skills`\n")
+    git_path = shutil.which("git") or ""
+    if not git_path:
+        git_status = "未導入"
+    elif is_apple_xcrun_git(git_path):
+        git_status = f"⚠️ {git_path}（Apple xcrun シム。サンドボックス内で `xcrun_db` エラーが出やすいため、`brew install git` で Homebrew 版を導入し `PATH` で `/usr/bin` より前に配置することを推奨）"
+    else:
+        git_status = git_path
+    py_ver = f"{sys.version_info.major}.{sys.version_info.minor}.{sys.version_info.micro}"
+    print("| コマンド | 確認結果 |")
+    print("| --- | --- |")
+    print(f"| Python | {py_ver} |")
+    print(f"| Git | {git_status} |\n")
+
+    print("| 種類 | 名前 | 配布定義 | ユーザー用リンク |")
+    print("| --- | --- | --- | --- |")
+    for kind, name in entries:
+        src = repo_root / "dist" / row["id"] / kind / name
+        if kind == "skills":
+            definition = "SKILL.md・openai.yaml" if (src / "agents/openai.yaml").is_file() else "SKILL.md"
+            status = link_status(skills_link / name, src)
+        elif kind == "rules":
+            if row["rules_mode"] == "-" or rules_link is None:
+                continue
+            if row["rules_mode"] == "marker":
+                definition = "AGENTS.md"
+                status = codex_rule_status(src, rules_link)
+            else:
+                definition = "rule"
+                status = link_status(rules_link / name, src)
+        else:
+            definition = "agent"
+            status = link_status(agents_link / name, src)
+        print(f"| {kind} | {name} | {definition} | {status} |")
+
+    print(
+        f"\nリンクを反映する場合はメイン checkout で `scripts/link-skills.sh --{row['alias']}` を実行してください"
+        "（既存の通常ファイル `~/.codex/AGENTS.md` を同期する場合は `--rules` を併用し、実行すると他製品の自管理リンクは解除されます）。"
+    )
+    print_review_diagnostics("codex")
+    print_runtime_diagnostics("codex", repo_root, row["alias"])
+    return 0
+
+
+def main(argv: list[str]) -> int:
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--product", choices=PRODUCTS, help="対象製品（省略時は配置先または環境変数から自動解決）")
+    parser.add_argument("--reviews-only", action="store_true", help="現在のレビュー担当と経路のみを診断する")
+    args = parser.parse_args(argv)
+
+    try:
+        product = resolve_target_product(args.product)
+    except ValueError as error:
+        print(f"エラー: {error}", file=sys.stderr)
+        return 2
+
+    if args.reviews_only:
+        print_review_diagnostics(product)
+        return 0
+
+    try:
+        repo_root = resolve_repo_root()
+    except ValueError as error:
+        print(f"エラー: {error}", file=sys.stderr)
+        return 1
+
+    row = load_target_row(repo_root / "dist/targets.tsv", product)
+    if row is None:
+        print(f"{product} の登録情報がありません。", file=sys.stderr)
+        return 1
+    entries = package_entries(repo_root, row["id"])
+    if entries is None:
+        print("配布物が不足しています。上記の診断を確認してください。")
+        return 0
+
+    if product == "antigravity":
+        return check_antigravity(repo_root, row, entries)
+    if product == "codex":
+        return check_codex(repo_root, row, entries)
+    print_review_diagnostics(product)
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv[1:]))

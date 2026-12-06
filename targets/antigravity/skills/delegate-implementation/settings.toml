@@ -1,4 +1,5 @@
 description = "要件・変更範囲・確認方法が決まった実装や文書編集を、Root と同じ推論レベルの Hydrogen に任せる。独立した変更は worktree ごとに並行して進める。"
+shared_scripts = ["safe_env.py", "agy_client.py"]
 target_scripts = ["run_hydrogen.py"]
 target_references = ["hydrogen.md"]
 host_commands = ["scripts/run_hydrogen.py"]
