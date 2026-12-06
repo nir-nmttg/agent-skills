@@ -17,7 +17,7 @@ agent-skills workflow resume <実行フォルダ>
 
 3. 変更したパスだけを `git add -- <変更したパス>` でステージし、`candidate` で候補を記録して影響範囲を確認する。確認結果 JSON は `{"tree": "<候補のツリーID>", "checks": {...}}` の形式で保存する。
 
-4. 変更にレビュー対象が含まれる場合は `review-changes` を `--uncommitted --source-head <工程のstart_head> --candidate-tree <candidate.tree>` で実行し、`$configure-reviews` の保存設定（未設定時は Sol）の担当全員の完了を確認する。
+4. 変更にレビュー対象が含まれる場合は `review-changes` を `--uncommitted --source-head <工程のstart_head> --candidate-tree <candidate.tree>` で実行し、`$configure-reviews` の保存設定（未設定時は Astra）の担当全員の完了を確認する。
 
 5. `ready` で検証結果とレビュー実行フォルダを照合し、確認済みのパスだけを明示してコミットし、`resume` で記録を確定する。工程を保留する場合は作業ツリーを clean にして `defer` を使う。
 

@@ -652,8 +652,8 @@ raise SystemExit(int(os.environ.get("FAKE_EXIT", "0")))
             approved = {"tree": "candidate-tree", "working": "candidate-tree", "paths": ["src/a.py", "tests/a_test.py"]}
             for client, team in (
                 ("claude-code", ["opus"]),
-                ("codex", ["sol", "opus"]),
-                ("antigravity", ["neon", "opus", "sol"]),
+                ("codex", ["astra", "opus"]),
+                ("antigravity", ["carbon", "opus", "astra"]),
             ):
                 with self.subTest(client=client):
                     record_dir = root / f"review-{client}"
@@ -723,7 +723,7 @@ raise SystemExit(int(os.environ.get("FAKE_EXIT", "0")))
             run(*command, "baseline", run_dir, baseline, cwd=repo)
             invalid_team = run(*command, "begin", run_dir, "1", "--team", "unknown-reviewer", cwd=repo, check=False)
             self.assertEqual(invalid_team.returncode, 2)
-            run(*command, "begin", run_dir, "1", "--team", "opus", "--team", "sol", cwd=repo)
+            run(*command, "begin", run_dir, "1", "--team", "opus", "--team", "astra", cwd=repo)
 
             changed = repo / "src.py"
             changed.write_text("value = 1\n")
@@ -740,7 +740,7 @@ raise SystemExit(int(os.environ.get("FAKE_EXIT", "0")))
                 "product": "claude-code",
                 "kind": "review-changes",
                 "status": "completed",
-                "reviewers": ["opus", "sol"],
+                "reviewers": ["opus", "astra"],
                 "source_repository": str(repo.resolve()),
                 "source_head": source_head,
                 "diff_base": source_head,
@@ -751,7 +751,7 @@ raise SystemExit(int(os.environ.get("FAKE_EXIT", "0")))
                 "prompt_sha256": "b" * 64,
                 "results": [
                     {"reviewer": reviewer, "status": "completed", "prompt_sha256": "b" * 64}
-                    for reviewer in ("opus", "sol")
+                    for reviewer in ("opus", "astra")
                 ],
             }
             status.write_text(json.dumps(dict(record, results=record["results"][:1])))

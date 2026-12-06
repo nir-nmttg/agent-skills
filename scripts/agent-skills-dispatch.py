@@ -26,7 +26,7 @@ SUBCOMMANDS = {
         "python",
         "latest",
         "skills/configure-reviews/scripts/omni_review.py",
-        "レビュー担当の設定を表示・保存・初期化する",
+        "レビュー担当の設定を表示・自動設定・保存・単体復帰する",
     ),
     "probe-reviews": (
         "python",

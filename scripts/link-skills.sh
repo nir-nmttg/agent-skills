@@ -784,3 +784,45 @@ if (( ${#selected_cli_products[@]} > 0 )); then
       ;;
   esac
 fi
+
+# ログイン済み CLI に合わせたレビュー担当の自動設定（失敗してもリンク導入は維持する）
+configure_reviews_auto() {
+  local id=$1 omni_script="$root/scripts/omni_review.py" providers_script="$root/scripts/review_providers.py"
+  local py_reviews plan_team diff_team
+  case $id in
+    claude-code | codex | antigravity) ;;
+    *) return 0 ;;
+  esac
+  if [[ ! -e $omni_script && ! -L $omni_script && ! -e $providers_script && ! -L $providers_script ]]; then
+    return 0
+  fi
+  if [[ ! -f $omni_script || ! -r $omni_script || -L $omni_script ]] ||
+    [[ ! -f $providers_script || ! -r $providers_script || -L $providers_script ]] ||
+    ! dist_is_tracked scripts/omni_review.py || ! dist_is_tracked scripts/review_providers.py; then
+    echo "警告: レビュー担当の自動設定用スクリプトを検証できないため自動設定を飛ばしました（${id}）。必要に応じて configure-reviews で設定してください。" >&2
+    return 0
+  fi
+  py_reviews=$(find_python39 2>/dev/null || true)
+  if [[ -z $py_reviews ]]; then
+    echo "警告: Python 3.9 以降が見つからないためレビュー担当の自動設定を飛ばしました（${id}）。必要に応じて configure-reviews で設定してください。" >&2
+    return 0
+  fi
+  if "$py_reviews" -I -S -B -- "$omni_script" auto "$id" >/dev/null; then
+    plan_team=$("$py_reviews" -I -S -B -- "$omni_script" team "$id" review-plan 2>/dev/null || true)
+    diff_team=$("$py_reviews" -I -S -B -- "$omni_script" team "$id" review-changes 2>/dev/null || true)
+    echo "[reviews] $id"
+    if [[ -n $plan_team && $plan_team == "$diff_team" ]]; then
+      echo "configured  ${plan_team// /・}"
+    elif [[ -n $plan_team || -n $diff_team ]]; then
+      echo "configured  plan: ${plan_team// /・} / diff: ${diff_team// /・}"
+    else
+      echo "configured  設定済み"
+    fi
+  else
+    echo "警告: ${id} のレビュー担当を自動設定できませんでした。configure-reviews の auto で再設定するか、reset で単体に戻してください。" >&2
+  fi
+}
+
+for selected_id in "${selected_ids[@]}"; do
+  configure_reviews_auto "$selected_id"
+done

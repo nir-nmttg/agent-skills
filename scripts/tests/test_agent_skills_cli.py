@@ -46,6 +46,12 @@ class AgentSkillsCliIntegrationTests(unittest.TestCase):
         self.xdg_data = self.base / "xdg-data"
         self.xdg_config = self.base / "xdg-config"
         self.bin_dir = self.base / "bin"
+        self.stub_bin = self.base / "stub-bin"
+        self.stub_bin.mkdir()
+        for cli_name in ("claude", "codex", "agy"):
+            stub = self.stub_bin / cli_name
+            stub.write_text("#!/bin/sh\nexit 1\n", encoding="utf-8")
+            stub.chmod(0o755)
         self.claude_config = self.base / "claude-config"
         self.codex_home = self.base / "codex-home"
         self._copy_repo(self.repo)
@@ -78,7 +84,7 @@ class AgentSkillsCliIntegrationTests(unittest.TestCase):
                 "AGENT_SKILLS_BIN_DIR": str(self.bin_dir),
                 "CLAUDE_CONFIG_DIR": str(self.claude_config),
                 "CODEX_HOME": str(self.codex_home),
-                "PATH": str(self.bin_dir) + os.pathsep + os.environ.get("PATH", ""),
+                "PATH": str(self.bin_dir) + os.pathsep + str(self.stub_bin) + os.pathsep + os.environ.get("PATH", ""),
             }
         )
         env.pop("AGENT_SKILLS_CALLER_PATH", None)
@@ -154,6 +160,14 @@ class AgentSkillsCliIntegrationTests(unittest.TestCase):
         rn = run_cmd(cli, "rename-run", env=env)
         self.assertEqual(rn.returncode, 0, rn.stderr)
         self.assertTrue(Path(rn.stdout.strip()).is_dir())
+        # スナップショット経由の configure-reviews auto が隣接 review_providers.py を安全に読み込んで保存する
+        (self.stub_bin / "claude").write_text("#!/bin/sh\n[ \"$1\" = auth ] && [ \"$2\" = status ]\n", encoding="utf-8")
+        (self.stub_bin / "claude").chmod(0o755)
+        auto_res = run_cmd(cli, "configure-reviews", "auto", "antigravity", env=env)
+        self.assertEqual(auto_res.returncode, 0, auto_res.stderr)
+        self.assertEqual(json.loads(auto_res.stdout), {"version": 1, "plan": ["carbon", "opus"], "diff": ["carbon", "opus"]})
+        (self.stub_bin / "claude").write_text("#!/bin/sh\nexit 1\n", encoding="utf-8")
+        (self.stub_bin / "claude").chmod(0o755)
         # cwd=/ および cwd=$HOME でも SAFE_PATH がシステム bin・~/.local/bin を保持すること
         root_cwd_res = run_cmd(cli, "workflow", "--help", cwd=Path("/"), env=env)
         self.assertEqual(root_cwd_res.returncode, 0, root_cwd_res.stderr)

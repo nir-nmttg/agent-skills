@@ -50,7 +50,7 @@ agent-skills workflow resume <実行フォルダ>
 
 3. Root が差分を読み、今回の変更だけをステージして `candidate` で記録する。変更後の確認結果 JSON は `{"tree": "<候補のツリーID>", "checks": {...}}` の形式で保存する。
 
-4. 変更にレビュー対象が含まれる場合は `review-changes` スキルの手順で `--uncommitted --source-head <工程のstart_head> --candidate-tree <candidate.tree>` を指定して実行し、`/configure-reviews` の保存設定（未設定時は Neon）の担当全員の完了を確認する。candidate 全体を対象にし、`--path` で分割しない。
+4. 変更にレビュー対象が含まれる場合は `review-changes` スキルの手順で `--uncommitted --source-head <工程のstart_head> --candidate-tree <candidate.tree>` を指定して実行し、`/configure-reviews` の保存設定（未設定時は Carbon）の担当全員の完了を確認する。candidate 全体を対象にし、`--path` で分割しない。
 
 5. `ready` で検証結果とレビュー実行フォルダを照合し（Hydrogen に委任した工程のみ `--delegated` を付ける）、確認済みのパスだけを明示してコミットし、`resume` で記録を確定する。工程を保留する場合は作業ツリーを clean にして `defer` を使う。
 
