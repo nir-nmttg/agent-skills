@@ -100,7 +100,7 @@ class AntigravityReviews(unittest.TestCase):
         self.assertEqual(json.loads((plan / "run.json").read_text())["reviewers"], ["carbon"])
         self.assertEqual(json.loads((diff / "run.json").read_text())["reviewers"], ["carbon"])
 
-        # new-run --team で 1 名に固定した実行は完了・followup ともその 1 名を引き継ぐ
+        # new-run --team で 1 名に固定した実行は完了までその 1 名を保ち、followup は root に固定される
         self.configure(plan=["carbon", "opus", "astra"])
         first = self.new_run("review-plan", "one-reviewer", "--team", "carbon")
         (first / "requirements.md").write_text("R1: 固定 roster を確認する\n", encoding="utf-8")
@@ -117,7 +117,14 @@ class AntigravityReviews(unittest.TestCase):
         self.assertEqual(json.loads((first / "run.json").read_text())["reviewers"], ["carbon"])
 
         followup = self.new_run("review-plan", "followup", "--followup", first)
-        self.assertEqual(json.loads((followup / "run.json").read_text())["reviewers"], ["carbon"])
+        self.assertEqual(json.loads((followup / "run.json").read_text())["reviewers"], ["root"])
+        rejected_followup = run(
+            sys.executable, "-I", "-S", "-B", self.runner, "new-run", "--product", "antigravity",
+            "review-plan", "followup-explicit", "--followup", first, "--team", "carbon",
+            cwd=self.project, env=self.env, check=False,
+        )
+        self.assertEqual(rejected_followup.returncode, 2)
+        self.assertIn("root", rejected_followup.stderr)
 
         # 3 名で準備した通常実行は run --only で部分実行しても roster を縮小しない
         three = self.prepare_plan("three-reviewers")
@@ -434,7 +441,7 @@ class AntigravityReviews(unittest.TestCase):
         self.assertIn("+value = 3", (run_dir / "materials/diff.patch").read_text(encoding="utf-8"))
 
         # 3. 差分レビューの再レビュー上限（最大 1 回）・fixes.md 未記入（CRLF 含む）拒否・無変更 followup 拒否
-        followup1 = self.new_run("review-changes", "glob-r1", "--followup", run_dir, "--team", "carbon")
+        followup1 = self.new_run("review-changes", "glob-r1", "--followup", run_dir)
         (followup1 / "fixes.md").write_bytes((followup1 / "fixes.md").read_bytes().replace(b"\n", b"\r\n"))
         unmodified = run(sys.executable, "-I", "-S", "-B", self.runner, "prepare", followup1,
                          "--cd", self.project, env=self.env, check=False)
@@ -820,6 +827,164 @@ class AntigravityReviews(unittest.TestCase):
         ok, reason = providers.invoke_claude(str(claude_deny_stub), "claude-opus-5-5", "high", "p", ws_sp, att_cd, allow_read=True)
         self.assertFalse(ok)
         self.assertIn("permission_denials", reason)
+
+    def test_relative_effort_timeouts_and_antigravity_root_followup_record(self):
+        import importlib.util
+        from unittest import mock
+
+        spec = importlib.util.spec_from_file_location("rp_relative_test", self.skills / "scripts/review_providers.py")
+        providers = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(providers)
+
+        all_agy = {
+            "gemini-4-carbon-low", "gemini-4-carbon-medium", "gemini-4-carbon-high",
+        }
+        # 1) Codex / Claude 基準の相対マッピング（非 Gemini Root）
+        carbon_expected = {
+            "low": "low", "medium": "medium", "high": "medium",
+            "xhigh": "high", "max": "high", "ultra": "high",
+        }
+        for req, exp in carbon_expected.items():
+            model, eff = providers.resolve_effort("agy", "gemini-4-carbon", req, all_agy, gemini_root=False)
+            self.assertEqual((model, eff), (f"gemini-4-carbon-{exp}", exp))
+
+        # 2) Gemini Root 時は同推論レベル（上限超過時のみ丸め、上限内の中間レベル欠損は利用不可）
+        self.assertEqual(
+            providers.resolve_effort("agy", "gemini-4-carbon", "high", all_agy, gemini_root=True),
+            ("gemini-4-carbon-high", "high"),
+        )
+        self.assertEqual(
+            providers.resolve_effort("agy", "gemini-4-carbon", "xhigh", all_agy, gemini_root=True),
+            ("gemini-4-carbon-high", "high"),
+        )
+        self.assertEqual(
+            providers.resolve_effort(
+                "agy", "gemini-4-carbon", "medium",
+                {"gemini-4-carbon-low", "gemini-4-carbon-high"},
+                gemini_root=True,
+            ),
+            (None, None),
+        )
+        self.assertTrue(providers.is_gemini_root("antigravity", None))
+        self.assertTrue(providers.is_gemini_root("antigravity", "Gemini 4 Neon (High)"))
+        self.assertFalse(providers.is_gemini_root("antigravity", "claude-opus-5-5"))
+        self.assertFalse(providers.is_gemini_root("antigravity", "Orchestrator (Claude Opus 5.5 / Gemini 4 Hydrogen)"))
+        self.assertFalse(providers.is_gemini_root("codex", None))
+        self.assertFalse(providers.is_gemini_root("codex", "gemini-4-neon"))
+        self.assertFalse(providers.is_gemini_root("claude-code", None))
+        self.assertFalse(providers.is_gemini_root("claude-code", "gemini-4-carbon"))
+
+        # 3) 適用推論レベルごとのタイムアウトと --timeout 上書きが全外部 CLI（agy/claude/codex）へ渡される
+        self.assertEqual(
+            {lvl: providers.review_timeout(lvl) for lvl in ("low", "medium", "high", "xhigh", "max", "ultra")},
+            {"low": 300, "medium": 600, "high": 900, "xhigh": 1200, "max": 1800, "ultra": 1800},
+        )
+        captured_timeouts = []
+        original_run = providers.subprocess.run
+
+        def spy_run(*args, **kwargs):
+            captured_timeouts.append(kwargs.get("timeout"))
+            return original_run(*args, **kwargs)
+
+        with mock.patch.object(providers.subprocess, "run", side_effect=spy_run):
+            out_dir = self.base / "timeout-run"
+            out_dir.mkdir()
+            with mock.patch.dict(os.environ, self.env, clear=False):
+                # Codex(high) → Carbon(medium) なので timeout=600s
+                res_carbon = providers.invoke(
+                    "carbon", "check", "high", out_dir, all_agy, "", product="codex",
+                )
+                self.assertEqual(res_carbon["status"], "completed")
+                self.assertEqual(res_carbon["effective_effort"], "medium")
+                self.assertFalse(res_carbon["gemini_root"])
+                self.assertEqual(res_carbon["timeout_seconds"], 600)
+                # Codex(xhigh) → Carbon(high) なので timeout=900s
+                res_carbon_xhigh = providers.invoke(
+                    "carbon", "check", "xhigh", out_dir, all_agy, "", product="codex",
+                )
+                self.assertEqual(res_carbon_xhigh["status"], "completed")
+                self.assertEqual(res_carbon_xhigh["effective_effort"], "high")
+                self.assertEqual(res_carbon_xhigh["timeout_seconds"], 900)
+                # Antigravity(Gemini Root, high) → Carbon(high) なので timeout=900s
+                res_ag_gemini = providers.invoke(
+                    "carbon", "check", "high", out_dir, all_agy, "", product="antigravity",
+                    root_model="gemini-4-neon-high",
+                )
+                self.assertEqual(res_ag_gemini["effective_effort"], "high")
+                self.assertTrue(res_ag_gemini["gemini_root"])
+                self.assertEqual(res_ag_gemini["root_model"], "gemini-4-neon-high")
+                self.assertEqual(res_ag_gemini["timeout_seconds"], 900)
+                # Antigravity(Opus Root, high) → Carbon(medium) なので timeout=600s
+                res_ag_opus = providers.invoke(
+                    "carbon", "check", "high", out_dir, all_agy, "", product="antigravity",
+                    root_model="claude-opus-5-5",
+                )
+                self.assertEqual(res_ag_opus["effective_effort"], "medium")
+                self.assertFalse(res_ag_opus["gemini_root"])
+                self.assertEqual(res_ag_opus["timeout_seconds"], 600)
+                # Claude CLI (opus, low=300s / ultra->max=1800s) と Codex CLI (astra, max=1800s) と --timeout 上書き
+                res_claude_low = providers.invoke("opus", "check", "low", out_dir, set(), "", product="antigravity")
+                self.assertEqual(res_claude_low["status"], "completed")
+                self.assertEqual(res_claude_low["timeout_seconds"], 300)
+                res_claude_ultra = providers.invoke("opus", "check", "ultra", out_dir, set(), "", product="antigravity")
+                self.assertEqual(res_claude_ultra["effective_effort"], "max")
+                self.assertEqual(res_claude_ultra["timeout_seconds"], 1800)
+                res_codex_max = providers.invoke("astra", "check", "max", out_dir, set(), "", product="antigravity")
+                self.assertEqual(res_codex_max["status"], "completed")
+                self.assertEqual(res_codex_max["timeout_seconds"], 1800)
+                res_override = providers.invoke(
+                    "carbon", "check", "low", out_dir, all_agy, "", product="codex", timeout=45,
+                )
+                self.assertEqual(res_override["status"], "completed")
+                self.assertEqual(res_override["timeout_seconds"], 45)
+        self.assertEqual(captured_timeouts, [600, 900, 900, 600, 300, 1800, 1800, 45])
+
+        # review.py run --timeout の正常値・不正値と --root-model 伝播を CLI 経由で確認
+        cli_run = self.new_run("review-plan", "cli-timeout", "--team", "carbon")
+        (cli_run / "requirements.md").write_text("R1: CLI 引数確認\n", encoding="utf-8")
+        (cli_run / "design.md").write_text("設計\n", encoding="utf-8")
+        run(sys.executable, "-I", "-S", "-B", self.runner, "prepare", cli_run, "--cd", self.project, env=self.env)
+        bad_timeout = run(
+            sys.executable, "-I", "-S", "-B", self.runner, "run", cli_run,
+            "--effort", "high", "--timeout", "0", cwd=self.project, env=self.env, check=False,
+        )
+        self.assertEqual(bad_timeout.returncode, 2)
+        self.env["FAKE_AGY_MODELS"] = "gemini-4-carbon-low\ngemini-4-carbon-medium\ngemini-4-carbon-high"
+        run(
+            sys.executable, "-I", "-S", "-B", self.runner, "run", cli_run,
+            "--effort", "high", "--root-model", "claude-opus-5-5", "--timeout", "123",
+            cwd=self.project, env=self.env,
+        )
+        cli_status = json.loads((cli_run / "status.json").read_text())
+        self.assertEqual(cli_status["results"][0]["effective_effort"], "medium")
+        self.assertEqual(cli_status["results"][0]["timeout_seconds"], 123)
+        self.assertFalse(cli_status["results"][0]["gemini_root"])
+        self.assertEqual(cli_status["results"][0]["root_model"], "claude-opus-5-5")
+
+        # 4) Antigravity の --followup は既定で root（ネイティブサブエージェント）になり record で完了する
+        self.configure(plan=["carbon", "opus", "astra"])
+        first = self.prepare_plan("ag-root-followup-1")
+        followup = self.new_run("review-plan", "ag-root-followup-r1", "--followup", first)
+        self.assertEqual(json.loads((followup / "run.json").read_text())["reviewers"], ["root"])
+        (followup / "design.md").write_text("修正後の設計案。\n", encoding="utf-8")
+        (followup / "fixes.md").write_text("F1: 指摘を反映\n", encoding="utf-8")
+        run(sys.executable, "-I", "-S", "-B", self.runner, "prepare", followup,
+            "--cd", self.project, env=self.env)
+        rejected = run(sys.executable, "-I", "-S", "-B", self.runner, "run", followup,
+                       "--effort", "high", cwd=self.project, env=self.env, check=False)
+        self.assertEqual(rejected.returncode, 2)
+        self.assertIn("Root と同じモデル", rejected.stderr)
+        (followup / "root").mkdir(exist_ok=True)
+        (followup / "root/answer.md").write_text("修正確認 OK\n", encoding="utf-8")
+        run(sys.executable, "-I", "-S", "-B", self.runner, "record", followup, "root",
+            "--effort", "high", "--model", "gemini-4-neon-high",
+            cwd=self.project, env=self.env)
+        status = json.loads((followup / "status.json").read_text())
+        self.assertEqual(status["status"], "completed")
+        self.assertEqual(status["results"][0]["reviewer"], "root")
+        self.assertEqual(status["results"][0]["provider"], "agent")
+        self.assertEqual(status["results"][0]["model"], "gemini-4-neon-high")
+        self.assertEqual(status["results"][0]["effective_effort"], "high")
 
 
 AGY_STUB = r'''#!/usr/bin/env python3

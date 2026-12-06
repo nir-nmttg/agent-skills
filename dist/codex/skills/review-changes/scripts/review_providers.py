@@ -29,9 +29,28 @@ from safe_env import clean_child_env, resolve_cli
 AGY_MODELS = {"carbon": "gemini-4-carbon"}
 CODEX_MODELS = {"astra": "gpt-6.2-astra"}
 CLAUDE_MODELS = {"opus": "claude-opus-5-5"}
+FOLLOWUP_NATIVE_REVIEWER = "root"
 EFFORTS = ("low", "medium", "high", "xhigh", "max", "ultra")
 EFFORT_ALIASES = {"extra": "xhigh"}
 CLAUDE_EFFORTS = ("low", "medium", "high", "xhigh", "max")
+CODEX_TO_AGY_EFFORT = {
+    "gemini-4-carbon": {
+        "low": "low",
+        "medium": "medium",
+        "high": "medium",
+        "xhigh": "high",
+        "max": "high",
+        "ultra": "high",
+    },
+}
+REVIEW_TIMEOUTS = {
+    "low": 300,
+    "medium": 600,
+    "high": 900,
+    "xhigh": 1200,
+    "max": 1800,
+    "ultra": 1800,
+}
 LOGIN_COMMANDS = {
     "claude": "claude auth login",
     "codex": "codex login",
@@ -109,6 +128,8 @@ def failure_detail(message: str, stderr: bytes) -> str:
 
 
 def reviewer_model(name: str, product: str = "antigravity") -> tuple[str, str]:
+    if name == FOLLOWUP_NATIVE_REVIEWER:
+        return "agent", FOLLOWUP_NATIVE_REVIEWER
     if name in CLAUDE_MODELS:
         if product == "claude-code":
             return "agent", CLAUDE_MODELS[name]
@@ -118,6 +139,23 @@ def reviewer_model(name: str, product: str = "antigravity") -> tuple[str, str]:
     if product == "codex":
         return "agent", CODEX_MODELS[name]
     return "codex", CODEX_MODELS[name]
+
+
+def is_gemini_root(product: str, root_model: str | None = None) -> bool:
+    if product != "antigravity":
+        return False
+    cleaned = root_model.strip().lower() if isinstance(root_model, str) else ""
+    if not cleaned:
+        return True
+    if any(token in cleaned for token in ("claude", "opus", "sonnet", "haiku", "gpt", "astra", "luna", "codex")):
+        return False
+    if "gemini" in cleaned:
+        return True
+    return any(token in cleaned for token in ("carbon", "orchestrator"))
+
+
+def review_timeout(effort: str) -> int:
+    return REVIEW_TIMEOUTS.get(effort, REVIEW_TIMEOUTS["high"])
 
 
 def resolve_requested_effort(product: str, raw: str | None) -> str | None:
@@ -142,13 +180,27 @@ def resolve_requested_effort(product: str, raw: str | None) -> str | None:
     return None
 
 
-def resolve_effort(provider: str, base_model: str, requested: str, available: set[str]) -> tuple[str | None, str | None]:
+def resolve_effort(
+    provider: str,
+    base_model: str,
+    requested: str,
+    available: set[str],
+    *,
+    gemini_root: bool = False,
+) -> tuple[str | None, str | None]:
     req_index = EFFORTS.index(requested)
     if provider == "agy":
-        supported = [level for level in EFFORTS[: req_index + 1] if f"{base_model}-{level}" in available]
-        if not supported:
+        target = requested if gemini_root else CODEX_TO_AGY_EFFORT.get(base_model, {}).get(requested, requested)
+        target_index = EFFORTS.index(target)
+        catalog = [level for level in EFFORTS if f"{base_model}-{level}" in available]
+        if not catalog:
             return None, None
-        effective = supported[-1]
+        if target in catalog:
+            effective = target
+        elif target_index > EFFORTS.index(catalog[-1]):
+            effective = catalog[-1]
+        else:
+            return None, None
         return f"{base_model}-{effective}", effective
     if provider == "claude":
         supported = [level for level in CLAUDE_EFFORTS if EFFORTS.index(level) <= req_index]
@@ -157,9 +209,10 @@ def resolve_effort(provider: str, base_model: str, requested: str, available: se
 
 
 def native_effective_effort(product: str, base_model: str, requested: str) -> str:
-    provider = "claude" if product == "claude-code" else "codex"
-    _, effective = resolve_effort(provider, base_model, requested, set())
-    return effective or requested
+    if product == "claude-code":
+        _, effective = resolve_effort("claude", base_model, requested, set())
+        return effective or requested
+    return requested
 
 
 def agy_request_payload(prompt: str, *, allow_read: bool = True) -> bytes:
@@ -245,6 +298,7 @@ def invoke_agy(
     attempt_dir: Path,
     *,
     materials_dir: Path | None = None,
+    timeout: int = REVIEW_TIMEOUTS["high"],
 ) -> tuple[bool, str]:
     # Allow read-only inspection when materials/ is attached; deny all tools otherwise (e.g. probe).
     allow_read = materials_dir is not None
@@ -261,7 +315,7 @@ def invoke_agy(
             "--sandbox", "--disable-slash-commands", "--settings", settings, "--model", model]
     try:
         result = subprocess.run(
-            args, cwd=workspace, env=clean_child_env(), input=payload, capture_output=True, timeout=900
+            args, cwd=workspace, env=clean_child_env(), input=payload, capture_output=True, timeout=timeout
         )
     except subprocess.TimeoutExpired as error:
         return False, failure_detail(str(error), error.stderr or b"")
@@ -354,6 +408,7 @@ def invoke_claude(
     attempt_dir: Path,
     *,
     allow_read: bool = False,
+    timeout: int = REVIEW_TIMEOUTS["high"],
 ) -> tuple[bool, str]:
     settings = json.dumps({"fallbackModel": [], "autoMemoryEnabled": False})
     if allow_read:
@@ -370,7 +425,7 @@ def invoke_claude(
             "--input-format", "text", "--output-format", "json"]
     try:
         result = subprocess.run(
-            args, cwd=workspace, env=clean_child_env(), input=prompt.encode("utf-8"), capture_output=True, timeout=900
+            args, cwd=workspace, env=clean_child_env(), input=prompt.encode("utf-8"), capture_output=True, timeout=timeout
         )
     except (OSError, subprocess.TimeoutExpired) as error:
         return False, str(error)
@@ -405,6 +460,7 @@ def invoke_codex(
     attempt_dir: Path,
     *,
     allow_read: bool = False,
+    timeout: int = REVIEW_TIMEOUTS["high"],
 ) -> tuple[bool, str]:
     answer = attempt_dir / "answer.md"
     answer.unlink(missing_ok=True)
@@ -418,7 +474,7 @@ def invoke_codex(
             "--output-last-message", str(answer), "-"]
     env = clean_child_env({"GIT_CEILING_DIRECTORIES": str(workspace)})
     try:
-        result = subprocess.run(args, cwd=workspace, input=prompt.encode("utf-8"), capture_output=True, timeout=900, env=env)
+        result = subprocess.run(args, cwd=workspace, input=prompt.encode("utf-8"), capture_output=True, timeout=timeout, env=env)
     except (OSError, subprocess.TimeoutExpired) as error:
         return False, str(error)
     (attempt_dir / "stdout.jsonl").write_bytes(result.stdout)
@@ -440,11 +496,24 @@ def invoke_codex(
     return True, ""
 
 
-def invoke(name, prompt, effort, run, available, catalog_error, product="antigravity", materials_dir=None):
+def invoke(
+    name,
+    prompt,
+    effort,
+    run,
+    available,
+    catalog_error,
+    product="antigravity",
+    materials_dir=None,
+    root_model=None,
+    timeout=None,
+):
     provider, base_model = reviewer_model(name, product)
     result = {"reviewer": name, "provider": provider, "model": base_model, "status": "unavailable"}
     if provider == "agent":
-        if product == "claude-code":
+        if name == FOLLOWUP_NATIVE_REVIEWER:
+            result["reason"] = "Root と同じモデルの読み取り専用サブエージェント（followup-reviewer）で実行し、record で結果を記録してください"
+        elif product == "claude-code":
             result["reason"] = f"Claude Code の Agent ツールから {name}-reviewer を呼んでください"
         else:
             result["reason"] = f"Codex のサブエージェントから {name}-reviewer を呼んでください"
@@ -452,6 +521,10 @@ def invoke(name, prompt, effort, run, available, catalog_error, product="antigra
     requested = normalize_effort(effort)
     if not requested:
         result["reason"] = "現在の Root の推論レベルを指定してください"
+        return result
+    if timeout is not None and timeout <= 0:
+        result["status"] = "failed"
+        result["reason"] = "--timeout には 1 以上の整数（秒）を指定してください"
         return result
     result["requested_effort"] = requested
     limit_error = check_prompt_limit(provider, prompt, allow_read=materials_dir is not None)
@@ -463,13 +536,20 @@ def invoke(name, prompt, effort, run, available, catalog_error, product="antigra
     if not command:
         result["reason"] = f"{provider} CLI が見つかりません"
         return result
-    model, effective = resolve_effort(provider, base_model, requested, available)
+    gemini_root = is_gemini_root(product, root_model)
+    model, effective = resolve_effort(provider, base_model, requested, available, gemini_root=gemini_root)
     if not model or not effective:
-        result["model"] = f"{base_model}-{requested}" if provider == "agy" else base_model
-        result["reason"] = catalog_error or f"指定モデル {base_model}-{requested}（またはそれ以下の推論レベル）が agy models にありません"
+        target = requested if gemini_root else CODEX_TO_AGY_EFFORT.get(base_model, {}).get(requested, requested)
+        result["model"] = f"{base_model}-{target}" if provider == "agy" else base_model
+        result["reason"] = catalog_error or f"指定モデル {base_model}-{target} が agy models にありません"
         return result
+    effective_timeout = review_timeout(effective) if timeout is None else timeout
     result["model"] = model
     result["effective_effort"] = effective
+    result["gemini_root"] = gemini_root
+    if isinstance(root_model, str) and root_model.strip():
+        result["root_model"] = root_model.strip()
+    result["timeout_seconds"] = effective_timeout
 
     folder = run / name
     folder.mkdir(exist_ok=True)
@@ -483,13 +563,20 @@ def invoke(name, prompt, effort, run, available, catalog_error, product="antigra
             result["reason"] = str(error)
             return result
         if provider == "codex":
-            success, reason = invoke_codex(command, model, effective, prompt, workspace, folder, allow_read=materials_dir is not None)
+            success, reason = invoke_codex(
+                command, model, effective, prompt, workspace, folder,
+                allow_read=materials_dir is not None, timeout=effective_timeout,
+            )
         elif provider == "claude":
-            success, reason = invoke_claude(command, model, effective, prompt, workspace, folder, allow_read=materials_dir is not None)
+            success, reason = invoke_claude(
+                command, model, effective, prompt, workspace, folder,
+                allow_read=materials_dir is not None, timeout=effective_timeout,
+            )
         else:
             success, reason = invoke_agy(
                 command, model, prompt, workspace, folder,
                 materials_dir=workspace / "materials" if materials_dir is not None else None,
+                timeout=effective_timeout,
             )
     result["status"] = "completed" if success else "failed"
     if not success:
@@ -520,36 +607,71 @@ def cli_login_state(provider: str, timeout: int = 20) -> tuple[str, str | None]:
     return ("logged_in" if checked.returncode == 0 else "needs_login"), command
 
 
+def probe_login_states(names: list[str], product: str = "antigravity") -> dict[str, tuple[str, str]]:
+    """複数担当のログイン・モデル確認をプロバイダ単位で 1 回ずつ実行して返す。"""
+    from concurrent.futures import ThreadPoolExecutor
+
+    by_provider: dict[str, list[str]] = {}
+    outcomes: dict[str, tuple[str, str]] = {}
+    for name in names:
+        try:
+            provider, _ = reviewer_model(name, product)
+        except Exception as error:
+            outcomes[name] = ("indeterminate", str(error))
+            continue
+        if provider == "agent":
+            outcomes[name] = ("logged_in", "")
+        else:
+            by_provider.setdefault(provider, []).append(name)
+
+    def check_provider(provider: str, group: list[str]) -> dict[str, tuple[str, str]]:
+        try:
+            if provider in ("claude", "codex"):
+                state, _ = cli_login_state(provider, timeout=15)
+                if state == "logged_in":
+                    outcome = ("logged_in", "")
+                elif state in ("not_installed", "needs_login"):
+                    outcome = ("not_logged_in", state)
+                else:
+                    outcome = ("indeterminate", f"{provider} CLI のログイン状態を確認できませんでした")
+                return {name: outcome for name in group}
+            if provider == "agy":
+                command = resolve_cli("agy")
+                if not command:
+                    return {name: ("not_logged_in", "not_installed") for name in group}
+                status, stdout, _, error = _query_agy_models(command, timeout=20)
+                if status == "indeterminate":
+                    return {name: ("indeterminate", error) for name in group}
+                if status == "nonzero":
+                    return {name: ("not_logged_in", "needs_login") for name in group}
+                found = parse_agy_model_list(stdout)
+                result = {}
+                for name in group:
+                    base = AGY_MODELS[name]
+                    if any(f"{base}-{level}" in found for level in EFFORTS):
+                        result[name] = ("logged_in", "")
+                    else:
+                        result[name] = ("not_logged_in", "model_unavailable")
+                return result
+            return {name: ("indeterminate", f"未知のプロバイダです: {provider}") for name in group}
+        except Exception as error:
+            return {name: ("indeterminate", str(error)) for name in group}
+
+    if by_provider:
+        with ThreadPoolExecutor(max_workers=len(by_provider)) as pool:
+            futures = {provider: pool.submit(check_provider, provider, group) for provider, group in by_provider.items()}
+            for provider, future in futures.items():
+                try:
+                    outcomes.update(future.result())
+                except Exception as error:
+                    for name in by_provider[provider]:
+                        outcomes[name] = ("indeterminate", str(error))
+    return outcomes
+
+
 def probe_login_state(name: str, product: str = "antigravity") -> tuple[str, str]:
     """外部 CLI の軽量なログイン・モデル確認を 3 値（logged_in / not_logged_in / indeterminate）で返す。"""
-    try:
-        provider, _ = reviewer_model(name, product)
-        if provider == "agent":
-            return "logged_in", ""
-        if provider in ("claude", "codex"):
-            state, _ = cli_login_state(provider, timeout=15)
-            if state == "logged_in":
-                return "logged_in", ""
-            if state in ("not_installed", "needs_login"):
-                return "not_logged_in", state
-            return "indeterminate", f"{provider} CLI のログイン状態を確認できませんでした"
-        if provider == "agy":
-            command = resolve_cli("agy")
-            if not command:
-                return "not_logged_in", "not_installed"
-            status, stdout, _, error = _query_agy_models(command, timeout=20)
-            if status == "indeterminate":
-                return "indeterminate", error
-            if status == "nonzero":
-                return "not_logged_in", "needs_login"
-            found = parse_agy_model_list(stdout)
-            base = AGY_MODELS[name]
-            if any(f"{base}-{level}" in found for level in EFFORTS):
-                return "logged_in", ""
-            return "not_logged_in", "model_unavailable"
-        return "indeterminate", f"未知のプロバイダです: {provider}"
-    except Exception as error:
-        return "indeterminate", str(error)
+    return probe_login_states([name], product)[name]
 
 
 def get_agy_availability(

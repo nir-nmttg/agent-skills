@@ -1,4 +1,4 @@
 short_description = "[--team <担当>] [--cd <dir>] [設計書] 設計案を独立レビューする"
 default_prompt = "$review-plan を使って、この設計案を提示する前にレビューしてください。"
 target_references = ["review-workflow.md", "reviewers.md"]
-agents = ["astra-reviewer.toml"]
+agents = ["astra-reviewer.toml", "followup-reviewer.toml"]

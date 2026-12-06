@@ -1,1 +1,2 @@
 target_references = ["review-workflow.md", "reviewers.md"]
+agents = ["followup-reviewer.md"]

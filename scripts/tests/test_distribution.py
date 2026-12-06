@@ -123,14 +123,16 @@ class Distribution(unittest.TestCase):
             self.assertEqual([entry.name for entry in skills.iterdir()], ["review-plan"])
             package = skills / "review-plan"
             if target == "codex":
-                for agent in ("astra-reviewer.toml",):
+                for agent in ("astra-reviewer.toml", "followup-reviewer.toml"):
                     self.assertTrue((self.dist / target / "agents" / agent).is_file())
                 self.assertFalse((self.dist / target / "agents/sol-reviewer.toml").exists())
                 self.assertFalse((self.dist / target / "agents/terra-reviewer.toml").exists())
             if target == "claude-code":
-                for agent in ("opus-reviewer.md",):
+                for agent in ("opus-reviewer.md", "followup-reviewer.md"):
                     self.assertTrue((self.dist / target / "agents" / agent).is_file())
                 self.assertFalse((self.dist / target / "agents/fable-reviewer.md").exists())
+            if target == "antigravity":
+                self.assertTrue((self.dist / target / "agents/followup-reviewer.md").is_file())
             self.assertTrue((package / "assets/review-prompt.md").is_file())
             self.assertTrue((package / "assets/followup-prompt.md").is_file())
             self.assertFalse((self.dist / target / "rules/agent-skills.md").exists())
@@ -269,24 +271,36 @@ class Distribution(unittest.TestCase):
                 self.assertIn("$" + name, config)
                 self.assertEqual("policy:\n  allow_implicit_invocation: false" in config, manual)
         self.assertEqual(listed, found)
+        for agent in (self.dist / "claude-code/agents").glob("*.md"):
+            frontmatter = agent.read_text().split("---\n", 2)[1]
+            self.assertIn(f"name: {agent.stem}\n", frontmatter)
+            if agent.stem == "followup-reviewer":
+                self.assertIn("model: inherit\n", frontmatter)
+            else:
+                self.assertRegex(frontmatter, r"(?m)^model: claude-[a-z0-9-]+$")
         for agent in (self.dist / "codex/agents").glob("*.toml"):
             config = tomllib.loads(agent.read_text())
             self.assertEqual(config["name"], agent.stem)
-            self.assertRegex(config["model"], r"^gpt-[a-z0-9.-]+$")
-            if agent.stem.endswith("-reviewer"):
-                self.assertEqual(config["model_reasoning_effort"], "high")
+            if agent.stem == "followup-reviewer":
+                self.assertNotIn("model", config)
                 self.assertEqual(config["sandbox_mode"], "read-only")
             else:
-                self.assertEqual(config["model_reasoning_effort"], "max")
+                self.assertRegex(config["model"], r"^gpt-[a-z0-9.-]+$")
+                if agent.stem.endswith("-reviewer"):
+                    self.assertEqual(config["model_reasoning_effort"], "high")
+                    self.assertEqual(config["sandbox_mode"], "read-only")
+                else:
+                    self.assertEqual(config["model_reasoning_effort"], "max")
         expected_ag_models = {
             "delegate-checker": "flash",
             "delegate-explorer": "flash",
             "delegate-implementer": "pro",
+            "followup-reviewer": "inherit",
         }
         ag_agents = sorted((self.dist / "antigravity/agents").glob("*.md"))
         self.assertEqual(
             [agent.name for agent in ag_agents],
-            ["delegate-checker.md", "delegate-explorer.md", "delegate-implementer.md"],
+            ["delegate-checker.md", "delegate-explorer.md", "delegate-implementer.md", "followup-reviewer.md"],
         )
         for agent in ag_agents:
             frontmatter = agent.read_text().split("---\n", 2)[1]

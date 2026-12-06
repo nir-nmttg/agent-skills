@@ -44,6 +44,7 @@ from review_providers import (
 )
 
 KINDS = ("review-plan", "review-changes", "review-architecture")
+FOLLOWUP_NATIVE_REVIEWER = "root"
 MAX_FOLLOWUP_DEPTH = {
     "review-plan": 3,
     "review-changes": 1,
@@ -99,7 +100,9 @@ def valid_kind(kind: str) -> str:
     return kind
 
 
-def validate_roster(product: str, kind: str, roster: list[str]) -> list[str]:
+def validate_roster(product: str, kind: str, roster: list[str], *, allow_root: bool = False) -> list[str]:
+    if allow_root and roster == [FOLLOWUP_NATIVE_REVIEWER]:
+        return [FOLLOWUP_NATIVE_REVIEWER]
     allowed = candidates(product, kind)
     if (
         not isinstance(roster, list)
@@ -131,13 +134,35 @@ def run_path(path: str | Path, product: str | None = None, kind: str | None = No
 
 
 def frozen_roster(run: Path, info: dict) -> list[str]:
-    roster = validate_roster(info["product"], info["kind"], info.get("reviewers"))
+    roster = validate_roster(
+        info["product"],
+        info["kind"],
+        info.get("reviewers"),
+        allow_root=bool(info.get("followup_of")),
+    )
     status_path = run / "status.json"
     if status_path.is_file():
         saved = json.loads(status_path.read_text(encoding="utf-8"))
         if isinstance(saved, dict) and saved.get("reviewers") is not None and saved["reviewers"] != roster:
             raise ValueError("保存済み status.json の担当一覧が run.json と一致しません")
     return roster
+
+
+def verify_previous_record_consistency(previous: Path, previous_info: dict) -> None:
+    """前回実行の run.json と status.json の担当一覧が矛盾していないことを検証する。"""
+    prev_roster = previous_info.get("reviewers")
+    if (
+        not isinstance(prev_roster, list)
+        or not prev_roster
+        or any(not isinstance(name, str) for name in prev_roster)
+        or len(prev_roster) != len(set(prev_roster))
+    ):
+        raise ValueError("前回の run.json の担当一覧が不正です")
+    status_path = previous / "status.json"
+    if status_path.is_file():
+        saved = json.loads(status_path.read_text(encoding="utf-8"))
+        if isinstance(saved, dict) and saved.get("reviewers") is not None and saved["reviewers"] != prev_roster:
+            raise ValueError("前回の status.json の担当一覧が run.json と一致しません")
 
 
 def select_followup_roster(
@@ -147,14 +172,17 @@ def select_followup_roster(
     previous_info: dict,
     requested: list[str] | None,
 ) -> list[str]:
-    """再レビューの担当を前回担当の部分集合に制限して検証する。"""
-    prev_roster = frozen_roster(previous, previous_info)
+    """修正確認の再レビュー担当を root 単独に固定して検証する。"""
+    verify_previous_record_consistency(previous, previous_info)
     if not requested:
-        return prev_roster
+        return [FOLLOWUP_NATIVE_REVIEWER]
     deduped = list(dict.fromkeys(requested))
-    if not set(deduped) <= set(prev_roster):
-        raise ValueError("再レビューの担当は前回の担当（" + "・".join(prev_roster) + "）から選んでください")
-    return validate_roster(product, kind, deduped)
+    if deduped == [FOLLOWUP_NATIVE_REVIEWER]:
+        return [FOLLOWUP_NATIVE_REVIEWER]
+    raise ValueError(
+        "修正箇所の再レビュー（--followup）の担当は root（Root と同じモデルの読み取り専用サブエージェント）に固定されています。"
+        "全体を見直す場合は --followup を付けず --team で初回と同じ担当全員を指定してください"
+    )
 
 
 def safe_material_rel(key: str) -> Path:
@@ -735,7 +763,11 @@ def run_selected(args: argparse.Namespace, run: Path, info: dict) -> int:
     cli_selected = [name for name in targets if reviewer_model(name, product)[0] != "agent"]
     if (requested and native_selected) or not cli_selected:
         names = "・".join(native_selected or targets)
+        if native_selected == [FOLLOWUP_NATIVE_REVIEWER] or targets == [FOLLOWUP_NATIVE_REVIEWER]:
+            raise ValueError("root は Root と同じモデルの読み取り専用サブエージェント（followup-reviewer）で実行し、record で結果を記録してください")
         raise ValueError(f"{names} はネイティブのサブエージェントで実行し、record で結果を記録してください")
+    if args.timeout is not None and args.timeout <= 0:
+        raise ValueError("--timeout には 1 以上の整数（秒）を指定してください")
 
     with lock_file(run / "status.lock", blocking=True):
         results = load_status_results(run, team, digest)
@@ -757,6 +789,7 @@ def run_selected(args: argparse.Namespace, run: Path, info: dict) -> int:
                 pool.submit(
                     invoke, name, prompt, effort, run, available, catalog_error,
                     product=product, materials_dir=materials_dir,
+                    root_model=args.root_model, timeout=args.timeout,
                 )
                 for name in pending_cli
             ]
@@ -778,6 +811,10 @@ def record_native(args: argparse.Namespace) -> int:
     provider, model = reviewer_model(reviewer, product)
     if provider != "agent":
         raise ValueError(f"{reviewer} は外部 CLI 担当です。run で実行してください")
+    if args.model:
+        if reviewer != FOLLOWUP_NATIVE_REVIEWER:
+            raise ValueError("--model は再レビュー担当 root の記録時だけ指定してください")
+        model = args.model.strip() or model
     requested_effort = resolve_requested_effort(product, args.effort)
     if not requested_effort:
         raise ValueError("現在の Root の推論レベルを --effort で指定してください")
@@ -850,6 +887,8 @@ def build_parser() -> argparse.ArgumentParser:
     review.add_argument("run_dir")
     review.add_argument("--only", action="append", help="固定済み一覧から実行する担当を絞る（複数回指定可）")
     review.add_argument("--effort", help="現在の Root の推論レベルを指定する")
+    review.add_argument("--root-model", help="現在の Root モデル名（Antigravity で Gemini 以外が Root のときに指定）")
+    review.add_argument("--timeout", type=int, help="実行タイムアウト秒数（未指定時は適用後の推論レベル別既定値）")
     review.set_defaults(func=run_reviews)
 
     rec = sub.add_parser("record", help="ネイティブサブエージェントのレビュー結果を記録する")
@@ -858,6 +897,7 @@ def build_parser() -> argparse.ArgumentParser:
     rec.add_argument("--failed", action="store_true", help="未完了・失敗として記録する")
     rec.add_argument("--reason", default="", help="失敗時の理由")
     rec.add_argument("--effort", help="現在の Root の推論レベルを指定する")
+    rec.add_argument("--model", help="再レビュー担当 root を記録するときの Root モデル名")
     rec.set_defaults(func=record_native)
 
     return root

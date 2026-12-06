@@ -1,4 +1,5 @@
 agents/astra-reviewer.toml
+agents/followup-reviewer.toml
 agents/luna-checker.toml
 agents/luna-explorer.toml
 agents/luna-implementer.toml
