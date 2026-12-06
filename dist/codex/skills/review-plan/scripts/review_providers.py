@@ -20,6 +20,7 @@ from agy_client import (
     AGY_STDERR_DENIAL_RE,
     AGY_STEP_PERMISSION_ERROR_RE,
     format_denied_actions as _format_denied_actions,
+    invalidate_agy_models_cache,
     normalize_denied_actions,
     parse_agy_model_list,
     parse_json_lines,
@@ -316,6 +317,7 @@ def apply_agy_catalog(
     intended_target: EffortTarget,
     available: set[str],
 ) -> EffortTarget | None:
+    """利用可能な agy モデルを選ぶ。中間欠損時は品質優先で上位モデルへ丸め、上位もなければ次点へフォールバックする。"""
     known = AGY_KNOWN_MODELS[reviewer]
     if intended_target.model in available:
         return intended_target
@@ -326,9 +328,24 @@ def apply_agy_catalog(
     intended_rank = rank.get(intended_target.model)
     if intended_rank is None:
         return None
-    if intended_rank > rank[catalog[-1].model]:
-        return catalog[-1]
+    higher = [item for item in catalog if rank[item.model] > intended_rank]
+    if higher:
+        return higher[0]
+    lower = [item for item in catalog if rank[item.model] < intended_rank]
+    if lower:
+        return lower[-1]
     return None
+
+
+def _save_raw_answer(attempt_dir: Path, text: str) -> Path | None:
+    if not isinstance(text, str) or not text.strip():
+        return None
+    n = 1
+    while (attempt_dir / f"raw-answer.{n}.md").exists():
+        n += 1
+    target = attempt_dir / f"raw-answer.{n}.md"
+    target.write_text(text, encoding="utf-8")
+    return target
 
 
 def review_timeout(effort_tier: str) -> int:
@@ -526,16 +543,21 @@ def invoke_agy(
     # 5. init 形式異常または指定モデル不一致
     for event in events:
         if event.get("event") == "init" and not isinstance(event.get("init"), dict):
+            _save_raw_answer(attempt_dir, final["response"])
             return False, failure_detail("agy の init イベントを読み取れません", result.stderr)
     models = [event["init"].get("model") for event in events if event.get("event") == "init"]
     if not models or any(reported != model for reported in models):
-        return False, failure_detail(f"指定モデル {model} の実行を確認できませんでした: {models}", result.stderr)
+        saved = _save_raw_answer(attempt_dir, final["response"])
+        suffix = f"（生回答を {saved.name} に保全）" if saved else ""
+        return False, failure_detail(f"指定モデル {model} の実行を確認できませんでした: {models}{suffix}", result.stderr)
 
     # 6. 入力切り詰めマーカーの事後検知（安全網）
     trunc_tags = _unexplained_truncation_tags(final["response"], prompt, materials_dir)
     if trunc_tags:
+        saved = _save_raw_answer(attempt_dir, final["response"])
+        suffix = f"（生回答を {saved.name} に保全）" if saved else ""
         return False, failure_detail(
-            f"agy 側で入力が切り詰められた痕跡を検知しました ({', '.join(trunc_tags)})",
+            f"agy 側で入力が切り詰められた痕跡を検知しました ({', '.join(trunc_tags)}){suffix}",
             result.stderr,
         )
 
@@ -590,7 +612,9 @@ def invoke_claude(
     if result.returncode or not isinstance(final, dict) or final.get("subtype") != "success" or final.get("is_error", False) or not isinstance(answer, str) or not answer.strip():
         return False, failure_detail(f"Claude CLI が有効な応答を返しませんでした (exit={result.returncode})", result.stderr)
     if not isinstance(model_usage, dict) or model not in model_usage:
-        return False, f"Claude CLI の modelUsage で指定モデル {model} を確認できませんでした: {model_usage!r}"
+        saved = _save_raw_answer(attempt_dir, answer)
+        suffix = f"（生回答を {saved.name} に保全）" if saved else ""
+        return False, f"Claude CLI の modelUsage で指定モデル {model} を確認できませんでした: {model_usage!r}{suffix}"
     (attempt_dir / "answer.md").write_text(answer, encoding="utf-8")
     return True, ""
 
@@ -607,7 +631,9 @@ def invoke_codex(
     timeout: int = REVIEW_TIMEOUTS["T3"],
 ) -> tuple[bool, str]:
     answer = attempt_dir / "answer.md"
+    tmp_answer = attempt_dir / "answer.tmp.md"
     answer.unlink(missing_ok=True)
+    tmp_answer.unlink(missing_ok=True)
     args = [command, "exec", "--ignore-user-config", "--ephemeral", "--sandbox", "read-only",
             "--skip-git-repo-check", "--cd", str(workspace), "--model", model,
             "-c", f'model_reasoning_effort="{effort}"', "-c", "model_context_window=1000000",
@@ -615,28 +641,41 @@ def invoke_codex(
             "-c", "project_doc_max_bytes=0", "-c", "skills.include_instructions=false",
             "-c", "skills.bundled.enabled=false", "-c", "features.plugins=false", "-c", "features.apps=false",
             "-c", "features.hooks=false", "-c", "agents.enabled=false", "--json",
-            "--output-last-message", str(answer), "-"]
+            "--output-last-message", str(tmp_answer), "-"]
     env = clean_child_env({"GIT_CEILING_DIRECTORIES": str(workspace)})
     try:
         result = subprocess.run(args, cwd=workspace, input=prompt.encode("utf-8"), capture_output=True, timeout=timeout, env=env)
     except (OSError, subprocess.TimeoutExpired) as error:
+        tmp_answer.unlink(missing_ok=True)
         return False, str(error)
     (attempt_dir / "stdout.jsonl").write_bytes(result.stdout)
     (attempt_dir / "stderr.log").write_bytes(result.stderr)
     events = parse_json_lines(result.stdout)
-    if result.returncode or not answer.is_file() or not answer.read_text(encoding="utf-8").strip():
+    raw_text = tmp_answer.read_text(encoding="utf-8") if tmp_answer.is_file() else ""
+    if result.returncode or not raw_text.strip():
+        tmp_answer.unlink(missing_ok=True)
         return False, failure_detail(f"codex exec が有効な応答を返しませんでした (exit={result.returncode})", result.stderr)
     if not any(event.get("type") == "turn.completed" for event in events):
-        return False, "Codex の完了イベントを確認できません"
+        saved = _save_raw_answer(attempt_dir, raw_text)
+        tmp_answer.unlink(missing_ok=True)
+        suffix = f"（生回答を {saved.name} に保全）" if saved else ""
+        return False, f"Codex の完了イベントを確認できません{suffix}"
     allowed_types = CODEX_ALLOWED_ITEM_TYPES if allow_read else frozenset({"agent_message", "reasoning"})
     for event in events:
         item = event.get("item")
         item_type = item.get("type") if isinstance(item, dict) else None
         if item_type and item_type not in allowed_types:
-            return False, f"読み取り専用以外のツール操作が記録されました: {item_type}"
+            saved = _save_raw_answer(attempt_dir, raw_text)
+            tmp_answer.unlink(missing_ok=True)
+            suffix = f"（生回答を {saved.name} に保全）" if saved else ""
+            return False, f"読み取り専用以外のツール操作が記録されました: {item_type}{suffix}"
     model_values = [event.get("model") for event in events if event.get("model")]
     if any(value != model for value in model_values):
-        return False, f"指定モデル {model} 以外の実行が記録されました: {model_values}"
+        saved = _save_raw_answer(attempt_dir, raw_text)
+        tmp_answer.unlink(missing_ok=True)
+        suffix = f"（生回答を {saved.name} に保全）" if saved else ""
+        return False, f"指定モデル {model} 以外の実行が記録されました: {model_values}{suffix}"
+    tmp_answer.replace(answer)
     return True, ""
 
 
@@ -678,7 +717,7 @@ def invoke(
 
     limit_error = check_prompt_limit(provider, prompt, allow_read=materials_dir is not None)
     if limit_error:
-        result["status"] = "failed"
+        result["status"] = "skipped_oversized"
         result["reason"] = limit_error
         return result
     command = resolve_cli(provider)
@@ -692,6 +731,8 @@ def invoke(
             result["reason"] = catalog_error or f"指定モデル {intended.model} が agy models にありません"
             return result
         final_target = resolved
+        if final_target.model != intended.model:
+            result["fallback_reason"] = f"要求モデル {intended.model} 不在のため {final_target.model} で代替"
     else:
         final_target = intended
 
@@ -727,6 +768,23 @@ def invoke(
                 materials_dir=workspace / "materials" if materials_dir is not None else None,
                 timeout=effective_timeout,
             )
+            # キャッシュ由来のモデル不在失敗時はキャッシュを破棄して 1 回だけ再取得・再試行する
+            if not success and ("モデル" in reason or "model" in reason.lower()):
+                invalidate_agy_models_cache(command)
+                state, out, _, _ = _query_agy_models(command, cwd=run, use_cache=False)
+                if state == "ok":
+                    fresh_avail = parse_agy_model_list(out)
+                    retry_target = apply_agy_catalog(name, intended, fresh_avail)
+                    if retry_target is not None and retry_target.model != final_target.model:
+                        final_target = retry_target
+                        result["model"] = final_target.model
+                        result["effective_effort"] = final_target.effort
+                        result["fallback_reason"] = f"キャッシュ再取得により {final_target.model} へ切替"
+                        success, reason = invoke_agy(
+                            command, final_target.model, prompt, workspace, folder,
+                            materials_dir=workspace / "materials" if materials_dir is not None else None,
+                            timeout=effective_timeout,
+                        )
     result["status"] = "completed" if success else "failed"
     if not success:
         result["reason"] = reason
@@ -788,7 +846,7 @@ def probe_login_states(names: list[str], product: str = "antigravity") -> dict[s
                 command = resolve_cli("agy")
                 if not command:
                     return {name: ("not_logged_in", "not_installed") for name in group}
-                status, stdout, _, error = _query_agy_models(command, timeout=20)
+                status, stdout, _, error = _query_agy_models(command, timeout=20, use_cache=False)
                 if status == "indeterminate":
                     return {name: ("indeterminate", error) for name in group}
                 if status == "nonzero":

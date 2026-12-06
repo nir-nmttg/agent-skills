@@ -200,6 +200,8 @@ def verify_materials(run: Path, expected: dict[str, str]) -> Path:
     actual: dict[str, str] = {}
     for root, dirs, files in os.walk(materials_dir, followlinks=False):
         root_path = Path(root)
+        if root_path == materials_dir and "repo" in dirs:
+            dirs.remove("repo")
         for dirname in dirs:
             if (root_path / dirname).is_symlink():
                 raise ValueError("materials/ にシンボリックリンクが混入しています。new-run から作り直してください")
@@ -260,7 +262,7 @@ def check_existing_completed_limits(product: str, results: dict[str, dict], prom
             raise ValueError(f"既存の完了済み結果（{name}）が現在の上限を超えています: {limit_error}。new-run から作り直してください")
 
 
-def prompt_template(kind: str, followup: bool) -> str:
+def prompt_template(kind: str, followup: bool, product: str = "") -> str:
     filename = "followup-prompt.md" if followup else "review-prompt.md"
     candidates_dirs = []
     if HERE.parent.name == kind:
@@ -270,6 +272,12 @@ def prompt_template(kind: str, followup: bool) -> str:
     root, is_direct = resolve_skills_root(HERE)
     if is_direct:
         candidates_dirs.append(root / "skills" / kind / "assets")
+        # sparse checkout で skills/ が未展開の場合は dist/<product>/skills/<kind>/assets へフォールバックする
+        if product:
+            candidates_dirs.append(root / "dist" / product / "skills" / kind / "assets")
+        for prod in PRODUCTS:
+            if prod != product:
+                candidates_dirs.append(root / "dist" / prod / "skills" / kind / "assets")
     for base in candidates_dirs:
         candidate = base / filename
         if candidate.is_file() and not candidate.is_symlink():
@@ -318,7 +326,10 @@ def new_run(args: argparse.Namespace) -> None:
         followup_depth = int(previous_info.get("followup_depth", 0)) + 1
         max_depth = MAX_FOLLOWUP_DEPTH[kind]
         if followup_depth > max_depth:
-            raise ValueError(f"{kind} の再レビュー上限（最大 {max_depth} 回）を超えています")
+            print(
+                f"注: {kind} の再レビュー目安（最大 {max_depth} 回）を超えて継続します（{followup_depth} 回目）。",
+                file=sys.stderr,
+            )
         roster = select_followup_roster(product, kind, previous, previous_info, args.team)
     elif args.team:
         roster = validate_roster(product, kind, list(dict.fromkeys(args.team)))
@@ -581,12 +592,78 @@ def prepare_plan_review(
     return repo, candidate_tree, [], scope, diff_metadata
 
 
+MAX_REPO_SNAPSHOT_FILES = 1500
+MAX_REPO_SNAPSHOT_BYTES = 50 * 1024 * 1024
+
+
+def _snapshot_repo_into_materials(repo: Path, dest_repo: Path) -> bool:
+    """対象リポジトリの Git 追跡ファイルを materials/repo/ へ CoW 複製する。"""
+    if not (repo / ".git").exists():
+        return False
+    try:
+        raw = run_git(repo, "ls-files", "-z")
+    except (OSError, subprocess.CalledProcessError):
+        return False
+    rels = [os.fsdecode(item) for item in raw.split(b"\0") if item]
+    if not rels or len(rels) > MAX_REPO_SNAPSHOT_FILES:
+        return False
+    repo_resolved = repo.resolve()
+    files: list[tuple[Path, str]] = []
+    total_bytes = 0
+    for rel in rels:
+        src = repo / rel
+        if src.is_symlink() or not src.is_file():
+            continue
+        try:
+            st = src.stat()
+            resolved = src.resolve(strict=True)
+        except OSError:
+            continue
+        if not resolved.is_relative_to(repo_resolved):
+            continue
+        total_bytes += st.st_size
+        if total_bytes > MAX_REPO_SNAPSHOT_BYTES:
+            return False
+        files.append((src, rel))
+    if not files:
+        return False
+    dest_repo.mkdir(parents=True, exist_ok=True)
+    use_cow = sys.platform == "darwin"
+    for src, rel in files:
+        dst = dest_repo / rel
+        dst.parent.mkdir(parents=True, exist_ok=True)
+        if use_cow:
+            res = subprocess.run(["cp", "-c", "--", str(src), str(dst)], capture_output=True, check=False)
+            if res.returncode == 0:
+                continue
+            use_cow = False
+        shutil.copyfile(src, dst)
+    return True
+
+
 def prepare(args: argparse.Namespace) -> None:
     run, info = run_path(args.run_dir)
     product = info["product"]
     kind = info["kind"]
     if info.get("prompt_sha256"):
-        raise ValueError("入力は準備済みです。対象を変える場合は new-run で新しい実行を始めてください")
+        if not getattr(args, "force", False):
+            raise ValueError(
+                "入力は準備済みです。開始前のやり直しは `prepare --force`、開始後の変更は `new-run` を使ってください"
+            )
+        with lock_file(run / "run.lock", blocking=False), lock_file(run / "status.lock", blocking=True):
+            status_path = run / "status.json"
+            if status_path.is_file():
+                saved = json.loads(status_path.read_text(encoding="utf-8"))
+                started = [
+                    row.get("reviewer")
+                    for row in saved.get("results", [])
+                    if isinstance(row, dict) and row.get("status") not in (None, "pending")
+                ]
+                if started:
+                    raise ValueError(
+                        f"すでに開始済みの担当（{'・'.join(started)}）があるため `prepare --force` できません。new-run からやり直してください"
+                    )
+                status_path.unlink(missing_ok=True)
 
     previous_path: Path | None = None
     previous_info: dict | None = None
@@ -636,7 +713,7 @@ def prepare(args: argparse.Namespace) -> None:
         material_hashes[key] = digest
         material_entries.append({"path": f"materials/{key}", "bytes": len(data), "sha256": digest})
 
-    guidance = prompt_template(kind, followup=is_followup)
+    guidance = prompt_template(kind, followup=is_followup, product=product)
     metadata_block: dict = {
         "kind": kind,
         "followup": is_followup,
@@ -657,6 +734,18 @@ def prepare(args: argparse.Namespace) -> None:
         + json.dumps(metadata_block, ensure_ascii=False, indent=2)
         + "\n</review-metadata>\n"
     )
+    write_materials(run, encoded_materials)
+    # 過去コミット指定（--commit）時は作業ツリーとの時点乖離を避けるため repo スナップショットを省く
+    repo_snapshotted = False
+    if not getattr(args, "commit", None):
+        repo_snapshotted = _snapshot_repo_into_materials(repo, run / "materials" / "repo")
+    if repo_snapshotted:
+        prompt = prompt.replace(
+            "資料が不足する点は未確認とし、指摘がなければ確認した範囲を簡潔に示してください。",
+            "周辺の定義・呼び出し元は `materials/repo/`（評価時点の読み取り専用スナップショット。差分・変更後ソースとの差異時は差分側を正とする）を参照できます。"
+            "資料が不足する点は未確認とし、指摘がなければ確認した範囲を簡潔に示してください。",
+        )
+
     limit_errors = []
     for reviewer in info["reviewers"]:
         provider, _ = reviewer_model(reviewer, product)
@@ -664,11 +753,14 @@ def prepare(args: argparse.Namespace) -> None:
         if error:
             limit_errors.append(f"{reviewer}: {error}")
     if limit_errors:
-        hint = "対象ファイル数を --path で絞るか、--reference を減らして再実行してください。" if kind != "review-plan" else "--reference を減らして再実行してください。"
-        raise ValueError("入力がレビュー担当の上限を超えています:\n" + "\n".join(limit_errors) + "\n" + hint)
+        print(
+            "警告: 一部の担当で入力が上限を超えています（実行時に skipped_oversized になります）:\n"
+            + "\n".join(f"  - {e}" for e in limit_errors)
+            + "\n対処: 対象を絞って `prepare --force` するか、明示判断で `exclude <run_dir> <担当> --reason ...` を使ってください。",
+            file=sys.stderr,
+        )
 
     encoded = prompt.encode("utf-8")
-    write_materials(run, encoded_materials)
     (run / "prompt.md").write_bytes(encoded)
     info.update(
         source=str(repo),
@@ -682,6 +774,8 @@ def prepare(args: argparse.Namespace) -> None:
         prompt_sha256=hashlib.sha256(encoded).hexdigest(),
         materials=material_hashes,
         diff=diff_metadata,
+        prepare_generation=int(info.get("prepare_generation", 0)) + 1,
+        repo_snapshot=repo_snapshotted,
     )
     write_json_atomic(run / "run.json", info)
     print(f"入力: {run / 'prompt.md'}")
@@ -726,7 +820,12 @@ def build_report(info: dict, team: list[str], digest: str, results: dict[str, di
         diff_base=info.get("diff", {}).get("base"),
         prompt_sha256=digest,
         results=ordered,
-        status="completed" if all(row["status"] == "completed" for row in ordered) else "incomplete",
+        status=(
+            "completed"
+            if any(row["status"] == "completed" for row in ordered)
+            and all(row["status"] in ("completed", "excluded") for row in ordered)
+            else "incomplete"
+        ),
     )
     return report
 
@@ -772,20 +871,20 @@ def run_selected(args: argparse.Namespace, run: Path, info: dict) -> int:
 
     with lock_file(run / "status.lock", blocking=True):
         results = load_status_results(run, team, digest)
-        check_existing_completed_limits(product, results, prompt)
         cli_all = [name for name in team if reviewer_model(name, product)[0] != "agent"]
-        is_retry_cli = any(results[name]["status"] != "pending" for name in cli_all)
-        pending_cli = [name for name in cli_selected if results[name]["status"] != "completed"]
+        pending_cli = [name for name in cli_selected if results[name]["status"] not in ("completed", "excluded")]
         effort = resolve_requested_effort(product, args.effort)
         if pending_cli and not effort:
             raise ValueError("現在の Root の推論レベルを --effort で指定してください")
-        if not status_path.exists():
-            write_json_atomic(status_path, build_report(info, team, digest, results))
+        for name in pending_cli:
+            if results[name]["status"] == "pending":
+                results[name] = {"reviewer": name, "status": "in_progress", "prompt_sha256": digest}
+        write_json_atomic(status_path, build_report(info, team, digest, results))
 
     available, catalog_error = get_agy_availability(resolve_agy(), pending_cli, run, product=product)
 
     if pending_cli:
-        with ThreadPoolExecutor(max_workers=1 if is_retry_cli else len(pending_cli)) as pool:
+        with ThreadPoolExecutor(max_workers=len(pending_cli)) as pool:
             tasks = [
                 pool.submit(
                     invoke, name, prompt, effort, run, available, catalog_error,
@@ -800,8 +899,96 @@ def run_selected(args: argparse.Namespace, run: Path, info: dict) -> int:
                 results = update_status(run, info, team, digest, {row["reviewer"]: row})
 
     print_summary(results, status_path)
-    ran_ok = all(results[name]["status"] == "completed" for name in cli_all)
+    ran_ok = all(results[name]["status"] in ("completed", "excluded") for name in cli_all)
     return 0 if ran_ok else 1
+
+
+def start_native(args: argparse.Namespace) -> int:
+    run, info = run_path(args.run_dir)
+    _, digest, _ = load_frozen_prompt(run, info)
+    reviewer = args.reviewer
+    with lock_file(run / "status.lock", blocking=True):
+        team = frozen_roster(run, info)
+        if reviewer not in team:
+            raise ValueError("担当は固定済み一覧の " + "・".join(team) + " から選んでください")
+        results = load_status_results(run, team, digest)
+        if results[reviewer]["status"] == "pending":
+            results[reviewer] = {"reviewer": reviewer, "status": "in_progress", "prompt_sha256": digest}
+            write_json_atomic(run / "status.json", build_report(info, team, digest, results))
+    print(f"{reviewer}: in_progress")
+    return 0
+
+
+def exclude_reviewer(args: argparse.Namespace) -> int:
+    run, info = run_path(args.run_dir)
+    _, digest, _ = load_frozen_prompt(run, info)
+    reviewer = args.reviewer
+    reason = args.reason.strip()
+    if not reason:
+        raise ValueError("--reason に除外理由を指定してください")
+    with lock_file(run / "status.lock", blocking=True):
+        team = frozen_roster(run, info)
+        if reviewer not in team:
+            raise ValueError("担当は固定済み一覧の " + "・".join(team) + " から選んでください")
+        results = load_status_results(run, team, digest)
+        cur_status = results[reviewer].get("status")
+        if cur_status not in ("skipped_oversized", "failed", "unavailable"):
+            raise ValueError(
+                f"{reviewer} は現在の状態（{cur_status}）では除外できません（skipped_oversized / failed / unavailable のみ除外可能）"
+            )
+        results[reviewer] = {
+            **results[reviewer],
+            "reviewer": reviewer,
+            "status": "excluded",
+            "reason": reason,
+            "prompt_sha256": digest,
+        }
+        status_path = run / "status.json"
+        write_json_atomic(status_path, build_report(info, team, digest, results))
+    print_summary(results, status_path)
+    return 0
+
+
+def _raw_attempt_num(path: Path) -> int:
+    match = re.fullmatch(r"raw-answer\.(\d+)\.md", path.name)
+    return int(match.group(1)) if match else 0
+
+
+def accept_raw_answer(args: argparse.Namespace) -> int:
+    run, info = run_path(args.run_dir)
+    _, digest, _ = load_frozen_prompt(run, info)
+    reviewer = args.reviewer
+    reason = args.reason.strip()
+    if not reason:
+        raise ValueError("--reason に受容理由を指定してください")
+    with lock_file(run / "status.lock", blocking=True):
+        team = frozen_roster(run, info)
+        if reviewer not in team:
+            raise ValueError("担当は固定済み一覧の " + "・".join(team) + " から選んでください")
+        results = load_status_results(run, team, digest)
+        prev_reason = str(results[reviewer].get("reason", ""))
+        if "読み取り専用以外" in prev_reason:
+            raise ValueError(f"{reviewer} は読み取り専用違反で失敗したため accept-raw できません")
+        folder = run / reviewer
+        raw_files = sorted(folder.glob("raw-answer.*.md"), key=_raw_attempt_num)
+        if not raw_files:
+            raise ValueError(f"{reviewer} に保全された生回答（raw-answer.*.md）が見つかりません")
+        latest_raw = raw_files[-1]
+        (folder / "answer.md").write_text(latest_raw.read_text(encoding="utf-8"), encoding="utf-8")
+        results[reviewer] = {
+            **results[reviewer],
+            "reviewer": reviewer,
+            "status": "completed",
+            "accepted_raw_from": latest_raw.name,
+            "accepted_raw_reason": reason,
+            "accepted_from_failure": prev_reason,
+            "prompt_sha256": digest,
+        }
+        results[reviewer].pop("reason", None)
+        status_path = run / "status.json"
+        write_json_atomic(status_path, build_report(info, team, digest, results))
+    print_summary(results, status_path)
+    return 0
 
 
 def record_native(args: argparse.Namespace) -> int:
@@ -877,6 +1064,7 @@ def build_parser() -> argparse.ArgumentParser:
     prep.add_argument("--source-head", help="工程開始時の HEAD。現在の HEAD と一致するか検証する")
     prep.add_argument("--path", action="append", default=[], help="差分と変更後コードに含める相対パス（複数回指定可）")
     prep.add_argument("--reference", action="append", default=[], help="固定入力に含める checkout 内の UTF-8 ファイル")
+    prep.add_argument("--force", action="store_true", help="全担当が未開始（pending）の間だけ入力を上書き再生成する")
     prep.set_defaults(func=prepare)
 
     review = sub.add_parser("run", help="外部 CLI 担当を同じ入力で実行する")
@@ -895,6 +1083,23 @@ def build_parser() -> argparse.ArgumentParser:
     rec.add_argument("--effort", help="現在の Root の推論レベルを指定する")
     rec.add_argument("--model", help="再レビュー担当 root を記録するときの Root モデル名")
     rec.set_defaults(func=record_native)
+
+    st = sub.add_parser("start", help="ネイティブ担当への引き渡し前に開始状態（in_progress）を記録する")
+    st.add_argument("run_dir")
+    st.add_argument("reviewer")
+    st.set_defaults(func=start_native)
+
+    excl = sub.add_parser("exclude", help="上限超過などの担当を理由付きで明示除外する")
+    excl.add_argument("run_dir")
+    excl.add_argument("reviewer")
+    excl.add_argument("--reason", required=True, help="除外理由")
+    excl.set_defaults(func=exclude_reviewer)
+
+    acc = sub.add_parser("accept-raw", help="事後検証で失敗し保全された生回答を理由付きで明示受容する")
+    acc.add_argument("run_dir")
+    acc.add_argument("reviewer")
+    acc.add_argument("--reason", required=True, help="受容理由")
+    acc.set_defaults(func=accept_raw_answer)
 
     return root
 

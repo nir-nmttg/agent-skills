@@ -124,12 +124,8 @@ checkout_ready() {
     echo "既定ブランチまたは HEAD が変わったため、操作を見送ります。"
     return 1
   fi
-  if ! changes=$(GIT_OPTIONAL_LOCKS=0 git -C "$repo_root" status --porcelain --untracked-files=all); then
-    echo "作業ツリーを確認できないため、操作を見送ります。"
-    return 1
-  fi
-  if [[ -n "$changes" ]]; then
-    echo "未コミットの変更があるため、取り込み・リンクを進めません。"
+  if ! git -C "$repo_root" diff --quiet || ! git -C "$repo_root" diff --cached --quiet; then
+    echo "追跡ファイルに未コミットの変更があるため、取り込み・リンクを進めません。"
     return 1
   fi
   # 展開済みファイルの skip-worktree を Git が読み取り時に補正する前の値を調べる。
@@ -273,7 +269,7 @@ run_check() {
     return
   fi
   if [[ $script == *.py ]]; then
-    out=$( (unset AGENT_SKILLS_RUNTIME_DIR AGENT_SKILLS_PRODUCT; "${AGENT_SKILLS_PYTHON:-python3}" -I -S -B -- "$script" </dev/null 2>&1) )
+    out=$( (unset AGENT_SKILLS_RUNTIME_DIR AGENT_SKILLS_PRODUCT; PYTHONSAFEPATH=1 "${AGENT_SKILLS_PYTHON:-python3}" -B -- "$script" </dev/null 2>&1) )
   else
     out=$( (unset AGENT_SKILLS_RUNTIME_DIR AGENT_SKILLS_PRODUCT; "${AGENT_SKILLS_BASH:-bash}" "$script" </dev/null 2>&1) )
   fi

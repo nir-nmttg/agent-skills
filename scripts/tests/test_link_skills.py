@@ -32,9 +32,8 @@ class ProductLinkTests(unittest.TestCase):
             "dist-common.sh",
             "configure-rules.py",
             "update-skills.sh",
-            "agent-skills.in",
+            "agent-skills",
             "agent-skills-dispatch.py",
-            "runtime-install.py",
             "safe_env.py",
         ):
             shutil.copy2(REPO_ROOT / "scripts" / name, scripts / name)
@@ -172,15 +171,13 @@ class ProductLinkTests(unittest.TestCase):
         self.assertFalse(self.claude_config.exists())
         self.assertFalse((self.home / ".gemini/config/skills").exists())
 
-        # 管理外ファイル・別先 symlink・壊れた別先 symlink・別名 symlink・未追跡手動リンクは切替時も保護される
+        # 管理外ファイル・別先 symlink・壊れた別先 symlink・別名 symlink は切替時も保護される
         personal_skill = self.write("personal/skills/custom/SKILL.md", "private\n").parent
         (self.home / ".agents/skills/custom-link").symlink_to(personal_skill)
         broken_foreign = self.base / "missing/foreign-skill"
         (self.home / ".agents/skills/broken-foreign").symlink_to(broken_foreign)
         (self.home / ".agents/skills/regular-keep").write_text("keep\n", encoding="utf-8")
         (self.home / ".agents/skills/my-alias").symlink_to(self.root / "dist/codex/skills/list-github-todos")
-        untracked_manual_target = self.root / "dist/codex/skills/untracked-manual"
-        (self.home / ".agents/skills/untracked-manual").symlink_to(untracked_manual_target)
 
         res_ag = self.run_linker("--antigravity")
         self.assertEqual(res_ag.returncode, 0, res_ag.stderr)
@@ -191,7 +188,6 @@ class ProductLinkTests(unittest.TestCase):
         self.link_is(self.home / ".agents/skills/custom-link", personal_skill)
         self.link_is(self.home / ".agents/skills/broken-foreign", broken_foreign)
         self.link_is(self.home / ".agents/skills/my-alias", self.root / "dist/codex/skills/list-github-todos")
-        self.link_is(self.home / ".agents/skills/untracked-manual", untracked_manual_target)
         self.assertEqual((self.home / ".agents/skills/regular-keep").read_text(encoding="utf-8"), "keep\n")
         self.assertIn("[codex]", res_ag.stdout)
         self.assertIn("unlinked  list-github-todos", res_ag.stdout)
@@ -300,30 +296,23 @@ class ProductLinkTests(unittest.TestCase):
         self.link_is(claude_agents / "opus-reviewer.md", self.root / "dist/claude-code/agents/opus-reviewer.md")
         self.assertEqual((claude_skills / "suggest-next-step").read_text(encoding="utf-8"), "keep regular file")
 
-    def test_cleanup_only_removes_links_to_retired_tracked_definitions(self) -> None:
-        self.skill("claude-code", "retired")
-        self.agent("claude-code", "retired-reviewer.md")
-        self.git("add", "-A")
-        self.git("commit", "-qm", "track definitions before retirement")
-        self.git("rm", "dist/claude-code/skills/retired/SKILL.md", "dist/claude-code/agents/retired-reviewer.md")
-        self.git("commit", "-qm", "retire definitions")
-
+    def test_cleanup_removes_broken_self_managed_links_and_keeps_foreign_links(self) -> None:
         skills = self.claude_config / "skills"
         agents = self.claude_config / "agents"
         skills.mkdir(parents=True)
         agents.mkdir(parents=True)
         retired_skill = skills / "retired"
         retired_agent = agents / "retired-reviewer.md"
-        untracked_path = self.root / "dist/claude-code/skills/personal"
+        foreign_path = self.base / "external/personal-skill"
         retired_skill.symlink_to(self.root / "dist/claude-code/skills/retired")
         retired_agent.symlink_to(self.root / "dist/claude-code/agents/retired-reviewer.md")
-        (skills / "personal").symlink_to(untracked_path)
+        (skills / "personal").symlink_to(foreign_path)
 
         result = self.run_linker("--claude")
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertFalse(retired_skill.is_symlink())
         self.assertFalse(retired_agent.is_symlink())
-        self.link_is(skills / "personal", untracked_path)
+        self.link_is(skills / "personal", foreign_path)
 
     def test_single_product_only_preflights_selected_product(self) -> None:
         (self.root / "dist/codex/agents/luna-explorer.toml").unlink()
@@ -338,39 +327,30 @@ class ProductLinkTests(unittest.TestCase):
         self.link_is(self.claude_config / "skills/report-in-japanese", self.root / "dist/claude-code/skills/report-in-japanese")
         self.assertFalse(self.codex_home.exists())
 
-    def test_manifest_must_match_staged_package_files(self) -> None:
+    def test_manifest_must_match_package_files_on_disk(self) -> None:
         self.write("dist/claude-code/files.txt", "")
-        self.git("add", "dist/claude-code/files.txt")
-        self.git("commit", "-qm", "empty manifest")
         empty = self.run_linker("--claude")
         self.assertNotEqual(empty.returncode, 0)
         self.assertFalse(self.claude_config.exists())
 
-        self.write("dist/claude-code/skills/suggest-next-step/assets/untracked.md", "not staged\n")
+        # files.txt に掲載されディスクにも実在するローカル追加ファイルは git add 前でもリンクできる
+        self.write("dist/claude-code/skills/suggest-next-step/assets/local.md", "local\n")
         self.file_list("claude-code", [
             "skills/report-in-japanese/SKILL.md",
             "skills/delegate-exploration/SKILL.md",
             "skills/suggest-next-step/SKILL.md",
-            "skills/suggest-next-step/assets/untracked.md",
+            "skills/suggest-next-step/assets/local.md",
             "agents/haiku-explorer.md",
             "agents/opus-reviewer.md",
         ])
-        self.git("add", "dist/claude-code/files.txt")
-        self.git("commit", "-qm", "manifest lists unstaged file")
-        unstaged = self.run_linker("--claude")
-        self.assertNotEqual(unstaged.returncode, 0)
-        self.assertIn("untracked.md", unstaged.stderr)
-        self.assertFalse(self.claude_config.exists())
+        ok = self.run_linker("--claude")
+        self.assertEqual(ok.returncode, 0, ok.stderr)
+        self.link_is(self.claude_config / "skills/suggest-next-step", self.root / "dist/claude-code/skills/suggest-next-step")
 
-    def test_missing_tracked_file_stops_before_linking_even_with_stale_archive_list(self) -> None:
-        self.write("dist/claude-code/skills/report-in-japanese/references/local.md", "tracked but unlisted\n")
-        self.git("add", "dist/claude-code/skills/report-in-japanese/references/local.md")
-        self.git("commit", "-qm", "add unlisted tracked file")
-
-        (self.root / "dist/claude-code/skills/report-in-japanese/references/local.md").unlink()
+    def test_missing_manifest_file_stops_before_linking(self) -> None:
+        (self.root / "dist/claude-code/skills/suggest-next-step/SKILL.md").unlink()
         result = self.run_linker("--claude")
         self.assertNotEqual(result.returncode, 0)
-        self.assertIn("local.md", result.stderr)
         self.assertFalse(self.claude_config.exists())
 
     def test_unlisted_local_addition_is_kept_out_of_public_links(self) -> None:
@@ -463,24 +443,26 @@ class ProductLinkTests(unittest.TestCase):
         self.link_is(self.home / ".agents/skills/list-github-todos", self.root / "dist/codex/skills/list-github-todos")
         self.assertFalse((self.root / "dist/claude-code/skills").exists())
 
-    def test_linker_rejects_symlinked_management_library(self):
-        lib = self.root / "scripts/dist-common.sh"
-        other = self.base / "other.sh"
-        lib.rename(other)
-        lib.symlink_to(other)
-        result = self.run_linker("--claude")
-        self.assertNotEqual(result.returncode, 0)
-        self.assertFalse((self.claude_config / "skills").exists())
-        self.assertFalse((self.home / ".agents/skills").exists())
+    def test_backup_replace_backs_up_existing_file_before_linking(self):
+        claude_skills = self.claude_config / "skills"
+        claude_skills.mkdir(parents=True)
+        existing = claude_skills / "report-in-japanese"
+        existing.write_text("custom\n", encoding="utf-8")
+        result = self.run_linker("--claude", "--backup-replace")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.link_is(existing, self.root / "dist/claude-code/skills/report-in-japanese")
+        backups = list((self.home / ".local/state/agent-skills/backup").rglob("report-in-japanese"))
+        self.assertEqual(len(backups), 1)
+        self.assertEqual(backups[0].read_text(encoding="utf-8"), "custom\n")
 
-    def test_worktree_checkout_is_refused(self) -> None:
+    def test_worktree_checkout_warns_and_links(self) -> None:
         worktree = self.base / "worktree"
         self.git("worktree", "add", "-qb", "test-worktree", str(worktree))
 
         result = self.run_linker("--claude", root=worktree)
-        self.assertNotEqual(result.returncode, 0)
+        self.assertEqual(result.returncode, 0, result.stderr)
         self.assertIn("worktree", result.stderr)
-        self.assertFalse(self.claude_config.exists())
+        self.link_is(self.claude_config / "skills/report-in-japanese", worktree / "dist/claude-code/skills/report-in-japanese")
 
     def test_updater_and_linker_share_the_checkout_lock(self) -> None:
         if shutil.which("flock"):
@@ -697,16 +679,17 @@ class ProductLinkTests(unittest.TestCase):
         self.assertEqual(self.run_linker("--claude").returncode, 0)
         self.assertFalse(codex_agents.is_symlink())
 
-        # 別先へのシンボリックリンクがある状態で --rules を付けてもスキップし、他製品切替でも保持する
+        # ユーザー管理 symlink（dotfiles 等）がある状態で --rules を付けると symlink を保持したまま実体を更新し、他製品切替でマーカーだけ除去する
         foreign = self.base / "foreign-agents.md"
         foreign.write_text("custom\n", encoding="utf-8")
         codex_agents.symlink_to(foreign)
-        skipped = self.run_linker("--codex", "--rules")
-        self.assertEqual(skipped.returncode, 0, skipped.stderr)
-        self.assertIn("別の場所へのリンク", skipped.stderr)
-        self.assertEqual(foreign.read_text(encoding="utf-8"), "custom\n")
+        synced = self.run_linker("--codex", "--rules")
+        self.assertEqual(synced.returncode, 0, synced.stderr)
+        self.link_is(codex_agents, foreign)
+        self.assertIn("<!-- agent-skills:start -->", foreign.read_text(encoding="utf-8"))
         self.assertEqual(self.run_linker("--claude").returncode, 0)
         self.link_is(codex_agents, foreign)
+        self.assertNotIn("<!-- agent-skills:start -->", foreign.read_text(encoding="utf-8"))
 
         # ~/.codex/AGENTS.md がディレクトリの場合は Codex 自身は事前検査で止まるが、他製品切替は管理外として妨げない
         codex_agents.unlink()
@@ -740,7 +723,7 @@ class ProductLinkTests(unittest.TestCase):
         other = self.base / "other.md"
         other.write_text("other\n", encoding="utf-8")
         dest.symlink_to(other)
-        self.assertEqual(run_status().stdout.strip(), "other-link")
+        self.assertEqual(run_status().stdout.strip(), "outdated")
 
         dest.unlink()
         dest.symlink_to(self.base / "missing-target.md")
@@ -805,25 +788,8 @@ class ProductLinkTests(unittest.TestCase):
         }
 
         # 1) ログイン済み CLI に応じて設定ファイルを自動作成し、[reviews] を表示する
-        #    scripts/__pycache__ に mtime・size 一致の改ざん .pyc（review_providers / safe_env）があっても実行しないこと
-        import importlib.util
-        import py_compile
-
-        poison_src = self.base / "poison_mod.py"
-        poison_src.write_text('import sys; print("POISONED_PYC", file=sys.stderr); raise SystemExit(99)\n', encoding="utf-8")
-        for mod_rel in ("scripts/review_providers.py", "scripts/safe_env.py"):
-            mod_src = self.root / mod_rel
-            pyc_path = Path(importlib.util.cache_from_source(str(mod_src)))
-            py_compile.compile(str(poison_src), cfile=str(pyc_path), doraise=True)
-            src_st = mod_src.stat()
-            header = bytearray(pyc_path.read_bytes())
-            header[8:12] = int(src_st.st_mtime).to_bytes(4, "little")
-            header[12:16] = (src_st.st_size & 0xFFFFFFFF).to_bytes(4, "little")
-            pyc_path.write_bytes(bytes(header))
-
         res_claude = self.run_linker("--claude", overrides=path_override)
         self.assertEqual(res_claude.returncode, 0, res_claude.stderr)
-        self.assertNotIn("POISONED_PYC", res_claude.stderr)
         self.assertIn("[reviews] claude-code", res_claude.stdout)
         self.assertIn("configured  plan: fable・astra・carbon / diff: opus・astra・carbon", res_claude.stdout)
         claude_cfg = self.home / ".config/agent-skills/reviews/claude-code.json"
@@ -841,23 +807,14 @@ class ProductLinkTests(unittest.TestCase):
         self.assertEqual(json.loads(codex_cfg.read_text(encoding="utf-8")),
                          {"version": 1, "plan": ["astra", "fable"], "diff": ["astra", "opus"]})
 
-        # 3) シンボリックリンク改ざん・片方欠損・auto 実行失敗でも自動設定は警告スキップし、リンク導入自体は成功する
-        omni = self.root / "scripts/omni_review.py"
-        omni.unlink()
-        omni.symlink_to(self.base / "dangling-omni.py")
-        res_symlink = self.run_linker("--claude", overrides=path_override)
-        self.assertEqual(res_symlink.returncode, 0, res_symlink.stderr)
-        self.assertIn("警告: レビュー担当の自動設定用スクリプトを検証できない", res_symlink.stderr)
-        self.link_is(self.claude_config / "skills/report-in-japanese",
-                     self.root / "dist/claude-code/skills/report-in-japanese")
-
-        omni.unlink()
-        shutil.copy2(REPO_ROOT / "scripts/omni_review.py", omni)
+        # 3) 自動設定が失敗しても警告のみでリンク導入自体は成功する
         providers = self.root / "scripts/review_providers.py"
         providers.unlink()
         res_missing_one = self.run_linker("--claude", overrides=path_override)
         self.assertEqual(res_missing_one.returncode, 0, res_missing_one.stderr)
-        self.assertIn("警告: レビュー担当の自動設定用スクリプトを検証できない", res_missing_one.stderr)
+        self.assertIn("警告: claude-code のレビュー担当を自動設定できませんでした", res_missing_one.stderr)
+        self.link_is(self.claude_config / "skills/report-in-japanese",
+                     self.root / "dist/claude-code/skills/report-in-japanese")
 
         shutil.copy2(REPO_ROOT / "scripts/review_providers.py", providers)
         blocked_xdg = self.base / "blocked-xdg-file"

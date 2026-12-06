@@ -150,18 +150,12 @@ dist_destination() {
 dist_package_ready() {
   local root=$1 id=$2 base="$1/dist/$2" manifest="$1/dist/$2/files.txt"
   local files path name folder found=false
-  if [[ -L $root/dist || -L $base || ! -f $manifest || ! -s $manifest || -L $manifest ]] || ! dist_is_tracked "dist/$id/files.txt"; then
+  if [[ -L $root/dist || -L $base || ! -f $manifest || ! -s $manifest || -L $manifest ]]; then
     echo "$id の配布目録を取得してください: dist/$id/files.txt" >&2
     $DIST_SPARSE && printf '  git -C %q sparse-checkout add scripts %q\n' "$root" "dist/$id" >&2
     return 1
   fi
-  # Git の索引（アーカイブでは同梱の files.txt）が、この製品の配布範囲。
-  if $DIST_TRACKED; then
-    files=$(printf '%s\n' "$DIST_TRACKED_FILES" | awk -v prefix="dist/$id/" '
-      index($0, prefix "skills/") == 1 || index($0, prefix "agents/") == 1 || index($0, prefix "rules/") == 1 { print substr($0, length(prefix)+1) }' | LC_ALL=C sort) || return 1
-  else
-    files=$(LC_ALL=C sort "$manifest") || return 1
-  fi
+  files=$(LC_ALL=C sort "$manifest") || return 1
   local actual
   actual=$(cd -P "$base" && {
     for folder in skills agents rules; do
@@ -209,7 +203,7 @@ dist_preflight_script() {
   local required=()
   if dist_is_cli_target "$root" "$id"; then
     entry="check_skills.py"
-    required=(check_skills.py safe_env.py agy_client.py review_config.py review_providers.py runtime-install.py)
+    required=(check_skills.py safe_env.py agy_client.py review_config.py review_providers.py)
   else
     entry="check.sh"
     required=(check.sh repo-root.sh dist-common.sh check_skills.py safe_env.py agy_client.py review_config.py omni_review.py review_providers.py)
@@ -234,7 +228,6 @@ dist_preflight_script() {
 dist_cli_targets() {
   local root=$1 file="$1/dist/cli-targets.txt" line
   [[ -f $file && -r $file && ! -L $file ]] || return 1
-  dist_is_tracked "dist/cli-targets.txt" || return 1
   while IFS= read -r line || [[ -n $line ]]; do
     [[ -n $line ]] || continue
     dist_safe_id "$line" || { echo "エラー: dist/cli-targets.txt に不正な製品 ID があります: $line" >&2; return 1; }
@@ -248,7 +241,17 @@ dist_is_cli_target() {
   grep -qxF -- "$id" <<<"$targets"
 }
 
-# ランタイムと入口バイナリの配置先を解決する（HOME 未設定時は失敗を返す）。
+dist_cli_config_path() {
+  if [[ -n ${XDG_CONFIG_HOME:-} ]]; then
+    printf '%s/agent-skills/cli.json' "${XDG_CONFIG_HOME%/}"
+  elif [[ -n ${HOME:-} ]]; then
+    printf '%s/.config/agent-skills/cli.json' "${HOME%/}"
+  else
+    return 1
+  fi
+}
+
+# 旧ランタイムと入口バイナリの配置先を解決する（HOME 未設定時は失敗を返す）。
 dist_runtime_root() {
   if [[ -n ${XDG_DATA_HOME:-} ]]; then
     printf '%s/agent-skills/runtime' "${XDG_DATA_HOME%/}"

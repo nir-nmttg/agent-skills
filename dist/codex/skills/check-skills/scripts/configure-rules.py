@@ -87,15 +87,31 @@ def remove_bytes(existing: bytes) -> bytes | None:
     return existing[:start_pos] + existing[end_after:]
 
 
+def resolve_target_path(dest: Path, *, source: Path | None = None) -> tuple[Path, bool]:
+    """通常ファイルまたはユーザー管理 symlink の実体パスを返す。(実体パス, 自管理リンクか)"""
+    if not dest.is_symlink():
+        return dest, False
+    try:
+        resolved = dest.resolve(strict=True)
+    except OSError as error:
+        raise ValueError(f"リンク切れのシンボリックリンクは更新できません: {dest}") from error
+    if source is not None and resolved == source.resolve():
+        return resolved, True
+    if any(part == "dist" for part in resolved.parts) and (resolved.name == "agent-skills.md"):
+        # 自管理の dist/*/rules/agent-skills.md へのリンクは配布物を壊さないため編集しない
+        return resolved, True
+    return resolved, False
+
+
 def read_regular_target(
     dest: Path, *, require_writable: bool = True
 ) -> tuple[bytes | None, tuple[int, int, int, int, int] | None]:
-    if dest.is_symlink():
-        raise ValueError(f"シンボリックリンクが配置されているため更新できません: {dest}")
     try:
         file_stat = dest.lstat()
     except FileNotFoundError:
         return None, None
+    if stat.S_ISLNK(file_stat.st_mode):
+        raise ValueError(f"シンボリックリンクが配置されているため更新できません: {dest}")
     if not stat.S_ISREG(file_stat.st_mode):
         raise ValueError(f"通常ファイルではないため更新できません: {dest}")
     if require_writable and ((file_stat.st_mode & 0o222) == 0 or not os.access(dest, os.W_OK)):
@@ -136,20 +152,19 @@ def sync_file(source: Path, dest: Path, *, check: bool) -> str:
     if not source.is_file() or source.is_symlink():
         raise ValueError(f"ルール配布物が見つかりません: {source}")
     body = source.read_bytes()
-    if dest.is_symlink():
-        if dest.resolve() == source.resolve():
-            return "linked"
-        raise ValueError(f"別の場所へのシンボリックリンクがあるため更新できません: {dest}")
-    original, access = read_regular_target(dest, require_writable=True)
+    target_path, is_self_managed = resolve_target_path(dest, source=source)
+    if is_self_managed:
+        return "linked"
+    original, access = read_regular_target(target_path, require_writable=True)
     existing = b"" if original is None else original
     updated = merge_bytes(existing, body)
     if updated == existing:
         return "unchanged"
-    if dest.parent.exists() and not os.access(dest.parent, os.W_OK | os.X_OK):
-        raise ValueError(f"親ディレクトリに書き込み権限がないため更新できません: {dest.parent}")
+    if target_path.parent.exists() and not os.access(target_path.parent, os.W_OK | os.X_OK):
+        raise ValueError(f"親ディレクトリに書き込み権限がないため更新できません: {target_path.parent}")
     if check:
         return "would-update"
-    write_atomic_preserving(dest, original, access, updated)
+    write_atomic_preserving(target_path, original, access, updated)
     return "updated"
 
 
@@ -167,6 +182,7 @@ def status_file(source: Path, dest: Path) -> str:
     except OSError:
         return "unreadable"
 
+    read_path = dest
     if stat.S_ISLNK(dest_stat.st_mode):
         try:
             resolved_dest = dest.resolve(strict=True)
@@ -177,13 +193,16 @@ def status_file(source: Path, dest: Path) -> str:
             if error.errno in (errno.ENOENT, errno.ENOTDIR):
                 return "other-link"
             return "unreadable"
-        return "linked" if resolved_dest == resolved_source else "other-link"
-
-    if not stat.S_ISREG(dest_stat.st_mode):
+        if resolved_dest == resolved_source:
+            return "linked"
+        if not resolved_dest.is_file():
+            return "other-link"
+        read_path = resolved_dest
+    elif not stat.S_ISREG(dest_stat.st_mode):
         return "not-regular"
 
     try:
-        existing = dest.read_bytes()
+        existing = read_path.read_bytes()
     except OSError:
         return "unreadable"
 
@@ -199,20 +218,27 @@ def status_file(source: Path, dest: Path) -> str:
 
 def remove_file(dest: Path, *, check: bool) -> str:
     if dest.is_symlink():
-        return "unchanged"
-    original, access = read_regular_target(dest, require_writable=False)
+        try:
+            target_path, is_self_managed = resolve_target_path(dest)
+        except ValueError:
+            return "unchanged"
+        if is_self_managed:
+            return "unchanged"
+    else:
+        target_path = dest
+    original, access = read_regular_target(target_path, require_writable=False)
     if original is None or access is None:
         return "unchanged"
     updated = remove_bytes(original)
     if updated is None:
         return "unchanged"
-    if (access[0] & 0o222) == 0 or not os.access(dest, os.W_OK):
-        raise ValueError(f"読み取り専用のファイルは更新しません: {dest}")
-    if not os.access(dest.parent, os.W_OK | os.X_OK):
-        raise ValueError(f"親ディレクトリに書き込み権限がないため更新できません: {dest.parent}")
+    if (access[0] & 0o222) == 0 or not os.access(target_path, os.W_OK):
+        raise ValueError(f"読み取り専用のファイルは更新しません: {target_path}")
+    if not os.access(target_path.parent, os.W_OK | os.X_OK):
+        raise ValueError(f"親ディレクトリに書き込み権限がないため更新できません: {target_path.parent}")
     if check:
         return "would-remove"
-    write_atomic_preserving(dest, original, access, updated)
+    write_atomic_preserving(target_path, original, access, updated)
     return "removed"
 
 

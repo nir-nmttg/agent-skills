@@ -424,7 +424,7 @@ class PreflightTests(unittest.TestCase):
         other_rule.write_text("other\n", encoding="utf-8")
         codex_rules.unlink()
         codex_rules.symlink_to(other_rule)
-        self.assertIn("| rules | agent-skills.md | AGENTS.md | ⚠️ 同名の項目を確認 |", self.check("codex"))
+        self.assertIn("| rules | agent-skills.md | AGENTS.md | ⚠️ ルール未同期（--rules で更新） |", self.check("codex"))
 
         # 2. Antigravity: リンク済み / 未リンク / 別項目衝突
         ag_rules = self._rules_destination("antigravity")

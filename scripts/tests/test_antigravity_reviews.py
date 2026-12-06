@@ -472,8 +472,8 @@ class AntigravityReviews(unittest.TestCase):
         too_deep = run(sys.executable, "-I", "-S", "-B", self.runner, "new-run", "--product", "antigravity",
                        "review-changes", "glob-r2", "--followup", followup1,
                        cwd=self.project, env=self.env, check=False)
-        self.assertEqual(too_deep.returncode, 2)
-        self.assertIn("上限", too_deep.stderr)
+        self.assertEqual(too_deep.returncode, 0, too_deep.stderr)
+        self.assertIn("目安", too_deep.stderr)
 
         # 4. 初回コミット前（unborn HEAD）のリポジトリでも review-plan が準備できる
         unborn = self.base / "unborn-repo"
@@ -706,20 +706,19 @@ class AntigravityReviews(unittest.TestCase):
         status = json.loads((oversize / "status.json").read_text(encoding="utf-8"))
         self.assertEqual(status["status"], "incomplete")
         by_name = {r["reviewer"]: r for r in status["results"]}
-        self.assertEqual(by_name["carbon"]["status"], "failed")
+        self.assertEqual(by_name["carbon"]["status"], "skipped_oversized")
         self.assertIn("入力上限", by_name["carbon"]["reason"])
-        self.assertEqual(by_name["astra"]["status"], "failed")
+        self.assertEqual(by_name["astra"]["status"], "skipped_oversized")
         self.assertIn("入力上限", by_name["astra"]["reason"])
         self.assertEqual(self.fake_capture(), [])
 
-        # 2. 更新前に agy 超過入力で completed だった旧 run の再開昇格を防ぐ
-        status["results"][0]["status"] = "completed"
-        status["results"][0].pop("reason", None)
-        (oversize / "status.json").write_text(json.dumps(status), encoding="utf-8")
-        resumed = run(sys.executable, "-I", "-S", "-B", self.runner, "run", oversize, "--only", "astra",
-                      "--effort", "high", cwd=self.project, env=self.env, check=False)
-        self.assertEqual(resumed.returncode, 2)
-        self.assertIn("現在の上限を超えています", resumed.stderr)
+        # 2. 全員を exclude しても実回答 0 件なら incomplete のまま（品質ゲート形骸化防止）
+        run(sys.executable, "-I", "-S", "-B", self.runner, "exclude", oversize, "carbon",
+            "--reason", "160KB 超過のため除外", cwd=self.project, env=self.env)
+        run(sys.executable, "-I", "-S", "-B", self.runner, "exclude", oversize, "astra",
+            "--reason", "テスト除外", cwd=self.project, env=self.env)
+        excluded_status = json.loads((oversize / "status.json").read_text(encoding="utf-8"))
+        self.assertEqual(excluded_status["status"], "incomplete")
 
         # 3. materials/ の改ざん・欠落・余剰・シンボリックリンク混入は run 開始前に拒否される
         plan_dir = self.prepare_plan("tamper-check")
@@ -748,7 +747,7 @@ class AntigravityReviews(unittest.TestCase):
         self.assertEqual(symlink_res.returncode, 2)
         self.assertIn("通常ファイル以外", symlink_res.stderr)
 
-        # 4. prepare で prompt.md が担当上限を超えると未準備のまま停止する
+        # 4. prepare で prompt.md が一部担当の上限を超えても警告を出して準備を完了する
         many_dir = self.project / "many"
         many_dir.mkdir()
         for idx in range(950):
@@ -757,11 +756,9 @@ class AntigravityReviews(unittest.TestCase):
         (too_big_prep / "requirements.md").write_text("R1: 上限超過 prepare\n", encoding="utf-8")
         prep_res = run(sys.executable, "-I", "-S", "-B", self.runner, "prepare", too_big_prep,
                        "--cd", self.project, "--uncommitted", env=self.env, check=False)
-        self.assertEqual(prep_res.returncode, 2)
-        self.assertIn("入力がレビュー担当の上限を超えています", prep_res.stderr)
-        self.assertFalse((too_big_prep / "prompt.md").exists())
-        self.assertFalse((too_big_prep / "materials").exists())
-        self.assertNotIn("prompt_sha256", json.loads((too_big_prep / "run.json").read_text(encoding="utf-8")))
+        self.assertEqual(prep_res.returncode, 0, prep_res.stderr)
+        self.assertIn("一部の担当で入力が上限を超えています", prep_res.stderr)
+        self.assertTrue((too_big_prep / "prompt.md").is_file())
         shutil.rmtree(many_dir)
 
         # 5. codex の allow_read 境界・agy の step_update 権限エラー・claude の permission_denials・agy 静的ヘッダ切替
@@ -878,12 +875,14 @@ class AntigravityReviews(unittest.TestCase):
             providers.apply_agy_catalog("carbon", planned_xhigh.target, all_agy),
             providers.EffortTarget("gemini-4-carbon-high", "high"),
         )
-        self.assertIsNone(
+        # 中間欠損時は品質優先で上位モデルへ丸める
+        self.assertEqual(
             providers.apply_agy_catalog(
                 "carbon",
                 providers.EffortTarget("gemini-4-carbon-medium", "medium"),
                 {"gemini-4-carbon-low", "gemini-4-carbon-high"},
-            )
+            ),
+            providers.EffortTarget("gemini-4-carbon-high", "high"),
         )
         self.assertEqual(providers.resolve_root_family("antigravity", None), "gemini")
         self.assertEqual(providers.resolve_root_family("antigravity", ""), "gemini")
@@ -1253,13 +1252,14 @@ class AntigravityReviews(unittest.TestCase):
         from unittest import mock
         providers = self._load_providers()
 
-        # 1. apply_agy_catalog 境界ケース（中間欠損拒否・上限超過丸め・空カタログ・表外上位モデルのみ）
-        self.assertIsNone(
+        # 1. apply_agy_catalog 境界ケース（中間欠損時は上位丸め優先・上限超過時は次点フォールバック）
+        self.assertEqual(
             providers.apply_agy_catalog(
                 "carbon",
                 providers.EffortTarget("gemini-4-carbon-medium", "medium"),
                 {"gemini-4-carbon-low", "gemini-4-carbon-xhigh"},
-            )
+            ),
+            providers.EffortTarget("gemini-4-carbon-xhigh", "xhigh"),
         )
         self.assertEqual(
             providers.apply_agy_catalog(
@@ -1276,12 +1276,13 @@ class AntigravityReviews(unittest.TestCase):
                 set(),
             )
         )
-        self.assertIsNone(
+        self.assertEqual(
             providers.apply_agy_catalog(
                 "carbon",
                 providers.EffortTarget("gemini-4-carbon-high", "high"),
                 {"gemini-4-carbon-xhigh"},
-            )
+            ),
+            providers.EffortTarget("gemini-4-carbon-xhigh", "xhigh"),
         )
 
         # 2. probe_login_states: 表外上位モデルのみ (xhigh) -> model_unavailable / 到達可能 (high) -> logged_in / シグナル終了 -> indeterminate
@@ -1319,7 +1320,7 @@ class AntigravityReviews(unittest.TestCase):
             self.assertNotIn("gemini_root", no_cli)
 
         over_limit = providers.invoke("carbon", "x" * 200_000, "high", out_dir, set(), "", product="antigravity")
-        self.assertEqual(over_limit["status"], "failed")
+        self.assertEqual(over_limit["status"], "skipped_oversized")
         self.assertEqual(over_limit["model"], "gemini-4-carbon-high")
         self.assertEqual(over_limit["root_family"], "gemini")
         self.assertEqual(over_limit["effort_tier"], "T4")
@@ -1327,13 +1328,16 @@ class AntigravityReviews(unittest.TestCase):
         self.assertNotIn("root_model", over_limit)
 
         with mock.patch.dict(os.environ, self.env, clear=False):
-            missing_cat = providers.invoke("carbon", "check", "medium", out_dir, {"gemini-4-carbon-low", "gemini-4-carbon-xhigh"}, "", product="antigravity")
-            self.assertEqual(missing_cat["status"], "unavailable")
-            self.assertEqual(missing_cat["model"], "gemini-4-carbon-medium")
-            self.assertEqual(missing_cat["root_family"], "gemini")
-            self.assertEqual(missing_cat["effort_tier"], "T3")
-            self.assertIn("gemini-4-carbon-medium", missing_cat["reason"])
-            self.assertNotIn("effective_effort", missing_cat)
+            # 中間欠損時は品質優先で上位モデルへ代替して完了し、fallback_reason を記録する
+            upgraded_cat = providers.invoke("carbon", "check", "medium", out_dir, {"gemini-4-carbon-low", "gemini-4-carbon-xhigh"}, "", product="antigravity")
+            self.assertEqual(upgraded_cat["status"], "completed")
+            self.assertEqual(upgraded_cat["model"], "gemini-4-carbon-xhigh")
+            self.assertIn("fallback_reason", upgraded_cat)
+
+            # カタログ空時は unavailable
+            empty_cat = providers.invoke("carbon", "check", "medium", out_dir, set(), "", product="antigravity")
+            self.assertEqual(empty_cat["status"], "unavailable")
+            self.assertNotIn("effective_effort", empty_cat)
 
             # カタログ上限が high 未満（low/medium のみ）のときに invoke() 経由で上限丸めが効きつつタイムアウトは内部ティア基準（T4=1200s）を維持すること
             clamped_cat = providers.invoke(

@@ -166,9 +166,12 @@ def repo_instructions(repo, *, tree=None, paths=(), max_bytes=512_000):
                 collected[relative] = content
             continue
         candidate = repo / relative
-        if candidate.is_symlink() or not candidate.is_file():
+        if not candidate.is_file():
             continue
-        resolved = candidate.resolve(strict=True)
+        try:
+            resolved = candidate.resolve(strict=True)
+        except OSError:
+            continue
         if not resolved.is_relative_to(repo):
             continue
         data = resolved.read_bytes()

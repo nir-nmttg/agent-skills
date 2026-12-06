@@ -3,7 +3,7 @@
 委任対象の実装と指定されたテストは、Antigravity 標準の隔離 worktree（`Workspace: "branch"`）と `delegate-implementer` サブエージェントで行う（小さく簡単に確認できる修正は共通方針どおり Root が直接行う）。次のいずれかに当たる場合は委任せず親エージェントが直接実装する。
 
 - 現在のワークスペース自体が対象 Git リポジトリのトップレベルでない場合（非 Git ディレクトリ、入れ子リポジトリ、ワークスペース外の `--cd <dir>` 等）
-- 担当パスまたは参照・テスト対象に親の未コミット変更・未追跡ファイルがある場合（コミット前の先行委任結果に依存する後続変更を含む。ただし既存の隔離 worktree が残っていれば `send_message` で継続できる）
+- 担当パス自体に親の未コミット変更・未追跡ファイルがある場合（無関係なファイルの未コミット変更のみなら委任可能。既存の隔離 worktree が残っていれば `send_message` で継続できる）
 - 専用定義 `delegate-implementer` を利用できない場合
 
 1. `invoke_subagent` で `TypeName: "delegate-implementer"`・`Workspace: "branch"` を指定し（定義の `{{agent_model:delegate-implementer}}` を使うため `Model` 引数は省略する）、要件、完了条件、担当ファイル（リポジトリルート相対パス）、参考箇所、確認方法を渡す。ファイルの移動・削除は `git mv`/`git rm` ではなく通常操作（`mv`/`rm` 等）で行うよう伝える。並行に任せる場合は同じターンで複数起動する。

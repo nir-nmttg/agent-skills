@@ -18,7 +18,7 @@ if str(HERE) not in sys.path:
 from agy_client import query_agy_models, strip_ansi
 from review_config import PRODUCTS, read_config
 from review_providers import agy_known_targets, agy_reachable_models, cli_login_state, get_agy_availability, resolve_agy, reviewer_model
-from safe_env import clean_child_env
+from safe_env import clean_child_env, cli_config_path
 
 SAFE_ID_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]*$")
 TARGET_ENV_RE = re.compile(r"^[A-Z][A-Z0-9_]*_(HOME|CONFIG_DIR)$")
@@ -198,27 +198,7 @@ def package_entries(repo_root: Path, target_id: str) -> list[tuple[str, str]] | 
         print(f"{target_id} の配布目録を取得してください: dist/{target_id}/files.txt", file=sys.stderr)
         return None
 
-    tracked: list[str] | None = None
-    if (repo_root / ".git").exists() and shutil.which("git"):
-        res = subprocess.run(
-            ["git", "-C", str(repo_root), "ls-files", "-z"],
-            env=clean_child_env(),
-            capture_output=True,
-            check=False,
-        )
-        if res.returncode == 0:
-            all_tracked = {os.fsdecode(item) for item in res.stdout.split(b"\0") if item}
-            if f"dist/{target_id}/files.txt" not in all_tracked:
-                print(f"{target_id} の配布目録を取得してください: dist/{target_id}/files.txt", file=sys.stderr)
-                return None
-            prefix = f"dist/{target_id}/"
-            tracked = sorted(
-                path[len(prefix) :]
-                for path in all_tracked
-                if path.startswith((prefix + "skills/", prefix + "agents/", prefix + "rules/"))
-            )
-
-    expected = tracked if tracked is not None else sorted(
+    expected = sorted(
         line for line in manifest.read_text(encoding="utf-8").splitlines() if line
     )
 
@@ -363,35 +343,57 @@ def print_review_diagnostics(product: str) -> None:
 
 
 def print_runtime_diagnostics(product: str, repo_root: Path, alias: str) -> None:
+    print("\n### 専用 CLI (`agent-skills`)\n")
     resolved = resolve_runtime_and_bin()
     if resolved is None:
-        print("\n### 専用 CLI (`agent-skills`)\n")
-        print("- 状態: ⚠️ 要確認（HOME または XDG_DATA_HOME / AGENT_SKILLS_BIN_DIR が未設定のため診断できません）")
+        print("- 状態: ⚠️ 要確認（HOME または AGENT_SKILLS_BIN_DIR が未設定のため診断できません）")
         return
-    runtime_root, bin_dir = resolved
-    installer = HERE / "runtime-install.py"
-    if installer.is_symlink() or not installer.is_file():
-        print("\n### 専用 CLI (`agent-skills`)\n")
-        print("- 状態: ⚠️ 要確認（`runtime-install.py` が見つからないため診断できません）")
-        return
-    res = subprocess.run(
-        [
-            sys.executable, "-I", "-S", "-B", "--", str(installer), "diagnose",
-            "--product", product,
-            "--checkout", str(repo_root),
-            "--runtime-root", str(runtime_root),
-            "--bin-dir", str(bin_dir),
-            "--alias", alias,
-        ],
-        capture_output=True,
-        text=True,
-        errors="replace",
-        check=False,
-    )
-    if res.stdout:
-        print(res.stdout, end="" if res.stdout.endswith("\n") else "\n")
-    elif res.stderr:
-        print(res.stderr, end="" if res.stderr.endswith("\n") else "\n")
+    _, bin_dir = resolved
+    entry_link = bin_dir / "agent-skills"
+    expected_launcher = (repo_root / "scripts" / "agent-skills").resolve()
+    cfg_path = cli_config_path()
+
+    issues: list[str] = []
+    if not entry_link.exists() and not entry_link.is_symlink():
+        issues.append(f"`{entry_link}` が未配置です（`scripts/link-skills.sh --{alias}` を実行してください）")
+    elif entry_link.is_symlink():
+        try:
+            if entry_link.resolve(strict=True) != expected_launcher:
+                issues.append(f"`{entry_link}` が別の場所を指しています（{os.readlink(entry_link)}）")
+        except OSError:
+            issues.append(f"`{entry_link}` がリンク切れです（`scripts/link-skills.sh --{alias}` を実行してください）")
+    else:
+        issues.append(f"`{entry_link}` に別のファイルがあります")
+
+    installed_product = ""
+    if cfg_path.is_file():
+        try:
+            cfg = json.loads(cfg_path.read_text(encoding="utf-8"))
+            installed_product = str(cfg.get("installed_product", ""))
+        except (OSError, json.JSONDecodeError):
+            issues.append(f"`{cfg_path}` を読み込めません")
+    else:
+        issues.append(f"`{cfg_path}` が見つかりません（`scripts/link-skills.sh --{alias}` を実行してください）")
+
+    if installed_product and installed_product != product:
+        issues.append(f"導入済み製品が `{installed_product}` になっています（現在確認中: `{product}`）")
+
+    in_path = shutil.which("agent-skills")
+    if not in_path:
+        issues.append(f"`agent-skills` が PATH に見つかりません（`{bin_dir}` を PATH に追加してください）")
+    elif entry_link.exists():
+        try:
+            if not os.path.samefile(in_path, entry_link):
+                issues.append(f"PATH 上で別の `{in_path}` が `{entry_link}` より優先されています")
+        except OSError:
+            pass
+
+    if not issues:
+        print(f"- 状態: ✅ 利用可能（`{entry_link}` → `{expected_launcher}` / 製品: `{product}`）")
+    else:
+        print("- 状態: ⚠️ 要確認")
+        for item in issues:
+            print(f"  - {item}")
 
 
 def real_skill_path(raw_path: str) -> Path:
@@ -552,7 +554,8 @@ def codex_rule_status(source: Path, dest: Path) -> str:
     helper = HERE / "configure-rules.py"
     if helper.is_file() and not helper.is_symlink():
         res = subprocess.run(
-            [sys.executable, "-I", "-S", "-B", "--", str(helper), "--status", str(source), str(dest)],
+            [sys.executable, "-B", "--", str(helper), "--status", str(source), str(dest)],
+            env={**os.environ, "PYTHONSAFEPATH": "1"},
             capture_output=True,
             text=True,
             errors="replace",
