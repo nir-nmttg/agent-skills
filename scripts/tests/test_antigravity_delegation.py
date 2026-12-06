@@ -76,36 +76,56 @@ class AntigravityDelegation(unittest.TestCase):
             "delegate-implementer": ["read_file", "edit_file", "write_file", "run_command", "manage_task", "send_message"],
         }
         for agent_name, tools in expected_tools.items():
-            path = ROOT / f"targets/antigravity/agents/{agent_name}.md"
-            text = path.read_text(encoding="utf-8")
-            frontmatter = text.split("---\n", 2)[1]
-            self.assertIn(f"name: {agent_name}\n", frontmatter)
-            self.assertIn(f"model: {expected_models[agent_name]}\n", frontmatter)
-            self.assertIn("subagent: true\n", frontmatter)
-            self.assertIn("mainAgent: false\n", frontmatter)
-            self.assertIn("commandExecutionPolicy: sandbox\n", frontmatter)
-            self.assertIn("--no-optional-locks", text)
-            listed_tools = re.findall(r"(?m)^  - ([a-z_]+)$", frontmatter)
+            src_path = ROOT / f"targets/antigravity/agents/{agent_name}.md"
+            src_text = src_path.read_text(encoding="utf-8")
+            src_frontmatter = src_text.split("---\n", 2)[1]
+            self.assertIn(f"name: {agent_name}\n", src_frontmatter)
+            self.assertIsNone(
+                re.search(r'(?m)^["\']?(?:model|effort|model_reasoning_effort)["\']?\s*:', src_frontmatter),
+                src_path,
+            )
+            self.assertIn("subagent: true\n", src_frontmatter)
+            self.assertIn("mainAgent: false\n", src_frontmatter)
+            self.assertIn("commandExecutionPolicy: sandbox\n", src_frontmatter)
+            self.assertIn("--no-optional-locks", src_text)
+            listed_tools = re.findall(r"(?m)^  - ([a-z_]+)$", src_frontmatter)
             self.assertEqual(listed_tools, tools)
             if agent_name != "delegate-implementer":
                 self.assertNotIn("write_file", listed_tools)
                 self.assertNotIn("edit_file", listed_tools)
+
+            dist_path = ROOT / f"dist/antigravity/agents/{agent_name}.md"
+            dist_text = dist_path.read_text(encoding="utf-8")
+            dist_frontmatter = dist_text.split("---\n", 2)[1]
+            self.assertIn(f"name: {agent_name}\n", dist_frontmatter)
+            self.assertIn(f"model: {expected_models[agent_name]}\n", dist_frontmatter)
+            self.assertIn("subagent: true\n", dist_frontmatter)
+            self.assertIn("mainAgent: false\n", dist_frontmatter)
 
         for skill, agent_name, expected_ws, expected_tier in (
             ("delegate-exploration", "delegate-explorer", "inherit", "flash"),
             ("delegate-implementation", "delegate-implementer", "branch", "pro"),
             ("delegate-verification", "delegate-checker", "inherit", "flash"),
         ):
-            document = (ROOT / f"targets/antigravity/skills/{skill}/execution.md").read_text(encoding="utf-8")
-            self.assertTrue(document.startswith("## Antigravity での実行\n"))
-            self.assertIn("invoke_subagent", document)
-            self.assertIn(f'TypeName: "{agent_name}"', document)
-            self.assertIn(f'Workspace: "{expected_ws}"', document)
-            self.assertIn(f"定義の `{expected_tier}` を使うため `Model` 引数は省略する", document)
-            self.assertNotIn('Model: "inherit"', document)
-            self.assertIn("ワークスペース外", document)
-            self.assertNotIn("agent-skills hydrogen", document)
-            self.assertNotIn("references/hydrogen.md", document)
+            src_doc = (ROOT / f"targets/antigravity/skills/{skill}/execution.md").read_text(encoding="utf-8")
+            self.assertTrue(src_doc.startswith("## Antigravity での実行\n"))
+            self.assertIn("invoke_subagent", src_doc)
+            self.assertIn(f'TypeName: "{agent_name}"', src_doc)
+            self.assertIn(f'Workspace: "{expected_ws}"', src_doc)
+            self.assertIn(f"定義の `{{{{agent_model:{agent_name}}}}}` を使うため `Model` 引数は省略する", src_doc)
+            self.assertNotIn('Model: "inherit"', src_doc)
+            self.assertIn("ワークスペース外", src_doc)
+            self.assertNotIn("agent-skills hydrogen", src_doc)
+            self.assertNotIn("references/hydrogen.md", src_doc)
+
+            dist_doc = (ROOT / f"dist/antigravity/skills/{skill}/SKILL.md").read_text(encoding="utf-8")
+            self.assertIn("## Antigravity での実行\n", dist_doc)
+            self.assertIn("invoke_subagent", dist_doc)
+            self.assertIn(f'TypeName: "{agent_name}"', dist_doc)
+            self.assertIn(f'Workspace: "{expected_ws}"', dist_doc)
+            self.assertIn(f"定義の `{expected_tier}` を使うため `Model` 引数は省略する", dist_doc)
+            self.assertNotIn('Model: "inherit"', dist_doc)
+            self.assertNotRegex(dist_doc, r"\{\{agent[-_]")
 
         implementation = (ROOT / "targets/antigravity/skills/delegate-implementation/execution.md").read_text(encoding="utf-8")
         self.assertIn("manage_subagents", implementation)

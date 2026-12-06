@@ -1097,20 +1097,28 @@ class AntigravityReviews(unittest.TestCase):
                 expected = efforts[min(efforts.index(req), cap_idx)]
                 self.assertEqual(output_table[reviewer][tier].effort, expected, (family, reviewer, req))
 
-        # 6. ネイティブ担当定義照合テスト（opus-reviewer.md / astra-reviewer.toml の固定 model と全ティア一致）
-        opus_text = (SOURCE_ROOT / "targets/claude-code/agents/opus-reviewer.md").read_text(encoding="utf-8")
+        # 6. ネイティブ担当定義照合テスト（dist/ の opus-reviewer.md / astra-reviewer.toml と全ティア一致）
+        opus_text = (SOURCE_ROOT / "dist/claude-code/agents/opus-reviewer.md").read_text(encoding="utf-8")
         opus_fm = opus_text.split("---\n", 2)[1]
         opus_match = re.search(r"(?m)^model:\s*(\S+)\s*$", opus_fm)
         self.assertIsNotNone(opus_match)
         opus_models = {output_table["opus"][tier].model for tier in tiers}
         self.assertEqual(opus_models, {opus_match.group(1)})
+        opus_effort = re.search(r"(?m)^effort:\s*(\S+)\s*$", opus_fm)
+        self.assertIsNotNone(opus_effort)
+        self.assertEqual(opus_effort.group(1), output_table["opus"][input_table["claude"]["high"]].effort)
+        self.assertEqual(opus_effort.group(1), "high")
 
-        astra_text = (SOURCE_ROOT / "targets/codex/agents/astra-reviewer.toml").read_text(encoding="utf-8")
+        astra_text = (SOURCE_ROOT / "dist/codex/agents/astra-reviewer.toml").read_text(encoding="utf-8")
         astra_header = re.split(r"(?m)^\[", astra_text, maxsplit=1)[0]
         astra_match = re.search(r'(?m)^model\s*=\s*"([^"]+)"', astra_header)
         self.assertIsNotNone(astra_match)
         astra_models = {output_table["astra"][tier].model for tier in tiers}
         self.assertEqual(astra_models, {astra_match.group(1)})
+        astra_effort = re.search(r'(?m)^model_reasoning_effort\s*=\s*"([^"]+)"', astra_header)
+        self.assertIsNotNone(astra_effort)
+        self.assertEqual(astra_effort.group(1), output_table["astra"][input_table["codex"]["high"]].effort)
+        self.assertEqual(astra_effort.group(1), "high")
 
         # 7. REVIEWER_SPECS のキー集合・固定 base_model・Carbon プレフィックスの整合
         specs = providers.REVIEWER_SPECS

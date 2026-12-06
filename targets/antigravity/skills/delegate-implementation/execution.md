@@ -6,7 +6,7 @@
 - 担当パスまたは参照・テスト対象に親の未コミット変更・未追跡ファイルがある場合（コミット前の先行委任結果に依存する後続変更を含む。ただし既存の隔離 worktree が残っていれば `send_message` で継続できる）
 - 専用定義 `delegate-implementer` を利用できない場合
 
-1. `invoke_subagent` で `TypeName: "delegate-implementer"`・`Workspace: "branch"` を指定し（定義の `pro` を使うため `Model` 引数は省略する）、要件、完了条件、担当ファイル（リポジトリルート相対パス）、参考箇所、確認方法を渡す。ファイルの移動・削除は `git mv`/`git rm` ではなく通常操作（`mv`/`rm` 等）で行うよう伝える。並行に任せる場合は同じターンで複数起動する。
+1. `invoke_subagent` で `TypeName: "delegate-implementer"`・`Workspace: "branch"` を指定し（定義の `{{agent_model:delegate-implementer}}` を使うため `Model` 引数は省略する）、要件、完了条件、担当ファイル（リポジトリルート相対パス）、参考箇所、確認方法を渡す。ファイルの移動・削除は `git mv`/`git rm` ではなく通常操作（`mv`/`rm` 等）で行うよう伝える。並行に任せる場合は同じターンで複数起動する。
 
 2. 完了後、`invoke_subagent` が返した隔離 worktree パス（`workspaceUris`）に対し、親エージェントが差分と新規ファイルを確認する。差し戻しは `send_message` で同じサブエージェントへ送り、同じ隔離 worktree で修正させる。
 

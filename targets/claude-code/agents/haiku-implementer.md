@@ -1,8 +1,6 @@
 ---
 name: haiku-implementer
 description: delegate-implementation スキルから呼ぶ専用。worktree.py で用意した worktree で、指示書どおりに実装する
-model: claude-haiku-5-5
-effort: max
 tools: Read, Grep, Glob, Edit, Write, Bash
 omitClaudeMd: true
 background: true
