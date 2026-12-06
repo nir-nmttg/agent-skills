@@ -884,7 +884,7 @@ def build_parser() -> argparse.ArgumentParser:
     review.add_argument("--only", action="append", help="固定済み一覧から実行する担当を絞る（複数回指定可）")
     review.add_argument("--effort", help="現在の Root の推論レベルを指定する")
     review.add_argument("--root-model", help="現在の Root モデル名（Antigravity で Gemini 以外が Root のときに指定）")
-    review.add_argument("--timeout", type=int, help="実行タイムアウト秒数（未指定時は適用後の推論レベル別既定値）")
+    review.add_argument("--timeout", type=int, help="実行タイムアウト秒数（未指定時は内部ティア別の既定値）")
     review.set_defaults(func=run_reviews)
 
     rec = sub.add_parser("record", help="ネイティブサブエージェントのレビュー結果を記録する")
