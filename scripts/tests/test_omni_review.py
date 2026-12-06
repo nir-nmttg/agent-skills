@@ -84,9 +84,11 @@ class OmniSetup(unittest.TestCase):
         run(sys.executable, "-I", "-S", "-B", str(review), "prepare", str(initial),
             "--cd", str(project), "--uncommitted", "--reference", "contract.md")
         prompt = (initial / "prompt.md").read_text()
-        self.assertIn("+end-of-reviewed-input", prompt)
-        self.assertIn("比較対象の元の契約", prompt)
+        self.assertIn("materials/diff.patch", prompt)
+        self.assertIn("materials/reference/contract.md", prompt)
         self.assertIn("# 実装レビュー", prompt)
+        self.assertIn("+end-of-reviewed-input", (initial / "materials/diff.patch").read_text())
+        self.assertIn("比較対象の元の契約", (initial / "materials/reference/contract.md").read_text())
 
         self.config("claude-code", "save", "--plan", "astra", "--diff", "neon", "sol")
         followup = start("fix", "--followup", str(initial), "--team", "opus")
@@ -95,8 +97,8 @@ class OmniSetup(unittest.TestCase):
         (followup / "fixes.md").write_text("F1: 指摘箇所を修正\n")
         run(sys.executable, "-I", "-S", "-B", str(review), "prepare", str(followup), "--cd", str(project))
         followup_prompt = (followup / "prompt.md").read_text()
-        self.assertIn("修正後の内容", followup_prompt)
         self.assertIn("# 実装の修正確認", followup_prompt)
+        self.assertIn("修正後の内容", (followup / "materials/source/sample.txt").read_text())
 
         configured = start("next")
         self.assertEqual(json.loads((configured / "run.json").read_text())["reviewers"], ["neon", "sol"])
