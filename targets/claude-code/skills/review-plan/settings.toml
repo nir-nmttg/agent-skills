@@ -1,4 +1,4 @@
 argument-hint = "[--team <担当> ...] [--cd <dir>] [設計書のパス] [補足]"
 allowed-tools = "Bash(python3 -I -S -B *review-plan/scripts/review.py*), Read, Grep, Glob, Write(//**/artifacts/review-plan/claude-code/**), Edit(//**/artifacts/review-plan/claude-code/**)"
 target_references = ["review-workflow.md", "reviewers.md"]
-agents = ["opus-reviewer.md", "followup-reviewer.md"]
+agents = ["fable-reviewer.md", "followup-reviewer.md"]

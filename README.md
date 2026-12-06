@@ -15,7 +15,7 @@ flowchart TD
     accTitle: agent-skills 導入後の開発フロー（複数モデル並列レビュー構成）
     accDescr {
         会話全体を通して、mark-session-status による状態表示と report-in-japanese による進捗・質問・報告が随時働く。
-        調査・設計では、広い探索を委任して Root が計画を作成し、review-plan で Opus・Astra・Carbon が同じ入力を並列レビューして Root が突合・判断する。
+        調査・設計では、広い探索を委任して Root が計画を作成し、review-plan で Fable・Astra・Carbon が同じ入力を並列レビューして Root が突合・判断する。
         実装・検証では、条件に合う編集とテストを各製品のサブエージェントへ委任する。
         品質ゲートでは、構造変更があれば review-architecture、Web UI 変更があれば verify-web-ui を通し、完了報告・コミット前に review-changes で Opus・Astra・Carbon が並列レビューして Root が突合・判断する。
         すべて通過したら依頼に応じてコミット・PR を作成し、report-in-japanese で完了報告する。
@@ -33,7 +33,7 @@ flowchart TD
         Explore["広い探索を委任: delegate-exploration（該当時）"]
         Plan["Root が設計・計画を作成"]
         subgraph PlanReview["設計レビュー: review-plan（計画提示・実装前 / 並列実行）"]
-            PR1["Opus（Claude）"]
+            PR1["Fable（Claude）"]
             PR2["Astra（GPT）"]
             PR3["Carbon（Gemini）"]
         end
@@ -95,7 +95,7 @@ flowchart TD
 | --- | --- | --- | --- |
 | 設計・判断・進行（Root） | セッションで選んだモデル | セッションで選んだモデル | セッションで選んだモデル |
 | 探索・編集・確認の委任 | Haiku（推論レベル `max`） | Luna（推論レベル `max`） | カスタムサブエージェント（探索・確認 `flash` / 実装 `pro`） |
-| 設計レビュー（既定） | Opus | Astra | Carbon |
+| 設計レビュー（既定） | Fable | Astra | Carbon |
 | 実装・設計適合レビュー（既定） | Opus | Astra | Carbon |
 
 上表の委任サブエージェントおよび再レビュー（`followup-reviewer`）のモデル・推論レベル設定は `targets/agent-policies.toml` を正とする（通常レビュー担当のモデル・推論レベル対応表は `scripts/review_providers.py` を正とする）。
@@ -103,10 +103,10 @@ flowchart TD
 | レビュー方針 | 特徴 | 設定と適用範囲 |
 | --- | --- | --- |
 | **複数モデル並列レビュー（自動設定・推奨）** | 導入・更新時（`link-skills.sh`）にログイン済みの外部 CLI（Claude Code CLI・Codex CLI・`agy`）を自動検出し、同じ入力を独立レビューする並列構成を保存する。 | `${XDG_CONFIG_HOME:-~/.config}/agent-skills/reviews/<製品>.json` に保存し、別リポジトリや新しいチャットでも自動・明示のレビュー、一括整備、前提確認に適用される。再検出（`auto`）・実応答確認付きの手動変更（`save`）・単体復帰（`reset`）は Claude Code・Antigravity では `/configure-reviews`、Codex では `$configure-reviews` で行う。 |
-| **自製品完結レビュー（外部 CLI 未ログイン時・単体指定時）** | 自製品内だけで完結し、設計・実装・設計適合レビューを各製品の既定モデル 1 体が担当する。 | 外部 CLI 未ログイン時は自動でこの構成になる。単体に戻す場合は `configure-reviews` の `reset` を使う（次回の `link-skills.sh` / `update-skills.sh` 実行時にはログイン済み CLI に合わせて再設定される）。 |
+| **自製品完結レビュー（外部 CLI 未ログイン時・単体指定時）** | 自製品内だけで完結し、設計・実装・設計適合レビューを各製品の既定モデル（Claude Code は設計 Fable・差分 Opus）1 体が担当する。 | 外部 CLI 未ログイン時は自動でこの構成になる。単体に戻す場合は `configure-reviews` の `reset` を使う（次回の `link-skills.sh` / `update-skills.sh` 実行時にはログイン済み CLI に合わせて再設定される）。 |
 
 いずれの方針でも、レビューの推論レベルは Root の系統（`gemini` / `claude` / `codex`）と推論レベルを共通の内部ティア（`T1`〜`T6`）へ変換したうえで、内部対応表（`scripts/review_providers.py`）を通じて各担当に合わせて決まる。\
-Codex・Claude が Root の場合は Carbon を `low`→`low`・`medium`/`high`→`medium`・`xhigh`/`max`/`ultra`→`high`（Opus は `ultra`→`max`）、Gemini が Root の場合は Carbon を `low`/`medium`/`high` 同値（`xhigh` 以上は `high`）・Opus と Astra を `low`→`low`・`medium`→`high`・`high`→`xhigh` へ変換し、上限超過時は上限へ丸める。\
+Codex・Claude が Root の場合は Carbon を `low`→`low`・`medium`/`high`→`medium`・`xhigh`/`max`/`ultra`→`high`（Fable・Opus は `ultra`→`max`）、Gemini が Root の場合は Carbon を `low`/`medium`/`high` 同値（`xhigh` 以上は `high`）・Fable・Opus と Astra を `low`→`low`・`medium`→`high`・`high`→`xhigh` へ変換し、上限超過時は上限へ丸める。\
 外部 CLI レビューの実行タイムアウトも、適用後の推論レベルに応じて切り替わる。
 
 ## 導入と更新
@@ -166,7 +166,7 @@ bash scripts/update-skills.sh --claude   # または --codex / --antigravity
 | --- | --- |
 | Astra・Luna を指定できるサブエージェント | Codex の通常レビューと探索・実装・確認の委任 |
 | Google AI Ultra の個人アカウントでログイン済みの [`agy`](https://antigravity.google/docs/getting-started)（`--disable-slash-commands` は v1.1.9 以降、`/skills` 確認は v1.5.14 以降、現行動作は v1.5.24 で確認） | Antigravity の Carbon レビューの利用 |
-| Opus を利用できる Claude Code | Claude Code の通常レビュー |
+| Fable・Opus を利用できる Claude Code | Claude Code の通常レビュー（設計 Fable・実装/設計適合 Opus） |
 | `perl`・`jq` | Claude Code の Haiku への実装委任（`guard.sh`・`locked.sh`） |
 | Git と Python 3.9 以降（macOS のサンドボックス環境では Apple xcrun シムを避けるため Homebrew 版 `git` を推奨） | 3 製品のレビュー、実装・確認の委任、一括整備 |
 | メインセッションが auto モードであること | Claude Code で実装を Haiku に委任するとき |
@@ -175,7 +175,7 @@ bash scripts/update-skills.sh --claude   # または --codex / --antigravity
 
 | 前提 | 使う場面 |
 | --- | --- |
-| 追加する担当の CLI・認証 | 複数モデルでのレビューの接続確認と実行（他製品から使う GPT は Codex CLI、Carbon は `agy`、他製品から使う Opus は Claude Code CLI） |
+| 追加する担当の CLI・認証 | 複数モデルでのレビューの接続確認と実行（他製品から使う GPT は Codex CLI、Carbon は `agy`、他製品から使う Fable・Opus は Claude Code CLI） |
 | Python 3.11 以降 | 原稿からの配布物生成・照合 |
 | `gh` のログイン | list-github-todos、suggest-next-step の PR 確認、CI のログ確認 |
 | 現在の会話名を読み書きできるデスクトップ環境 | mark-session-status |

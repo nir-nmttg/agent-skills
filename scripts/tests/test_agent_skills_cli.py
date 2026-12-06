@@ -167,7 +167,7 @@ class AgentSkillsCliIntegrationTests(unittest.TestCase):
         (self.stub_bin / "claude").chmod(0o755)
         auto_res = run_cmd(cli, "configure-reviews", "auto", env=env)
         self.assertEqual(auto_res.returncode, 0, auto_res.stderr)
-        self.assertEqual(json.loads(auto_res.stdout), {"version": 1, "plan": ["carbon", "opus"], "diff": ["carbon", "opus"]})
+        self.assertEqual(json.loads(auto_res.stdout), {"version": 1, "plan": ["carbon", "fable"], "diff": ["carbon", "opus"]})
         (self.stub_bin / "claude").write_text("#!/bin/sh\nexit 1\n", encoding="utf-8")
         (self.stub_bin / "claude").chmod(0o755)
         # cwd=/ および cwd=$HOME でも SAFE_PATH がシステム bin・~/.local/bin を保持すること

@@ -103,8 +103,21 @@ INPUT_EFFORT_TIERS: dict[str, dict[str, str]] = {
     },
 }
 
+_FABLE_MODEL = "claude-fable-5-2"
 _OPUS_MODEL = "claude-opus-5-5"
 _ASTRA_MODEL = "gpt-6.2-astra"
+
+
+def _claude_effort_targets(model: str) -> dict[str, EffortTarget]:
+    return {
+        "T1": EffortTarget(model, "low"),
+        "T2": EffortTarget(model, "medium"),
+        "T3": EffortTarget(model, "high"),
+        "T4": EffortTarget(model, "xhigh"),
+        "T5": EffortTarget(model, "max"),
+        "T6": EffortTarget(model, "max"),
+    }
+
 
 REVIEWER_EFFORT_TABLE: dict[str, dict[str, EffortTarget]] = {
     "carbon": {
@@ -115,14 +128,8 @@ REVIEWER_EFFORT_TABLE: dict[str, dict[str, EffortTarget]] = {
         "T5": _CARBON_BY_EFFORT["high"],
         "T6": _CARBON_BY_EFFORT["high"],
     },
-    "opus": {
-        "T1": EffortTarget(_OPUS_MODEL, "low"),
-        "T2": EffortTarget(_OPUS_MODEL, "medium"),
-        "T3": EffortTarget(_OPUS_MODEL, "high"),
-        "T4": EffortTarget(_OPUS_MODEL, "xhigh"),
-        "T5": EffortTarget(_OPUS_MODEL, "max"),
-        "T6": EffortTarget(_OPUS_MODEL, "max"),
-    },
+    "fable": _claude_effort_targets(_FABLE_MODEL),
+    "opus": _claude_effort_targets(_OPUS_MODEL),
     "astra": {
         "T1": EffortTarget(_ASTRA_MODEL, "low"),
         "T2": EffortTarget(_ASTRA_MODEL, "medium"),
@@ -135,6 +142,7 @@ REVIEWER_EFFORT_TABLE: dict[str, dict[str, EffortTarget]] = {
 
 REVIEWER_SPECS: dict[str, ReviewerSpec] = {
     "carbon": ReviewerSpec(base_model="gemini-4-carbon", external_provider="agy"),
+    "fable": ReviewerSpec(base_model=_FABLE_MODEL, external_provider="claude", native_product="claude-code"),
     "opus": ReviewerSpec(base_model=_OPUS_MODEL, external_provider="claude", native_product="claude-code"),
     "astra": ReviewerSpec(base_model=_ASTRA_MODEL, external_provider="codex", native_product="codex"),
     FOLLOWUP_NATIVE_REVIEWER: ReviewerSpec(base_model=FOLLOWUP_NATIVE_REVIEWER, external_provider="agent"),
@@ -238,7 +246,7 @@ def resolve_root_family(product: str, root_model: str | None = None) -> str:
     cleaned = root_model.strip().lower() if isinstance(root_model, str) else ""
     if cleaned in ("", "root"):
         return "gemini"
-    if any(token in cleaned for token in ("claude", "opus", "sonnet", "haiku")):
+    if any(token in cleaned for token in ("claude", "opus", "sonnet", "haiku", "fable")):
         return "claude"
     if any(token in cleaned for token in ("gpt", "astra", "luna", "codex")):
         return "codex"

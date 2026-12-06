@@ -112,7 +112,7 @@ def validate_roster(product: str, kind: str, roster: list[str], *, allow_root: b
         or len(roster) != len(set(roster))
         or not set(roster) <= set(allowed)
     ):
-        raise ValueError("レビュー担当一覧が許可された候補と一致しません")
+        raise ValueError(f"レビュー担当一覧が許可された候補と一致しません（候補: {', '.join(allowed)}）")
     return list(roster)
 
 

@@ -21,7 +21,7 @@ def reviewers(product, kind):
         return saved[kind]
     return ["astra"]
 def candidates(product, kind):
-    return ["astra", "opus", "carbon"]
+    return ["astra", "fable", "carbon"] if kind == "review-plan" else ["astra", "opus", "carbon"]
 '''
 
 
