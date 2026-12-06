@@ -123,11 +123,14 @@ class Distribution(unittest.TestCase):
             self.assertEqual([entry.name for entry in skills.iterdir()], ["review-plan"])
             package = skills / "review-plan"
             if target == "codex":
-                for agent in ("astra-reviewer.toml", "sol-reviewer.toml", "terra-reviewer.toml"):
+                for agent in ("astra-reviewer.toml",):
                     self.assertTrue((self.dist / target / "agents" / agent).is_file())
+                self.assertFalse((self.dist / target / "agents/sol-reviewer.toml").exists())
+                self.assertFalse((self.dist / target / "agents/terra-reviewer.toml").exists())
             if target == "claude-code":
-                for agent in ("fable-reviewer.md", "opus-reviewer.md"):
+                for agent in ("opus-reviewer.md",):
                     self.assertTrue((self.dist / target / "agents" / agent).is_file())
+                self.assertFalse((self.dist / target / "agents/fable-reviewer.md").exists())
             self.assertTrue((package / "assets/review-prompt.md").is_file())
             self.assertTrue((package / "assets/followup-prompt.md").is_file())
             self.assertFalse((self.dist / target / "rules/agent-skills.md").exists())
@@ -357,6 +360,25 @@ class Distribution(unittest.TestCase):
         run(*command, "ready", folder, check_file, "--note", "変更不要", cwd=project)
         self.assertEqual(json.loads(runs[0].read_text())["steps"]["5"]["status"], "変更不要")
         self.build("--check")
+
+    def test_dist_excludes_retired_reviewers(self):
+        retired = re.compile(
+            r"(?<![A-Za-z0-9_])(?:fable|sol|neon|terra|claude-fable-5-2|gpt-6\.2-sol|gpt-6\.1-terra|gemini-4-neon|fable-reviewer|sol-reviewer|terra-reviewer)(?![A-Za-z0-9_])",
+            re.IGNORECASE,
+        )
+        hits = []
+        for path in sorted((ROOT / "dist").rglob("*")):
+            rel = path.relative_to(ROOT).as_posix()
+            path_matches = retired.findall(rel)
+            if path_matches:
+                hits.append(f"{rel} (path): {sorted(set(path_matches))}")
+            if not path.is_file():
+                continue
+            text = path.read_text(encoding="utf-8", errors="ignore")
+            matches = retired.findall(text)
+            if matches:
+                hits.append(f"{rel}: {sorted(set(matches))}")
+        self.assertEqual(hits, [], "配布物に廃止済みのレビュー担当が残っています:\n" + "\n".join(hits))
 
 
 if __name__ == "__main__":

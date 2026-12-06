@@ -51,7 +51,7 @@ class ProductLinkTests(unittest.TestCase):
         self.skill("claude-code", "delegate-exploration")
         self.skill("claude-code", "suggest-next-step")
         self.agent("claude-code", "haiku-explorer.md")
-        self.agent("claude-code", "fable-reviewer.md")
+        self.agent("claude-code", "opus-reviewer.md")
         self.file_list(
             "claude-code",
             [
@@ -59,7 +59,7 @@ class ProductLinkTests(unittest.TestCase):
                 "skills/delegate-exploration/SKILL.md",
                 "skills/suggest-next-step/SKILL.md",
                 "agents/haiku-explorer.md",
-                "agents/fable-reviewer.md",
+                "agents/opus-reviewer.md",
             ],
         )
         self.skill("codex", "list-github-todos")
@@ -117,6 +117,7 @@ class ProductLinkTests(unittest.TestCase):
         result.update(
             {
                 "HOME": str(self.home),
+                "XDG_CONFIG_HOME": str(self.home / ".config"),
                 "CLAUDE_CONFIG_DIR": str(self.claude_config),
                 "CODEX_HOME": str(self.codex_home),
             }
@@ -295,7 +296,7 @@ class ProductLinkTests(unittest.TestCase):
         self.link_is(claude_skills / "report-in-japanese", personal_skill)
         self.link_is(claude_skills / "delegate-exploration", broken_target)
         self.link_is(claude_agents / "haiku-explorer.md", personal_agent)
-        self.link_is(claude_agents / "fable-reviewer.md", self.root / "dist/claude-code/agents/fable-reviewer.md")
+        self.link_is(claude_agents / "opus-reviewer.md", self.root / "dist/claude-code/agents/opus-reviewer.md")
         self.assertEqual((claude_skills / "suggest-next-step").read_text(encoding="utf-8"), "keep regular file")
 
     def test_cleanup_only_removes_links_to_retired_tracked_definitions(self) -> None:
@@ -351,7 +352,7 @@ class ProductLinkTests(unittest.TestCase):
             "skills/suggest-next-step/SKILL.md",
             "skills/suggest-next-step/assets/untracked.md",
             "agents/haiku-explorer.md",
-            "agents/fable-reviewer.md",
+            "agents/opus-reviewer.md",
         ])
         self.git("add", "dist/claude-code/files.txt")
         self.git("commit", "-qm", "manifest lists unstaged file")
@@ -403,7 +404,7 @@ class ProductLinkTests(unittest.TestCase):
         self.write("dist/claude-code/rules/agent-skills.md", "# Claude ルール\n")
         self.file_list("claude-code", [
             "skills/report-in-japanese/SKILL.md", "skills/delegate-exploration/SKILL.md",
-            "skills/suggest-next-step/SKILL.md", "agents/haiku-explorer.md", "agents/fable-reviewer.md",
+            "skills/suggest-next-step/SKILL.md", "agents/haiku-explorer.md", "agents/opus-reviewer.md",
             "rules/agent-skills.md",
         ])
         self.write("dist/codex/rules/agent-skills.md", "# Codex ルール\n")
@@ -569,7 +570,7 @@ class ProductLinkTests(unittest.TestCase):
         )
         for product, base_files in (
             ("claude-code", ["skills/report-in-japanese/SKILL.md", "skills/delegate-exploration/SKILL.md",
-                             "skills/suggest-next-step/SKILL.md", "agents/haiku-explorer.md", "agents/fable-reviewer.md"]),
+                             "skills/suggest-next-step/SKILL.md", "agents/haiku-explorer.md", "agents/opus-reviewer.md"]),
             ("codex", ["skills/list-github-todos/SKILL.md", "skills/suggest-next-step/SKILL.md", "agents/luna-explorer.toml"]),
             ("antigravity", ["skills/report-in-japanese/SKILL.md", "skills/suggest-next-step/SKILL.md"]),
         ):
@@ -779,6 +780,68 @@ class ProductLinkTests(unittest.TestCase):
         # source 不在時は非ゼロ
         res_bad_src = run_status(s=self.base / "no-such-source.md")
         self.assertNotEqual(res_bad_src.returncode, 0)
+
+    def test_link_skills_auto_configures_reviews_from_logged_in_clis_and_survives_failures(self) -> None:
+        import json
+
+        for name in ("omni_review.py", "review_providers.py"):
+            shutil.copy2(REPO_ROOT / "scripts" / name, self.root / "scripts" / name)
+        self.git("add", "scripts/omni_review.py", "scripts/review_providers.py")
+        self.git("commit", "-qm", "add review scripts")
+
+        fake_bin = self.base / "fake-cli"
+        fake_bin.mkdir()
+        (fake_bin / "claude").write_text("#!/bin/sh\n[ \"$1\" = auth ] && [ \"$2\" = status ]\n", encoding="utf-8")
+        (fake_bin / "claude").chmod(0o755)
+        (fake_bin / "codex").write_text("#!/bin/sh\n[ \"$1\" = login ] && [ \"$2\" = status ]\n", encoding="utf-8")
+        (fake_bin / "codex").chmod(0o755)
+        (fake_bin / "agy").write_text("#!/bin/sh\nif [ \"$1\" = models ]; then echo gemini-4-carbon-high; exit 0; fi\nexit 1\n", encoding="utf-8")
+        (fake_bin / "agy").chmod(0o755)
+        path_override = {"PATH": str(fake_bin) + os.pathsep + os.environ.get("PATH", "")}
+
+        # 1) ログイン済み CLI に応じて設定ファイルを自動作成し、[reviews] を表示する
+        res_claude = self.run_linker("--claude", overrides=path_override)
+        self.assertEqual(res_claude.returncode, 0, res_claude.stderr)
+        self.assertIn("[reviews] claude-code", res_claude.stdout)
+        self.assertIn("configured  opus・astra・carbon", res_claude.stdout)
+        claude_cfg = self.home / ".config/agent-skills/reviews/claude-code.json"
+        self.assertEqual(json.loads(claude_cfg.read_text(encoding="utf-8"))["plan"], ["opus", "astra", "carbon"])
+
+        # 2) 廃止担当入りの旧設定も再リンク時に上書き復旧される
+        codex_cfg = self.home / ".config/agent-skills/reviews/codex.json"
+        codex_cfg.parent.mkdir(parents=True, exist_ok=True)
+        codex_cfg.write_text(json.dumps({"version": 1, "plan": ["astra"], "diff": ["terra"]}), encoding="utf-8")
+        (fake_bin / "agy").write_text("#!/bin/sh\nif [ \"$1\" = models ]; then echo other-model; exit 0; fi\nexit 1\n", encoding="utf-8")
+        (fake_bin / "agy").chmod(0o755)
+        res_codex = self.run_linker("--codex", overrides=path_override)
+        self.assertEqual(res_codex.returncode, 0, res_codex.stderr)
+        self.assertEqual(json.loads(codex_cfg.read_text(encoding="utf-8")),
+                         {"version": 1, "plan": ["astra", "opus"], "diff": ["astra", "opus"]})
+
+        # 3) シンボリックリンク改ざん・片方欠損・auto 実行失敗でも自動設定は警告スキップし、リンク導入自体は成功する
+        omni = self.root / "scripts/omni_review.py"
+        omni.unlink()
+        omni.symlink_to(self.base / "dangling-omni.py")
+        res_symlink = self.run_linker("--claude", overrides=path_override)
+        self.assertEqual(res_symlink.returncode, 0, res_symlink.stderr)
+        self.assertIn("警告: レビュー担当の自動設定用スクリプトを検証できない", res_symlink.stderr)
+        self.link_is(self.claude_config / "skills/report-in-japanese",
+                     self.root / "dist/claude-code/skills/report-in-japanese")
+
+        omni.unlink()
+        shutil.copy2(REPO_ROOT / "scripts/omni_review.py", omni)
+        providers = self.root / "scripts/review_providers.py"
+        providers.unlink()
+        res_missing_one = self.run_linker("--claude", overrides=path_override)
+        self.assertEqual(res_missing_one.returncode, 0, res_missing_one.stderr)
+        self.assertIn("警告: レビュー担当の自動設定用スクリプトを検証できない", res_missing_one.stderr)
+
+        shutil.copy2(REPO_ROOT / "scripts/review_providers.py", providers)
+        blocked_xdg = self.base / "blocked-xdg-file"
+        blocked_xdg.write_text("not a directory\n", encoding="utf-8")
+        res_auto_fail = self.run_linker("--claude", overrides={**path_override, "XDG_CONFIG_HOME": str(blocked_xdg)})
+        self.assertEqual(res_auto_fail.returncode, 0, res_auto_fail.stderr)
+        self.assertIn("警告: claude-code のレビュー担当を自動設定できませんでした", res_auto_fail.stderr)
 
 
 if __name__ == "__main__":

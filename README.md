@@ -6,7 +6,7 @@ Claude Code・Codex・Antigravity に、役割分担と品質ゲートを組み�
 | --- | --- |
 | **3 製品で共通の開発体験** | Claude Code・Codex・Antigravity に同じスキル体系とパッシブスキル発動ルールを配置し、どの環境でも同じ流れで開発できる |
 | **分業と品質ゲート** | 設計・判断は Root が担い、広い探索・編集・検証は高速ワーカーへ委任する。計画作成後・テスト後・完了報告やコミット前の節目で該当するレビューや画面確認を挟む |
-| **複数モデルによる並列レビュー** | `configure-reviews` で Claude・GPT・Gemini を並列に組み合わせて見落としを補い合える（初期状態は自製品の専任モデル 1 体で追加設定なしに始められる） |
+| **複数モデルによる並列レビュー** | 導入時（`link-skills.sh`）にログイン済みの Claude・GPT・Gemini CLI を自動検出して並列レビューを設定する（手動調整・実応答確認・単体復帰は `configure-reviews` で行える） |
 
 ## 導入後の開発フロー
 
@@ -15,9 +15,9 @@ flowchart TD
     accTitle: agent-skills 導入後の開発フロー（複数モデル並列レビュー構成）
     accDescr {
         会話全体を通して、mark-session-status による状態表示と report-in-japanese による進捗・質問・報告が随時働く。
-        調査・設計では、広い探索を委任して Root が計画を作成し、review-plan で Fable・Astra・Carbon が同じ入力を並列レビューして Root が突合・判断する。
+        調査・設計では、広い探索を委任して Root が計画を作成し、review-plan で Opus・Astra・Carbon が同じ入力を並列レビューして Root が突合・判断する。
         実装・検証では、条件に合う編集とテストを各製品の高速ワーカーへ委任する。
-        品質ゲートでは、構造変更があれば review-architecture、Web UI 変更があれば verify-web-ui を通し、完了報告・コミット前に review-changes で Opus・Sol・Neon が並列レビューして Root が突合・判断する。
+        品質ゲートでは、構造変更があれば review-architecture、Web UI 変更があれば verify-web-ui を通し、完了報告・コミット前に review-changes で Opus・Astra・Carbon が並列レビューして Root が突合・判断する。
         すべて通過したら依頼に応じてコミット・PR を作成し、report-in-japanese で完了報告する。
     }
 
@@ -33,7 +33,7 @@ flowchart TD
         Explore["広い探索を委任: delegate-exploration（該当時）"]
         Plan["Root が設計・計画を作成"]
         subgraph PlanReview["設計レビュー: review-plan（計画提示・実装前 / 並列実行）"]
-            PR1["Fable（Claude）"]
+            PR1["Opus（Claude）"]
             PR2["Astra（GPT）"]
             PR3["Carbon（Gemini）"]
         end
@@ -59,8 +59,8 @@ flowchart TD
         GateUI{"画面確認: verify-web-ui（Web UI 変更）"}
         subgraph DiffReview["差分レビュー: review-changes（意味が変わる差分 / 並列実行）"]
             DR1["Opus（Claude）"]
-            DR2["Sol（GPT）"]
-            DR3["Neon（Gemini）"]
+            DR2["Astra（GPT）"]
+            DR3["Carbon（Gemini）"]
         end
         DiffJudge{"Root が指摘を突合・判断"}
         GateStruct -- "OK / 該当なし" --> GateUI
@@ -87,7 +87,7 @@ flowchart TD
     Commit --> Done
 ```
 
-図の 3 モデル並列レビューは `configure-reviews` で設定した推奨構成の例（未設定時は各製品の既定モデル 1 体で完結し、修正箇所だけの再確認も原則 1 体で行う）。\
+図の 3 モデル並列レビューはログイン済み CLI が揃った環境の構成例（未設定時や外部 CLI 未ログイン時は各製品の既定モデル 1 体で完結し、修正箇所だけの再確認も原則 1 体で行う）。\
 パッシブスキルは、ユーザーの明示的な省略指示や非対話ワーカー実行時には自動発動しない。\
 各スキルの詳しい発動条件は [パッシブスキル](#パッシブスキル) の表を参照する。
 
@@ -95,13 +95,13 @@ flowchart TD
 | --- | --- | --- | --- |
 | 設計・判断・進行（Root） | セッションで選んだモデル | セッションで選んだモデル | セッションで選んだモデル |
 | 探索・編集・確認の委任 | Haiku（推論レベル `max`） | Luna（推論レベル `max`） | Hydrogen（Root と同じ推論レベル） |
-| 設計レビュー（既定） | Fable | Astra | Carbon |
-| 実装・設計適合レビュー（既定） | Opus | Sol | Neon |
+| 設計レビュー（既定） | Opus | Astra | Carbon |
+| 実装・設計適合レビュー（既定） | Opus | Astra | Carbon |
 
 | レビュー方針 | 特徴 | 設定と適用範囲 |
 | --- | --- | --- |
-| **複数モデル並列レビュー（推奨）** | Claude・GPT・Gemini など接続を確認できた担当を並列に組み合わせ、同じ入力を独立レビューして見落としを補い合える（同一製品内の別モデル選択や既定の 1 体への戻しも同じ手順）。 | Claude Code・Antigravity は `/configure-reviews`、Codex は `$configure-reviews` で設定し、`${XDG_CONFIG_HOME:-~/.config}/agent-skills/reviews/<製品>.json` に保存する。別リポジトリや新しいチャットでも、自動・明示のレビュー（設計・差分・設計適合）、一括整備、前提確認に適用される。 |
-| **自製品完結レビュー（初期状態）** | 自製品内だけで完結し、設計レビューと実装・設計適合レビューをそれぞれ専任モデル 1 体が担当する。 | 追加設定は不要。 |
+| **複数モデル並列レビュー（自動設定・推奨）** | 導入・更新時（`link-skills.sh`）にログイン済みの外部 CLI（Claude Code CLI・Codex CLI・`agy`）を自動検出し、同じ入力を独立レビューする並列構成を保存する。 | `${XDG_CONFIG_HOME:-~/.config}/agent-skills/reviews/<製品>.json` に保存し、別リポジトリや新しいチャットでも自動・明示のレビュー、一括整備、前提確認に適用される。再検出（`auto`）・実応答確認付きの手動変更（`save`）・単体復帰（`reset`）は Claude Code・Antigravity では `/configure-reviews`、Codex では `$configure-reviews` で行う。 |
+| **自製品完結レビュー（外部 CLI 未ログイン時・単体指定時）** | 自製品内だけで完結し、設計・実装・設計適合レビューを各製品の既定モデル 1 体が担当する。 | 外部 CLI 未ログイン時は自動でこの構成になる。単体に戻す場合は `configure-reviews` の `reset` を使う（次回の `link-skills.sh` / `update-skills.sh` 実行時にはログイン済み CLI に合わせて再設定される）。 |
 
 いずれの方針でも、レビューの推論レベルは全環境で Root に合わせる（対象モデルの上限を超える場合はその上限で実行する）。
 
@@ -127,6 +127,8 @@ flowchart TD
 - 既存の同名ファイルや管理外のリンクは上書きしない（Codex の通常ファイル `AGENTS.md` のみ、`--rules` 指定時に専用マーカー区間を追記・更新する）。\
   別場所へのリンクがある場合は `skip` されるため、リンク先に発動ルールがあるか確認する。\
   ただし `~/.local/bin/agent-skills` に管理外のファイルや別リンクがある場合は誤承認を防ぐため導入全体を停止する。
+- 導入・更新の完了時に、ログイン済みの外部 CLI（`claude auth status`・`codex login status`・`agy models`）を自動検出して `${XDG_CONFIG_HOME:-~/.config}/agent-skills/reviews/<製品>.json` を上書き保存する（外部 CLI が未ログインなら自製品の既定モデル 1 体で保存する）。\
+  実行時に判定不能（一時タイムアウト等）だった担当は既存の有効設定があれば維持して注記する。
 - 導入直後は次の「確認・更新する」にある `check-skills` で導入状態と前提を確認する。
 
 ### 確認・更新する
@@ -143,7 +145,8 @@ bash scripts/update-skills.sh --claude   # または --codex / --antigravity
 ```
 
 - 旧版からの更新時に引数なしまたは `--all` の `update-skills.sh` を実行すると、取り込み後のリンカー呼び出しが終了コード 2 で失敗するため、利用する製品を指定（`--claude` / `--codex` / `--antigravity`）して再実行する。
-- 進行中の作業（委任・レビュー・リファクタリングの再レビューや工程確定を含む）を終えてから更新する。
+- 進行中の作業（委任・レビュー・リファクタリングの再レビューや工程確定を含む）を終えてから更新する。\
+  更新・再リンク時にレビュー担当はログイン済み CLI に合わせて自動で再設定される（自動設定を飛ばした場合や手動調整したい場合は `configure-reviews` で `auto`・`save`・`reset` を使う）。
 - スキルの追加・改名・削除後や手動更新後にリンクだけを整えたい場合は、利用する 1 製品を指定して `scripts/link-skills.sh` を再実行する（Codex で既存 `AGENTS.md` のルールも揃える場合は `--rules` を併用する）。\
   たとえば Codex なら `scripts/link-skills.sh --codex --rules` を使う。
 - 再リンクしても反映されない場合は、新しいセッションを始めるか Codex を再起動する（Antigravity CLI のスキル一覧は `/skills reload` でも更新できる）。
@@ -157,9 +160,9 @@ bash scripts/update-skills.sh --claude   # または --codex / --antigravity
 
 | 前提 | 使う場面 |
 | --- | --- |
-| Astra・Sol・Terra・Luna を指定できるサブエージェント | Codex の通常レビューと探索・実装・確認の委任 |
-| Google AI Ultra の個人アカウントでログイン済みの [`agy`](https://antigravity.google/docs/getting-started)（`--disable-slash-commands` は v1.1.9 以降、`/skills` 確認・Orchestrator 設定は v1.5.14 以降、現行動作は v1.5.24 で確認） | Antigravity の Neon・Hydrogen・Carbon の利用 |
-| Fable・Opus を利用できる Claude Code | Claude Code の通常レビュー |
+| Astra・Luna を指定できるサブエージェント | Codex の通常レビューと探索・実装・確認の委任 |
+| Google AI Ultra の個人アカウントでログイン済みの [`agy`](https://antigravity.google/docs/getting-started)（`--disable-slash-commands` は v1.1.9 以降、`/skills` 確認・Orchestrator 設定は v1.5.14 以降、現行動作は v1.5.24 で確認） | Antigravity の Carbon・Hydrogen の利用 |
+| Opus を利用できる Claude Code | Claude Code の通常レビュー |
 | `perl`・`jq` | Claude Code の Haiku への実装委任（`guard.sh`・`locked.sh`） |
 | Git と Python 3.9 以降（macOS のサンドボックス環境では Apple xcrun シムを避けるため Homebrew 版 `git` を推奨） | 3 製品のレビュー、実装・確認の委任、一括整備 |
 | メインセッションが auto モードであること | Claude Code で実装を Haiku に委任するとき |
@@ -168,7 +171,7 @@ bash scripts/update-skills.sh --claude   # または --codex / --antigravity
 
 | 前提 | 使う場面 |
 | --- | --- |
-| 追加する担当の CLI・認証 | 複数モデルでのレビューの接続確認と実行（他製品から使う GPT は Codex CLI、Carbon・Neon は `agy`、他製品から使う Fable・Opus は Claude Code CLI） |
+| 追加する担当の CLI・認証 | 複数モデルでのレビューの接続確認と実行（他製品から使う GPT は Codex CLI、Carbon は `agy`、他製品から使う Opus は Claude Code CLI） |
 | Python 3.11 以降 | 原稿からの配布物生成・照合 |
 | `gh` のログイン | list-github-todos、suggest-next-step の PR 確認、CI のログ確認 |
 | 現在の会話名を読み書きできるデスクトップ環境 | mark-session-status |
@@ -209,7 +212,7 @@ Antigravity と Codex では、ホスト実行スクリプトを専用 CLI `agen
 | --- | --- | --- |
 | `agent-skills workflow` | 対象リポジトリのブランチ作成、`artifacts/refactor-codebase/` 記録、Git 読取 | 推奨 |
 | `agent-skills review` | `artifacts/review-*/` 記録、`run` 時に固定入力で設定済み外部 CLI（`agy`・`codex`・`claude`）を起動 | 推奨 |
-| `agent-skills configure-reviews` | `~/.config/agent-skills/reviews/<製品>.json` の読取・保存・初期化 | 推奨 |
+| `agent-skills configure-reviews` | `${XDG_CONFIG_HOME:-~/.config}/agent-skills/reviews/<製品>.json` の読取・保存・単体復帰、`auto` 時に `claude auth status`・`codex login status`・`agy models` を起動 | 推奨 |
 | `agent-skills probe-reviews` | 固定確認文による外部 CLI 疎通確認のみ | 推奨 |
 | `agent-skills worktree` | `artifacts/delegate-implementation/` 配下の worktree 作成・差分確認・反映・削除（`--discard` による残存変更の破棄を含む） | 推奨 |
 | `agent-skills changes` | `artifacts/delegate-verification/` 配下の作業ツリー前後比較 | 推奨 |
@@ -220,7 +223,8 @@ Antigravity と Codex では、ホスト実行スクリプトを専用 CLI `agen
 | `agent-skills update-skills` | メイン checkout の `git fetch`・`merge --ff-only` とリンク・ランタイム再同期（例外的にメイン checkout の `update-skills.sh` を実行する） | **常時許可しない（個別承認）** |
 | `agent-skills rename-run` | `artifacts/rename-files/` 配下に実行フォルダを作成 | 個別承認推奨 |
 
-旧バージョンへ戻す場合は、checkout を戻したあとに次を実行して専用 CLI とランタイムスナップショットを削除する（`AGENT_SKILLS_BIN_DIR` や `XDG_DATA_HOME` を変更している場合は実際の配置先に置き換え、登録した常時許可ルールも必要に応じて見直す）。
+旧バージョンへ戻す場合は、checkout を戻したあとに次を実行して専用 CLI とランタイムスナップショットを削除する（`AGENT_SKILLS_BIN_DIR` や `XDG_DATA_HOME` を変更している場合は実際の配置先に置き換え、登録した常時許可ルールも必要に応じて見直す）。\
+レビュー担当の構成変更を含む更新から戻した場合、`${XDG_CONFIG_HOME:-~/.config}/agent-skills/reviews/<製品>.json` が旧版の候補と合わずエラーになることがあるため、戻したあとに旧版の `configure-reviews`（または `reset`）で設定し直す。
 
 ```bash
 rm -f "${AGENT_SKILLS_BIN_DIR:-$HOME/.local/bin}/agent-skills"
@@ -295,7 +299,7 @@ git sparse-checkout add '/.agent-skills-root' '/.gitignore' '/scripts/' '/dist/t
 
 | スキル | エージェント | できること |
 | --- | --- | --- |
-| configure-reviews | [Claude Code](dist/claude-code/skills/configure-reviews/SKILL.md)・[Codex](dist/codex/skills/configure-reviews/SKILL.md)・[Antigravity](dist/antigravity/skills/configure-reviews/SKILL.md) | 使えるモデルを確認し、今後の設計・差分レビューの担当を保存する |
+| configure-reviews | [Claude Code](dist/claude-code/skills/configure-reviews/SKILL.md)・[Codex](dist/codex/skills/configure-reviews/SKILL.md)・[Antigravity](dist/antigravity/skills/configure-reviews/SKILL.md) | ログイン済み CLI からの自動設定や応答確認をもとに、今後の設計・差分レビューの担当を保存する |
 
 既定の担当や設定ファイルの保存先・適用範囲は [導入後の開発フロー](#導入後の開発フロー) を参照する。
 

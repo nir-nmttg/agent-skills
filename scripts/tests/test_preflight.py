@@ -136,7 +136,7 @@ class PreflightTests(unittest.TestCase):
             "perl": '#!/bin/sh\necho "perl test"\n',
             "gh": '#!/bin/sh\nif [ "$1" = auth ]; then exit 1; fi\necho "gh test"\n',
             "brew": '#!/bin/sh\necho "brew test"\n',
-            "agy": '#!/bin/sh\nif [ "$1" = --version ]; then printf "%s\\n" "agy ${AGY_VERSION:-1.5.24}"; elif [ "$1" = models ]; then printf "Hydrogen 1\\nHydrogen 2\\ngemini-4-carbon-low\\ngemini-4-carbon-medium\\ngemini-4-carbon-high\\ngemini-4-neon-high\\ngemini-4-neon-xhigh\\n"; elif [ "$1" = -p ]; then printf "%s\\n" "$@" > "$AGY_ARGS_FILE"; echo "diagnostic on stderr" >&2; printf "%s\\n" "$AGY_SKILLS_JSON"; else exit 2; fi\n',
+            "agy": '#!/bin/sh\nif [ "$1" = --version ]; then printf "%s\\n" "agy ${AGY_VERSION:-1.5.24}"; elif [ "$1" = models ]; then printf "Hydrogen 1\\nHydrogen 2\\ngemini-4-carbon-low\\ngemini-4-carbon-medium\\ngemini-4-carbon-high\\n"; elif [ "$1" = -p ]; then printf "%s\\n" "$@" > "$AGY_ARGS_FILE"; echo "diagnostic on stderr" >&2; printf "%s\\n" "$AGY_SKILLS_JSON"; else exit 2; fi\n',
         }
         for name, content in stubs.items():
             path = self.fake_bin / name
@@ -231,7 +231,7 @@ class PreflightTests(unittest.TestCase):
         self.assertIn("採用元・呼び出し区分が一致", output)
         self.assertIn("実行権限・実行環境・本体 workflow の動作は未確認", output)
         self.assertIn("carbon", output.lower())
-        self.assertIn("neon", output.lower())
+        self.assertNotIn("neon", output.lower())
         self.assertNotIn("diagnostic on stderr", output)
         self.assertIn('{"disableSlashCommands":false}', self.agy_args_capture.read_text(encoding="utf-8"))
 
@@ -241,18 +241,16 @@ class PreflightTests(unittest.TestCase):
         for product in ("claude-code", "codex", "antigravity"):
             with self.subTest(product=product):
                 (config_dir / f"{product}.json").write_text(json.dumps(
-                    {"version": 1, "plan": ["carbon", "fable", "astra"], "diff": ["neon", "opus", "sol"]}))
+                    {"version": 1, "plan": ["carbon", "opus", "astra"], "diff": ["carbon", "opus", "astra"]}))
                 output = self.check(product)
                 lowered = output.lower()
-                for name in ("carbon", "fable", "astra", "neon", "opus", "sol"):
+                for name in ("carbon", "opus", "astra"):
                     self.assertIn(name, lowered)
                 self.assertIn("対応: low/medium/high", output)
-                self.assertIn("対応: high/xhigh", output)
                 if product == "antigravity":
                     self.assertIn("opus (claude, claude-opus-5-5): ログイン済み", output)
                 elif product == "codex":
                     self.assertIn("astra (agent, gpt-6.2-astra): Codex のサブエージェント一覧で astra-reviewer を確認", output)
-                    self.assertIn("sol (agent, gpt-6.2-sol): Codex のサブエージェント一覧で sol-reviewer を確認", output)
                     self.assertIn("opus (claude, claude-opus-5-5): ログイン済み", output)
 
     def test_antigravity_skills_query_is_skipped_before_cli_1514(self) -> None:
@@ -313,7 +311,7 @@ class PreflightTests(unittest.TestCase):
 
         config_path = self.home / ".config/agent-skills/reviews/claude-code.json"
         config_path.parent.mkdir(parents=True, exist_ok=True)
-        config_path.write_text(json.dumps({"version": 1, "plan": ["carbon"], "diff": ["neon"]}), encoding="utf-8")
+        config_path.write_text(json.dumps({"version": 1, "plan": ["carbon"], "diff": ["carbon"]}), encoding="utf-8")
 
         output = self.check("claude-code")
         ready_line = next(line for line in output.splitlines() if line.startswith("- 確認した前提を満たす:"))
