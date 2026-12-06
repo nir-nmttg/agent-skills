@@ -2,6 +2,7 @@
 """製品ごとの認証経路で、固定した入力を独立したレビュー担当に渡す。"""
 from __future__ import annotations
 
+from dataclasses import field, make_dataclass
 import json
 import os
 from pathlib import Path
@@ -10,6 +11,7 @@ import shutil
 import subprocess
 import sys
 import tempfile
+from typing import Optional
 
 HERE = Path(__file__).resolve().parent
 if str(HERE) not in sys.path:
@@ -26,22 +28,116 @@ from agy_client import (
 from safe_env import clean_child_env, resolve_cli
 
 
-AGY_MODELS = {"carbon": "gemini-4-carbon"}
-CODEX_MODELS = {"astra": "gpt-6.2-astra"}
-CLAUDE_MODELS = {"opus": "claude-opus-5-5"}
 FOLLOWUP_NATIVE_REVIEWER = "root"
 EFFORTS = ("low", "medium", "high", "xhigh", "max", "ultra")
 EFFORT_ALIASES = {"extra": "xhigh"}
-CLAUDE_EFFORTS = ("low", "medium", "high", "xhigh", "max")
-CODEX_TO_AGY_EFFORT = {
-    "gemini-4-carbon": {
-        "low": "low",
-        "medium": "medium",
-        "high": "medium",
-        "xhigh": "high",
-        "max": "high",
-        "ultra": "high",
+EFFORT_TIERS = ("T1", "T2", "T3", "T4", "T5", "T6")
+
+
+def _reviewer_provider_for(self, product: str) -> str:
+    if self.native_product is not None and product == self.native_product:
+        return "agent"
+    return self.external_provider
+
+
+# NOTE: Python 3.9 では `from __future__ import annotations` 下の @dataclass が
+# sys.modules 未登録の spec_from_file_location で AttributeError になるため make_dataclass を使う。
+EffortTarget = make_dataclass(
+    "EffortTarget",
+    [("model", str), ("effort", str)],
+    frozen=True,
+)
+PlannedTarget = make_dataclass(
+    "PlannedTarget",
+    [
+        ("provider", str),
+        ("root_family", str),
+        ("effort_tier", str),
+        ("target", EffortTarget),
+        ("root_model", Optional[str], field(default=None)),
+    ],
+    frozen=True,
+)
+ReviewerSpec = make_dataclass(
+    "ReviewerSpec",
+    [("base_model", str), ("external_provider", str), ("native_product", Optional[str], field(default=None))],
+    namespace={"provider_for": _reviewer_provider_for},
+    frozen=True,
+)
+
+
+AGY_KNOWN_MODELS: dict[str, tuple[EffortTarget, ...]] = {
+    "carbon": (
+        EffortTarget("gemini-4-carbon-low", "low"),
+        EffortTarget("gemini-4-carbon-medium", "medium"),
+        EffortTarget("gemini-4-carbon-high", "high"),
+        EffortTarget("gemini-4-carbon-xhigh", "xhigh"),
+        EffortTarget("gemini-4-carbon-max", "max"),
+        EffortTarget("gemini-4-carbon-ultra", "ultra"),
+    ),
+}
+
+_CARBON_BY_EFFORT: dict[str, EffortTarget] = {
+    item.effort: item for item in AGY_KNOWN_MODELS["carbon"]
+}
+
+_STANDARD_INPUT_TIERS: dict[str, str] = {
+    "low": "T1",
+    "medium": "T2",
+    "high": "T3",
+    "xhigh": "T4",
+    "max": "T5",
+    "ultra": "T6",
+}
+
+INPUT_EFFORT_TIERS: dict[str, dict[str, str]] = {
+    "codex": _STANDARD_INPUT_TIERS,
+    "claude": _STANDARD_INPUT_TIERS,
+    "gemini": {
+        "low": "T1",
+        "medium": "T3",
+        "high": "T4",
+        "xhigh": "T4",
+        "max": "T5",
+        "ultra": "T6",
     },
+}
+
+_OPUS_MODEL = "claude-opus-5-5"
+_ASTRA_MODEL = "gpt-6.2-astra"
+
+REVIEWER_EFFORT_TABLE: dict[str, dict[str, EffortTarget]] = {
+    "carbon": {
+        "T1": _CARBON_BY_EFFORT["low"],
+        "T2": _CARBON_BY_EFFORT["medium"],
+        "T3": _CARBON_BY_EFFORT["medium"],
+        "T4": _CARBON_BY_EFFORT["high"],
+        "T5": _CARBON_BY_EFFORT["high"],
+        "T6": _CARBON_BY_EFFORT["high"],
+    },
+    "opus": {
+        "T1": EffortTarget(_OPUS_MODEL, "low"),
+        "T2": EffortTarget(_OPUS_MODEL, "medium"),
+        "T3": EffortTarget(_OPUS_MODEL, "high"),
+        "T4": EffortTarget(_OPUS_MODEL, "xhigh"),
+        "T5": EffortTarget(_OPUS_MODEL, "max"),
+        "T6": EffortTarget(_OPUS_MODEL, "max"),
+    },
+    "astra": {
+        "T1": EffortTarget(_ASTRA_MODEL, "low"),
+        "T2": EffortTarget(_ASTRA_MODEL, "medium"),
+        "T3": EffortTarget(_ASTRA_MODEL, "high"),
+        "T4": EffortTarget(_ASTRA_MODEL, "xhigh"),
+        "T5": EffortTarget(_ASTRA_MODEL, "max"),
+        "T6": EffortTarget(_ASTRA_MODEL, "ultra"),
+    },
+}
+
+REVIEWER_SPECS: dict[str, ReviewerSpec] = {
+    "carbon": ReviewerSpec(base_model="gemini-4-carbon", external_provider="agy"),
+    "opus": ReviewerSpec(base_model=_OPUS_MODEL, external_provider="claude", native_product="claude-code"),
+    "astra": ReviewerSpec(base_model=_ASTRA_MODEL, external_provider="codex", native_product="codex"),
+    FOLLOWUP_NATIVE_REVIEWER: ReviewerSpec(base_model=FOLLOWUP_NATIVE_REVIEWER, external_provider="agent"),
 }
 REVIEW_TIMEOUTS = {
     "low": 300,
@@ -128,30 +224,103 @@ def failure_detail(message: str, stderr: bytes) -> str:
 
 
 def reviewer_model(name: str, product: str = "antigravity") -> tuple[str, str]:
-    if name == FOLLOWUP_NATIVE_REVIEWER:
-        return "agent", FOLLOWUP_NATIVE_REVIEWER
-    if name in CLAUDE_MODELS:
-        if product == "claude-code":
-            return "agent", CLAUDE_MODELS[name]
-        return "claude", CLAUDE_MODELS[name]
-    if name in AGY_MODELS:
-        return "agy", AGY_MODELS[name]
+    spec = REVIEWER_SPECS[name]
+    return spec.provider_for(product), spec.base_model
+
+
+def resolve_root_family(product: str, root_model: str | None = None) -> str:
     if product == "codex":
-        return "agent", CODEX_MODELS[name]
-    return "codex", CODEX_MODELS[name]
-
-
-def is_gemini_root(product: str, root_model: str | None = None) -> bool:
+        return "codex"
+    if product == "claude-code":
+        return "claude"
     if product != "antigravity":
-        return False
+        raise ValueError(f"未対応の製品です: {product}")
     cleaned = root_model.strip().lower() if isinstance(root_model, str) else ""
-    if not cleaned:
-        return True
-    if any(token in cleaned for token in ("claude", "opus", "sonnet", "haiku", "gpt", "astra", "luna", "codex")):
-        return False
-    if "gemini" in cleaned:
-        return True
-    return any(token in cleaned for token in ("carbon", "orchestrator"))
+    if cleaned in ("", "root"):
+        return "gemini"
+    if any(token in cleaned for token in ("claude", "opus", "sonnet", "haiku")):
+        return "claude"
+    if any(token in cleaned for token in ("gpt", "astra", "luna", "codex")):
+        return "codex"
+    if any(token in cleaned for token in ("gemini", "carbon", "orchestrator")):
+        return "gemini"
+    return "codex"
+
+
+def agy_known_targets(reviewer: str) -> tuple[EffortTarget, ...]:
+    return AGY_KNOWN_MODELS.get(reviewer, ())
+
+
+def agy_reachable_models(reviewer: str) -> set[str]:
+    table = REVIEWER_EFFORT_TABLE.get(reviewer, {})
+    return {target.model for target in table.values()}
+
+
+def plan_reviewer_target(
+    reviewer: str,
+    product: str,
+    requested_effort: str,
+    *,
+    root_model: str | None = None,
+) -> PlannedTarget:
+    provider, _ = reviewer_model(reviewer, product)
+    normalized = normalize_effort(requested_effort)
+    if not normalized:
+        raise ValueError(f"推論レベル '{requested_effort}' には対応していません（{' / '.join(EFFORTS)}）")
+    cleaned_root_model = root_model.strip() if isinstance(root_model, str) and root_model.strip() else None
+    root_family = resolve_root_family(product, cleaned_root_model)
+    effort_tier = INPUT_EFFORT_TIERS[root_family][normalized]
+    if reviewer == FOLLOWUP_NATIVE_REVIEWER:
+        target = EffortTarget(cleaned_root_model or FOLLOWUP_NATIVE_REVIEWER, normalized)
+    else:
+        target = REVIEWER_EFFORT_TABLE[reviewer][effort_tier]
+    return PlannedTarget(
+        provider=provider,
+        root_family=root_family,
+        effort_tier=effort_tier,
+        target=target,
+        root_model=cleaned_root_model,
+    )
+
+
+def planned_row_fields(
+    reviewer: str,
+    planned: PlannedTarget,
+    requested_effort: str,
+    *,
+    include_root_model: bool = True,
+) -> dict:
+    fields: dict = {
+        "reviewer": reviewer,
+        "provider": planned.provider,
+        "model": planned.target.model,
+        "root_family": planned.root_family,
+        "effort_tier": planned.effort_tier,
+        "requested_effort": requested_effort,
+    }
+    if include_root_model and planned.root_model is not None:
+        fields["root_model"] = planned.root_model
+    return fields
+
+
+def apply_agy_catalog(
+    reviewer: str,
+    intended_target: EffortTarget,
+    available: set[str],
+) -> EffortTarget | None:
+    known = AGY_KNOWN_MODELS[reviewer]
+    if intended_target.model in available:
+        return intended_target
+    catalog = [item for item in known if item.model in available]
+    if not catalog:
+        return None
+    rank = {item.model: index for index, item in enumerate(known)}
+    intended_rank = rank.get(intended_target.model)
+    if intended_rank is None:
+        return None
+    if intended_rank > rank[catalog[-1].model]:
+        return catalog[-1]
+    return None
 
 
 def review_timeout(effort: str) -> int:
@@ -178,41 +347,6 @@ def resolve_requested_effort(product: str, raw: str | None) -> str | None:
             raise ValueError(f"推論レベル '{env_effort}' には対応していません（{' / '.join(EFFORTS)}）")
         return normalized
     return None
-
-
-def resolve_effort(
-    provider: str,
-    base_model: str,
-    requested: str,
-    available: set[str],
-    *,
-    gemini_root: bool = False,
-) -> tuple[str | None, str | None]:
-    req_index = EFFORTS.index(requested)
-    if provider == "agy":
-        target = requested if gemini_root else CODEX_TO_AGY_EFFORT.get(base_model, {}).get(requested, requested)
-        target_index = EFFORTS.index(target)
-        catalog = [level for level in EFFORTS if f"{base_model}-{level}" in available]
-        if not catalog:
-            return None, None
-        if target in catalog:
-            effective = target
-        elif target_index > EFFORTS.index(catalog[-1]):
-            effective = catalog[-1]
-        else:
-            return None, None
-        return f"{base_model}-{effective}", effective
-    if provider == "claude":
-        supported = [level for level in CLAUDE_EFFORTS if EFFORTS.index(level) <= req_index]
-        return base_model, supported[-1]
-    return base_model, requested
-
-
-def native_effective_effort(product: str, base_model: str, requested: str) -> str:
-    if product == "claude-code":
-        _, effective = resolve_effort("claude", base_model, requested, set())
-        return effective or requested
-    return requested
 
 
 def agy_request_payload(prompt: str, *, allow_read: bool = True) -> bytes:
@@ -522,11 +656,16 @@ def invoke(
     if not requested:
         result["reason"] = "現在の Root の推論レベルを指定してください"
         return result
+
+    planned = plan_reviewer_target(name, product, requested, root_model=root_model)
+    intended = planned.target
+    result.update(planned_row_fields(name, planned, requested))
+
     if timeout is not None and timeout <= 0:
         result["status"] = "failed"
         result["reason"] = "--timeout には 1 以上の整数（秒）を指定してください"
         return result
-    result["requested_effort"] = requested
+
     limit_error = check_prompt_limit(provider, prompt, allow_read=materials_dir is not None)
     if limit_error:
         result["status"] = "failed"
@@ -536,19 +675,19 @@ def invoke(
     if not command:
         result["reason"] = f"{provider} CLI が見つかりません"
         return result
-    gemini_root = is_gemini_root(product, root_model)
-    model, effective = resolve_effort(provider, base_model, requested, available, gemini_root=gemini_root)
-    if not model or not effective:
-        target = requested if gemini_root else CODEX_TO_AGY_EFFORT.get(base_model, {}).get(requested, requested)
-        result["model"] = f"{base_model}-{target}" if provider == "agy" else base_model
-        result["reason"] = catalog_error or f"指定モデル {base_model}-{target} が agy models にありません"
-        return result
-    effective_timeout = review_timeout(effective) if timeout is None else timeout
-    result["model"] = model
-    result["effective_effort"] = effective
-    result["gemini_root"] = gemini_root
-    if isinstance(root_model, str) and root_model.strip():
-        result["root_model"] = root_model.strip()
+
+    if provider == "agy":
+        resolved = apply_agy_catalog(name, intended, available)
+        if resolved is None:
+            result["reason"] = catalog_error or f"指定モデル {intended.model} が agy models にありません"
+            return result
+        final_target = resolved
+    else:
+        final_target = intended
+
+    effective_timeout = review_timeout(final_target.effort) if timeout is None else timeout
+    result["model"] = final_target.model
+    result["effective_effort"] = final_target.effort
     result["timeout_seconds"] = effective_timeout
 
     folder = run / name
@@ -564,17 +703,17 @@ def invoke(
             return result
         if provider == "codex":
             success, reason = invoke_codex(
-                command, model, effective, prompt, workspace, folder,
+                command, final_target.model, final_target.effort, prompt, workspace, folder,
                 allow_read=materials_dir is not None, timeout=effective_timeout,
             )
         elif provider == "claude":
             success, reason = invoke_claude(
-                command, model, effective, prompt, workspace, folder,
+                command, final_target.model, final_target.effort, prompt, workspace, folder,
                 allow_read=materials_dir is not None, timeout=effective_timeout,
             )
         else:
             success, reason = invoke_agy(
-                command, model, prompt, workspace, folder,
+                command, final_target.model, prompt, workspace, folder,
                 materials_dir=workspace / "materials" if materials_dir is not None else None,
                 timeout=effective_timeout,
             )
@@ -647,8 +786,7 @@ def probe_login_states(names: list[str], product: str = "antigravity") -> dict[s
                 found = parse_agy_model_list(stdout)
                 result = {}
                 for name in group:
-                    base = AGY_MODELS[name]
-                    if any(f"{base}-{level}" in found for level in EFFORTS):
+                    if agy_reachable_models(name) & found:
                         result[name] = ("logged_in", "")
                     else:
                         result[name] = ("not_logged_in", "model_unavailable")
@@ -681,8 +819,13 @@ def get_agy_availability(
     product: str = "antigravity",
     timeout: int = 120,
 ) -> tuple[set[str], str]:
-    bases = {AGY_MODELS[name] for name in reviewers if reviewer_model(name, product)[0] == "agy"}
-    if not bases:
+    wanted = {
+        target.model
+        for name in reviewers
+        if reviewer_model(name, product)[0] == "agy"
+        for target in agy_known_targets(name)
+    }
+    if not wanted:
         return set(), ""
     if not command:
         return set(), "agy が PATH または ~/.local/bin/agy にありません"
@@ -693,5 +836,4 @@ def get_agy_availability(
     if status != "ok":
         return set(), error
     found = parse_agy_model_list(stdout)
-    wanted = {f"{base}-{level}" for base in bases for level in EFFORTS}
     return wanted & found, ""
