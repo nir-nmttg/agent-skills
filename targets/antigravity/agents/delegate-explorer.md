@@ -1,7 +1,6 @@
 ---
 name: delegate-explorer
 description: delegate-exploration から呼ばれ、読み取り専用でコードを広く探し、結論と根拠の場所（path:line）だけを返す
-model: flash
 subagent: true
 mainAgent: false
 tools:

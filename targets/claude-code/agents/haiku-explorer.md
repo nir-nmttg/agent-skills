@@ -1,8 +1,6 @@
 ---
 name: haiku-explorer
 description: delegate-exploration スキルから呼ぶ専用。読み取り専用でコードを広く探し、結論と根拠の場所（path:line）だけを返す
-model: claude-haiku-5-5
-effort: max
 tools: Read, Grep, Glob
 omitClaudeMd: true
 ---

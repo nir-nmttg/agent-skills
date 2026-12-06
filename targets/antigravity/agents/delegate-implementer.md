@@ -1,7 +1,6 @@
 ---
 name: delegate-implementer
 description: delegate-implementation から呼ばれ、隔離された worktree で依頼どおりに実装して確認する
-model: pro
 subagent: true
 mainAgent: false
 tools:

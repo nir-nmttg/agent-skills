@@ -98,6 +98,8 @@ flowchart TD
 | 設計レビュー（既定） | Opus | Astra | Carbon |
 | 実装・設計適合レビュー（既定） | Opus | Astra | Carbon |
 
+上表の委任サブエージェントおよび再レビュー（`followup-reviewer`）のモデル・推論レベル設定は `targets/agent-policies.toml` を正とする（通常レビュー担当のモデル・推論レベル対応表は `scripts/review_providers.py` を正とする）。
+
 | レビュー方針 | 特徴 | 設定と適用範囲 |
 | --- | --- | --- |
 | **複数モデル並列レビュー（自動設定・推奨）** | 導入・更新時（`link-skills.sh`）にログイン済みの外部 CLI（Claude Code CLI・Codex CLI・`agy`）を自動検出し、同じ入力を独立レビューする並列構成を保存する。 | `${XDG_CONFIG_HOME:-~/.config}/agent-skills/reviews/<製品>.json` に保存し、別リポジトリや新しいチャットでも自動・明示のレビュー、一括整備、前提確認に適用される。再検出（`auto`）・実応答確認付きの手動変更（`save`）・単体復帰（`reset`）は Claude Code・Antigravity では `/configure-reviews`、Codex では `$configure-reviews` で行う。 |
@@ -341,7 +343,9 @@ flowchart LR
 | 製品固有のスキル実行手順 | `targets/<製品>/skills/<名前>/execution.md` |
 | 製品固有の引数・表示・許可ツール | `targets/<製品>/skills/<名前>/settings.toml` |
 | 製品の配置・サブエージェント | [Claude Code](targets/claude-code/)・[Codex](targets/codex/)・[Antigravity](targets/antigravity/) |
+| サブエージェントのモデル・推論レベル方針 | `targets/agent-policies.toml` |
 
+全製品のサブエージェントのモデル・推論レベル方針は `targets/agent-policies.toml` で一元管理し（`root_mapped` は `scripts/review_providers.py` の対応表を参照）、`scripts/build-skills.py` で `dist/` へ注入する。\
 定義の項目と資材の配置は [作成・変更ルール](AGENTS.md) を参照する。
 
 <details>
@@ -373,7 +377,8 @@ git diff --check
 <summary>配布先を追加する</summary>
 
 [Claude Code](targets/claude-code/target.toml) や [Codex](targets/codex/target.toml) と同じ形式で、製品の識別子、コマンドの別名、表示名（`display_name`）、配布形式、スキル・サブエージェント・共通ルール（`[rules]`）の導入先、必要に応じて `host_execution_note` と `cli_host_commands` を登録する。\
-`include_skills` で必要なスキルとその依存だけを選び、共通の本文で表せない実行手順をその製品の `execution.md` に追加する。
+`include_skills` で必要なスキルとその依存だけを選び、共通の本文で表せない実行手順をその製品の `execution.md` に追加する。\
+サブエージェントを使う場合（`claude-code`・`codex`・`antigravity` 形式）は、`targets/<製品>/agents/` に定義本体を置き、`targets/agent-policies.toml` に `fixed`（委任固定）・`inherit`（再レビュー継承）・`root_mapped`（`scripts/review_providers.py` の対応表連動）のいずれかで登録する。
 
 </details>
 

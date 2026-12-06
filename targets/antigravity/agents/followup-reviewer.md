@@ -1,7 +1,6 @@
 ---
 name: followup-reviewer
 description: review-plan・review-changes・review-architecture の修正箇所確認（再レビュー）を親と同じモデルで読み取り専用に担当する
-model: inherit
 subagent: true
 mainAgent: false
 tools:

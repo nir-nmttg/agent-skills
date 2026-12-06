@@ -18,8 +18,30 @@ except ImportError:
     sys.exit("配布物の生成・照合には Python 3.11 以降を使ってください。")
 
 ROOT = Path(__file__).resolve().parents[1]
+SCRIPT_DIR = Path(__file__).resolve().parent
+if str(SCRIPT_DIR) not in sys.path:
+    sys.path.insert(0, str(SCRIPT_DIR))
+
+from review_providers import (
+    EFFORTS,
+    EFFORT_TIERS,
+    INPUT_EFFORT_TIERS,
+    REVIEWER_EFFORT_TABLE,
+    REVIEWER_SPECS,
+    resolve_root_family,
+)
+
 DIST = ROOT / "dist"
 NAME = re.compile(r"[a-z0-9]+(?:-[a-z0-9]+)*")
+FORBIDDEN_AGENT_POLICY_KEYS = frozenset({"model", "effort", "model_reasoning_effort"})
+FORBIDDEN_AGENT_MD_KEY_RE = re.compile(r'^["\']?(model|effort|model_reasoning_effort)["\']?\s*:')
+AGENT_PLACEHOLDER_RE = re.compile(r"\{\{agent_(model|effort):([a-z0-9-]+)\}\}")
+AGENT_PLACEHOLDER_LEFTOVER_RE = re.compile(r"\{\{agent[-_]")
+AGENT_PLACEHOLDER_LEFTOVER_BYTES_RE = re.compile(rb"\{\{agent[-_]")
+CLAUDE_AGENT_EFFORTS = frozenset({"low", "medium", "high", "xhigh", "max"})
+ANTIGRAVITY_AGENT_MODELS = frozenset({"flash_lite", "flash", "pro"})
+CLAUDE_AGENT_MODEL_RE = re.compile(r"^claude-[a-z0-9-]+$")
+CODEX_AGENT_MODEL_RE = re.compile(r"^gpt-[a-z0-9.-]+$")
 RESOURCE_DIRS = ("scripts", "references", "assets")
 SLOT = "{{execution}}"
 FORBIDDEN_PLACEHOLDERS = (
@@ -160,14 +182,449 @@ def regular_files(directory):
             yield path
 
 
-def copy_file(source, dest):
+def _validate_source_and_dest(source, dest):
     if dest.exists():
         raise ValueError(f"{dest}: 資材の配布先が重複しています（{source}）")
     if source.is_symlink() or not source.is_file() or not source.resolve().is_relative_to(ROOT):
         raise ValueError(f"配布する実ファイルがありません: {source}")
+
+
+def copy_file(source, dest):
+    _validate_source_and_dest(source, dest)
     dest.parent.mkdir(parents=True, exist_ok=True)
     shutil.copyfile(source, dest)
     dest.chmod(0o755 if source.stat().st_mode & 0o111 else 0o644)
+
+
+def _validate_policy_model_effort(fmt, model, effort, label):
+    if fmt == "claude-code":
+        if not isinstance(model, str) or not CLAUDE_AGENT_MODEL_RE.fullmatch(model):
+            raise ValueError(f"{label}: claude-code の model が不正です: {model!r}")
+        if not isinstance(effort, str) or effort not in CLAUDE_AGENT_EFFORTS:
+            raise ValueError(f"{label}: claude-code の effort が不正です: {effort!r}")
+    elif fmt == "codex":
+        if not isinstance(model, str) or not CODEX_AGENT_MODEL_RE.fullmatch(model):
+            raise ValueError(f"{label}: codex の model が不正です: {model!r}")
+        if not isinstance(effort, str) or effort not in set(EFFORTS):
+            raise ValueError(f"{label}: codex の effort が不正です: {effort!r}")
+    elif fmt == "antigravity":
+        if not isinstance(model, str) or model not in ANTIGRAVITY_AGENT_MODELS:
+            raise ValueError(f"{label}: antigravity の model が不正です: {model!r}")
+        if effort is not None:
+            raise ValueError(f"{label}: antigravity では effort を指定できません")
+    else:
+        raise ValueError(f"{label}: エージェントポリシー未対応の配布形式です: {fmt}")
+
+
+def load_agent_policies(targets):
+    """targets/agent-policies.toml を検証して読み込み、製品別・エージェント別辞書を返す。"""
+    policy_path = ROOT / "targets/agent-policies.toml"
+    if policy_path.is_symlink() or not policy_path.is_file():
+        raise ValueError(f"エージェントポリシーマニフェストは実ファイルで配置してください: {policy_path}")
+    try:
+        data = read_toml(policy_path)
+    except tomllib.TOMLDecodeError as exc:
+        raise ValueError(f"{policy_path}: TOML の解析に失敗しました: {exc}") from exc
+    if set(data.keys()) != {"roles"} or not isinstance(data.get("roles"), dict) or not data["roles"]:
+        raise ValueError(f"{policy_path}: トップレベルには空でない roles テーブルのみを指定してください")
+
+    by_target = {target_id: {} for target_id in targets}
+    effort_tiers_set = set(EFFORT_TIERS)
+    for role, entries in data["roles"].items():
+        if not NAME.fullmatch(role):
+            raise ValueError(f"{policy_path}: 不正な role 名です: {role}")
+        if not isinstance(entries, dict) or not entries:
+            raise ValueError(f"{policy_path}: roles.{role} には空でない製品定義が必要です")
+        unknown_targets = set(entries.keys()) - set(targets.keys())
+        if unknown_targets:
+            raise ValueError(f"{policy_path}: roles.{role} に未登録の製品があります: {sorted(unknown_targets)}")
+
+        role_modes = set()
+        for target_id, entry in entries.items():
+            label = f"{policy_path}: roles.{role}.{target_id}"
+            if not isinstance(entry, dict):
+                raise ValueError(f"{label}: テーブルが必要です")
+            mode = entry.get("mode")
+            if mode not in {"fixed", "inherit", "root_mapped"}:
+                raise ValueError(f"{label}: mode は fixed / inherit / root_mapped のいずれかです: {mode!r}")
+            role_modes.add(mode)
+
+            agent = entry.get("agent")
+            if not isinstance(agent, str) or not NAME.fullmatch(agent):
+                raise ValueError(f"{label}: 不正な agent 名です: {agent!r}")
+            if agent in by_target[target_id]:
+                raise ValueError(f"{label}: 製品 '{target_id}' 内で agent '{agent}' が重複しています")
+            if (agent == "followup-reviewer") != (mode == "inherit"):
+                raise ValueError(f"{label}: followup-reviewer と mode=inherit は1対1で一致させてください")
+
+            fmt = targets[target_id]["format"]
+            if mode == "fixed":
+                unknown_keys = set(entry.keys()) - {"agent", "mode", "model", "effort"}
+                if unknown_keys:
+                    raise ValueError(f"{label}: mode=fixed に不要なキーがあります: {sorted(unknown_keys)}")
+                if "model" not in entry:
+                    raise ValueError(f"{label}: mode=fixed には model が必要です")
+                if fmt == "antigravity" and "effort" in entry:
+                    raise ValueError(f"{label}: antigravity では effort を指定できません")
+                if fmt in {"claude-code", "codex"} and "effort" not in entry:
+                    raise ValueError(f"{label}: {fmt} の mode=fixed には effort が必要です")
+                model = entry["model"]
+                effort = entry.get("effort")
+                _validate_policy_model_effort(fmt, model, effort, label)
+                policy = {"role": role, "agent": agent, "mode": mode, "model": model, "effort": effort}
+            elif mode == "inherit":
+                if set(entry.keys()) != {"agent", "mode"}:
+                    raise ValueError(f"{label}: mode=inherit では agent と mode のみ指定できます")
+                if fmt not in {"claude-code", "codex", "antigravity"}:
+                    raise ValueError(f"{label}: エージェントポリシー未対応の配布形式です: {fmt}")
+                policy = {"role": role, "agent": agent, "mode": mode, "model": None, "effort": None}
+            else:
+                if set(entry.keys()) != {"agent", "mode", "reviewer", "default_tier"}:
+                    raise ValueError(f"{label}: mode=root_mapped では agent, mode, reviewer, default_tier が必須です")
+                if fmt not in {"claude-code", "codex"}:
+                    raise ValueError(f"{label}: mode=root_mapped は claude-code / codex のみ対応しています")
+                reviewer = entry["reviewer"]
+                default_tier = entry["default_tier"]
+                if not isinstance(reviewer, str) or reviewer not in REVIEWER_SPECS or reviewer not in REVIEWER_EFFORT_TABLE:
+                    raise ValueError(f"{label}: 不正な reviewer です: {reviewer!r}")
+                if REVIEWER_SPECS[reviewer].native_product != target_id:
+                    raise ValueError(f"{label}: reviewer '{reviewer}' の native_product が '{target_id}' と一致しません")
+                if agent != f"{reviewer}-reviewer":
+                    raise ValueError(f"{label}: agent 名は '{reviewer}-reviewer' にしてください")
+                expected_tier = INPUT_EFFORT_TIERS[resolve_root_family(target_id)]["high"]
+                if not isinstance(default_tier, str) or default_tier not in effort_tiers_set or default_tier != expected_tier:
+                    raise ValueError(
+                        f"{label}: default_tier は '{expected_tier}' と一致させてください（指定={default_tier!r}）"
+                    )
+                tier_models = {cell.model for cell in REVIEWER_EFFORT_TABLE[reviewer].values()}
+                if tier_models != {REVIEWER_SPECS[reviewer].base_model}:
+                    raise ValueError(f"{label}: REVIEWER_EFFORT_TABLE[{reviewer}] の model が base_model と一致しません")
+                resolved = REVIEWER_EFFORT_TABLE[reviewer][default_tier]
+                _validate_policy_model_effort(fmt, resolved.model, resolved.effort, label)
+                policy = {
+                    "role": role,
+                    "agent": agent,
+                    "mode": mode,
+                    "reviewer": reviewer,
+                    "default_tier": default_tier,
+                    "model": resolved.model,
+                    "effort": resolved.effort,
+                }
+            by_target[target_id][agent] = policy
+
+        if len(role_modes) != 1:
+            raise ValueError(f"{policy_path}: roles.{role} 内で mode が混在しています: {sorted(role_modes)}")
+
+    expected_native = {
+        (spec.native_product, reviewer)
+        for reviewer, spec in REVIEWER_SPECS.items()
+        if spec.native_product in targets
+    }
+    registered_native = {
+        (target_id, policy["reviewer"])
+        for target_id, agent_map in by_target.items()
+        for policy in agent_map.values()
+        if policy["mode"] == "root_mapped"
+    }
+    if expected_native != registered_native:
+        missing = sorted(expected_native - registered_native)
+        extra = sorted(registered_native - expected_native)
+        raise ValueError(
+            f"{policy_path}: REVIEWER_SPECS のネイティブ担当と root_mapped 登録が一致しません "
+            f"(不足={missing}, 余剰={extra})"
+        )
+    return by_target
+
+
+def agent_source_files(agents_dir, kind):
+    """agents/ ディレクトリ直下の実ファイルを列挙し、形式・安全性を検証する。"""
+    if agents_dir.is_symlink():
+        raise ValueError(f"シンボリックリンクのディレクトリは扱えません: {agents_dir}")
+    if not agents_dir.exists():
+        return []
+    if not agents_dir.is_dir():
+        raise ValueError(f"ディレクトリが必要です: {agents_dir}")
+    expected_ext = ".toml" if kind == "codex" else ".md"
+    files = []
+    for entry in sorted(agents_dir.iterdir(), key=lambda p: p.name):
+        if entry.name.startswith(".") or entry.name == "__pycache__":
+            continue
+        if any(char in entry.name for char in "\t\r\n"):
+            raise ValueError(f"TSV の区切り文字は配布パスに使えません: {entry}")
+        if entry.is_symlink() or not entry.is_file():
+            raise ValueError(f"エージェント定義は直下の通常ファイルのみにしてください: {entry}")
+        if entry.suffix != expected_ext:
+            raise ValueError(f"{agents_dir}: 期待される拡張子 '{expected_ext}' ではありません: {entry.name}")
+        files.append(entry)
+    return files
+
+
+def _decode_yaml_single_line(raw_value, source):
+    if raw_value.startswith('"'):
+        try:
+            decoded = json.loads(raw_value)
+        except json.JSONDecodeError as exc:
+            raise ValueError(f"{source}: description の二重引用文字列が不正です: {exc}") from exc
+        if not isinstance(decoded, str):
+            raise ValueError(f"{source}: description は文字列にしてください")
+        return decoded
+    if raw_value.startswith("'"):
+        if not re.fullmatch(r"'(?:[^']|'')*'", raw_value):
+            raise ValueError(f"{source}: description の単一引用文字列が不正です")
+        return raw_value[1:-1].replace("''", "'")
+    return raw_value
+
+
+def _render_markdown_agent(source, text, kind, policy):
+    lines = text.splitlines(keepends=True)
+    if not lines or lines[0] != "---\n":
+        raise ValueError(f"{source}: 先頭に --- の YAML frontmatter が必要です")
+    close_idx = None
+    for idx in range(1, len(lines)):
+        if lines[idx] in ("---\n", "---"):
+            close_idx = idx
+            break
+    if close_idx is None:
+        raise ValueError(f"{source}: frontmatter を閉じる --- がありません")
+
+    fm_lines = lines[1:close_idx]
+    rest_lines = lines[close_idx:]
+    stem = source.stem
+    name_values = []
+    desc_indices = []
+    subagent_values = []
+    main_agent_values = []
+    for idx, raw_line in enumerate(fm_lines):
+        stripped_nl = raw_line.rstrip("\n")
+        if not stripped_nl or raw_line.startswith((" ", "\t")) or stripped_nl.startswith("#"):
+            continue
+        if stripped_nl != stripped_nl.rstrip(" \t"):
+            raise ValueError(f"{source}: frontmatter 行に行末空白を入れないでください: {stripped_nl!r}")
+        if stripped_nl.startswith("?") and (len(stripped_nl) == 1 or stripped_nl[1] in (" ", "\t")):
+            raise ValueError(f"{source}: frontmatter で YAML 明示キー表記 '?' は使えません")
+        forbidden = FORBIDDEN_AGENT_MD_KEY_RE.match(stripped_nl)
+        if forbidden:
+            raise ValueError(f"{source}: ソースエージェント定義に '{forbidden.group(1)}' を直書きしないでください")
+        key_match = re.match(r"^([A-Za-z0-9_-]+)\s*:(.*)$", stripped_nl)
+        if not key_match:
+            raise ValueError(f"{source}: frontmatter のトップレベルキーは引用なしの識別子で記述してください: {stripped_nl!r}")
+        key_name, raw_rest = key_match.group(1), key_match.group(2)
+        if key_name in FORBIDDEN_AGENT_POLICY_KEYS:
+            raise ValueError(f"{source}: ソースエージェント定義に '{key_name}' を直書きしないでください")
+        if key_name == "name":
+            name_values.append(raw_rest.strip())
+        elif key_name == "description":
+            desc_indices.append(idx)
+        elif key_name == "subagent":
+            subagent_values.append(raw_rest.strip())
+        elif key_name == "mainAgent":
+            main_agent_values.append(raw_rest.strip())
+
+    if name_values != [stem]:
+        raise ValueError(f"{source}: frontmatter に name: {stem} がちょうど 1 行必要です")
+    if len(desc_indices) != 1:
+        raise ValueError(f"{source}: frontmatter に description: 行がちょうど 1 行必要です")
+    if kind == "antigravity" and (subagent_values != ["true"] or main_agent_values != ["false"]):
+        raise ValueError(f"{source}: Antigravity サブエージェントには subagent: true と mainAgent: false がちょうど 1 行ずつ必要です")
+
+    desc_idx = desc_indices[0]
+    desc_line = fm_lines[desc_idx]
+    raw_desc = desc_line.rstrip("\n")[len("description:"):].strip()
+    if not raw_desc or raw_desc[0] in ("|", ">", "#"):
+        raise ValueError(f"{source}: description は非空の単一行で指定してください")
+    next_idx = desc_idx + 1
+    while next_idx < len(fm_lines) and not fm_lines[next_idx].strip():
+        next_idx += 1
+    if next_idx < len(fm_lines) and fm_lines[next_idx].startswith((" ", "\t")):
+        raise ValueError(f"{source}: description を複数行に分割しないでください")
+    desc_text = _decode_yaml_single_line(raw_desc, source)
+    if (
+        not desc_text.strip()
+        or "\n" in desc_text
+        or "\r" in desc_text
+        or len(desc_text) > 120
+        or len(raw_desc) > 120
+    ):
+        raise ValueError(f"{source}: description は非空・単一行・120 文字以内にしてください")
+
+    if policy["mode"] == "inherit":
+        inserted = ["model: inherit\n"]
+    elif kind == "claude-code":
+        inserted = [f"model: {policy['model']}\n", f"effort: {policy['effort']}\n"]
+    elif kind == "antigravity":
+        inserted = [f"model: {policy['model']}\n"]
+    else:
+        raise ValueError(f"{source}: 未対応の Markdown 形式です: {kind}")
+
+    new_fm = [*fm_lines[: desc_idx + 1], *inserted, *fm_lines[desc_idx + 1 :]]
+    return "".join([lines[0], *new_fm, *rest_lines])
+
+
+def _find_codex_description_line(lines, source):
+    """複数行文字列外かつ最初の [table] より前にあるトップレベル単一行 description 行の添字を返す。"""
+    multiline_delim = None
+    found = []
+    for idx, line in enumerate(lines):
+        if multiline_delim is None:
+            if line.lstrip(" \t").startswith("["):
+                break
+            if re.match(r'^description\s*=\s*"(?:[^"\\]|\\.)*"\s*(?:#.*)?$', line.rstrip("\r\n")):
+                found.append(idx)
+        i = 0
+        n = len(line)
+        in_single = None
+        while i < n:
+            if multiline_delim is not None:
+                if multiline_delim == '"""' and line[i] == "\\":
+                    i += 2
+                    continue
+                if line.startswith(multiline_delim, i):
+                    q = multiline_delim[0]
+                    j = i + 3
+                    while j < n and line[j] == q and j - i < 5:
+                        j += 1
+                    i = j
+                    multiline_delim = None
+                    continue
+                i += 1
+            elif in_single is not None:
+                if in_single == '"' and line[i] == "\\":
+                    i += 2
+                    continue
+                if line[i] == in_single:
+                    in_single = None
+                i += 1
+            else:
+                ch = line[i]
+                if ch == "#":
+                    break
+                if line.startswith('"""', i):
+                    multiline_delim = '"""'
+                    i += 3
+                elif line.startswith("'''", i):
+                    multiline_delim = "'''"
+                    i += 3
+                elif ch in ('"', "'"):
+                    in_single = ch
+                    i += 1
+                else:
+                    i += 1
+    if len(found) != 1:
+        raise ValueError(
+            f"{source}: 最初の [table] より前にトップレベル単一行の description = \"...\" がちょうど 1 行必要です"
+        )
+    return found[0]
+
+
+def _collect_forbidden_toml_keys(mapping):
+    found = set()
+    for key, value in mapping.items():
+        if key in FORBIDDEN_AGENT_POLICY_KEYS:
+            found.add(key)
+        if isinstance(value, dict):
+            found.update(_collect_forbidden_toml_keys(value))
+    return found
+
+
+def _render_codex_agent(source, text, policy):
+    try:
+        pre_parsed = tomllib.loads(text)
+    except tomllib.TOMLDecodeError as exc:
+        raise ValueError(f"{source}: TOML の解析に失敗しました: {exc}") from exc
+    forbidden = _collect_forbidden_toml_keys(pre_parsed)
+    if forbidden:
+        raise ValueError(f"{source}: ソースエージェント定義に {sorted(forbidden)} を直書きしないでください")
+    stem = source.stem
+    if pre_parsed.get("name") != stem:
+        raise ValueError(f"{source}: name はファイル名 '{stem}' と一致させてください")
+    desc = pre_parsed.get("description")
+    if not isinstance(desc, str) or not desc.strip() or "\n" in desc or "\r" in desc or len(desc) > 120:
+        raise ValueError(f"{source}: description は非空・単一行・120 文字以内の文字列にしてください")
+
+    if policy["mode"] == "inherit":
+        rendered_text = text
+        expected_dict = pre_parsed
+    else:
+        lines = text.splitlines(keepends=True)
+        desc_idx = _find_codex_description_line(lines, source)
+        nl = "\r\n" if lines[desc_idx].endswith("\r\n") else "\n"
+        inserted = [
+            f"model = {json.dumps(policy['model'], ensure_ascii=False)}{nl}",
+            f"model_reasoning_effort = {json.dumps(policy['effort'], ensure_ascii=False)}{nl}",
+        ]
+        new_lines = [*lines[: desc_idx + 1], *inserted, *lines[desc_idx + 1 :]]
+        rendered_text = "".join(new_lines)
+        expected_dict = {**pre_parsed, "model": policy["model"], "model_reasoning_effort": policy["effort"]}
+
+    try:
+        post_parsed = tomllib.loads(rendered_text)
+    except tomllib.TOMLDecodeError as exc:
+        raise ValueError(f"{source}: モデル情報注入後の TOML 解析に失敗しました: {exc}") from exc
+    if post_parsed != expected_dict:
+        raise ValueError(f"{source}: モデル情報注入後の TOML 内容が期待と一致しません")
+    return rendered_text
+
+
+def render_agents(target, native, output, target_policies):
+    """agents/ 配下のソース定義を検査し、agent-policies.toml の定義を注入して出力する。"""
+    kind = target["format"]
+    agents_dir = native / "agents"
+    sources = agent_source_files(agents_dir, kind)
+    source_by_stem = {p.stem: p for p in sources}
+    source_stems = set(source_by_stem.keys())
+    policy_stems = set(target_policies.keys())
+    if source_stems != policy_stems:
+        unregistered = sorted(source_stems - policy_stems)
+        missing = sorted(policy_stems - source_stems)
+        raise ValueError(
+            f"{agents_dir}: エージェント定義と agent-policies.toml が一致しません "
+            f"(未登録={unregistered}, ソース欠損={missing})"
+        )
+
+    if not source_by_stem:
+        return
+
+    dest_dir = output / "agents"
+    dest_dir.mkdir(parents=True, exist_ok=True)
+    for stem, source in sorted(source_by_stem.items()):
+        dest = dest_dir / source.name
+        _validate_source_and_dest(source, dest)
+        try:
+            text = source.read_bytes().decode("utf-8")
+        except UnicodeDecodeError as exc:
+            raise ValueError(f"{source}: UTF-8 として読み取れません: {exc}") from exc
+        if "\r" in text:
+            raise ValueError(f"{source}: エージェント定義の改行コードは LF に統一してください")
+        policy = target_policies[stem]
+        if kind == "codex":
+            rendered = _render_codex_agent(source, text, policy)
+        else:
+            rendered = _render_markdown_agent(source, text, kind, policy)
+        dest.write_bytes(rendered.encode("utf-8"))
+        dest.chmod(0o755 if source.stat().st_mode & 0o111 else 0o644)
+
+
+def expand_agent_placeholders(text, target_policies, allowed_agents, label):
+    """execution.md 内の {{agent_model:<name>}} / {{agent_effort:<name>}} を展開する。"""
+    def replace(match):
+        field, agent = match.group(1), match.group(2)
+        if agent not in target_policies:
+            raise ValueError(f"{label}: agent-policies.toml に未登録のエージェントです: {agent}")
+        if agent not in allowed_agents:
+            raise ValueError(f"{label}: settings.toml の agents に宣言されていないエージェントです: {agent}")
+        policy = target_policies[agent]
+        if policy["mode"] == "inherit":
+            raise ValueError(f"{label}: mode=inherit のエージェントに {match.group(0)} は使えません")
+        value = policy[field]
+        if value is None:
+            raise ValueError(f"{label}: エージェント '{agent}' には {field} が定義されていません")
+        return value
+
+    expanded = AGENT_PLACEHOLDER_RE.sub(replace, text)
+    leftover = AGENT_PLACEHOLDER_LEFTOVER_RE.search(expanded)
+    if leftover:
+        raise ValueError(f"{label}: 未展開または不正なエージェントプレースホルダが残っています: {leftover.group(0)}")
+    return expanded
 
 
 def copy_resources(directory, destination):
@@ -263,7 +720,7 @@ def _check_cli_command_line(line, label):
         )
 
 
-def render_execution(body, name, target_config, target, kind, execution, host_cmds):
+def render_execution(body, name, target_config, target, kind, execution, host_cmds, target_policies, allowed_agents=()):
     """execution.md の規約を検査し、{{execution}} スロットへ差し込んだ本文を返す。"""
     lines = body.splitlines()
     slots = lines.count(SLOT)
@@ -282,6 +739,7 @@ def render_execution(body, name, target_config, target, kind, execution, host_cm
     for placeholder in FORBIDDEN_PLACEHOLDERS:
         if placeholder in section:
             raise ValueError(f"{execution}: 禁止されたプレースホルダ '{placeholder}' が含まれています")
+    section = expand_agent_placeholders(section, target_policies, allowed_agents, str(execution))
     if kind != "claude-code":
         bad_script = BAD_RELATIVE_SCRIPT_RE.search(section)
         if bad_script:
@@ -304,7 +762,7 @@ def render_execution(body, name, target_config, target, kind, execution, host_cm
     return body.replace(SLOT, section)
 
 
-def render_skill(source, target_config, target, kind, output):
+def render_skill(source, target_config, target, kind, output, target_policies):
     meta, body = definition(source / "definition.md")
     name = meta["name"]
     native = target / "skills" / name
@@ -363,15 +821,27 @@ def render_skill(source, target_config, target, kind, output):
         resolved = (dest / script_rel).resolve()
         if not resolved.is_relative_to(scripts_root) or not resolved.is_file():
             raise ValueError(f"{name}/{target.name}: host_commands の対象スクリプトが scripts/ 内にありません: {script_rel}")
-    body = render_execution(body, name, target_config, target, kind, native / "execution.md", host_cmds)
+    agent_files = names(options.get("agents", []), "agents")
+    allowed_agents = {Path(agent).stem for agent in agent_files}
+    body = render_execution(
+        body,
+        name,
+        target_config,
+        target,
+        kind,
+        native / "execution.md",
+        host_cmds,
+        target_policies=target_policies,
+        allowed_agents=allowed_agents,
+    )
     (dest / "SKILL.md").write_text(header + "\n" + body + "\n", encoding="utf-8")
     deps = set(names(meta.get("requires", []), "requires"))
     deps.update(names(options.get("requires", []), "requires"))
-    return deps, names(options.get("agents", []), "agents")
+    return deps, agent_files
 
 
 def validate_links(output):
-    for doc in output.rglob("*.md"):
+    for doc in sorted(output.rglob("*.md")):
         body = doc.read_text(encoding="utf-8")
         if doc.name == "SKILL.md":
             bad_ref = BACKTICK_REFERENCE_RE.search(body)
@@ -386,6 +856,17 @@ def validate_links(output):
                 resolved = (doc.parent / path).resolve()
                 if not resolved.is_relative_to(output) or not resolved.exists():
                     raise ValueError(f"{doc.relative_to(output)}: 配布物内で参照できません: {link}")
+
+
+def validate_agent_placeholders(output):
+    """配布物内の全ファイルに未展開または不正なエージェントプレースホルダが残っていないことを検査する。"""
+    for path in regular_files(output):
+        match = AGENT_PLACEHOLDER_LEFTOVER_BYTES_RE.search(path.read_bytes())
+        if match:
+            raise ValueError(
+                f"{path.relative_to(output)}: 未展開または不正なエージェントプレースホルダが残っています: "
+                f"{match.group(0).decode('ascii')}"
+            )
 
 
 def registry():
@@ -495,7 +976,7 @@ def validate_root_runtime_imports():
     _check_python_file_imports(ROOT / "scripts/runtime-install.py", {"safe_env"}, "scripts/runtime-install.py")
 
 
-def render(target, output):
+def render(target, output, target_policies):
     all_source_dirs = {p.parent.name: p.parent for p in sorted((ROOT / "skills").glob("*/definition.md"))}
     if not all_source_dirs:
         raise ValueError("配布するスキルがありません")
@@ -514,20 +995,21 @@ def render(target, output):
         if not source_dirs:
             raise ValueError(f"{native}: 配布対象を指定してください")
     for name, source in source_dirs.items():
-        required, agents = render_skill(source, target, native, target["format"], output)
+        required, agents = render_skill(source, target, native, target["format"], output, target_policies)
         missing = required - source_dirs.keys()
         if missing or name in required:
             raise ValueError(f"{name}: 不正な依存先: {sorted(missing or {name})}")
         for agent in sorted(set(agents)):
             if not (native / "agents" / agent).is_file():
                 raise ValueError(f"{name}: 必須のサブエージェントがありません: {agent}")
-    copy_resources(native / "agents", output / "agents")
+    render_agents(target, native, output, target_policies)
     if target.get("rules") is not None:
         render_rules(target, all_auto_skills, output)
     validate_links(output)
     validate_local_python_imports(output)
     files = [str(p.relative_to(output)) for p in regular_files(output)]
     (output / "files.txt").write_text("\n".join(files) + "\n", encoding="utf-8")
+    validate_agent_placeholders(output)
 
 
 def _assert_resource_parity(product_roots, skill_name, subdir, label, *, exclude_fn=None, show_diff=False):
@@ -713,6 +1195,7 @@ def main():
     if args.target and args.target not in targets:
         parser.error("対象製品: " + ", ".join(targets))
     chosen = [args.target] if args.target else list(targets)
+    policies = load_agent_policies(targets)
     if DIST.is_symlink():
         raise ValueError("dist には実ディレクトリを使ってください")
     staging_root = None
@@ -732,7 +1215,7 @@ def main():
             encoding="utf-8",
         )
         for key in chosen:
-            render(targets[key], stage / key)
+            render(targets[key], stage / key, policies[key])
         validate_root_runtime_imports()
         validate_cli_shared_parity(stage, targets, chosen, args.write)
         changes = compare(stage, DIST, args.write, args.target)

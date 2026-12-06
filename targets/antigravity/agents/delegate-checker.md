@@ -1,7 +1,6 @@
 ---
 name: delegate-checker
 description: delegate-verification から呼ばれ、指定範囲のテストやログを確認し、失敗箇所と原因の見立てを返す
-model: flash
 subagent: true
 mainAgent: false
 tools:
