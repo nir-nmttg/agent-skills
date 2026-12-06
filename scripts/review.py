@@ -24,6 +24,7 @@ from git_state import (
     git as run_git,
     repo_instructions,
     repository,
+    resolve_product,
     resolve_skills_root,
     rev as git_rev,
     skills_checkout,
@@ -31,7 +32,7 @@ from git_state import (
     tree_text,
     write_json_atomic,
 )
-from omni_review import candidates, reviewers
+from review_config import candidates, reviewers
 from review_providers import (
     check_prompt_limit,
     get_agy_availability,
@@ -276,7 +277,7 @@ def update_status(run: Path, info: dict, team: list[str], digest: str, updates: 
 
 
 def new_run(args: argparse.Namespace) -> None:
-    product = valid_product(args.product)
+    product = resolve_product(args.product)
     kind = valid_kind(args.kind)
     if not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9_-]{0,59}", args.slug):
         raise ValueError("slug は英数字で始まる 60 文字以内の英数字・ハイフン・アンダースコアにしてください")
@@ -308,8 +309,6 @@ def new_run(args: argparse.Namespace) -> None:
         "reviewers": roster,
         "followup_depth": followup_depth,
     }
-    if args.team:
-        info["team_fixed"] = True
     if previous is not None:
         info["followup_of"] = str(previous)
     write_json_atomic(run / "run.json", info)
@@ -565,15 +564,6 @@ def prepare(args: argparse.Namespace) -> None:
     if info.get("followup_of"):
         previous_path, previous_info = run_path(info["followup_of"], product=product, kind=kind)
 
-    if args.team:
-        if info.get("team_fixed"):
-            raise ValueError("担当一覧は new-run で固定済みです。変更する場合は new-run からやり直してください")
-        if previous_path is not None and previous_info is not None:
-            info["reviewers"] = select_followup_roster(product, kind, previous_path, previous_info, args.team)
-        else:
-            info["reviewers"] = validate_roster(product, kind, list(dict.fromkeys(args.team)))
-        info["team_fixed"] = True
-
     source = Path(args.cd or info.get("source") or Path.cwd()).resolve(strict=True)
     if not source.is_dir():
         raise ValueError("--cd はディレクトリを指定してください")
@@ -793,15 +783,6 @@ def record_native(args: argparse.Namespace) -> int:
         raise ValueError("現在の Root の推論レベルを --effort で指定してください")
     effective = native_effective_effort(product, model, requested_effort)
 
-    content: str | None = None
-    if not args.failed:
-        if args.answer:
-            content = read_text_file(args.answer, str(args.answer))
-        elif args.stdin:
-            content = sys.stdin.read()
-        if content is not None and not content.strip():
-            raise ValueError(f"{reviewer} の返答が空です")
-
     with lock_file(run / "status.lock", blocking=True):
         _, latest_info = run_path(run)
         team = frozen_roster(run, latest_info)
@@ -820,7 +801,6 @@ def record_native(args: argparse.Namespace) -> int:
             "provider": provider,
             "model": model,
             "requested_effort": requested_effort,
-            "effort": effective,
             "effective_effort": effective,
             "prompt_sha256": digest,
         }
@@ -828,12 +808,9 @@ def record_native(args: argparse.Namespace) -> int:
             row["status"] = "failed"
             row["reason"] = args.reason.strip() or "ネイティブ担当のレビューが完了しませんでした"
         else:
-            if content is None:
-                existing = read_text_file(answer_file, f"{reviewer}/answer.md")
-                if not existing.strip():
-                    raise ValueError(f"{reviewer}/answer.md が空です")
-            else:
-                answer_file.write_text(content, encoding="utf-8")
+            existing = read_text_file(answer_file, f"{reviewer}/answer.md")
+            if not existing.strip():
+                raise ValueError(f"{reviewer}/answer.md が空です")
             row["status"] = "completed"
 
         results[reviewer] = row
@@ -849,7 +826,7 @@ def build_parser() -> argparse.ArgumentParser:
     sub = root.add_subparsers(dest="command", required=True)
 
     create = sub.add_parser("new-run", help="レビュー用の実行フォルダを作る")
-    create.add_argument("--product", choices=PRODUCTS, required=True)
+    create.add_argument("--product", choices=PRODUCTS, help="対象製品（CLI 経由時は省略可）")
     create.add_argument("kind", choices=KINDS)
     create.add_argument("slug")
     create.add_argument("--team", action="append", help="今回の担当を明示する（複数回指定可）")
@@ -867,7 +844,6 @@ def build_parser() -> argparse.ArgumentParser:
     prep.add_argument("--source-head", help="工程開始時の HEAD。現在の HEAD と一致するか検証する")
     prep.add_argument("--path", action="append", default=[], help="差分と変更後コードに含める相対パス（複数回指定可）")
     prep.add_argument("--reference", action="append", default=[], help="固定入力に含める checkout 内の UTF-8 ファイル")
-    prep.add_argument("--team", action="append", default=[], help="今回の担当を固定する（複数回指定可）")
     prep.set_defaults(func=prepare)
 
     review = sub.add_parser("run", help="外部 CLI 担当を同じ入力で実行する")
@@ -879,10 +855,7 @@ def build_parser() -> argparse.ArgumentParser:
     rec = sub.add_parser("record", help="ネイティブサブエージェントのレビュー結果を記録する")
     rec.add_argument("run_dir")
     rec.add_argument("reviewer")
-    source_group = rec.add_mutually_exclusive_group()
-    source_group.add_argument("--answer", type=Path, help="返答ファイルから保存する")
-    source_group.add_argument("--stdin", action="store_true", help="標準入力から保存する")
-    source_group.add_argument("--failed", action="store_true", help="未完了・失敗として記録する")
+    rec.add_argument("--failed", action="store_true", help="未完了・失敗として記録する")
     rec.add_argument("--reason", default="", help="失敗時の理由")
     rec.add_argument("--effort", help="現在の Root の推論レベルを指定する")
     rec.set_defaults(func=record_native)

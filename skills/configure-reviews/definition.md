@@ -2,8 +2,8 @@
 name = "configure-reviews"
 description = "ログイン済み CLI の自動設定や応答確認をもとに、設計用・差分用のレビュー担当を製品ごとに保存・変更・単体復帰する。"
 invocation = "manual"
-shared_scripts = ["omni_review.py", "review_providers.py"]
-host_commands = ["scripts/omni_review.py", "scripts/probe.py"]
+shared_scripts = ["safe_env.py", "agy_client.py", "review_config.py", "omni_review.py", "review_providers.py"]
+host_commands = ["scripts/omni_review.py"]
 +++
 
 # レビュー担当を設定する

@@ -29,11 +29,11 @@ allowed-tools: "Bash(bash *delegate-implementation/scripts/guard.sh --self-check
 
 2. Agent の `subagent_type: haiku-implementer` を指定し、`model` と `effort` は省いて定義の Haiku 5.5 / max を使う。実行フォルダの `prompt.md` と `worktree` の絶対パスを渡す。並行に任せる場合は同じターンで起動する。
 
-3. 完了後に差分を確認して統合し、成功後に片づける。
+3. 完了後に差分を確認して統合する（`apply` は反映成功後に worktree を自動で片づける。残したい場合のみ `--keep` を付ける）。
 
    ```bash
    python3 -I -S -B "${CLAUDE_SKILL_DIR}/scripts/worktree.py" diff <実行フォルダ>
-   python3 -I -S -B "${CLAUDE_SKILL_DIR}/scripts/worktree.py" apply --cleanup <実行フォルダ>
+   python3 -I -S -B "${CLAUDE_SKILL_DIR}/scripts/worktree.py" apply <実行フォルダ>
    ```
 
    差し戻しは実行フォルダの `feedback.md` に書いて同じ `haiku-implementer` に送る。中断・競合時は [委任が止まったとき・差分を反映できないとき](references/recovery.md) に従う。

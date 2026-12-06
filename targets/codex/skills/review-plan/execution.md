@@ -3,7 +3,7 @@
 未設定時の担当は Astra。`$configure-reviews` で設計用担当を保存していればその組み合わせを使う。その回だけ担当を指定する場合は `--team`（複数可）を渡す。
 
 ```bash
-agent-skills review new-run --product codex review-plan <slug> [--team <担当>]
+agent-skills review new-run review-plan <slug> [--team <担当>]
 ```
 
 実行フォルダの `requirements.md` に要件と制約、`design.md` に設計案・根拠・未確認の前提を書く。既存の設計やコードと比較する資料は `--reference` で添える。

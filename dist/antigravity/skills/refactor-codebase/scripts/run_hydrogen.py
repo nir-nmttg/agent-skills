@@ -7,15 +7,37 @@ from datetime import datetime
 import json
 import os
 from pathlib import Path
-import re
 import secrets
-import shutil
 import signal
-import stat
 import subprocess
 import sys
 
+HERE = Path(__file__).resolve().parent
+if str(HERE) not in sys.path:
+    sys.path.insert(0, str(HERE))
+# ソースツリー直接実行（ユニットテスト等）のみルート scripts/ へフォールバックする
+if (
+    not (HERE / "safe_env.py").is_file()
+    and len(HERE.parents) >= 3
+    and HERE.parts[-3:] == ("targets", "antigravity", "scripts")
+    and (HERE.parents[2] / ".agent-skills-root").is_file()
+):
+    repo_scripts = HERE.parents[2] / "scripts"
+    if str(repo_scripts) not in sys.path:
+        sys.path.insert(0, str(repo_scripts))
+from agy_client import (
+    AGY_STDERR_DENIAL_RE as STDERR_DENIAL_RE,
+    AGY_STEP_PERMISSION_ERROR_RE as STEP_PERMISSION_ERROR_RE,
+    format_denied_actions,
+    normalize_denied_actions,
+    parse_agy_model_list,
+    parse_json_lines,
+    strip_ansi,
+)
+from safe_env import clean_child_env, resolve_cli
+
 EFFORTS = {"low": "low", "medium": "medium", "high": "high", "xhigh": "xhigh", "extra": "xhigh"}
+ROLES = ("explore", "verify", "implement")
 HYDROGEN_MODEL = "gemini-4-hydrogen"
 WORKER_MARKER = "[AGENT_SKILLS_WORKER_MODE]"
 WORKER_COMMON_HEADER = (
@@ -53,14 +75,6 @@ ROLE_SETTINGS = {
     },
 }
 
-STDERR_DENIAL_RE = re.compile(
-    r'\bauto[- ]?denied\b|\bsoft[- ]?denied\b|\btool\s+(?:call\s+|execution\s+|use\s+)?(?:was\s+)?denied\b|required\s+the\s+"[^"]+"\s+permission',
-    re.I,
-)
-STEP_PERMISSION_ERROR_RE = re.compile(
-    r"permission check failed|matches user-configured deny rule|user denied permission",
-    re.I,
-)
 PARAM_KEYS_LOWER = ("path", "targetfile", "file_path", "directorypath", "searchpath", "commandline", "command", "query")
 MODELS_TIMEOUT = 30
 RUN_TIMEOUT = 1800
@@ -74,85 +88,10 @@ def build_worker_header(role: str) -> str:
     )
 
 
-def format_denied_actions(denied_actions: list) -> str:
-    formatted = []
-    for item in denied_actions:
-        if isinstance(item, dict):
-            action = item.get("action") or item.get("display_name") or str(item)
-            display = item.get("display_name")
-            formatted.append(f"{action}({display})" if display and display != action else str(action))
-        else:
-            formatted.append(str(item))
-    return ", ".join(formatted)
-
-
-def _is_broad_root(candidate: Path) -> bool:
-    if candidate == candidate.parent:
-        return True
-    try:
-        home = Path.home()
-        home_resolved = home.resolve()
-        if home.is_relative_to(candidate) or home_resolved.is_relative_to(candidate):
-            return True
-    except (OSError, RuntimeError):
-        pass
-    return False
-
-
-def _is_safe_fallback_dir(directory: Path) -> bool:
-    if not str(directory).startswith("/"):
-        return False
-    try:
-        resolved = directory.resolve(strict=True)
-        st = os.stat(resolved)
-    except OSError:
-        return False
-    if not stat.S_ISDIR(st.st_mode):
-        return False
-    euid = os.geteuid()
-    if st.st_uid not in (0, euid):
-        return False
-    if st.st_mode & 0o002:
-        return False
-    if st.st_uid != euid and (st.st_mode & 0o020):
-        return False
-    try:
-        cwd = Path.cwd()
-        roots: list[Path] = []
-        for base in (cwd, cwd.resolve()):
-            if not _is_broad_root(base):
-                roots.append(base)
-            for anc in (base, *base.parents):
-                if (anc / ".git").exists():
-                    if not _is_broad_root(anc):
-                        roots.append(anc)
-                    try:
-                        anc_res = anc.resolve()
-                        if not _is_broad_root(anc_res):
-                            roots.append(anc_res)
-                    except OSError:
-                        pass
-                    break
-        for root in roots:
-            if directory.is_relative_to(root) or resolved.is_relative_to(root):
-                return False
-    except OSError:
-        pass
-    return True
-
-
-def find_agy(explicit: str | None = None) -> str:
-    if explicit:
-        path = Path(explicit).expanduser().resolve(strict=True)
-        if not path.is_file() or not os.access(path, os.X_OK):
-            raise ValueError("指定したagyが実行可能ファイルではありません")
-        return str(path)
-    found = shutil.which("agy")
+def find_agy(*, extra_dirs: tuple[Path, ...] = ()) -> str:
+    found = resolve_cli("agy", extra_dirs=extra_dirs)
     if found:
         return found
-    fallback = Path.home() / ".local" / "bin" / "agy"
-    if _is_safe_fallback_dir(fallback.parent) and fallback.is_file() and os.access(fallback, os.X_OK):
-        return str(fallback)
     raise ValueError("agyがPATHにも~/.local/bin/agyにもありません")
 
 
@@ -163,15 +102,14 @@ def canonical_effort(value: str) -> str:
 
 
 def available(agy: str, cwd: Path, effort: str, timeout: int = MODELS_TIMEOUT) -> None:
-    env = os.environ.copy()
-    env["GIT_OPTIONAL_LOCKS"] = "0"
+    env = clean_child_env({"GIT_OPTIONAL_LOCKS": "0"})
     returncode, stdout_bytes, stderr_bytes, timed_out = run_command_group(
         [agy, "models"], cwd, env, timeout if timeout > 0 else None,
     )
     if timed_out:
         raise ValueError(f"agy modelsがタイムアウトしました ({timeout}秒)")
-    stdout = re.sub(rb"\x1b\[[0-9;]*m", b"", stdout_bytes).decode("utf-8", errors="replace")
-    stderr = re.sub(rb"\x1b\[[0-9;]*m", b"", stderr_bytes).decode("utf-8", errors="replace")
+    stdout = strip_ansi(stdout_bytes)
+    stderr = strip_ansi(stderr_bytes)
     if returncode:
         detail = (stderr.strip() or stdout.strip())[-1500:]
         raise ValueError(
@@ -179,7 +117,8 @@ def available(agy: str, cwd: Path, effort: str, timeout: int = MODELS_TIMEOUT) -
             + (f"\n{detail}" if detail else "")
         )
     model_id = f"{HYDROGEN_MODEL}-{effort}"
-    if not re.search(r"(?<![a-z0-9])" + re.escape(model_id) + r"(?![a-z0-9])", stdout.lower()):
+    found = {item.lower() for item in parse_agy_model_list(stdout_bytes)}
+    if model_id.lower() not in found:
         raise ValueError(f"Hydrogenの同じeffortが利用できません: {model_id}")
 
 
@@ -219,13 +158,7 @@ def parse_events(output: str) -> dict:
     conversation_id = None
     step_errors = []
     permission_errors = []
-    for line in output.splitlines():
-        try:
-            event = json.loads(line)
-        except json.JSONDecodeError:
-            continue
-        if not isinstance(event, dict):
-            continue
+    for event in parse_json_lines(output):
         kind = event.get("event")
         if kind == "init":
             payload = event.get("init")
@@ -265,26 +198,23 @@ def parse_events(output: str) -> dict:
 
 
 def is_agent_skills_artifacts(path: Path, workdir: Path) -> bool:
-    # リンク worktree（.git がファイル）では作業ツリー内への書き込み例外を無効化する。
+    # メイン checkout（.git がファイルでない .agent-skills-root 直下）の artifacts/ のみ例外許可する。
     if (workdir / ".git").is_file():
         return False
-    if not (workdir / ".agent-skills-root").is_file():
+    marker = workdir / ".agent-skills-root"
+    if marker.is_symlink() or not marker.is_file():
         return False
-    return path.is_relative_to((workdir / "artifacts").resolve())
+    artifacts = workdir / "artifacts"
+    if artifacts.is_symlink():
+        return False
+    return path.is_relative_to(artifacts.resolve())
 
 
-def resolve_log_dir(explicit_log_dir: Path | None, workdir: Path, prompt_path: Path) -> tuple[Path | None, bool, str]:
-    if explicit_log_dir is not None:
-        resolved = explicit_log_dir.expanduser().resolve()
-        if resolved.exists() and not resolved.is_dir():
-            raise ValueError(f"--log-dir にはディレクトリを指定してください: {resolved}")
-        if resolved.is_relative_to(workdir) and not is_agent_skills_artifacts(resolved, workdir):
-            raise ValueError("--log-dir には --cd の作業ツリー外のディレクトリを指定してください")
-        return resolved, True, ""
+def resolve_failure_log_dir(workdir: Path, prompt_path: Path) -> tuple[Path | None, str]:
     parent = prompt_path.parent
     if not parent.is_relative_to(workdir) or is_agent_skills_artifacts(parent, workdir):
-        return parent, False, ""
-    return None, False, "保存なし（--cd 内のため未保存。必要なら --log-dir を指定してください）"
+        return parent, ""
+    return None, "保存なし（--cd 内のため未保存）"
 
 
 def _write_private_file(path: Path, data: bytes) -> None:
@@ -406,7 +336,7 @@ def emit_failure(
 
 
 def run(args: argparse.Namespace) -> int:
-    effort = canonical_effort(args.root_effort)
+    effort = canonical_effort(args.effort)
     if args.timeout < 0:
         raise ValueError("--timeout には 0 以上の整数（秒）を指定してください")
     if args.models_timeout < 0:
@@ -420,13 +350,10 @@ def run(args: argparse.Namespace) -> int:
     prompt_body = prompt_path.read_text(encoding="utf-8")
     if not prompt_body.strip():
         raise ValueError("委任プロンプトが空です")
-    log_dir, always_save_logs, log_skip_note = resolve_log_dir(args.log_dir, workdir, prompt_path)
+    log_dir, log_skip_note = resolve_failure_log_dir(workdir, prompt_path)
 
-    agy = find_agy(args.agy)
+    agy = find_agy(extra_dirs=(workdir,))
     expected_model = f"{HYDROGEN_MODEL}-{effort}"
-    if args.root_model:
-        print(f"Root: {args.root_model} / effort: {effort} / role: {args.role} → {expected_model}", file=sys.stderr)
-
     settings = json.dumps(ROLE_SETTINGS[args.role], ensure_ascii=False)
     combined_prompt = f"{build_worker_header(args.role)}\n{prompt_body}"
     command = [
@@ -438,8 +365,7 @@ def run(args: argparse.Namespace) -> int:
         "--output-format", "stream-json",
         "-p", combined_prompt,
     ]
-    env = os.environ.copy()
-    env["GIT_OPTIONAL_LOCKS"] = "0"
+    env = clean_child_env({"GIT_OPTIONAL_LOCKS": "0"})
 
     returncode, stdout_bytes, stderr_bytes, timed_out = run_command_group(
         command, workdir, env, args.timeout if args.timeout > 0 else None,
@@ -489,12 +415,7 @@ def run(args: argparse.Namespace) -> int:
 
     # (1) result.denied_actions 非空 または permissions.deny / 権限エラー
     raw_denied = result.get("denied_actions") if isinstance(result, dict) else None
-    if isinstance(raw_denied, list):
-        denied_actions = raw_denied
-    elif raw_denied:
-        denied_actions = [raw_denied]
-    else:
-        denied_actions = []
+    denied_actions = normalize_denied_actions(raw_denied)
     if denied_actions or parsed["permission_errors"]:
         return fail(
             "Hydrogenの委任でツール権限が拒否されました（未完了扱い）",
@@ -528,29 +449,19 @@ def run(args: argparse.Namespace) -> int:
     if not isinstance(response, str) or not response.strip():
         return fail("Hydrogenの応答が空のため完了とみなしません", diagnose=False)
 
-    if always_save_logs:
-        log_paths, save_note = save_raw_logs(log_dir, stdout_bytes, stderr_bytes, log_skip_note)
-        if log_paths is None and save_note:
-            print(f"警告: 生ログの保存に失敗しました: {save_note}", file=sys.stderr)
     print(response, end="" if response.endswith("\n") else "\n")
     return 0
 
 
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
-    sub = parser.add_subparsers(dest="command", required=True)
-    invoke = sub.add_parser("run", help="Rootと同じeffortのHydrogenでプロンプトを実行する")
-    invoke.add_argument("--role", required=True, choices=("explore", "verify", "implement"),
-                        help="委任する役割（権限境界と拒否ルールを一元適用する）")
-    invoke.add_argument("--root-model", help="セッションで選択中の Root モデル名（実行記録用）")
-    invoke.add_argument("--root-effort", required=True, choices=sorted(EFFORTS))
-    invoke.add_argument("--cd", type=Path, default=Path.cwd())
-    invoke.add_argument("--prompt-file", required=True, type=Path)
-    invoke.add_argument("--log-dir", type=Path, help="生ログ（stdout.jsonl / stderr.log）の保存先（--cd 外）")
-    invoke.add_argument("--timeout", type=int, default=RUN_TIMEOUT,
+    parser.add_argument("role", choices=ROLES, help="委任する役割（権限境界と拒否ルールを一元適用する）")
+    parser.add_argument("--effort", required=True, choices=sorted(EFFORTS), help="現在の Root の推論レベル")
+    parser.add_argument("--cd", type=Path, default=Path.cwd(), help="対象作業ディレクトリ")
+    parser.add_argument("--prompt-file", required=True, type=Path, help="委任プロンプトのファイル")
+    parser.add_argument("--timeout", type=int, default=RUN_TIMEOUT,
                         help=f"実行タイムアウト秒数（既定 {RUN_TIMEOUT}、0 で無制限）")
-    invoke.add_argument("--models-timeout", type=int, default=MODELS_TIMEOUT, help=argparse.SUPPRESS)
-    invoke.add_argument("--agy", help=argparse.SUPPRESS)
+    parser.add_argument("--models-timeout", type=int, default=MODELS_TIMEOUT, help=argparse.SUPPRESS)
     args = parser.parse_args()
     try:
         return run(args)

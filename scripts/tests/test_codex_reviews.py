@@ -110,7 +110,7 @@ class CodexReviewRunnerTests(unittest.TestCase):
         self.script_dir.mkdir(parents=True)
         shutil.copy2(ROOT / "scripts/review.py", self.script_dir / "review.py")
         shutil.copy2(ROOT / "scripts/git_state.py", self.script_dir / "git_state.py")
-        (self.script_dir / "omni_review.py").write_text(OMNI_STUB, encoding="utf-8")
+        (self.script_dir / "review_config.py").write_text(OMNI_STUB, encoding="utf-8")
         (self.script_dir / "review_providers.py").write_text(PROVIDERS_STUB, encoding="utf-8")
         for kind in ("review-plan", "review-changes", "review-architecture"):
             shutil.copytree(ROOT / "skills" / kind / "assets", self.skills / "skills" / kind / "assets")
@@ -177,7 +177,7 @@ class CodexReviewRunnerTests(unittest.TestCase):
         missing_answer = self.record(run_dir, "astra", check=False)
         self.assertEqual(missing_answer.returncode, 2)
 
-        # 失敗記録・ファイル記録・stdin 記録をサポートする
+        # 失敗記録と answer.md 読み込みをサポートし、廃止オプション（--stdin / --answer / prepare --team）を拒否する
         self.record(run_dir, "astra", "--failed", "--reason", "応答なし", check=False)
         failed = json.loads((run_dir / "status.json").read_text(encoding="utf-8"))
         self.assertEqual(failed["status"], "incomplete")
@@ -191,24 +191,17 @@ class CodexReviewRunnerTests(unittest.TestCase):
         self.assertEqual(by_name["astra"]["provider"], "agent")
         self.assertEqual(by_name["astra"]["model"], "gpt-6.2-astra")
         self.assertEqual(by_name["astra"]["effective_effort"], "high")
+        self.assertNotIn("effort", by_name["astra"])
 
-        self.record(run_dir, "astra", "--stdin", input_text="astra review via stdin\n")
-        done = json.loads((run_dir / "status.json").read_text(encoding="utf-8"))
-        self.assertEqual(done["status"], "completed")
-        self.assertEqual((run_dir / "astra/answer.md").read_text(encoding="utf-8"), "astra review via stdin\n")
+        self.assertEqual(self.record(run_dir, "astra", "--stdin", input_text="x\n", check=False).returncode, 2)
+        self.assertEqual(self.record(run_dir, "astra", "--answer", str(run_dir / "astra/answer.md"), check=False).returncode, 2)
 
-        # 空の stdin はエラーになり既存の answer.md を破壊しない
-        empty_stdin = self.record(run_dir, "astra", "--stdin", input_text="   \n", check=False)
-        self.assertEqual(empty_stdin.returncode, 2)
-        self.assertEqual((run_dir / "astra/answer.md").read_text(encoding="utf-8"), "astra review via stdin\n")
-
-        # team_fixed 済みの run に対して prepare --team で担当を上書きできない
+        # prepare --team は廃止されており拒否される
         fixed_run = self.new_run("review-changes", "fixed-prepare", "--team", "astra")
         (fixed_run / "requirements.md").write_text("R1: 固定担当\n", encoding="utf-8")
         override = run(PYTHON, "-I", "-S", "-B", self.runner, "prepare", fixed_run, "--cd", self.repo,
                        "--uncommitted", "--team", "opus", cwd=self.repo, env=self.env, check=False)
         self.assertEqual(override.returncode, 2)
-        self.assertIn("固定済み", override.stderr)
 
     def test_mixed_team_merges_external_cli_run_and_native_agent_record(self):
         self.env["FAKE_REVIEWERS"] = json.dumps({"review-changes": ["astra", "opus", "carbon"]})
@@ -224,7 +217,9 @@ class CodexReviewRunnerTests(unittest.TestCase):
         self.assertEqual(mid, {"astra": "pending", "opus": "completed", "carbon": "failed"})
 
         # 自社担当の record と失敗した外部担当の再実行が同じ status.json に統合される
-        self.record(run_dir, "astra", "--stdin", input_text="native astra review\n")
+        (run_dir / "astra").mkdir(exist_ok=True)
+        (run_dir / "astra/answer.md").write_text("native astra review\n", encoding="utf-8")
+        self.record(run_dir, "astra")
         self.review(run_dir, "--only", "carbon")
         final = json.loads((run_dir / "status.json").read_text(encoding="utf-8"))
         self.assertEqual(final["status"], "completed")
@@ -239,14 +234,15 @@ class CodexReviewRunnerTests(unittest.TestCase):
         run_dir = self.prepare_diff("fixed", new_args=("--team", "astra", "--team", "opus"))
         record = json.loads((run_dir / "run.json").read_text(encoding="utf-8"))
         self.assertEqual(record["reviewers"], ["astra", "opus"])
-        self.assertTrue(record["team_fixed"])
 
-        self.record(run_dir, "astra", "--stdin", input_text="astra workflow review\n")
+        (run_dir / "astra").mkdir(exist_ok=True)
+        (run_dir / "astra/answer.md").write_text("astra workflow review\n", encoding="utf-8")
+        self.record(run_dir, "astra")
         mid = json.loads((run_dir / "status.json").read_text(encoding="utf-8"))
         self.assertEqual(mid["status"], "incomplete")
         self.assertEqual(mid["reviewers"], ["astra", "opus"])
 
-        rejected_external_record = self.record(run_dir, "opus", "--stdin", input_text="wrong", check=False)
+        rejected_external_record = self.record(run_dir, "opus", check=False)
         self.assertEqual(rejected_external_record.returncode, 2)
         self.assertIn("外部 CLI 担当", rejected_external_record.stderr)
 
@@ -266,7 +262,9 @@ class CodexReviewRunnerTests(unittest.TestCase):
 
         # 外部担当のみの固定チームに対し、固定一覧外の自社担当 astra を record しても拒否される
         ext_only = self.prepare_diff("fixed-external", new_args=("--team", "opus", "--team", "carbon"))
-        rejected_native_outside = self.record(ext_only, "astra", "--stdin", input_text="outside\n", check=False)
+        (ext_only / "astra").mkdir(exist_ok=True)
+        (ext_only / "astra/answer.md").write_text("outside\n", encoding="utf-8")
+        rejected_native_outside = self.record(ext_only, "astra", check=False)
         self.assertEqual(rejected_native_outside.returncode, 2)
         self.assertIn("固定済み一覧", rejected_native_outside.stderr)
         self.assertFalse((ext_only / "status.json").exists())
@@ -321,7 +319,9 @@ class CodexReviewRunnerTests(unittest.TestCase):
         # 1. record 開始前にも materials/ 改ざんを検知する
         run_dir = self.prepare_diff("record-tamper", new_args=("--team", "astra"))
         (run_dir / "materials/diff.patch").write_text("tampered\n", encoding="utf-8")
-        tampered = self.record(run_dir, "astra", "--stdin", input_text="astra review\n", check=False)
+        (run_dir / "astra").mkdir(exist_ok=True)
+        (run_dir / "astra/answer.md").write_text("astra review\n", encoding="utf-8")
+        tampered = self.record(run_dir, "astra", check=False)
         self.assertEqual(tampered.returncode, 2)
         self.assertIn("準備済みの資材が変更されています", tampered.stderr)
 
@@ -345,10 +345,12 @@ class CodexReviewRunnerTests(unittest.TestCase):
                 {"reviewer": "carbon", "provider": "agy", "model": "gemini-4-carbon-high", "status": "completed", "prompt_sha256": digest},
             ],
         }), encoding="utf-8")
-        blocked = self.record(legacy, "astra", "--stdin", input_text="astra review\n", check=False)
+        (legacy / "astra").mkdir(exist_ok=True)
+        (legacy / "astra/answer.md").write_text("astra review\n", encoding="utf-8")
+        blocked = self.record(legacy, "astra", check=False)
         self.assertEqual(blocked.returncode, 2)
         self.assertIn("現在の上限を超えています", blocked.stderr)
-        self.assertFalse((legacy / "astra/answer.md").exists())
+        self.assertEqual(json.loads((legacy / "status.json").read_text(encoding="utf-8"))["status"], "incomplete")
 
 
 if __name__ == "__main__":

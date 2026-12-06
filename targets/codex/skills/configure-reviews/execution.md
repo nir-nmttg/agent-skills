@@ -3,11 +3,12 @@
 専用 CLI `agent-skills` を使って実行する。
 
 ```bash
-agent-skills configure-reviews show codex
-agent-skills configure-reviews auto codex
-agent-skills probe-reviews codex
-agent-skills configure-reviews save codex --plan <設計担当名...> --diff <差分担当名...>
-agent-skills configure-reviews reset codex
+agent-skills configure-reviews show
+agent-skills configure-reviews auto
+agent-skills configure-reviews probe
+agent-skills configure-reviews save --team <担当名...>
+agent-skills configure-reviews save --plan <設計担当名...> --diff <差分担当名...>
+agent-skills configure-reviews reset
 ```
 
 接続確認の推論レベルは Root から自動取得する。別途現在の値が分かる場合は `--effort <level>` を指定できる。

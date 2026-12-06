@@ -8,7 +8,7 @@ from pathlib import Path
 import shlex
 import subprocess
 import sys
-from tempfile import TemporaryDirectory, mkdtemp
+from tempfile import mkdtemp
 
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE))
@@ -19,6 +19,7 @@ from git_state import (
     git,
     repo_instructions,
     repository,
+    resolve_product,
     rev,
     skills_checkout,
     snapshot,
@@ -27,6 +28,10 @@ from git_state import (
 
 DEFAULT_LINK_DIRS = ("node_modules", ".venv", "venv", "vendor", ".bundle", "Pods")
 ARTIFACTS = skills_checkout() / "artifacts" / "delegate-implementation"
+
+
+def cmd_label():
+    return "agent-skills worktree" if os.environ.get("AGENT_SKILLS_PRODUCT") else "worktree.py"
 
 
 class UnappliedWorktreeChangesError(ValueError):
@@ -160,28 +165,26 @@ def prepare(directory, product, *, link_deps=False, include_instructions=False, 
     print(run)
 
 
-def apply_patch(repo, run, patch, base_tree, final_tree):
-    pending = run / "pending.json"
+def apply_patch(repo, patch, run=None):
     filters = disable_filters(repo)
     apply_options = (*filters, "-c", "apply.ignoreWhitespace=no",
                      "apply", "--binary", "--whitespace=nowarn", "-p1")
-    _, current = snapshot(repo, literal=True)
-    if pending.is_file():
-        prior = json.loads(pending.read_text(encoding="utf-8"))
-        names = git(repo, "diff", "--name-only", "--no-renames", "-z", base_tree, final_tree, "--")
-        paths = [os.fsdecode(name) for name in names.split(b"\0") if name]
-        if not diff(repo, prior["after"], current, *paths):
-            return
-        if diff(repo, prior["before"], current, *paths):
-            raise ValueError("中断した反映の結果を自動判定できません。元の差分と現在の内容を照合してください")
-    else:
+    try:
         git(repo, *apply_options, "--check", "-", input=patch)
-        with TemporaryDirectory(prefix="worktree-apply-index-") as temp:
-            index = Path(temp) / "index"
-            git(repo, *filters, "read-tree", current, index=index)
-            git(repo, *apply_options, "--cached", "-", index=index, input=patch)
-            expected = git(repo, *filters, "write-tree", index=index).decode().strip()
-        write_json_atomic(pending, {"before": current, "after": expected})
+    except subprocess.CalledProcessError:
+        try:
+            git(repo, *apply_options, "--reverse", "--check", "-", input=patch)
+        except subprocess.CalledProcessError:
+            pass
+        else:
+            run_arg = f" {shlex.quote(str(run))}" if run is not None else ""
+            raise ValueError(
+                f"パッチはすでに反映済みの可能性があります。保存済み差分と本体を照合し、反映済みを確認できたら `{cmd_label()} cleanup --discard{run_arg}` で worktree を片づけてください"
+            )
+        raise
+    # 適用開始マーカーを書いてから書き込む（中断時の二重適用を防ぐ）
+    if run is not None:
+        (run / "applying").write_text("in_progress\n", encoding="utf-8")
     # 照合済みのバイト列を渡す。適用先のインデックスは更新しない。
     git(repo, *apply_options, "-", input=patch)
 
@@ -197,6 +200,28 @@ def verify_worktree_state(repo, worktree, state):
         raise ValueError("反映先が委任先と同じ Git リポジトリか確認できません")
 
 
+def _find_uncollected_worktree_entries(worktree, linked):
+    linked_set = set(linked)
+    problems = []
+    for name in linked:
+        target = worktree / name
+        if (target.exists() or target.is_symlink()) and not target.is_symlink():
+            problems.append(f"依存リンクが実体へ置き換わっています: {name}")
+    status_raw = git(worktree, *disable_filters(worktree), "status", "--ignored=matching", "--porcelain=v1", "-z")
+    ignored = []
+    for entry in status_raw.split(b"\0"):
+        if not entry or not entry.startswith(b"!! "):
+            continue
+        rel = os.fsdecode(entry[3:]).rstrip("/")
+        if rel in linked_set or any(rel.startswith(name + "/") for name in linked_set):
+            continue
+        ignored.append(rel)
+    if ignored:
+        sample = ", ".join(ignored[:5]) + (" ..." if len(ignored) > 5 else "")
+        problems.append(f"パッチに含まれない ignore 対象ファイルが残っています: {sample}")
+    return problems
+
+
 def cleanup_worktree(repo, worktree, state, applied, *, discard=False, require_exact_patch=False):
     verify_worktree_state(repo, worktree, state)
     base_tree = state["base_tree"]
@@ -205,12 +230,25 @@ def cleanup_worktree(repo, worktree, state, applied, *, discard=False, require_e
     current_patch = diff(worktree, base_tree, current_final_tree)
     if require_exact_patch:
         if not discard and (not applied.is_file() or applied.read_bytes() != current_patch):
+            label = cmd_label()
             raise UnappliedWorktreeChangesError(
                 "反映後に worktree の内容が変わりました。"
-                "worktree.py diff で差分を確認し、不要と判断した場合のみ worktree.py cleanup --discard で破棄してください"
+                f"`{label} diff` で差分を確認し、不要と判断した場合のみ `{label} cleanup --discard` で破棄してください"
             )
     elif not discard and current_patch and (not applied.is_file() or applied.read_bytes() != current_patch):
         raise ValueError("未反映の差分が残っています。worktree で確認するか --discard で破棄してください")
+    if not discard:
+        uncollected = _find_uncollected_worktree_entries(worktree, linked)
+        if uncollected:
+            label = cmd_label()
+            message = (
+                "worktree に未回収の内容が残っているため片づけを止めました（"
+                + " / ".join(uncollected)
+                + f"）。確認して不要なら `{label} cleanup --discard` で破棄してください"
+            )
+            if require_exact_patch:
+                raise UnappliedWorktreeChangesError("差分は反映済みですが " + message)
+            raise ValueError(message)
     for name in linked:
         target = worktree / name
         if target.is_symlink():
@@ -233,24 +271,38 @@ def inspect(run, command, *, discard=False, cleanup=False):
     linked = state.get("linked", [])
     _, final_tree = snapshot(worktree, literal=True, exclude=linked)
     patch = diff(worktree, base_tree, final_tree)
+    applying = run / "applying"
+    legacy_pending = run / "pending.json"
     if command == "diff":
-        if (run / "pending.json").exists():
-            raise ValueError("中断した反映があります。差分を更新する前に apply を再試行してください")
+        if applying.exists() or legacy_pending.exists():
+            quoted_run = shlex.quote(str(run))
+            raise ValueError(
+                "中断した反映が残っています。保存済み差分（diff.patch）と本体を照合し、"
+                f"反映済みを確認できた場合のみ `{cmd_label()} cleanup --discard {quoted_run}` で片づけてください"
+            )
         saved.write_bytes(patch)
         print(saved)
     elif command == "apply":
         if applied.exists():
             raise ValueError("反映済みです。作業ツリーを確認してから cleanup を使ってください")
+        if applying.exists() or legacy_pending.exists():
+            quoted_run = shlex.quote(str(run))
+            raise ValueError(
+                "前回の反映が途中で中断されています（二重適用を防ぐため自動再適用しません）。"
+                f"保存済み差分（diff.patch）と本体を照合し、反映済みを確認できた場合のみ `{cmd_label()} cleanup --discard {quoted_run}` で片づけてください"
+            )
         if not patch or not saved.is_file() or saved.read_bytes() != patch:
             raise ValueError("確認した差分と一致しません。diff を取り直してレビューしてください")
+        if git(repo, "ls-files", "--unmerged"):
+            raise ValueError("反映先に未解決のマージ競合があります。解消してから再実行してください")
         branch = git(repo, "rev-parse", "--symbolic-full-name", "HEAD").decode().strip()
         if branch != state["branch"] or rev(repo, "HEAD") != state["head"]:
             raise ValueError("反映先のブランチまたは HEAD が変わりました。差分を確認してください")
-        apply_patch(repo, run, patch, base_tree, final_tree)
+        apply_patch(repo, patch, run=run)
         temporary = run / "applied.tmp"
         temporary.write_bytes(patch)
         temporary.replace(applied)
-        (run / "pending.json").unlink(missing_ok=True)
+        applying.unlink(missing_ok=True)
         print(applied)
         if cleanup:
             quoted_run = shlex.quote(str(run))
@@ -265,7 +317,7 @@ def inspect(run, command, *, discard=False, cleanup=False):
                     detail = str(error)
                 raise ValueError(
                     "差分は反映済みですが worktree の片づけに失敗しました。"
-                    f"状態を確認して `worktree.py cleanup {quoted_run}`（途中削除で差分が変わっている場合は `--discard` 付き、`.git` が欠けて通らない場合は状態確認後に `git worktree prune` 等で整理）を実行してください"
+                    f"状態を確認して `{cmd_label()} cleanup {quoted_run}`（途中削除で差分が変わっている場合は `--discard` 付き、`.git` が欠けて通らない場合は状態確認後に `git worktree prune` 等で整理）を実行してください"
                     + (f": {detail}" if detail else "")
                 ) from error
 
@@ -274,7 +326,7 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     commands = parser.add_subparsers(dest="command", required=True)
     new = commands.add_parser("prepare")
-    new.add_argument("--product", choices=PRODUCTS, required=True)
+    new.add_argument("--product", choices=PRODUCTS, help="対象製品（CLI 経由時は省略可）")
     new.add_argument("--cd", type=Path, default=Path.cwd())
     new.add_argument("--link-deps", action="store_true", help="依存ディレクトリを worktree にリンクする")
     new.add_argument("--include-instructions", action="store_true", help="ルートの指示文書を prompt.md に同梱する")
@@ -283,7 +335,7 @@ def main():
         sub = commands.add_parser(command)
         sub.add_argument("run_dir", type=Path)
         if command == "apply":
-            sub.add_argument("--cleanup", action="store_true", help="反映が成功した直後に worktree も片づける")
+            sub.add_argument("--keep", action="store_true", help="反映後も worktree を片づけずに残す")
         if command == "cleanup":
             sub.add_argument("--discard", action="store_true", help="未反映の差分があっても worktree を破棄する")
     args = parser.parse_args()
@@ -291,7 +343,7 @@ def main():
         if args.command == "prepare":
             prepare(
                 args.cd,
-                args.product,
+                resolve_product(args.product),
                 link_deps=args.link_deps,
                 include_instructions=args.include_instructions,
                 lock_command=args.lock_command,
@@ -311,7 +363,7 @@ def main():
                     run,
                     args.command,
                     discard=getattr(args, "discard", False),
-                    cleanup=getattr(args, "cleanup", False),
+                    cleanup=not getattr(args, "keep", False),
                 )
     except subprocess.CalledProcessError as error:
         print("Git の処理に失敗しました: " + error.stderr.decode(errors="replace").strip(), file=sys.stderr)

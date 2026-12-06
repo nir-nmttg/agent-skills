@@ -8,59 +8,83 @@ from pathlib import Path
 import stat
 import sys
 
+
+def _verify_local_helper(helper: Path) -> None:
+    euid = os.geteuid()
+    for target, expect_dir in ((helper.parent, True), (helper, False)):
+        try:
+            st = os.lstat(target)
+        except OSError:
+            print(f"エラー: 共通ヘルパーが見つかりません: {target}", file=sys.stderr)
+            sys.exit(1)
+        if stat.S_ISLNK(st.st_mode):
+            print(f"エラー: 共通ヘルパーにシンボリックリンクは使えません: {target}", file=sys.stderr)
+            sys.exit(1)
+        if expect_dir and not stat.S_ISDIR(st.st_mode):
+            print(f"エラー: 共通ヘルパーの配置先がディレクトリではありません: {target}", file=sys.stderr)
+            sys.exit(1)
+        if not expect_dir and not stat.S_ISREG(st.st_mode):
+            print(f"エラー: 共通ヘルパーが通常ファイルではありません: {target}", file=sys.stderr)
+            sys.exit(1)
+        if st.st_uid not in (0, euid) or (st.st_mode & 0o022):
+            print(f"エラー: 共通ヘルパーの所有者または権限が安全ではありません: {target}", file=sys.stderr)
+            sys.exit(1)
+
+
+HERE = Path(__file__).resolve().parent
+SAFE_ENV_FILE = HERE / "safe_env.py"
+_verify_local_helper(SAFE_ENV_FILE)
+sys.path.insert(0, str(HERE))
+from safe_env import build_safe_path
+
 # 固定許可サブコマンド表: name -> (interpreter_kind, scope, relative_script_path, description)
+# scope: "any"（導入済み製品で実行）, "product"（省略可の製品一致確認）, "<製品ID>"（特定製品専用）
 SUBCOMMANDS = {
     "workflow": (
         "python",
-        "latest",
+        "any",
         "skills/refactor-codebase/scripts/workflow.py",
         "一括リファクタリングの工程を管理する",
     ),
     "review": (
         "python",
-        "latest",
+        "any",
         "skills/review-changes/scripts/review.py",
         "設計・差分・設計適合レビューの準備・実行・記録を行う",
     ),
     "configure-reviews": (
         "python",
-        "latest",
+        "any",
         "skills/configure-reviews/scripts/omni_review.py",
-        "レビュー担当の設定を表示・自動設定・保存・単体復帰する",
-    ),
-    "probe-reviews": (
-        "python",
-        "latest",
-        "skills/configure-reviews/scripts/probe.py",
-        "外部レビュー CLI の接続と認証状態を確認する",
+        "レビュー担当の設定表示・自動設定・疎通確認・保存・単体復帰を行う",
     ),
     "worktree": (
         "python",
-        "latest",
+        "any",
         "skills/delegate-implementation/scripts/worktree.py",
-        "実装委任用 worktree の準備・差分確認・反映を行う",
+        "実装委任用 worktree の準備・差分確認・反映・片づけを行う",
     ),
     "changes": (
         "python",
-        "latest",
+        "any",
         "skills/delegate-verification/scripts/changes.py",
         "検証委任の前後で作業ツリーの変更有無を比較する",
     ),
     "check-skills": (
-        "bash",
+        "python",
         "product",
-        "skills/check-skills/scripts/check.sh",
-        "指定製品のスキル導入・リンク・CLI 状態を確認する",
+        "skills/check-skills/scripts/check_skills.py",
+        "導入済み製品のスキル導入・リンク・CLI 状態を確認する",
     ),
     "list-github-todos": (
         "bash",
-        "latest",
+        "any",
         "skills/list-github-todos/scripts/github-todo.sh",
         "自分の GitHub Issue・PR・メンション一覧を取得する",
     ),
     "git-pr-state": (
         "bash",
-        "latest",
+        "any",
         "skills/suggest-next-step/scripts/git-pr-state.sh",
         "現在の Git・PR 状態を読み取り専用で取得する",
     ),
@@ -68,17 +92,17 @@ SUBCOMMANDS = {
         "python",
         "antigravity",
         "skills/delegate-exploration/scripts/run_hydrogen.py",
-        "Antigravity の Hydrogen ワーカーを起動する",
+        "Antigravity の Hydrogen ワーカーを役割別に起動する",
     ),
     "update-skills": (
         "bash",
         "product",
         "skills/update-skills/scripts/update.sh",
-        "スキル集を更新し指定製品のリンクと状態を確認する",
+        "スキル集を更新し導入済み製品のリンクと状態を確認する",
     ),
     "rename-run": (
         "bash",
-        "latest",
+        "any",
         "skills/rename-files/scripts/new-rename-files-run.sh",
         "rename-files 用の実行フォルダを作成する",
     ),
@@ -124,105 +148,17 @@ DANGEROUS_ENV_PREFIXES = (
 )
 
 
-def nearest_git_root(cwd: Path) -> Path | None:
-    for candidate in (cwd, *cwd.parents):
-        if (candidate / ".git").exists():
-            return candidate
-    return None
+PRODUCT_ENV_SUBCOMMANDS = frozenset({
+    "workflow",
+    "review",
+    "configure-reviews",
+    "worktree",
+    "changes",
+    "check-skills",
+})
 
 
-def _is_broad_root(candidate: Path) -> bool:
-    """システムルート（/）や $HOME 自身・その祖先ディレクトリを除外対象から外す。"""
-    if candidate == candidate.parent:
-        return True
-    try:
-        home = Path.home()
-        home_resolved = home.resolve()
-        if home.is_relative_to(candidate) or home_resolved.is_relative_to(candidate):
-            return True
-    except (OSError, RuntimeError):
-        pass
-    return False
-
-
-def forbidden_workspace_roots() -> list[Path]:
-    roots: list[Path] = []
-    try:
-        cwd = Path.cwd()
-        cwd_resolved = cwd.resolve()
-        for base in (cwd, cwd_resolved):
-            if not _is_broad_root(base):
-                roots.append(base)
-            git_root = nearest_git_root(base)
-            if git_root is not None:
-                if not _is_broad_root(git_root):
-                    roots.append(git_root)
-                try:
-                    git_resolved = git_root.resolve()
-                    if not _is_broad_root(git_resolved):
-                        roots.append(git_resolved)
-                except OSError:
-                    pass
-    except OSError:
-        pass
-    return roots
-
-
-def is_safe_path_dir(
-    raw_dir: str,
-    forbidden_roots: list[Path],
-    euid: int,
-    *,
-    check_workspace: bool = True,
-) -> bool:
-    if not raw_dir or not raw_dir.startswith("/"):
-        return False
-    candidate = Path(raw_dir)
-    try:
-        resolved = candidate.resolve(strict=True)
-        st = os.stat(resolved)
-    except OSError:
-        return False
-    if not stat.S_ISDIR(st.st_mode):
-        return False
-    if st.st_uid not in (0, euid):
-        return False
-    if st.st_mode & 0o002:
-        return False
-    if st.st_uid != euid and (st.st_mode & 0o020):
-        return False
-    if check_workspace:
-        for root in forbidden_roots:
-            if candidate.is_relative_to(root) or resolved.is_relative_to(root):
-                return False
-    return True
-
-
-def build_safe_path(caller_path: str, python_bin: str, bash_bin: str) -> str:
-    euid = os.geteuid()
-    forbidden = forbidden_workspace_roots()
-    trusted_dirs = [
-        str(Path(python_bin).parent),
-        str(Path(bash_bin).parent),
-        "/usr/bin",
-        "/bin",
-    ]
-    result: list[str] = []
-    seen: set[str] = set()
-    # 呼び出し元の安全ディレクトリ順序（例: /opt/homebrew/bin > /usr/bin）を保つ
-    for entry in caller_path.split(os.pathsep):
-        if entry and entry not in seen and is_safe_path_dir(entry, forbidden, euid, check_workspace=True):
-            seen.add(entry)
-            result.append(entry)
-    # 信頼済みシステムディレクトリが不足していればワークスペース除外なしで補完する
-    for entry in trusted_dirs:
-        if entry and entry not in seen and is_safe_path_dir(entry, forbidden, euid, check_workspace=False):
-            seen.add(entry)
-            result.append(entry)
-    return os.pathsep.join(result)
-
-
-def sanitize_environment(config: dict) -> None:
+def sanitize_environment(config: dict, subcommand: str, target_product: str) -> None:
     caller_path = os.environ.get("PATH", "")
     os.environ["AGENT_SKILLS_CALLER_PATH"] = caller_path
 
@@ -237,12 +173,28 @@ def sanitize_environment(config: dict) -> None:
     os.environ["AGENT_SKILLS_PYTHON"] = python_bin
     os.environ["AGENT_SKILLS_BASH"] = bash_bin
     os.environ["AGENT_SKILLS_RUNTIME_DIR"] = config["runtime_dir"]
+    if subcommand in PRODUCT_ENV_SUBCOMMANDS:
+        os.environ["AGENT_SKILLS_PRODUCT"] = target_product
+    else:
+        os.environ.pop("AGENT_SKILLS_PRODUCT", None)
+
+
+def installed_product_from(config: dict) -> str:
+    product = config.get("installed_product")
+    if isinstance(product, str) and product:
+        return product
+    latest = config.get("latest_product")
+    if isinstance(latest, str) and latest:
+        return latest
+    products = config.get("installed_products")
+    if isinstance(products, list) and products and isinstance(products[0], str):
+        return products[0]
+    return ""
 
 
 def load_config() -> dict:
-    config_path = Path(__file__).resolve().parent / "config.json"
-    if config_path.is_symlink() or not config_path.is_file():
-        raise ValueError(f"ランタイム設定が見つかりません: {config_path}")
+    config_path = HERE / "config.json"
+    _verify_local_helper(config_path)
     data = json.loads(config_path.read_text(encoding="utf-8"))
     if not isinstance(data, dict):
         raise ValueError("ランタイム設定の形式が不正です")
@@ -254,11 +206,12 @@ def load_config() -> dict:
         "generation",
         "commit",
         "cli_products",
-        "installed_products",
         "aliases",
     ):
         if key not in data:
             raise ValueError(f"ランタイム設定に必須キーがありません: {key}")
+    if not installed_product_from(data):
+        raise ValueError("ランタイム設定に導入済み製品がありません")
     return data
 
 
@@ -290,20 +243,19 @@ def print_help(config: dict) -> None:
     print("")
     print("サブコマンド:")
     for name, (_, scope, _, desc) in SUBCOMMANDS.items():
-        usage = f"{name} <product>" if scope == "product" else name
+        usage = f"{name} [product]" if scope == "product" else name
         print(f"  {usage:<24} {desc}")
     print(f"  {'help':<24} このヘルプを表示する")
     print(f"  {'version':<24} スナップショット世代と配置情報を表示する")
     print("")
-    print(f"対象製品 (<product>): {cli_products}")
+    print(f"対象製品 ([product]): {cli_products}（省略時は導入済み製品）")
 
 
 def print_version(config: dict) -> None:
-    installed = ", ".join(config["installed_products"]) or "(なし)"
+    installed = installed_product_from(config) or "(なし)"
     print(f"generation: {config['generation']}")
     print(f"commit: {config['commit']}")
-    print(f"installed_products: {installed}")
-    print(f"latest_product: {config.get('latest_product') or '(なし)'}")
+    print(f"installed_product: {installed}")
     print(f"runtime_dir: {config['runtime_dir']}")
     print(f"checkout_dir: {config['checkout_dir']}")
 
@@ -339,26 +291,26 @@ def main(argv: list[str]) -> int:
         return 2
 
     interpreter_kind, scope, rel_path, desc = entry
-    installed_products = config["installed_products"]
+    installed = installed_product_from(config)
     cli_products = config["cli_products"]
 
     if scope == "product":
         if any(arg in ("-h", "--help") for arg in sub_args):
-            print(f"使い方: agent-skills {subcommand} <product>")
+            print(f"使い方: agent-skills {subcommand} [product]")
             print(f"説明: {desc}")
-            print(f"対象製品: {', '.join(cli_products)}")
+            print(f"対象製品: {', '.join(cli_products)}（省略時: {installed}）")
             return 0
-        if len(sub_args) != 1:
-            print(f"使い方: agent-skills {subcommand} <product>", file=sys.stderr)
+        if len(sub_args) > 1:
+            print(f"使い方: agent-skills {subcommand} [product]", file=sys.stderr)
             return 2
-        target_product = sub_args[0]
+        target_product = sub_args[0] if sub_args else installed
         if target_product not in cli_products:
             print(
                 f"エラー: {subcommand} の対象外の製品です: {target_product}（指定可能: {', '.join(cli_products)}）",
                 file=sys.stderr,
             )
             return 2
-        if target_product not in installed_products:
+        if target_product != installed:
             alias = product_alias(config, target_product)
             print(
                 f"エラー: {target_product} は現在のスナップショットに導入されていません。"
@@ -367,9 +319,9 @@ def main(argv: list[str]) -> int:
             )
             return 1
         exec_args: list[str] = []
-    elif scope == "latest":
-        target_product = config.get("latest_product") or ""
-        if not target_product or target_product not in installed_products:
+    elif scope == "any":
+        target_product = installed
+        if target_product not in cli_products:
             print(
                 "エラー: CLI 対象の導入済み製品がありません。"
                 "メイン checkout で `scripts/link-skills.sh --<製品>`（例: `scripts/link-skills.sh --antigravity`）を再実行してください。",
@@ -379,7 +331,7 @@ def main(argv: list[str]) -> int:
         exec_args = sub_args
     else:
         target_product = scope
-        if target_product not in installed_products:
+        if target_product != installed:
             alias = product_alias(config, target_product)
             print(
                 f"エラー: {subcommand} は {target_product} 向けのサブコマンドです。"
@@ -404,7 +356,7 @@ def main(argv: list[str]) -> int:
         print(f"エラー: スナップショット内の実行先が見つかりません: dist/{target_product}/{rel_path}", file=sys.stderr)
         return 1
 
-    sanitize_environment(config)
+    sanitize_environment(config, subcommand, target_product)
     if interpreter_kind == "python":
         python_bin = config["python_bin"]
         os.execv(python_bin, [python_bin, "-I", "-S", "-B", "--", str(target_path), *exec_args])

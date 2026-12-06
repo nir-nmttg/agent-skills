@@ -5,20 +5,20 @@
 1. 独立した worktree と指示書雛形を準備する。
 
    ```bash
-   agent-skills worktree prepare --product antigravity [--cd <dir>]
+   agent-skills worktree prepare [--cd <dir>]
    ```
 
    出力された実行フォルダの `prompt.md` に要件、完了条件、担当ファイル、参考箇所、確認方法を書く。参照パスは worktree 内の相対パスを原則とし、ファイルの移動・削除は `git mv`/`git rm` ではなく通常操作（`mv`/`rm` 等）で行うよう伝える。
 
-2. 標準 Orchestrator を使わない場合は、worktree を作業ディレクトリにして同じ Root effort で `--role implement` を付けて Hydrogen を起動する。
+2. 標準 Orchestrator を使わない場合は、worktree を作業ディレクトリにして同じ Root effort で `agent-skills hydrogen implement` を起動する。
 
    ```bash
-   agent-skills hydrogen run --role implement --root-model <選択中のRootモデル> --root-effort <Rootのeffort> --cd <実行フォルダ>/worktree --prompt-file <実行フォルダ>/prompt.md
+   agent-skills hydrogen implement --effort <Rootのeffort> --cd <実行フォルダ>/worktree --prompt-file <実行フォルダ>/prompt.md
    ```
 
-3. 完了後に差分を確認して統合し、成功後に片づける。途中失敗や権限拒否で部分編集が残った場合・競合時は [委任が止まったとき・差分を反映できないとき](references/recovery.md) に従って `agent-skills worktree diff` で差分を確認し、再開するか worktree を作り直すかを判断する。
+3. 完了後に差分を確認して統合する（`apply` は反映成功後に worktree を自動で片づける。残したい場合のみ `--keep` を付ける）。途中失敗や権限拒否で部分編集が残った場合・競合時は [委任が止まったとき・差分を反映できないとき](references/recovery.md) に従って `agent-skills worktree diff` で差分を確認し、再開するか worktree を作り直すかを判断する。
 
    ```bash
    agent-skills worktree diff <実行フォルダ>
-   agent-skills worktree apply --cleanup <実行フォルダ>
+   agent-skills worktree apply <実行フォルダ>
    ```

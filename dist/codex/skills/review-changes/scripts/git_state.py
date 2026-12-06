@@ -10,6 +10,15 @@ PRODUCTS = ("claude-code", "codex", "antigravity")
 INSTRUCTION_FILES = ("AGENTS.md", "CLAUDE.md", ".claude/CLAUDE.md", "GEMINI.md")
 
 
+def resolve_product(explicit=None):
+    product = explicit or os.environ.get("AGENT_SKILLS_PRODUCT") or ""
+    if product not in PRODUCTS:
+        if not product:
+            raise ValueError(f"製品を --product で指定してください（候補: {', '.join(PRODUCTS)}）")
+        raise ValueError(f"未対応の製品です: {product}")
+    return product
+
+
 def resolve_skills_root(start=None):
     """起点パスから親へ 1 パス探索し、(メイン checkout, 直接 checkout か) を返す。"""
     origin = Path(start).resolve() if start is not None else Path(__file__).resolve()
@@ -50,7 +59,7 @@ def write_json_atomic(path, data):
 
 def git(directory, *args, index=None, input=None):
     env = dict(os.environ)
-    for name in ("GIT_DIR", "GIT_WORK_TREE", "GIT_INDEX_FILE", "GIT_COMMON_DIR", "GIT_PREFIX"):
+    for name in ("GIT_DIR", "GIT_WORK_TREE", "GIT_INDEX_FILE", "GIT_COMMON_DIR", "GIT_PREFIX", "AGENT_SKILLS_PRODUCT"):
         env.pop(name, None)
     if index is not None:
         env["GIT_INDEX_FILE"] = str(index)

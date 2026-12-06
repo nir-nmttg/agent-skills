@@ -75,18 +75,25 @@ add() {
   [[ $state == ok || -z $fix ]] || fixes+=("- **$item**: $fix")
 }
 
-# 設定済みの担当から Codex の認証が必要なスキルを判定する。
-review_team() {
-  local skill=$1
-  has python3 && [[ -f $script_dir/omni_review.py ]] || return 1
-  python3 -I -S -B "$script_dir/omni_review.py" team claude-code "$skill" 2>/dev/null
-}
-plan_reviewers=$(review_team review-plan) || plan_reviewers=""
-implementation_reviewers=$(review_team review-changes) || implementation_reviewers=""
-architecture_reviewers=$(review_team review-architecture) || architecture_reviewers=""
+# 設定済みの担当から外部 CLI 認証が必要なスキルを判定する。
+plan_reviewers=""
+implementation_reviewers=""
+architecture_reviewers=""
+if has python3 && [[ -f $script_dir/omni_review.py ]]; then
+  if review_cfg_json=$(python3 -I -S -B "$script_dir/omni_review.py" show --product claude-code 2>/dev/null); then
+    IFS=$'\t' read -r plan_reviewers implementation_reviewers < <(
+      python3 -I -S -B -c '
+import json, sys
+cfg = json.loads(sys.argv[1])
+print(" ".join(cfg.get("plan", [])) + "\t" + " ".join(cfg.get("diff", [])))
+' "$review_cfg_json" 2>/dev/null || true
+    )
+    architecture_reviewers=$implementation_reviewers
+  fi
+fi
 if [[ -z $plan_reviewers || -z $implementation_reviewers || -z $architecture_reviewers ]]; then
   add review-settings ng "クロスレビュー担当の設定" "読み取れません" "review-plan, review-changes, review-architecture" \
-    "\`/configure-reviews\` で再設定する（初期化する場合のみ \`python3 -I -S -B \"$script_dir/omni_review.py\" reset claude-code\` を実行する）"
+    "\`/configure-reviews\` で再設定する（初期化する場合のみ \`python3 -I -S -B \"$script_dir/omni_review.py\" reset --product claude-code\` を実行する）"
 fi
 
 # --- コマンド -----------------------------------------------------------------
@@ -108,7 +115,7 @@ check_cmd() {
   fi
 }
 
-# Claude のクロスレビュー担当は check-review.py が設定と選択中の経路を診断する。
+# Claude のクロスレビュー担当は check_skills.py が設定と選択中の経路を診断する。
 
 codex_users="設定で GPT（Astra）を選んだレビュー"
 
@@ -176,11 +183,11 @@ fi
 echo
 echo "## クロスレビューの担当と利用経路"
 echo
-review_diagnostics="$script_dir/check-review.py"
+review_diagnostics="$script_dir/check_skills.py"
 if [[ -f $review_diagnostics && ! -L $review_diagnostics ]]; then
-  python3 -I -S -B "$review_diagnostics" claude-code 2>&1 || echo "レビュー担当の診断を完了できませんでした。表示されたエラーを確認してください。"
+  python3 -I -S -B "$review_diagnostics" --reviews-only --product claude-code 2>&1 || echo "レビュー担当の診断を完了できませんでした。表示されたエラーを確認してください。"
 else
-  echo "\`check-review.py\` が見つからないため、設定済み担当の経路は未確認です。"
+  echo "\`check_skills.py\` が見つからないため、設定済み担当の経路は未確認です。"
 fi
 
 if has gh; then

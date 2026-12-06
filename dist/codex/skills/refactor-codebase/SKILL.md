@@ -31,7 +31,7 @@ description: "設計整合から文書同期までの6工程を、変更前後�
 工程管理には専用 CLI `agent-skills workflow` を使う。
 
 ```bash
-agent-skills workflow start --product codex [--cd <dir>] [--steps 1,3] <slug>
+agent-skills workflow start [--cd <dir>] [--steps 1,3] <slug>
 agent-skills workflow resume <実行フォルダ>
 ```
 

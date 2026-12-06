@@ -1,101 +1,32 @@
 #!/usr/bin/env python3
-"""レビューの担当を起動元の製品ごとに保存・自動設定する。"""
+"""レビューの担当を起動元の製品ごとに保存・自動設定・疎通確認する。"""
 from __future__ import annotations
 
 import argparse
 from concurrent.futures import ThreadPoolExecutor
 import json
-import os
 from pathlib import Path
 import sys
-from tempfile import NamedTemporaryFile
-import types
+from tempfile import TemporaryDirectory
+
+HERE = Path(__file__).resolve().parent
+if str(HERE) not in sys.path:
+    sys.path.insert(0, str(HERE))
+from review_config import (
+    DEFAULTS,
+    KINDS,
+    PRODUCTS,
+    candidates,
+    config_path,
+    read_config,
+    reset,
+    resolve_product,
+    save,
+)
+import review_providers
 
 
-PRODUCTS = ("claude-code", "codex", "antigravity")
-KINDS = {"review-plan": "plan", "review-changes": "diff", "review-architecture": "diff"}
-DEFAULTS = {"claude-code": ("opus", "opus"), "codex": ("astra", "astra"), "antigravity": ("carbon", "carbon")}
-TEAMS = {"plan": ("astra", "opus", "carbon"), "diff": ("astra", "opus", "carbon")}
-
-
-def candidates(product, kind):
-    phase = KINDS[kind]
-    native = DEFAULTS[product][0 if phase == "plan" else 1]
-    return list(dict.fromkeys((native, *TEAMS[phase])))
-
-
-def config_path(product):
-    if product not in PRODUCTS:
-        raise ValueError("未対応の製品です")
-    configured = Path(os.environ.get("XDG_CONFIG_HOME", ""))
-    root = configured if configured.is_absolute() else Path.home() / ".config"
-    return root / "agent-skills" / "reviews" / (product + ".json")
-
-
-def validate(product, config):
-    if not isinstance(config, dict) or type(config.get("version")) is not int or config["version"] != 1:
-        raise ValueError("未知の設定形式です")
-    for phase, kind in (("plan", "review-plan"), ("diff", "review-changes")):
-        team = config.get(phase)
-        allowed = candidates(product, kind)
-        if not isinstance(team, list) or not team or not all(isinstance(name, str) for name in team):
-            raise ValueError(f"{phase} のレビュー担当が不正です（候補: {', '.join(allowed)}）")
-        invalid = [name for name in team if name not in allowed]
-        if invalid:
-            raise ValueError(f"{phase} のレビュー担当が不正です（不正: {', '.join(invalid)} / 候補: {', '.join(allowed)}）")
-        if len(team) != len(set(team)):
-            raise ValueError(f"{phase} のレビュー担当が重複しています")
-    return config
-
-
-def read_config(product):
-    path = config_path(product)
-    try:
-        return validate(product, json.loads(path.read_text(encoding="utf-8")))
-    except FileNotFoundError:
-        plan, diff = DEFAULTS[product]
-        return {"version": 1, "plan": [plan], "diff": [diff]}
-    except ValueError as error:
-        raise ValueError(f"{path} を読み取れません。configure-reviews で再設定してください: {error}") from error
-
-
-def reviewers(product, kind):
-    return read_config(product)[KINDS[kind]]
-
-
-def save(product, plan, diff):
-    config = validate(product, {"version": 1, "plan": plan, "diff": diff})
-    path = config_path(product)
-    path.parent.mkdir(parents=True, exist_ok=True)
-    stream = NamedTemporaryFile(mode="w", encoding="utf-8", dir=path.parent, delete=False)
-    temporary = Path(stream.name)
-    try:
-        with stream:
-            json.dump(config, stream, ensure_ascii=False, indent=2)
-            stream.write("\n")
-            stream.flush()
-            os.fsync(stream.fileno())
-        os.replace(temporary, path)
-    finally:
-        temporary.unlink(missing_ok=True)
-
-
-def _load_review_providers():
-    path = Path(__file__).resolve().parent / "review_providers.py"
-    if path.is_symlink() or not path.is_file():
-        raise ValueError("review_providers.py が見つからないか通常ファイルではありません")
-    try:
-        source = path.read_text(encoding="utf-8")
-        code = compile(source, str(path), "exec")
-        module = types.ModuleType("_omni_review_providers")
-        module.__file__ = str(path)
-        exec(code, module.__dict__)
-    except Exception as error:
-        raise ValueError(f"review_providers.py の読み込みに失敗しました: {error}") from error
-    return module
-
-
-def _existing_phases(product):
+def _existing_phases(product: str) -> dict[str, set[str]]:
     path = config_path(product)
     if not path.is_file():
         return {"plan": set(), "diff": set()}
@@ -105,7 +36,7 @@ def _existing_phases(product):
         return {"plan": set(), "diff": set()}
     if not isinstance(raw, dict) or type(raw.get("version")) is not int or raw["version"] != 1:
         return {"plan": set(), "diff": set()}
-    result = {}
+    result: dict[str, set[str]] = {}
     for phase, kind in (("plan", "review-plan"), ("diff", "review-changes")):
         allowed = set(candidates(product, kind))
         team = raw.get(phase)
@@ -116,10 +47,9 @@ def _existing_phases(product):
     return result
 
 
-def auto_configure(product):
+def auto_configure(product: str) -> dict:
     if product not in PRODUCTS:
         raise ValueError("未対応の製品です")
-    providers = _load_review_providers()
     phase_specs = (
         ("plan", "review-plan", DEFAULTS[product][0]),
         ("diff", "review-changes", DEFAULTS[product][1]),
@@ -132,10 +62,10 @@ def auto_configure(product):
         if name != native
     ))
 
-    outcomes = {}
+    outcomes: dict[str, tuple[str, str]] = {}
     if externals:
         with ThreadPoolExecutor(max_workers=len(externals)) as pool:
-            futures = {name: pool.submit(providers.probe_login_state, name, product) for name in externals}
+            futures = {name: pool.submit(review_providers.probe_login_state, name, product) for name in externals}
             for name, future in futures.items():
                 try:
                     outcomes[name] = future.result()
@@ -144,11 +74,11 @@ def auto_configure(product):
 
     existing = _existing_phases(product)
 
-    selected = {}
-    kept_indeterminate = set()
-    dropped_indeterminate = set()
+    selected: dict[str, list[str]] = {}
+    kept_indeterminate: set[str] = set()
+    dropped_indeterminate: set[str] = set()
     for phase, _, native in phase_specs:
-        team = []
+        team: list[str] = []
         for name in phase_candidates[phase]:
             if name == native:
                 team.append(name)
@@ -188,31 +118,129 @@ def auto_configure(product):
     return read_config(product)
 
 
-def main():
+def _probe_prompt_text() -> str:
+    for candidate in (
+        HERE.parent / "assets" / "probe.md",
+        HERE.parent / "skills" / "configure-reviews" / "assets" / "probe.md",
+    ):
+        if candidate.is_file() and not candidate.is_symlink():
+            return candidate.read_text(encoding="utf-8")
+    raise ValueError("probe.md が見つかりません")
+
+
+def probe_reviewers(product: str, raw_effort: str | None) -> None:
+    effort = review_providers.resolve_requested_effort(product, raw_effort)
+    if not effort:
+        raise ValueError("現在の Root の推論レベルを --effort で指定してください")
+    phases = {
+        "plan": candidates(product, "review-plan"),
+        "diff": candidates(product, "review-changes"),
+    }
+    names = list(dict.fromkeys(phases["plan"] + phases["diff"]))
+    prompt = _probe_prompt_text()
+    routes = {name: review_providers.reviewer_model(name, product) for name in names}
+    providers = {provider for provider, _ in routes.values()}
+    login_states = {
+        provider: review_providers.cli_login_state(provider)
+        for provider in sorted(providers & {"claude", "codex"})
+    }
+    agy_command = review_providers.resolve_agy() if "agy" in providers else None
+
+    with TemporaryDirectory(prefix="omni-review-probe-") as directory:
+        run = Path(directory)
+        available, agy_error = review_providers.get_agy_availability(agy_command, names, run, product)
+
+        def check(name: str) -> dict:
+            provider, model = routes[name]
+            if provider == "agent":
+                return {
+                    "reviewer": name, "model": model, "provider": provider,
+                    "status": "needs_agent", "requested_effort": effort,
+                }
+            if provider in ("claude", "codex"):
+                state, _ = login_states[provider]
+                if state == "not_installed":
+                    return {
+                        "reviewer": name, "provider": provider, "model": model,
+                        "status": "unavailable", "error_kind": "not_installed",
+                        "requested_effort": effort,
+                        "reason": f"{provider} CLI が見つかりません",
+                    }
+                if state == "needs_login":
+                    login_cmd = review_providers.LOGIN_COMMANDS[provider]
+                    return {
+                        "reviewer": name, "provider": provider, "model": model,
+                        "status": "needs_login", "error_kind": "needs_login",
+                        "login_command": login_cmd,
+                        "requested_effort": effort,
+                        "reason": f"{provider} CLI が未ログインです。`{login_cmd}` でログインしてください",
+                    }
+            elif provider == "agy":
+                if not agy_command:
+                    return {
+                        "reviewer": name, "provider": provider, "model": model,
+                        "status": "unavailable", "error_kind": "not_installed",
+                        "requested_effort": effort,
+                        "reason": agy_error or "agy が PATH または ~/.local/bin/agy にありません",
+                    }
+                if agy_error:
+                    return {
+                        "reviewer": name, "provider": provider, "model": model,
+                        "status": "needs_login", "error_kind": "needs_login",
+                        "login_command": review_providers.LOGIN_COMMANDS["agy"],
+                        "requested_effort": effort,
+                        "reason": f"{agy_error}。`agy` を起動してログインとネットワーク接続を確認してください",
+                    }
+            result = review_providers.invoke(name, prompt, effort, run, available, agy_error, product)
+            if result["status"] == "completed":
+                if (run / name / "answer.md").read_text(encoding="utf-8").strip() != "OMNI_REVIEW_OK":
+                    result.update(status="failed", error_kind="execution_error", reason="確認文への応答が一致しません")
+            elif result["status"] == "unavailable":
+                result.setdefault("error_kind", "model_unavailable")
+            else:
+                result.setdefault("error_kind", "execution_error")
+            return result
+
+        with ThreadPoolExecutor(max_workers=len(names)) as pool:
+            for result in pool.map(check, names):
+                result["phases"] = [phase for phase, group in phases.items() if result["reviewer"] in group]
+                print(json.dumps(result, ensure_ascii=False), flush=True)
+
+
+def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__)
     sub = parser.add_subparsers(dest="action", required=True)
-    for action in ("show", "team", "candidates", "save", "reset", "auto"):
+    for action in ("show", "auto", "probe", "save", "reset"):
         command = sub.add_parser(action)
-        command.add_argument("product", choices=PRODUCTS)
-        if action in ("team", "candidates"):
-            command.add_argument("kind", choices=KINDS)
+        command.add_argument("--product", choices=PRODUCTS, help="対象製品（CLI 経由時は省略可）")
+        if action == "probe":
+            command.add_argument("--effort", help="現在の Root の推論レベル")
         if action == "save":
-            command.add_argument("--plan", nargs="+", required=True)
-            command.add_argument("--diff", nargs="+", required=True)
+            command.add_argument("--team", nargs="+", help="設計用・差分用に共通の担当を一括指定する")
+            command.add_argument("--plan", nargs="+", help="設計用の担当を指定する（--diff と併用）")
+            command.add_argument("--diff", nargs="+", help="差分用の担当を指定する（--plan と併用）")
     args = parser.parse_args()
-    if args.action == "reset":
-        config_path(args.product).unlink(missing_ok=True)
-    if args.action == "save":
-        save(args.product, args.plan, args.diff)
-    if args.action == "auto":
-        print(json.dumps(auto_configure(args.product), ensure_ascii=False))
+    product = resolve_product(args.product)
+
+    if args.action == "probe":
+        probe_reviewers(product, args.effort)
         return
-    if args.action == "team":
-        print(*reviewers(args.product, args.kind))
-    elif args.action == "candidates":
-        print(*candidates(args.product, args.kind))
-    else:
-        print(json.dumps(read_config(args.product), ensure_ascii=False))
+    if args.action == "reset":
+        reset(product)
+    elif args.action == "save":
+        if args.team:
+            if args.plan or args.diff:
+                raise ValueError("--team は --plan / --diff と同時に指定できません")
+            plan, diff = args.team, args.team
+        elif args.plan and args.diff:
+            plan, diff = args.plan, args.diff
+        else:
+            raise ValueError("--team または --plan と --diff の両方を指定してください")
+        save(product, plan, diff)
+    elif args.action == "auto":
+        print(json.dumps(auto_configure(product), ensure_ascii=False))
+        return
+    print(json.dumps(read_config(product), ensure_ascii=False))
 
 
 if __name__ == "__main__":

@@ -13,8 +13,8 @@ from tempfile import mkdtemp
 
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE))
-from git_state import PRODUCTS, git, repository, rev, skills_checkout, snapshot, write_json_atomic
-from omni_review import candidates as review_candidates, reviewers as configured_reviewers
+from git_state import PRODUCTS, git, repository, resolve_product, rev, skills_checkout, snapshot, write_json_atomic
+from review_config import reviewers as configured_reviewers
 
 RUN_ROOT = skills_checkout() / "artifacts" / "refactor-codebase"
 STEPS = (
@@ -81,17 +81,18 @@ def selected_steps(value):
 def start(args):
     if not re.fullmatch(r"[a-zA-Z0-9][a-zA-Z0-9_-]{0,59}", args.slug):
         raise ValueError("名前は英数字から始まる 60 文字以内の英数字・ハイフン・アンダースコアを指定してください")
+    product = resolve_product(args.product)
     repo = repository(args.cd)
     require_clean(repo)
     head = rev(repo, "HEAD")
-    runs_for(args.product).mkdir(parents=True, exist_ok=True)
+    runs_for(product).mkdir(parents=True, exist_ok=True)
     stamp = datetime.now().strftime("%Y%m%d-%H%M%S")
-    run = Path(mkdtemp(prefix=f"{stamp}-{args.slug}.", dir=runs_for(args.product)))
-    name = f"{args.product}/refactor-codebase/{run.name}"
+    run = Path(mkdtemp(prefix=f"{stamp}-{args.slug}.", dir=runs_for(product)))
+    name = f"{product}/refactor-codebase/{run.name}"
     state = {
         "repo": str(repo),
         "git_common_dir": str(common_dir(repo)),
-        "product": args.product,
+        "product": product,
         "source_branch": current_branch(repo),
         "branch": name,
         "start_head": head,
@@ -199,13 +200,7 @@ def begin(args, repo, state):
     if next_step != str(args.step):
         raise ValueError(f"次に選べる工程は {next_step or 'ありません'}")
     required_checks = list(dict.fromkeys(args.check if args.check is not None else state["baseline"]))
-    if args.team:
-        expected_reviewers = list(dict.fromkeys(args.team))
-        allowed = set(review_candidates(state["product"], "review-changes"))
-        if not set(expected_reviewers) <= allowed:
-            raise ValueError("指定されたレビュー担当が許可された候補と一致しません")
-    else:
-        expected_reviewers = configured_reviewers(state["product"], "review-changes")
+    expected_reviewers = configured_reviewers(state["product"], "review-changes")
     state["steps"][next_step].update(
         status="作業中",
         start_head=state["head"],
@@ -246,7 +241,8 @@ def staged_candidate(repo, head, paths):
 
 def candidate(args, repo, state):
     step = active_step(state)
-    step.update(candidate=staged_candidate(repo, state["head"], set(args.path)), ready=False)
+    paths = set(args.path) if args.path is not None else staged_paths(repo)
+    step.update(candidate=staged_candidate(repo, state["head"], paths), ready=False)
     for key in ("checks", "review", "review_record", "note"):
         step.pop(key, None)
     save(args.run_dir, state)
@@ -379,7 +375,7 @@ def main():
     commands = parser.add_subparsers(dest="command", required=True)
     new = commands.add_parser("start")
     new.add_argument("slug")
-    new.add_argument("--product", choices=PRODUCTS, required=True)
+    new.add_argument("--product", choices=PRODUCTS, help="対象製品（CLI 経由時は省略可）")
     new.add_argument("--cd", default=Path.cwd(), type=Path)
     new.add_argument("--steps", default=list(range(1, 7)), type=selected_steps)
     for name in ("resume", "baseline", "begin", "candidate", "ready", "defer"):
@@ -390,9 +386,8 @@ def main():
         if name == "begin":
             command.add_argument("step", type=int, choices=range(1, 7))
             command.add_argument("--check", action="append")
-            command.add_argument("--team", action="append")
         if name == "candidate":
-            command.add_argument("--path", action="append", default=[])
+            command.add_argument("--path", action="append", default=None)
         if name == "ready":
             command.add_argument("--review", choices=("completed", "not-needed", "unavailable"))
             command.add_argument("--review-record")

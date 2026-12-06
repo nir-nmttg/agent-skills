@@ -9,7 +9,7 @@ from tempfile import mkdtemp
 
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE))
-from git_state import PRODUCTS, diff, repository, rev, skills_checkout, snapshot, write_json_atomic
+from git_state import PRODUCTS, diff, repository, resolve_product, rev, skills_checkout, snapshot, write_json_atomic
 
 ARTIFACTS = skills_checkout() / "artifacts" / "delegate-verification"
 
@@ -39,15 +39,15 @@ def load_run(run_dir):
     run = run_dir.resolve(strict=True)
     before_file = run / "before.json"
     if not before_file.is_file():
-        raise ValueError("prepare で作った実行フォルダを指定してください")
+        raise ValueError("snap で作った実行フォルダを指定してください")
     before = json.loads(before_file.read_text(encoding="utf-8"))
     product = before.get("product")
     if product not in PRODUCTS or run.parent != runs_root(product).resolve():
-        raise ValueError("prepare で作った実行フォルダを指定してください")
+        raise ValueError("snap で作った実行フォルダを指定してください")
     return run, before
 
 
-def prepare(source, product):
+def create_snap(source, product):
     state = capture_state(source, product)
     root = runs_root(product)
     root.mkdir(parents=True, exist_ok=True)
@@ -56,7 +56,7 @@ def prepare(source, product):
     print(run)
 
 
-def snap(run_dir):
+def update_snap(run_dir):
     run, before = load_run(run_dir)
     state = capture_state(Path(before["directory"]), before["product"])
     write_json_atomic(run / "before.json", state)
@@ -69,7 +69,7 @@ def check(run_dir):
         print("Git の作業ツリーの変化は未確認です")
         return 0
     if "staged" not in before:
-        raise ValueError("現在のスキルで prepare を実行し、確認前の記録を取り直してください")
+        raise ValueError("現在のスキルで snap を実行し、確認前の記録を取り直してください")
     repo = Path(before["repo"])
     if rev(repo, "HEAD") != before["head"]:
         raise ValueError("確認開始後に HEAD が変わっています")
@@ -92,18 +92,20 @@ def check(run_dir):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     commands = parser.add_subparsers(dest="command", required=True)
-    prep = commands.add_parser("prepare")
-    prep.add_argument("--product", choices=PRODUCTS, required=True)
-    prep.add_argument("--cd", type=Path, default=Path.cwd())
-    commands.add_parser("snap").add_argument("run_dir", type=Path)
-    commands.add_parser("check").add_argument("run_dir", type=Path)
+    snap_cmd = commands.add_parser("snap", help="確認前の作業ツリーを記録する（既存実行フォルダ指定時は再記録）")
+    snap_cmd.add_argument("run_dir", nargs="?", type=Path, help="再記録する既存の実行フォルダ")
+    snap_cmd.add_argument("--product", choices=PRODUCTS, help="対象製品（CLI 経由時は省略可）")
+    snap_cmd.add_argument("--cd", type=Path, help="対象ディレクトリ（既定: 現在の作業ディレクトリ）")
+    commands.add_parser("check", help="記録時点からの作業ツリー変化を比較する").add_argument("run_dir", type=Path)
     args = parser.parse_args()
     try:
-        if args.command == "prepare":
-            prepare(args.cd, args.product)
-            return 0
         if args.command == "snap":
-            snap(args.run_dir)
+            if args.run_dir is not None:
+                if args.cd is not None or args.product is not None:
+                    raise ValueError("既存の実行フォルダを再記録するときは --cd / --product を同時に指定できません")
+                update_snap(args.run_dir)
+            else:
+                create_snap(args.cd if args.cd is not None else Path.cwd(), resolve_product(args.product))
             return 0
         return check(args.run_dir)
     except subprocess.CalledProcessError as error:

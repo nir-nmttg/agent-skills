@@ -212,14 +212,13 @@ Antigravity と Codex では、ホスト実行スクリプトを専用 CLI `agen
 | --- | --- | --- |
 | `agent-skills workflow` | 対象リポジトリのブランチ作成、`artifacts/refactor-codebase/` 記録、Git 読取 | 推奨 |
 | `agent-skills review` | `artifacts/review-*/` 記録、`run` 時に固定入力で設定済み外部 CLI（`agy`・`codex`・`claude`）を起動 | 推奨 |
-| `agent-skills configure-reviews` | `${XDG_CONFIG_HOME:-~/.config}/agent-skills/reviews/<製品>.json` の読取・保存・単体復帰、`auto` 時に `claude auth status`・`codex login status`・`agy models` を起動 | 推奨 |
-| `agent-skills probe-reviews` | 固定確認文による外部 CLI 疎通確認のみ | 推奨 |
-| `agent-skills worktree` | `artifacts/delegate-implementation/` 配下の worktree 作成・差分確認・反映・削除（`--discard` による残存変更の破棄を含む） | 推奨 |
+| `agent-skills configure-reviews` | `${XDG_CONFIG_HOME:-~/.config}/agent-skills/reviews/<製品>.json` の読取・保存・単体復帰、`auto` 時のログイン確認、`probe` 時の固定確認文による外部 CLI 疎通確認（`probe` を個別承認にしたい場合は `show`・`auto`・`save`・`reset` ごとに許可する） | 推奨 |
+| `agent-skills worktree` | `artifacts/delegate-implementation/` 配下の worktree 作成・差分確認・反映・片づけ（`--discard` による残存変更の破棄を含む） | 推奨 |
 | `agent-skills changes` | `artifacts/delegate-verification/` 配下の作業ツリー前後比較 | 推奨 |
 | `agent-skills check-skills` | 読み取り専用の導入・リンク・CLI 世代診断のみ | 推奨 |
 | `agent-skills list-github-todos` | `gh api graphql` の読み取りクエリのみ | 任意 |
 | `agent-skills git-pr-state` | `git`・`gh pr view` の読み取りのみ | 任意 |
-| `agent-skills hydrogen` | サンドボックス付き `agy` ワーカー起動（`implement` は `--cd` を編集しうる） | 用途次第 |
+| `agent-skills hydrogen` | サンドボックス付き `agy` ワーカー起動（`explore` は読み取り専用、`verify` は確認コマンド実行、`implement` は `--cd` を編集しうる。役割別プレフィックス許可可） | 用途次第（`explore` は推奨） |
 | `agent-skills update-skills` | メイン checkout の `git fetch`・`merge --ff-only` とリンク・ランタイム再同期（例外的にメイン checkout の `update-skills.sh` を実行する） | **常時許可しない（個別承認）** |
 | `agent-skills rename-run` | `artifacts/rename-files/` 配下に実行フォルダを作成 | 個別承認推奨 |
 

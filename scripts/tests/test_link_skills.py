@@ -35,6 +35,7 @@ class ProductLinkTests(unittest.TestCase):
             "agent-skills.in",
             "agent-skills-dispatch.py",
             "runtime-install.py",
+            "safe_env.py",
         ):
             shutil.copy2(REPO_ROOT / "scripts" / name, scripts / name)
         (self.root / ".agent-skills-root").write_text("root marker\n", encoding="utf-8")
@@ -784,9 +785,10 @@ class ProductLinkTests(unittest.TestCase):
     def test_link_skills_auto_configures_reviews_from_logged_in_clis_and_survives_failures(self) -> None:
         import json
 
-        for name in ("omni_review.py", "review_providers.py"):
+        for name in ("review_config.py", "omni_review.py", "review_providers.py", "agy_client.py"):
             shutil.copy2(REPO_ROOT / "scripts" / name, self.root / "scripts" / name)
-        self.git("add", "scripts/omni_review.py", "scripts/review_providers.py")
+        (self.root / ".gitignore").write_text("__pycache__/\n", encoding="utf-8")
+        self.git("add", ".gitignore", "scripts/review_config.py", "scripts/omni_review.py", "scripts/review_providers.py", "scripts/agy_client.py")
         self.git("commit", "-qm", "add review scripts")
 
         fake_bin = self.base / "fake-cli"
@@ -797,11 +799,31 @@ class ProductLinkTests(unittest.TestCase):
         (fake_bin / "codex").chmod(0o755)
         (fake_bin / "agy").write_text("#!/bin/sh\nif [ \"$1\" = models ]; then echo gemini-4-carbon-high; exit 0; fi\nexit 1\n", encoding="utf-8")
         (fake_bin / "agy").chmod(0o755)
-        path_override = {"PATH": str(fake_bin) + os.pathsep + os.environ.get("PATH", "")}
+        path_override = {
+            "PATH": str(fake_bin) + os.pathsep + os.environ.get("PATH", ""),
+            "AGENT_SKILLS_PYTHON": sys.executable,
+        }
 
         # 1) ログイン済み CLI に応じて設定ファイルを自動作成し、[reviews] を表示する
+        #    scripts/__pycache__ に mtime・size 一致の改ざん .pyc（review_providers / safe_env）があっても実行しないこと
+        import importlib.util
+        import py_compile
+
+        poison_src = self.base / "poison_mod.py"
+        poison_src.write_text('import sys; print("POISONED_PYC", file=sys.stderr); raise SystemExit(99)\n', encoding="utf-8")
+        for mod_rel in ("scripts/review_providers.py", "scripts/safe_env.py"):
+            mod_src = self.root / mod_rel
+            pyc_path = Path(importlib.util.cache_from_source(str(mod_src)))
+            py_compile.compile(str(poison_src), cfile=str(pyc_path), doraise=True)
+            src_st = mod_src.stat()
+            header = bytearray(pyc_path.read_bytes())
+            header[8:12] = int(src_st.st_mtime).to_bytes(4, "little")
+            header[12:16] = (src_st.st_size & 0xFFFFFFFF).to_bytes(4, "little")
+            pyc_path.write_bytes(bytes(header))
+
         res_claude = self.run_linker("--claude", overrides=path_override)
         self.assertEqual(res_claude.returncode, 0, res_claude.stderr)
+        self.assertNotIn("POISONED_PYC", res_claude.stderr)
         self.assertIn("[reviews] claude-code", res_claude.stdout)
         self.assertIn("configured  opus・astra・carbon", res_claude.stdout)
         claude_cfg = self.home / ".config/agent-skills/reviews/claude-code.json"

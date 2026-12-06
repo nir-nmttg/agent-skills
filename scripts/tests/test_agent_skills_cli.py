@@ -122,15 +122,15 @@ class AgentSkillsCliIntegrationTests(unittest.TestCase):
         ver_res = run_cmd(cli, "version", env=env)
         self.assertEqual(ver_res.returncode, 0, ver_res.stderr)
         self.assertIn("generation: 1", ver_res.stdout)
-        self.assertIn("installed_products: codex", ver_res.stdout)
+        self.assertIn("installed_product: codex", ver_res.stdout)
         self.assertNotIn("claude-code", ver_res.stdout)
 
         # 未定義サブコマンド
         unknown = run_cmd(cli, "no-such-cmd", env=env)
         self.assertEqual(unknown.returncode, 2)
 
-        # check-skills / update-skills の余剰引数・非 CLI 製品・--help 非実行・未導入製品
-        self.assertEqual(run_cmd(cli, "check-skills", env=env).returncode, 2)
+        # check-skills は引数省略で導入済み製品を診断でき、余剰引数・非 CLI 製品・--help 非実行・未導入製品を正しく処理する
+        self.assertEqual(run_cmd(cli, "check-skills", env=env).returncode, 0)
         self.assertEqual(run_cmd(cli, "check-skills", "codex", "extra", env=env).returncode, 2)
         self.assertEqual(run_cmd(cli, "update-skills", "codex", "extra", env=env).returncode, 2)
         self.assertEqual(run_cmd(cli, "check-skills", "claude-code", env=env).returncode, 2)
@@ -138,7 +138,7 @@ class AgentSkillsCliIntegrationTests(unittest.TestCase):
 
         upd_help = run_cmd(cli, "update-skills", "codex", "--help", env=env)
         self.assertEqual(upd_help.returncode, 0, upd_help.stderr)
-        self.assertIn("使い方: agent-skills update-skills <product>", upd_help.stdout)
+        self.assertIn("使い方: agent-skills update-skills [product]", upd_help.stdout)
 
         # Codex 単体導入時に Antigravity 専用や未導入製品を拒否
         uninstalled_check = run_cmd(cli, "check-skills", "antigravity", env=env)
@@ -153,17 +153,17 @@ class AgentSkillsCliIntegrationTests(unittest.TestCase):
 
         # 全サブコマンドの CLI 経由スモーク（--help / 実入口）
         self.assertEqual(self.link("--antigravity").returncode, 0)
-        for subcmd in ("workflow", "review", "configure-reviews", "probe-reviews", "worktree", "changes", "hydrogen"):
+        for subcmd in ("workflow", "review", "configure-reviews", "worktree", "changes", "hydrogen"):
             with self.subTest(smoke=subcmd):
                 smoke = run_cmd(cli, subcmd, "--help", env=env)
                 self.assertEqual(smoke.returncode, 0, f"{subcmd}: {smoke.stderr}")
         rn = run_cmd(cli, "rename-run", env=env)
         self.assertEqual(rn.returncode, 0, rn.stderr)
         self.assertTrue(Path(rn.stdout.strip()).is_dir())
-        # スナップショット経由の configure-reviews auto が隣接 review_providers.py を安全に読み込んで保存する
+        # スナップショット経由の configure-reviews auto は製品省略（AGENT_SKILLS_PRODUCT 自動補完）で保存する
         (self.stub_bin / "claude").write_text("#!/bin/sh\n[ \"$1\" = auth ] && [ \"$2\" = status ]\n", encoding="utf-8")
         (self.stub_bin / "claude").chmod(0o755)
-        auto_res = run_cmd(cli, "configure-reviews", "auto", "antigravity", env=env)
+        auto_res = run_cmd(cli, "configure-reviews", "auto", env=env)
         self.assertEqual(auto_res.returncode, 0, auto_res.stderr)
         self.assertEqual(json.loads(auto_res.stdout), {"version": 1, "plan": ["carbon", "opus"], "diff": ["carbon", "opus"]})
         (self.stub_bin / "claude").write_text("#!/bin/sh\nexit 1\n", encoding="utf-8")
@@ -301,13 +301,13 @@ class AgentSkillsCliIntegrationTests(unittest.TestCase):
         cli = self.bin_dir / "agent-skills"
         env = self.base_env()
 
-        # 正常時は正常表示
-        ok_out = run_cmd(cli, "check-skills", "codex", env=env, check=True).stdout
+        # 正常時は正常表示（引数省略も可）
+        ok_out = run_cmd(cli, "check-skills", env=env, check=True).stdout
         self.assertIn("状態: ✅ 正常", ok_out)
 
-        # checkout 側の check.sh を改変しても、スナップショットは改変コードを実行せず世代乖離のみ検出
-        checkout_check = self.repo / "dist/codex/skills/check-skills/scripts/check.sh"
-        checkout_check.write_text(checkout_check.read_text(encoding="utf-8") + "\necho TAMPERED_CHECK_RAN\n", encoding="utf-8")
+        # checkout 側の check_skills.py を改変しても、スナップショットは改変コードを実行せず世代乖離のみ検出
+        checkout_check = self.repo / "dist/codex/skills/check-skills/scripts/check_skills.py"
+        checkout_check.write_text(checkout_check.read_text(encoding="utf-8") + "\nprint('TAMPERED_CHECK_RAN')\n", encoding="utf-8")
 
         drift_out = run_cmd(cli, "check-skills", "codex", env=env, check=True).stdout
         self.assertNotIn("TAMPERED_CHECK_RAN", drift_out)
@@ -316,10 +316,10 @@ class AgentSkillsCliIntegrationTests(unittest.TestCase):
         # スナップショット側の実ファイル自体が破損した場合も検知できること
         snap_skill = self.xdg_data / "agent-skills/runtime/current/dist/codex/skills/list-github-todos/SKILL.md"
         snap_skill.write_text("corrupted snapshot\n", encoding="utf-8")
-        corrupt_out = run_cmd(cli, "check-skills", "codex", env=env, check=True).stdout
+        corrupt_out = run_cmd(cli, "check-skills", env=env, check=True).stdout
         self.assertIn("スナップショット破損", corrupt_out)
 
-        # bin/dispatch.py 欠損や config.json の非信頼パスを直接診断で検出し、任意バイナリを実行しないこと
+        # bin/dispatch.py 欠損や config.json の非信頼パス・旧スキーマを直接診断で検出し、任意バイナリを実行しないこと
         cur_dir = (self.xdg_data / "agent-skills/runtime/current").resolve()
         (cur_dir / "bin/dispatch.py").unlink()
         evil_marker = self.base / "evil_probe_ran"
@@ -329,15 +329,19 @@ class AgentSkillsCliIntegrationTests(unittest.TestCase):
         cfg_file = cur_dir / "bin/config.json"
         cfg_data = json.loads(cfg_file.read_text(encoding="utf-8"))
         cfg_data["python_bin"] = str(evil_bin)
+        cfg_data.pop("installed_product", None)
+        cfg_data["installed_products"] = ["codex"]
+        cfg_data["latest_product"] = "codex"
         cfg_file.write_text(json.dumps(cfg_data), encoding="utf-8")
         broken_diag = run_cmd(
-            "bash",
-            self.repo / "dist/codex/skills/check-skills/scripts/check.sh",
+            sys.executable, "-I", "-S", "-B",
+            self.repo / "dist/codex/skills/check-skills/scripts/check_skills.py",
             env=env,
             check=True,
         ).stdout
         self.assertIn("bin/dispatch.py", broken_diag)
         self.assertIn("信頼済みディレクトリ外", broken_diag)
+        self.assertIn("旧形式のランタイム設定", broken_diag)
         self.assertFalse(evil_marker.exists(), "非信頼ディレクトリ内の実行ファイルが診断で起動されました")
 
         # 直接フォールバック実行で未配置・PATH 外を診断できること
@@ -349,8 +353,8 @@ class AgentSkillsCliIntegrationTests(unittest.TestCase):
             }
         )
         direct_out = run_cmd(
-            "bash",
-            self.repo / "dist/codex/skills/check-skills/scripts/check.sh",
+            sys.executable, "-I", "-S", "-B",
+            self.repo / "dist/codex/skills/check-skills/scripts/check_skills.py",
             env=no_cli_env,
             check=True,
         ).stdout
@@ -400,8 +404,7 @@ class AgentSkillsCliIntegrationTests(unittest.TestCase):
         (unrelated_g / "keep.txt").write_text("keep\n", encoding="utf-8")
         self.assertEqual(self.link("--antigravity").returncode, 0)
         cfg_ag = json.loads((runtime_root / "current/bin/config.json").read_text(encoding="utf-8"))
-        self.assertEqual(cfg_ag["installed_products"], ["antigravity"])
-        self.assertEqual(cfg_ag["latest_product"], "antigravity")
+        self.assertEqual(cfg_ag["installed_product"], "antigravity")
 
         self.assertEqual(self.link("--codex").returncode, 0)
         self.assertFalse(stale_stage.exists())
@@ -409,16 +412,15 @@ class AgentSkillsCliIntegrationTests(unittest.TestCase):
         gen_dirs = sorted(p.name for p in runtime_root.iterdir() if p.is_dir() and p.name.startswith("g0"))
         self.assertEqual(len(gen_dirs), 2, f"current + 直前1世代のみ残るべき: {gen_dirs}")
         cfg = json.loads((runtime_root / "current/bin/config.json").read_text(encoding="utf-8"))
-        self.assertEqual(cfg["installed_products"], ["codex"])
-        self.assertEqual(cfg["latest_product"], "codex")
-        self.assertNotIn("claude-code", cfg["installed_products"])
+        self.assertEqual(cfg["installed_product"], "codex")
+        self.assertNotEqual(cfg["installed_product"], "claude-code")
         self.assertFalse((self.home / ".gemini/config/skills/check-skills").exists())
 
         # 同一 checkout への --takeover-runtime 再指定でも単一製品構成を維持すること
         same_takeover = self.link("--codex", "--takeover-runtime")
         self.assertEqual(same_takeover.returncode, 0, same_takeover.stderr)
         cfg_same = json.loads((runtime_root / "current/bin/config.json").read_text(encoding="utf-8"))
-        self.assertEqual(cfg_same["installed_products"], ["codex"])
+        self.assertEqual(cfg_same["installed_product"], "codex")
 
         # 4. 別 checkout 保護（存続中は --takeover-runtime でも拒否）と移動後の --takeover-runtime による貼り替え・他製品旧リンク解除
         repo2 = self.base / "checkout-moved"
@@ -446,7 +448,7 @@ class AgentSkillsCliIntegrationTests(unittest.TestCase):
         self.assertFalse((self.home / ".agents/skills/check-skills").is_symlink())
         self.assertFalse((self.claude_config / "skills/check-skills").is_symlink())
         cfg_t1 = json.loads((runtime_root / "current/bin/config.json").read_text(encoding="utf-8"))
-        self.assertEqual(cfg_t1["installed_products"], ["antigravity"])
+        self.assertEqual(cfg_t1["installed_product"], "antigravity")
 
         t2 = self.link("--codex", repo=repo2)
         self.assertEqual(t2.returncode, 0, t2.stderr)
@@ -714,6 +716,14 @@ class BuildChecksAndPython39CompatibilityTests(unittest.TestCase):
             self.assertNotEqual(parity_bad.returncode, 0)
             self.assertIn("一致しません", parity_bad.stderr)
             wf_codex.write_text(wf_orig, encoding="utf-8")
+            # 5. ローカル import の同梱漏れをビルド時に検出すること
+            wf_src = repo / "scripts/workflow.py"
+            wf_src_orig = wf_src.read_text(encoding="utf-8")
+            wf_src.write_text("import missing_local_helper\n" + wf_src_orig, encoding="utf-8")
+            imp_bad = run_cmd(*build, "--check")
+            self.assertNotEqual(imp_bad.returncode, 0)
+            self.assertIn("ローカル import 'missing_local_helper'", imp_bad.stderr)
+            wf_src.write_text(wf_src_orig, encoding="utf-8")
             run_cmd(*build, "--check", check=True)
 
     def test_runtime_python_files_are_python39_compatible(self) -> None:
@@ -758,7 +768,7 @@ class BuildChecksAndPython39CompatibilityTests(unittest.TestCase):
                             if any(isinstance(sub, ast.BinOp) and isinstance(sub.op, ast.BitOr) for sub in ast.walk(ann)):
                                 self.fail(f"{path}:{node.lineno}: __future__ annotations なしで X | Y 注釈が使われています")
 
-    def test_safe_exec_dir_contract_matches_across_four_implementations(self) -> None:
+    def test_safe_exec_dir_contract_is_unified_in_safe_env(self) -> None:
         import importlib.util
 
         def load(name: str, rel: str):
@@ -767,10 +777,28 @@ class BuildChecksAndPython39CompatibilityTests(unittest.TestCase):
             spec.loader.exec_module(mod)
             return mod
 
+        safe_env = load("ag_safe_env_check", "scripts/safe_env.py")
         dispatch_mod = load("ag_dispatch_check", "scripts/agent-skills-dispatch.py")
         runtime_mod = load("ag_runtime_check", "scripts/runtime-install.py")
         providers_mod = load("ag_providers_check", "scripts/review_providers.py")
         hydrogen_mod = load("ag_hydrogen_check", "targets/antigravity/scripts/run_hydrogen.py")
+        check_skills_mod = load("ag_check_skills_check", "scripts/check_skills.py")
+
+        # 全 5 箇所が共通 scripts/safe_env.py の関数を共有していること
+        safe_env_file = (REPO_ROOT / "scripts/safe_env.py").resolve()
+        for fn in (
+            dispatch_mod.build_safe_path,
+            runtime_mod.is_safe_exec_dir,
+            providers_mod.resolve_cli,
+            hydrogen_mod.resolve_cli,
+            check_skills_mod.clean_child_env,
+        ):
+            self.assertEqual(Path(fn.__code__.co_filename).resolve(), safe_env_file)
+        # check_skills の agy 探索も review_providers.resolve_agy 経由（safe_env.resolve_cli）
+        self.assertEqual(
+            Path(check_skills_mod.resolve_agy.__code__.co_filename).resolve(),
+            (REPO_ROOT / "scripts/review_providers.py").resolve(),
+        )
 
         with tempfile.TemporaryDirectory(prefix="safe-dir-parity-") as tmp:
             base = Path(tmp).resolve()
@@ -786,12 +814,15 @@ class BuildChecksAndPython39CompatibilityTests(unittest.TestCase):
             ws_sub.mkdir(parents=True)
             sym_to_ws = base / "sym-ws"
             sym_to_ws.symlink_to(ws_sub)
+            extra_ws = base / "extra-repo"
+            extra_ws.mkdir()
+            (extra_ws / ".git").mkdir()
+            extra_bin = extra_ws / "bin"
+            extra_bin.mkdir()
 
             old_cwd = Path.cwd()
             try:
                 os.chdir(ws_dir)
-                forbidden = runtime_mod.forbidden_workspace_roots()
-                euid = os.geteuid()
                 for cand, expected in (
                     (safe_dir, True),
                     (ww_dir, False),
@@ -800,20 +831,62 @@ class BuildChecksAndPython39CompatibilityTests(unittest.TestCase):
                     (base / "missing", False),
                 ):
                     with self.subTest(candidate=cand.name):
-                        r_dispatch = dispatch_mod.is_safe_path_dir(str(cand), forbidden, euid)
-                        r_runtime = runtime_mod.is_safe_exec_dir(str(cand), check_workspace=True)
-                        r_providers = providers_mod._is_safe_fallback_dir(cand)
-                        r_hydrogen = hydrogen_mod._is_safe_fallback_dir(cand)
-                        self.assertEqual((r_dispatch, r_runtime, r_providers, r_hydrogen), (expected,) * 4)
+                        self.assertEqual(safe_env.is_safe_exec_dir(cand, check_workspace=True), expected)
+                # extra_dirs (--cd 相当) 配下の bin も除外されること
+                self.assertFalse(safe_env.is_safe_exec_dir(extra_bin, check_workspace=True, extra_dirs=(extra_ws,)))
+
+                # resolve_cli はディレクトリが安全でも world-writable な実行ファイル実体を拒否すること
+                good_bin = safe_dir / "fake-tool-ok"
+                good_bin.write_text("#!/bin/sh\nexit 0\n", encoding="utf-8")
+                good_bin.chmod(0o755)
+                bad_bin = safe_dir / "fake-tool-ww"
+                bad_bin.write_text("#!/bin/sh\nexit 0\n", encoding="utf-8")
+                bad_bin.chmod(0o777)
+                old_path = os.environ.get("PATH")
+                try:
+                    os.environ["PATH"] = str(safe_dir)
+                    self.assertEqual(safe_env.resolve_cli("fake-tool-ok"), str(good_bin))
+                    self.assertIsNone(safe_env.resolve_cli("fake-tool-ww"))
+                finally:
+                    if old_path is None:
+                        os.environ.pop("PATH", None)
+                    else:
+                        os.environ["PATH"] = old_path
+
+                # dispatch は import 前に world-writable / group-writable な safe_env.py・config.json・親 dir を拒否すること
+                tampered_dir = base / "tampered-dispatch"
+                tampered_dir.mkdir(mode=0o755)
+                shutil.copy2(REPO_ROOT / "scripts/agent-skills-dispatch.py", tampered_dir / "dispatch.py")
+                shutil.copy2(REPO_ROOT / "scripts/safe_env.py", tampered_dir / "safe_env.py")
+                (tampered_dir / "config.json").write_text("{}", encoding="utf-8")
+                (tampered_dir / "config.json").chmod(0o644)
+                for mode_target, bad_mode, restore_mode, sub_args in (
+                    (tampered_dir / "safe_env.py", 0o666, 0o644, ["--help"]),
+                    (tampered_dir / "safe_env.py", 0o664, 0o644, ["--help"]),
+                    (tampered_dir, 0o775, 0o755, ["--help"]),
+                    (tampered_dir / "config.json", 0o664, 0o644, ["--version"]),
+                ):
+                    mode_target.chmod(bad_mode)
+                    try:
+                        tampered_res = subprocess.run(
+                            [sys.executable, "-I", "-S", "-B", str(tampered_dir / "dispatch.py"), *sub_args],
+                            capture_output=True,
+                            text=True,
+                            check=False,
+                        )
+                        self.assertNotEqual(tampered_res.returncode, 0)
+                        self.assertIn("所有者または権限が安全ではありません", tampered_res.stderr)
+                    finally:
+                        mode_target.chmod(restore_mode)
 
                 # cwd=/ および cwd=$HOME での build_safe_path の要素保持・順序維持を直接検証
                 os.chdir(Path("/"))
-                root_safe = dispatch_mod.build_safe_path("/usr/bin:/bin", "/usr/bin/python3", "/bin/bash").split(os.pathsep)
+                root_safe = safe_env.build_safe_path("/usr/bin:/bin", "/usr/bin/python3", "/bin/bash").split(os.pathsep)
                 self.assertIn("/usr/bin", root_safe)
                 self.assertIn("/bin", root_safe)
 
                 # 呼び出し元の優先順（safe_dir > /usr/bin）を保つこと
-                ordered_safe = dispatch_mod.build_safe_path(
+                ordered_safe = safe_env.build_safe_path(
                     f"{safe_dir}{os.pathsep}/usr/bin{os.pathsep}/bin",
                     "/usr/bin/python3",
                     "/bin/bash",
@@ -831,7 +904,7 @@ class BuildChecksAndPython39CompatibilityTests(unittest.TestCase):
                 try:
                     os.environ["HOME"] = str(fake_home)
                     os.chdir(fake_home)
-                    home_safe = dispatch_mod.build_safe_path(
+                    home_safe = safe_env.build_safe_path(
                         f"{fake_home_bin}{os.pathsep}/usr/bin{os.pathsep}/bin",
                         "/usr/bin/python3",
                         "/bin/bash",
