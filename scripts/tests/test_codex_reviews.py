@@ -69,15 +69,19 @@ def reviewer_model(name, product="antigravity"):
     if name in AGY_MODELS:
         return "agy", AGY_MODELS[name]
     return ("agent" if product == "codex" else "codex"), CODEX_MODELS[name]
+def check_prompt_limit(provider, prompt, allow_read=None):
+    if provider == "agy" and len(prompt.encode("utf-8")) > 160_000:
+        return "agy limit exceeded"
+    return None
 def get_agy_availability(command, reviewers, run, product="antigravity"):
     (Path(run) / "availability.json").write_text(json.dumps({"command": command, "reviewers": reviewers, "product": product}), encoding="utf-8")
     return set(), ""
-def invoke(name, prompt, effort, run, available, catalog_error, product="antigravity"):
+def invoke(name, prompt, effort, run, available, catalog_error, product="antigravity", materials_dir=None):
     folder = Path(run) / name
     folder.mkdir(exist_ok=True)
     calls = list(folder.glob("invoke-*.json"))
     effective = "high" if name == "carbon" and effort in ("xhigh", "max", "ultra") else effort
-    capture = {"reviewer": name, "prompt": prompt, "effort": effort, "available": sorted(available), "catalog_error": catalog_error, "product": product}
+    capture = {"reviewer": name, "prompt": prompt, "effort": effort, "available": sorted(available), "catalog_error": catalog_error, "product": product, "materials_dir": str(materials_dir) if materials_dir else None}
     (folder / ("invoke-%d.json" % len(calls))).write_text(json.dumps(capture), encoding="utf-8")
     failed = name in os.environ.get("FAKE_FAIL_REVIEWERS", "").split(",")
     if not failed:
@@ -279,8 +283,8 @@ class CodexReviewRunnerTests(unittest.TestCase):
         run(PYTHON, "-I", "-S", "-B", self.runner, "prepare", plan_r2, "--cd", self.repo, cwd=self.repo, env=self.env)
         plan_prompt = (plan_r2 / "prompt.md").read_text(encoding="utf-8")
         self.assertIn("# 設計の修正確認", plan_prompt)
-        self.assertIn("design.diff", plan_prompt)
-        self.assertIn("案A: 修正版", plan_prompt)
+        self.assertIn("materials/design.diff", plan_prompt)
+        self.assertIn("案A: 修正版", (plan_r2 / "materials/design.md").read_text(encoding="utf-8"))
 
         # 実装レビューの followup: 前回スナップショットからの修正差分が自動抽出される
         first = self.prepare_diff("impl-1")
@@ -290,9 +294,10 @@ class CodexReviewRunnerTests(unittest.TestCase):
         run(PYTHON, "-I", "-S", "-B", self.runner, "prepare", fix_run, "--cd", self.repo, cwd=self.repo, env=self.env)
         fix_prompt = (fix_run / "prompt.md").read_text(encoding="utf-8")
         self.assertIn("# 実装の修正確認", fix_prompt)
-        self.assertIn("fix-diff.patch", fix_prompt)
-        self.assertIn("-value = 2", fix_prompt)
-        self.assertIn("+value = 3", fix_prompt)
+        self.assertIn("materials/fix-diff.patch", fix_prompt)
+        fix_patch = (fix_run / "materials/fix-diff.patch").read_text(encoding="utf-8")
+        self.assertIn("-value = 2", fix_patch)
+        self.assertIn("+value = 3", fix_patch)
 
     def test_non_codex_reviewers_also_require_root_effort_and_persist_results(self):
         self.env["FAKE_REVIEWERS"] = json.dumps({"review-changes": ["opus", "carbon"]})
@@ -311,6 +316,39 @@ class CodexReviewRunnerTests(unittest.TestCase):
         by_name = {row["reviewer"]: row for row in recorded["results"]}
         self.assertEqual(by_name["carbon"]["effective_effort"], "high")
         self.assertEqual(by_name["opus"]["effective_effort"], "xhigh")
+
+    def test_record_rejects_tampered_materials_and_oversized_completed_legacy_run(self):
+        # 1. record 開始前にも materials/ 改ざんを検知する
+        run_dir = self.prepare_diff("record-tamper", new_args=("--team", "astra"))
+        (run_dir / "materials/diff.patch").write_text("tampered\n", encoding="utf-8")
+        tampered = self.record(run_dir, "astra", "--stdin", input_text="astra review\n", check=False)
+        self.assertEqual(tampered.returncode, 2)
+        self.assertIn("準備済みの資材が変更されています", tampered.stderr)
+
+        # 2. 更新前の超過 completed (carbon) を含む旧 run に record で完了昇格させない
+        import hashlib
+        legacy = self.new_run("review-changes", "legacy-oversize", "--team", "astra", "--team", "carbon")
+        big_prompt = "x" * 170_000 + "\n"
+        digest = hashlib.sha256(big_prompt.encode("utf-8")).hexdigest()
+        (legacy / "prompt.md").write_text(big_prompt, encoding="utf-8")
+        info = json.loads((legacy / "run.json").read_text(encoding="utf-8"))
+        info["prompt_sha256"] = digest
+        (legacy / "run.json").write_text(json.dumps(info), encoding="utf-8")
+        (legacy / "status.json").write_text(json.dumps({
+            "product": "codex",
+            "kind": "review-changes",
+            "reviewers": ["astra", "carbon"],
+            "prompt_sha256": digest,
+            "status": "incomplete",
+            "results": [
+                {"reviewer": "astra", "status": "pending"},
+                {"reviewer": "carbon", "provider": "agy", "model": "gemini-4-carbon-high", "status": "completed", "prompt_sha256": digest},
+            ],
+        }), encoding="utf-8")
+        blocked = self.record(legacy, "astra", "--stdin", input_text="astra review\n", check=False)
+        self.assertEqual(blocked.returncode, 2)
+        self.assertIn("現在の上限を超えています", blocked.stderr)
+        self.assertFalse((legacy / "astra/answer.md").exists())
 
 
 if __name__ == "__main__":

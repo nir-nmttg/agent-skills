@@ -1,6 +1,6 @@
 # レビューの起動と記録
 
-`agent-skills review` は `new-run` で今回の担当を `run.json` に固定し、`prepare` で資料・差分・変更後ファイル・参照資料を `prompt.md` にまとめる。
+`agent-skills review` は `new-run` で今回の担当を `run.json` に固定し、`prepare` で資料・差分・変更後ファイル・参照資料を `materials/` と軽量な `prompt.md` に固定する。
 
 `run.json` の `reviewers` に対し、同じ `prompt.md` を使って自社担当（サブエージェント）と外部 CLI 担当を同じターンで並列起動する。
 

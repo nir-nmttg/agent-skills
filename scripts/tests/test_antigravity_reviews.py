@@ -190,7 +190,8 @@ class AntigravityReviews(unittest.TestCase):
         folder = self.new_run("review-changes", "same-size")
         run(sys.executable, "-I", "-S", "-B", self.runner, "prepare", folder,
             "--cd", self.project, "--uncommitted", env=self.env)
-        self.assertIn("+value = 3", (folder / "prompt.md").read_text())
+        self.assertIn("+value = 3", (folder / "materials/diff.patch").read_text(encoding="utf-8"))
+        self.assertIn("materials/diff.patch", (folder / "prompt.md").read_text(encoding="utf-8"))
 
     def test_reference_uses_files_and_scoped_instructions_from_reviewed_commit(self):
         (self.project / "lib").mkdir()
@@ -219,9 +220,12 @@ class AntigravityReviews(unittest.TestCase):
         self.assertEqual(set(record["candidate_files"]),
                          {"src/app.py", "src/renamed.py", "src/AGENTS.md", "src/large.txt"})
         prompt = (run_dir / "prompt.md").read_text()
-        self.assertIn("project-instructions/src/AGENTS.md", prompt)
-        self.assertGreater(len(prompt.encode()), 512_000)
-        self.assertNotIn("### source/src/large.txt", prompt)
+        self.assertIn("materials/project-instructions/src/AGENTS.md", prompt)
+        # 512 KB 超の通常テキストも materials/source/ に含まれ、prompt.md 自体は軽量に保たれる
+        large_material = run_dir / "materials/source/src/large.txt"
+        self.assertTrue(large_material.is_file())
+        self.assertGreater(large_material.stat().st_size, 512_000)
+        self.assertLess(len(prompt.encode("utf-8")), 16_000)
         # prompt.md が 1 行の巨大 JSON 文字列ではなく複数行 Markdown で出力されること
         self.assertIn("<review-metadata>", prompt)
         self.assertLess(max(len(line) for line in prompt.splitlines()), 1000)
@@ -282,8 +286,12 @@ class AntigravityReviews(unittest.TestCase):
         self.assertIn("--disable-slash-commands", by_provider["agy"]["args"])
         agy_settings = json.loads(by_provider["agy"]["args"][by_provider["agy"]["args"].index("--settings") + 1])
         self.assertEqual(agy_settings["agentMode"], "plan")
-        self.assertEqual(agy_settings["toolPermission"], "strict")
+        self.assertEqual(agy_settings["toolPermission"], "proceed-in-sandbox")
+        self.assertIn("write_file(*)", agy_settings["permissions"]["deny"])
+        self.assertIn("command(*)", agy_settings["permissions"]["deny"])
+        self.assertNotIn("read_file(*)", agy_settings["permissions"]["deny"])
         self.assertIn("--tools", by_provider["claude"]["args"])
+        self.assertEqual(by_provider["claude"]["args"][by_provider["claude"]["args"].index("--tools") + 1], "Read,Grep,Glob")
         self.assertEqual(by_provider["claude"]["args"][by_provider["claude"]["args"].index("--effort") + 1], "high")
         self.assertNotIn("--bare", by_provider["claude"]["args"])
         self.assertIn('{"mcpServers":{}}', by_provider["claude"]["args"])
@@ -292,6 +300,9 @@ class AntigravityReviews(unittest.TestCase):
         self.assertIn("model_context_window=1000000", by_provider["codex"]["args"])
         self.assertIn("model_auto_compact_token_limit=900000", by_provider["codex"]["args"])
         self.assertTrue(any('model_reasoning_effort="high"' == entry for entry in by_provider["codex"]["args"]))
+        for provider_name in ("agy", "claude", "codex"):
+            self.assertIn("materials/design.md", by_provider[provider_name]["workspace_files"])
+            self.assertIn("materials/reference/src/app.py", by_provider[provider_name]["workspace_files"])
 
     def test_implementation_record_matches_candidate_and_never_falls_back(self):
         self.configure(diff=["carbon", "opus", "astra"])
@@ -319,8 +330,10 @@ class AntigravityReviews(unittest.TestCase):
         self.assertEqual([item["status"] for item in status["results"] if item["reviewer"] == "astra"], ["completed"])
         self.assertEqual(info["candidate_tree"], tree)
         prompt = (run_dir / "prompt.md").read_text(encoding="utf-8")
-        self.assertIn("value = 2", prompt)
-        self.assertIn("print('new')", prompt)
+        self.assertIn("materials/source/src/app.py", prompt)
+        self.assertIn("materials/source/src/new.py", prompt)
+        self.assertIn("value = 2", (run_dir / "materials/source/src/app.py").read_text(encoding="utf-8"))
+        self.assertIn("print('new')", (run_dir / "materials/source/src/new.py").read_text(encoding="utf-8"))
 
     def test_effort_alignment_clamps_carbon_and_uses_claude_cli_for_opus(self):
         self.configure(plan=["carbon", "opus", "astra"], diff=["carbon", "opus", "astra"])
@@ -377,6 +390,11 @@ class AntigravityReviews(unittest.TestCase):
         prompt = (run_dir / "prompt.md").read_text(encoding="utf-8")
         self.assertIn("src/leak.py", info["candidate_files"])
         self.assertNotIn("MUST_NOT_APPEAR_8fb18e", prompt)
+        self.assertFalse((run_dir / "materials/source/src/leak.py").exists())
+        self.assertIn('"omitted_sources": [\n    "src/leak.py"\n  ]', prompt)
+        for path in (run_dir / "materials").rglob("*"):
+            if path.is_file():
+                self.assertNotIn("MUST_NOT_APPEAR_8fb18e", path.read_text(encoding="utf-8", errors="ignore"))
 
     def test_claude_configuration_error_is_not_retried(self):
         run_dir = self.new_run("review-plan", "opus-failure", "--team", "opus")
@@ -408,11 +426,12 @@ class AntigravityReviews(unittest.TestCase):
         run(sys.executable, "-I", "-S", "-B", self.runner, "prepare", run_dir,
             "--cd", self.project, "--uncommitted", env=self.env)
         prompt = (run_dir / "prompt.md").read_text(encoding="utf-8")
-        self.assertIn("### source/src/app/users/[id]/page.tsx", prompt)
-        self.assertIn("Dynamic route rule.", prompt)
-        self.assertIn("### staged-diff.patch", prompt)
-        self.assertIn("+value = 2", prompt)
-        self.assertIn("+value = 3", prompt)
+        self.assertIn("materials/source/src/app/users/[id]/page.tsx", prompt)
+        self.assertIn("materials/project-instructions/src/app/users/[id]/AGENTS.md", prompt)
+        self.assertIn("materials/staged-diff.patch", prompt)
+        self.assertIn("Dynamic route rule.", (run_dir / "materials/project-instructions/src/app/users/[id]/AGENTS.md").read_text(encoding="utf-8"))
+        self.assertIn("+value = 2", (run_dir / "materials/staged-diff.patch").read_text(encoding="utf-8"))
+        self.assertIn("+value = 3", (run_dir / "materials/diff.patch").read_text(encoding="utf-8"))
 
         # 3. 差分レビューの再レビュー上限（最大 1 回）・fixes.md 未記入（CRLF 含む）拒否・無変更 followup 拒否
         followup1 = self.new_run("review-changes", "glob-r1", "--followup", run_dir, "--team", "carbon")
@@ -443,7 +462,7 @@ class AntigravityReviews(unittest.TestCase):
         (plan_dir / "design.md").write_text("設計案\n", encoding="utf-8")
         run(sys.executable, "-I", "-S", "-B", self.runner, "prepare", plan_dir,
             "--cd", unborn, env=self.env)
-        self.assertIn("Unborn repo rule.", (plan_dir / "prompt.md").read_text(encoding="utf-8"))
+        self.assertIn("Unborn repo rule.", (plan_dir / "materials/project-instructions/AGENTS.md").read_text(encoding="utf-8"))
 
         # 5. review-plan の followup で design.md に差分がなければ拒否される
         plan_r1 = self.new_run("review-plan", "unborn-plan-r1", "--followup", plan_dir)
@@ -492,7 +511,7 @@ class AntigravityReviews(unittest.TestCase):
         self.assertIn("denied_actions: read_file(ReadFile)", reason)
         self.assertIn("auto-denied detail", reason)
 
-        # 2. used_tools（禁止ツール試行・stderr 付与）
+        # 2. ツール許可境界（materials なし時は全ツール禁止、materials あり時は読み取りツールのみ許可）
         ok, reason = run_case(
             "used-tools",
             [
@@ -503,8 +522,51 @@ class AntigravityReviews(unittest.TestCase):
             stderr_text="tool stderr detail",
         )
         self.assertFalse(ok)
-        self.assertIn("ツール操作が試みられました", reason)
+        self.assertIn("読み取り専用以外のツール操作が試みられました", reason)
         self.assertIn("tool stderr detail", reason)
+
+        # materials_dir ありでは read_file は許可され、write_file は拒否される
+        mat_dir = self.base / "mat-dir"
+        mat_dir.mkdir(exist_ok=True)
+        (mat_dir / "diff.patch").write_text("+ok\n", encoding="utf-8")
+        stub_ok = self.base / "agy-read-ok"
+        stub_ok.write_text(
+            f"#!{sys.executable}\nimport json\n"
+            + "\n".join(
+                f"print(json.dumps({json.dumps(ev)}))"
+                for ev in (
+                    {"event": "init", "init": {"model": "gemini-4-carbon-high"}},
+                    {"event": "step_update", "step_update": {"step_type": "tool", "tool_name": "read_file"}},
+                    {"event": "result", "result": {"status": "SUCCESS", "response": "checked"}},
+                )
+            ) + "\n",
+            encoding="utf-8",
+        )
+        stub_ok.chmod(0o755)
+        attempt_ok = self.base / "attempt-read-ok"
+        attempt_ok.mkdir(exist_ok=True)
+        ok, reason = providers.invoke_agy(str(stub_ok), "gemini-4-carbon-high", "review body", mat_dir.parent, attempt_ok, materials_dir=mat_dir)
+        self.assertTrue(ok, reason)
+
+        stub_write = self.base / "agy-write-deny"
+        stub_write.write_text(
+            f"#!{sys.executable}\nimport json\n"
+            + "\n".join(
+                f"print(json.dumps({json.dumps(ev)}))"
+                for ev in (
+                    {"event": "init", "init": {"model": "gemini-4-carbon-high"}},
+                    {"event": "step_update", "step_update": {"step_type": "tool", "tool_name": "write_file"}},
+                    {"event": "result", "result": {"status": "SUCCESS", "response": "mutated"}},
+                )
+            ) + "\n",
+            encoding="utf-8",
+        )
+        stub_write.chmod(0o755)
+        attempt_w = self.base / "attempt-write-deny"
+        attempt_w.mkdir(exist_ok=True)
+        ok, reason = providers.invoke_agy(str(stub_write), "gemini-4-carbon-high", "review body", mat_dir.parent, attempt_w, materials_dir=mat_dir)
+        self.assertFalse(ok)
+        self.assertIn("write_file", reason)
 
         # 3. stderr ツール拒否（tool call denied / tool was denied）
         for idx, msg in enumerate(("tool was denied by sandbox", "tool call denied by sandbox")):
@@ -572,6 +634,178 @@ class AntigravityReviews(unittest.TestCase):
         self.assertIn("step_update イベントを読み取れません", reason)
         self.assertIn("step stderr", reason)
 
+        # 6. 切り詰めタグ検知（元入力にない <truncated N bytes> は failed、資料由来の引用は許容）
+        ok, reason = run_case(
+            "truncated-response",
+            [
+                {"event": "init", "init": {"model": "gemini-4-carbon-high"}},
+                {"event": "result", "result": {"status": "SUCCESS", "response": "末尾が <truncated 882453 bytes> でした"}},
+            ],
+        )
+        self.assertFalse(ok)
+        self.assertIn("切り詰め", reason)
+        self.assertIn("<truncated 882453 bytes>", reason)
+
+        (mat_dir / "quote.txt").write_text("example <truncated 1234 bytes> literal\n", encoding="utf-8")
+        stub_quote = self.base / "agy-quote-ok"
+        stub_quote.write_text(
+            f"#!{sys.executable}\nimport json\n"
+            + "\n".join(
+                f"print(json.dumps({json.dumps(ev, ensure_ascii=False)}))"
+                for ev in (
+                    {"event": "init", "init": {"model": "gemini-4-carbon-high"}},
+                    {"event": "result", "result": {"status": "SUCCESS", "response": "引用: <truncated 1234 bytes>"}},
+                )
+            ) + "\n",
+            encoding="utf-8",
+        )
+        stub_quote.chmod(0o755)
+        attempt_q = self.base / "attempt-quote-ok"
+        attempt_q.mkdir(exist_ok=True)
+        ok, reason = providers.invoke_agy(str(stub_quote), "gemini-4-carbon-high", "review body", mat_dir.parent, attempt_q, materials_dir=mat_dir)
+        self.assertTrue(ok, reason)
+
+    def test_oversized_prompt_fails_before_launch_for_agy_and_codex_and_tampered_materials_are_rejected(self):
+        # 1. agy / codex とも上限超過の prompt.md では CLI を起動せず failed / incomplete にする
+        self.configure(plan=["carbon", "astra"])
+        self.env["FAKE_AGY_MODELS"] = "gemini-4-carbon-high"
+        oversize = self.new_run("review-plan", "oversize-run")
+        big_prompt = "a" * 1_050_000 + "\n"
+        (oversize / "prompt.md").write_text(big_prompt, encoding="utf-8")
+        info = json.loads((oversize / "run.json").read_text(encoding="utf-8"))
+        import hashlib
+        info["prompt_sha256"] = hashlib.sha256(big_prompt.encode("utf-8")).hexdigest()
+        (oversize / "run.json").write_text(json.dumps(info), encoding="utf-8")
+
+        res = run(sys.executable, "-I", "-S", "-B", self.runner, "run", oversize,
+                  "--effort", "high", cwd=self.project, env=self.env, check=False)
+        self.assertEqual(res.returncode, 1)
+        status = json.loads((oversize / "status.json").read_text(encoding="utf-8"))
+        self.assertEqual(status["status"], "incomplete")
+        by_name = {r["reviewer"]: r for r in status["results"]}
+        self.assertEqual(by_name["carbon"]["status"], "failed")
+        self.assertIn("入力上限", by_name["carbon"]["reason"])
+        self.assertEqual(by_name["astra"]["status"], "failed")
+        self.assertIn("入力上限", by_name["astra"]["reason"])
+        self.assertEqual(self.fake_capture(), [])
+
+        # 2. 更新前に agy 超過入力で completed だった旧 run の再開昇格を防ぐ
+        status["results"][0]["status"] = "completed"
+        status["results"][0].pop("reason", None)
+        (oversize / "status.json").write_text(json.dumps(status), encoding="utf-8")
+        resumed = run(sys.executable, "-I", "-S", "-B", self.runner, "run", oversize, "--only", "astra",
+                      "--effort", "high", cwd=self.project, env=self.env, check=False)
+        self.assertEqual(resumed.returncode, 2)
+        self.assertIn("現在の上限を超えています", resumed.stderr)
+
+        # 3. materials/ の改ざん・欠落・余剰・シンボリックリンク混入は run 開始前に拒否される
+        plan_dir = self.prepare_plan("tamper-check")
+        original_design = (plan_dir / "materials/design.md").read_text(encoding="utf-8")
+        (plan_dir / "materials/design.md").write_text("改ざん\n", encoding="utf-8")
+        tampered = run(sys.executable, "-I", "-S", "-B", self.runner, "run", plan_dir,
+                       "--effort", "high", cwd=self.project, env=self.env, check=False)
+        self.assertEqual(tampered.returncode, 2)
+        self.assertIn("準備済みの資材が変更されています", tampered.stderr)
+        (plan_dir / "materials/design.md").write_text(original_design, encoding="utf-8")
+
+        extra = plan_dir / "materials/extra.txt"
+        extra.write_text("extra\n", encoding="utf-8")
+        extra_res = run(sys.executable, "-I", "-S", "-B", self.runner, "run", plan_dir,
+                        "--effort", "high", cwd=self.project, env=self.env, check=False)
+        self.assertEqual(extra_res.returncode, 2)
+        extra.unlink()
+
+        (plan_dir / "materials/design.md").unlink()
+        missing_res = run(sys.executable, "-I", "-S", "-B", self.runner, "run", plan_dir,
+                          "--effort", "high", cwd=self.project, env=self.env, check=False)
+        self.assertEqual(missing_res.returncode, 2)
+        (plan_dir / "materials/design.md").symlink_to(self.project / "README.md")
+        symlink_res = run(sys.executable, "-I", "-S", "-B", self.runner, "run", plan_dir,
+                          "--effort", "high", cwd=self.project, env=self.env, check=False)
+        self.assertEqual(symlink_res.returncode, 2)
+        self.assertIn("通常ファイル以外", symlink_res.stderr)
+
+        # 4. prepare で prompt.md が担当上限を超えると未準備のまま停止する
+        many_dir = self.project / "many"
+        many_dir.mkdir()
+        for idx in range(950):
+            (many_dir / f"file_{idx:04d}_padding_for_metadata_limit.txt").write_text("x\n", encoding="utf-8")
+        too_big_prep = self.new_run("review-changes", "prepare-oversize", "--team", "carbon")
+        (too_big_prep / "requirements.md").write_text("R1: 上限超過 prepare\n", encoding="utf-8")
+        prep_res = run(sys.executable, "-I", "-S", "-B", self.runner, "prepare", too_big_prep,
+                       "--cd", self.project, "--uncommitted", env=self.env, check=False)
+        self.assertEqual(prep_res.returncode, 2)
+        self.assertIn("入力がレビュー担当の上限を超えています", prep_res.stderr)
+        self.assertFalse((too_big_prep / "prompt.md").exists())
+        self.assertFalse((too_big_prep / "materials").exists())
+        self.assertNotIn("prompt_sha256", json.loads((too_big_prep / "run.json").read_text(encoding="utf-8")))
+        shutil.rmtree(many_dir)
+
+        # 5. codex の allow_read 境界・agy の step_update 権限エラー・claude の permission_denials・agy 静的ヘッダ切替
+        import importlib.util
+        spec = importlib.util.spec_from_file_location("review_providers", self.runner.parent / "review_providers.py")
+        providers = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(providers)
+        for label, item_type, allow_read, expect_ok in (
+            ("cmd-ok", "command_execution", True, True),
+            ("cmd-deny-static", "command_execution", False, False),
+            ("file-deny", "file_change", True, False),
+        ):
+            stub = self.base / f"codex-{label}"
+            stub.write_text(
+                f"#!{sys.executable}\nimport json, pathlib, sys\n"
+                "ans = pathlib.Path(sys.argv[sys.argv.index('--output-last-message') + 1])\n"
+                "ans.write_text('reviewed\\n', encoding='utf-8')\n"
+                f"print(json.dumps({{'type': 'item.completed', 'item': {{'type': {item_type!r}}}}}))\n"
+                "print(json.dumps({'type': 'turn.completed', 'model': 'gpt-6.2-astra'}))\n",
+                encoding="utf-8",
+            )
+            stub.chmod(0o755)
+            ws = self.base / f"codex-ws-{label}"
+            ws.mkdir()
+            att = self.base / f"codex-att-{label}"
+            att.mkdir()
+            ok, reason = providers.invoke_codex(str(stub), "gpt-6.2-astra", "high", "p", ws, att, allow_read=allow_read)
+            self.assertEqual(ok, expect_ok, reason)
+
+        # agy: materials_dir=None 時は静的ヘッダ、step_update の permission check failed は failed
+        static_payload = json.loads(providers.agy_request_payload("body", allow_read=False).decode("utf-8"))
+        self.assertIn("一切のツール呼び出し", static_payload["message"]["content"])
+        read_payload = json.loads(providers.agy_request_payload("body", allow_read=True).decode("utf-8"))
+        self.assertIn("materials/", read_payload["message"]["content"])
+
+        step_err_stub = self.base / "agy-step-perm-err"
+        step_err_stub.write_text(
+            f"#!{sys.executable}\nimport json\n"
+            "print(json.dumps({'event': 'init', 'init': {'model': 'gemini-4-carbon-high'}}))\n"
+            "print(json.dumps({'event': 'step_update', 'step_update': {'step_type': 'tool', 'tool_name': 'read_file', 'tool_info': {'error': {'message': 'permission check failed'}}}}))\n"
+            "print(json.dumps({'event': 'result', 'result': {'status': 'SUCCESS', 'response': 'ok'}}))\n",
+            encoding="utf-8",
+        )
+        step_err_stub.chmod(0o755)
+        ws_sp = self.base / "agy-ws-sp"
+        ws_sp.mkdir()
+        (ws_sp / "materials").mkdir()
+        att_sp = self.base / "agy-att-sp"
+        att_sp.mkdir()
+        ok, reason = providers.invoke_agy(str(step_err_stub), "gemini-4-carbon-high", "p", ws_sp, att_sp, materials_dir=ws_sp / "materials")
+        self.assertFalse(ok)
+        self.assertIn("ツール権限エラー", reason)
+
+        # claude: permission_denials 非空なら failed
+        claude_deny_stub = self.base / "claude-perm-deny"
+        claude_deny_stub.write_text(
+            f"#!{sys.executable}\nimport json\n"
+            "print(json.dumps({'subtype': 'success', 'is_error': False, 'result': 'ok', 'modelUsage': {'claude-opus-5-5': {}}, 'permission_denials': [{'tool_name': 'Read'}]}))\n",
+            encoding="utf-8",
+        )
+        claude_deny_stub.chmod(0o755)
+        att_cd = self.base / "claude-att-cd"
+        att_cd.mkdir()
+        ok, reason = providers.invoke_claude(str(claude_deny_stub), "claude-opus-5-5", "high", "p", ws_sp, att_cd, allow_read=True)
+        self.assertFalse(ok)
+        self.assertIn("permission_denials", reason)
+
 
 AGY_STUB = r'''#!/usr/bin/env python3
 import json, os, pathlib, sys
@@ -581,7 +815,13 @@ if args == ["models"]:
     raise SystemExit(0)
 model = args[args.index("--model") + 1]
 base = pathlib.Path(os.environ["CAPTURE_DIR"])
-capture = {"provider": "agy", "model": model, "args": args, "stdin": sys.stdin.read()}
+capture = {
+    "provider": "agy",
+    "model": model,
+    "args": args,
+    "stdin": sys.stdin.read(),
+    "workspace_files": sorted(p.relative_to(pathlib.Path.cwd()).as_posix() for p in pathlib.Path.cwd().rglob("*") if p.is_file()),
+}
 def save():
     number = len(list(base.glob("agy-*.json")))
     (base / f"agy-{number}.json").write_text(json.dumps(capture), encoding="utf-8")
@@ -599,7 +839,12 @@ raise SystemExit(1 if failed else 0)
 CLAUDE_STUB = r'''#!/usr/bin/env python3
 import json, os, pathlib, sys
 base = pathlib.Path(os.environ["CAPTURE_DIR"])
-capture = {"provider":"claude", "args":sys.argv[1:], "stdin":sys.stdin.read()}
+capture = {
+    "provider": "claude",
+    "args": sys.argv[1:],
+    "stdin": sys.stdin.read(),
+    "workspace_files": sorted(p.relative_to(pathlib.Path.cwd()).as_posix() for p in pathlib.Path.cwd().rglob("*") if p.is_file()),
+}
 (base / "claude.json").write_text(json.dumps(capture), encoding="utf-8")
 args = sys.argv[1:]
 if os.environ.get("FAKE_CLAUDE_STDERR"):
@@ -614,7 +859,12 @@ CODEX_STUB = r'''#!/usr/bin/env python3
 import json, os, pathlib, sys
 args = sys.argv[1:]
 base = pathlib.Path(os.environ["CAPTURE_DIR"])
-capture = {"provider":"codex", "args":args, "stdin":sys.stdin.read()}
+capture = {
+    "provider": "codex",
+    "args": args,
+    "stdin": sys.stdin.read(),
+    "workspace_files": sorted(p.relative_to(pathlib.Path.cwd()).as_posix() for p in pathlib.Path.cwd().rglob("*") if p.is_file()),
+}
 (base / "codex.json").write_text(json.dumps(capture), encoding="utf-8")
 answer = pathlib.Path(args[args.index("--output-last-message") + 1])
 answer.write_text("Codex review completed", encoding="utf-8")

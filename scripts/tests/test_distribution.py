@@ -144,7 +144,8 @@ class Distribution(unittest.TestCase):
                 "prepare", folder, "--cd", self.workspace, env=env)
             prompt = (folder / "prompt.md").read_text()
             self.assertIn("# 設計レビュー", prompt)
-            self.assertIn("単体で準備する", prompt)
+            self.assertIn("materials/design.md", prompt)
+            self.assertIn("単体で準備する", (folder / "materials/design.md").read_text())
 
     def test_build_enforces_execution_conventions_and_no_duplicates(self):
         # 1. 見出し規約違反
