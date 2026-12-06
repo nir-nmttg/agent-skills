@@ -13,7 +13,7 @@ import time
 HERE = Path(__file__).resolve().parent
 if str(HERE) not in sys.path:
     sys.path.insert(0, str(HERE))
-from safe_env import clean_child_env
+from safe_env import clean_child_env, xdg_dir
 
 ANSI_ESCAPE_RE = re.compile(rb"\x1b\[[0-9;]*m")
 AGY_STDERR_DENIAL_RE = re.compile(
@@ -24,6 +24,7 @@ AGY_STEP_PERMISSION_ERROR_RE = re.compile(
     r"permission check failed|matches user-configured deny rule|user denied permission",
     re.I,
 )
+AGY_MODELS_CACHE_TTL_SECONDS = 600
 
 
 def parse_json_lines(data: bytes | str) -> list[dict]:
@@ -66,25 +67,6 @@ def strip_ansi(data: bytes) -> str:
 def parse_agy_model_list(stdout: bytes) -> set[str]:
     text = strip_ansi(stdout)
     return {line.strip().split()[0] for line in text.splitlines() if line.strip()}
-
-
-AGY_MODELS_CACHE_TTL_SECONDS = 600
-
-
-def _agy_models_cache_path() -> Path:
-    xdg_cache = os.environ.get("XDG_CACHE_HOME", "").strip()
-    if xdg_cache:
-        return Path(xdg_cache) / "agent-skills" / "agy-models.json"
-    return Path.home() / ".cache" / "agent-skills" / "agy-models.json"
-
-
-def _agy_command_signature(command: str) -> str:
-    try:
-        resolved = Path(command).resolve(strict=True)
-        st = resolved.stat()
-        return f"{resolved}:{st.st_mtime_ns}:{st.st_size}"
-    except OSError:
-        return command
 
 
 def invalidate_agy_models_cache(command: str | None = None) -> None:
@@ -160,3 +142,16 @@ def query_agy_models(
         except OSError:
             pass
     return "ok", result.stdout, result.stderr, ""
+
+
+def _agy_models_cache_path() -> Path:
+    return xdg_dir("XDG_CACHE_HOME", ".cache") / "agent-skills" / "agy-models.json"
+
+
+def _agy_command_signature(command: str) -> str:
+    try:
+        resolved = Path(command).resolve(strict=True)
+        st = resolved.stat()
+        return f"{resolved}:{st.st_mtime_ns}:{st.st_size}"
+    except OSError:
+        return command

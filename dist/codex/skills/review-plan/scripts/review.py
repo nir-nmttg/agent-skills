@@ -34,6 +34,7 @@ from git_state import (
 )
 from review_config import candidates, reviewers
 from review_providers import (
+    FOLLOWUP_NATIVE_REVIEWER,
     check_prompt_limit,
     get_agy_availability,
     invoke,
@@ -45,13 +46,14 @@ from review_providers import (
 )
 
 KINDS = ("review-plan", "review-changes", "review-architecture")
-FOLLOWUP_NATIVE_REVIEWER = "root"
 MAX_FOLLOWUP_DEPTH = {
     "review-plan": 3,
     "review-changes": 1,
     "review-architecture": 1,
 }
 MAX_MATERIAL_FILE_BYTES = 5_000_000
+MAX_REPO_SNAPSHOT_FILES = 1500
+MAX_REPO_SNAPSHOT_BYTES = 50 * 1024 * 1024
 ARTIFACTS = skills_checkout() / "artifacts"
 
 INITIAL_TEMPLATES = {
@@ -118,20 +120,7 @@ def validate_roster(product: str, kind: str, roster: list[str], *, allow_root: b
 
 def run_path(path: str | Path, product: str | None = None, kind: str | None = None) -> tuple[Path, dict]:
     run = Path(path).resolve(strict=True)
-    info_file = run / "run.json"
-    if not info_file.is_file():
-        raise ValueError(f"実行フォルダではありません: {run}")
-    info = json.loads(info_file.read_text(encoding="utf-8"))
-    run_product = valid_product(info.get("product", ""))
-    run_kind = valid_kind(info.get("kind", ""))
-    if product and run_product != product:
-        raise ValueError(f"製品が一致しません: {run_product}")
-    if kind and run_kind != kind:
-        raise ValueError(f"スキルが一致しません: {run_kind}")
-    expected = (ARTIFACTS / run_kind / run_product).resolve()
-    if run.parent != expected:
-        raise ValueError(f"実行フォルダは artifacts/{run_kind}/{run_product}/ 内に置いてください")
-    return run, info
+    return run, _load_run_info(run, product=product, kind=kind)
 
 
 def frozen_roster(run: Path, info: dict) -> list[str]:
@@ -167,8 +156,6 @@ def verify_previous_record_consistency(previous: Path, previous_info: dict) -> N
 
 
 def select_followup_roster(
-    product: str,
-    kind: str,
     previous: Path,
     previous_info: dict,
     requested: list[str] | None,
@@ -269,15 +256,14 @@ def prompt_template(kind: str, followup: bool, product: str = "") -> str:
         candidates_dirs.append(HERE.parent / "assets")
     elif len(HERE.parents) >= 2 and HERE.parents[1].name == "skills" and HERE.parent.name in KINDS:
         candidates_dirs.append(HERE.parents[1] / kind / "assets")
-    root, is_direct = resolve_skills_root(HERE)
-    if is_direct:
-        candidates_dirs.append(root / "skills" / kind / "assets")
-        # sparse checkout で skills/ が未展開の場合は dist/<product>/skills/<kind>/assets へフォールバックする
-        if product:
-            candidates_dirs.append(root / "dist" / product / "skills" / kind / "assets")
-        for prod in PRODUCTS:
-            if prod != product:
-                candidates_dirs.append(root / "dist" / prod / "skills" / kind / "assets")
+    root = resolve_skills_root(HERE)
+    candidates_dirs.append(root / "skills" / kind / "assets")
+    # sparse checkout で skills/ が未展開の場合は dist/<product>/skills/<kind>/assets へフォールバックする
+    if product:
+        candidates_dirs.append(root / "dist" / product / "skills" / kind / "assets")
+    for prod in PRODUCTS:
+        if prod != product:
+            candidates_dirs.append(root / "dist" / prod / "skills" / kind / "assets")
     for base in candidates_dirs:
         candidate = base / filename
         if candidate.is_file() and not candidate.is_symlink():
@@ -330,7 +316,7 @@ def new_run(args: argparse.Namespace) -> None:
                 f"注: {kind} の再レビュー目安（最大 {max_depth} 回）を超えて継続します（{followup_depth} 回目）。",
                 file=sys.stderr,
             )
-        roster = select_followup_roster(product, kind, previous, previous_info, args.team)
+        roster = select_followup_roster(previous, previous_info, args.team)
     elif args.team:
         roster = validate_roster(product, kind, list(dict.fromkeys(args.team)))
     else:
@@ -399,10 +385,7 @@ def collect_diff(
     previous_info: dict | None = None,
 ) -> tuple[bytes, bytes | None, list[str], str, dict]:
     top = repository(source)
-    head = git_rev(top, "HEAD")
-    source_head = git_rev(top, f"{args.source_head or head}^{{commit}}")
-    if source_head != head:
-        raise ValueError(f"HEAD が prepare 前に変わりました: 期待 {source_head}, 現在 {head}")
+    head, source_head = _verify_source_head(top, args.source_head)
     paths = selected_paths(args.path)
     metadata: dict = {"repo": str(top), "head": head, "source_head": source_head, "target_commit": None}
     staged_patch: bytes | None = None
@@ -426,23 +409,16 @@ def collect_diff(
             base = source_head
             scope = f"未コミットの変更（HEAD {source_head[:12]} から）"
         elif args.base:
-            target_commit = git_rev(top, f"{args.base}^{{commit}}")
-            base = git_text(top, "merge-base", target_commit, source_head)
-            scope = f"比較先との分岐以降の変更（{base[:12]} から）"
+            base, scope = _merge_base_scope(top, args.base, source_head)
         elif previous_info and previous_info.get("candidate_tree"):
             prev_tree = checked_tree(top, previous_info["candidate_tree"])
             base = prev_tree
             scope = f"前回レビュー以降の修正差分（{prev_tree[:12]} から）"
             followup_from_prev = True
         else:
-            target = default_base(top)
-            target_commit = git_rev(top, f"{target}^{{commit}}")
-            base = git_text(top, "merge-base", target_commit, source_head)
-            scope = f"比較先との分岐以降の変更（{base[:12]} から）"
+            base, scope = _merge_base_scope(top, default_base(top), source_head)
         staged_tree, current_tree = snapshot(top)
-        candidate_tree = checked_tree(top, args.candidate_tree) if args.candidate_tree else current_tree
-        if args.candidate_tree and candidate_tree != current_tree:
-            raise ValueError(f"worktree の tree が承認済み candidate_tree と異なります: {current_tree}")
+        candidate_tree = _verify_candidate_tree(top, args.candidate_tree, current_tree)
         metadata.update(base=base, candidate_tree=candidate_tree, staged_tree=staged_tree)
         if not args.candidate_tree and staged_tree and staged_tree != candidate_tree:
             prev_staged = (previous_info.get("diff") or {}).get("staged_tree") if previous_info else None
@@ -450,17 +426,9 @@ def collect_diff(
             staged_diff = git_diff(top, source_head, staged_tree, *paths)
             if staged_diff.strip():
                 staged_patch = staged_diff
-                staged_files = run_git(
-                    top, "--literal-pathspecs", "diff", "--no-renames", "--name-only", "-z",
-                    source_head, staged_tree, "--", *paths,
-                )
-                staged_paths = [os.fsdecode(p) for p in staged_files.split(b"\0") if p]
+                staged_paths = _diff_name_only(top, source_head, staged_tree, paths)
     patch = git_diff(top, base, candidate_tree, *paths)
-    files_result = run_git(
-        top, "--literal-pathspecs", "diff", "--no-renames", "--name-only", "-z",
-        base, candidate_tree, "--", *paths,
-    )
-    changed_paths = [os.fsdecode(p) for p in files_result.split(b"\0") if p]
+    changed_paths = _diff_name_only(top, base, candidate_tree, paths)
     if staged_patch:
         changed_paths.extend(staged_paths)
     has_effective_diff = bool(patch.strip()) or (
@@ -572,13 +540,9 @@ def prepare_plan_review(
                 raise ValueError("未コミットの初期リポジトリでは --source-head / --candidate-tree を使えません")
             actual_head = None
         if actual_head is not None:
-            source_head = git_rev(repo, f"{args.source_head or actual_head}^{{commit}}")
-            if source_head != actual_head:
-                raise ValueError(f"HEAD が prepare 前に変わりました: 期待 {source_head}, 現在 {actual_head}")
+            _, source_head = _verify_source_head(repo, args.source_head, actual_head=actual_head)
             current_tree = snapshot(repo)[1]
-            candidate_tree = checked_tree(repo, args.candidate_tree) if args.candidate_tree else current_tree
-            if args.candidate_tree and candidate_tree != current_tree:
-                raise ValueError(f"worktree の tree が承認済み candidate_tree と異なります: {current_tree}")
+            candidate_tree = _verify_candidate_tree(repo, args.candidate_tree, current_tree)
             diff_metadata = {
                 "repo": str(repo),
                 "head": actual_head,
@@ -590,55 +554,6 @@ def prepare_plan_review(
         raise ValueError("--candidate-tree と --source-head は Git checkout でのみ使えます")
 
     return repo, candidate_tree, [], scope, diff_metadata
-
-
-MAX_REPO_SNAPSHOT_FILES = 1500
-MAX_REPO_SNAPSHOT_BYTES = 50 * 1024 * 1024
-
-
-def _snapshot_repo_into_materials(repo: Path, dest_repo: Path) -> bool:
-    """対象リポジトリの Git 追跡ファイルを materials/repo/ へ CoW 複製する。"""
-    if not (repo / ".git").exists():
-        return False
-    try:
-        raw = run_git(repo, "ls-files", "-z")
-    except (OSError, subprocess.CalledProcessError):
-        return False
-    rels = [os.fsdecode(item) for item in raw.split(b"\0") if item]
-    if not rels or len(rels) > MAX_REPO_SNAPSHOT_FILES:
-        return False
-    repo_resolved = repo.resolve()
-    files: list[tuple[Path, str]] = []
-    total_bytes = 0
-    for rel in rels:
-        src = repo / rel
-        if src.is_symlink() or not src.is_file():
-            continue
-        try:
-            st = src.stat()
-            resolved = src.resolve(strict=True)
-        except OSError:
-            continue
-        if not resolved.is_relative_to(repo_resolved):
-            continue
-        total_bytes += st.st_size
-        if total_bytes > MAX_REPO_SNAPSHOT_BYTES:
-            return False
-        files.append((src, rel))
-    if not files:
-        return False
-    dest_repo.mkdir(parents=True, exist_ok=True)
-    use_cow = sys.platform == "darwin"
-    for src, rel in files:
-        dst = dest_repo / rel
-        dst.parent.mkdir(parents=True, exist_ok=True)
-        if use_cow:
-            res = subprocess.run(["cp", "-c", "--", str(src), str(dst)], capture_output=True, check=False)
-            if res.returncode == 0:
-                continue
-            use_cow = False
-        shutil.copyfile(src, dst)
-    return True
 
 
 def prepare(args: argparse.Namespace) -> None:
@@ -846,7 +761,7 @@ def print_summary(results: dict[str, dict], status_path: Path) -> None:
 def run_reviews(args: argparse.Namespace) -> int:
     run, _ = run_path(args.run_dir)
     with lock_file(run / "run.lock", blocking=False):
-        return run_selected(args, run, run_path(run)[1])
+        return run_selected(args, run, _load_run_info(run))
 
 
 def run_selected(args: argparse.Namespace, run: Path, info: dict) -> int:
@@ -908,10 +823,7 @@ def start_native(args: argparse.Namespace) -> int:
     _, digest, _ = load_frozen_prompt(run, info)
     reviewer = args.reviewer
     with lock_file(run / "status.lock", blocking=True):
-        team = frozen_roster(run, info)
-        if reviewer not in team:
-            raise ValueError("担当は固定済み一覧の " + "・".join(team) + " から選んでください")
-        results = load_status_results(run, team, digest)
+        team, results = _load_locked_reviewer_status(run, info, reviewer, digest)
         if results[reviewer]["status"] == "pending":
             results[reviewer] = {"reviewer": reviewer, "status": "in_progress", "prompt_sha256": digest}
             write_json_atomic(run / "status.json", build_report(info, team, digest, results))
@@ -926,11 +838,9 @@ def exclude_reviewer(args: argparse.Namespace) -> int:
     reason = args.reason.strip()
     if not reason:
         raise ValueError("--reason に除外理由を指定してください")
+    status_path = run / "status.json"
     with lock_file(run / "status.lock", blocking=True):
-        team = frozen_roster(run, info)
-        if reviewer not in team:
-            raise ValueError("担当は固定済み一覧の " + "・".join(team) + " から選んでください")
-        results = load_status_results(run, team, digest)
+        team, results = _load_locked_reviewer_status(run, info, reviewer, digest)
         cur_status = results[reviewer].get("status")
         if cur_status not in ("skipped_oversized", "failed", "unavailable"):
             raise ValueError(
@@ -943,15 +853,9 @@ def exclude_reviewer(args: argparse.Namespace) -> int:
             "reason": reason,
             "prompt_sha256": digest,
         }
-        status_path = run / "status.json"
         write_json_atomic(status_path, build_report(info, team, digest, results))
     print_summary(results, status_path)
     return 0
-
-
-def _raw_attempt_num(path: Path) -> int:
-    match = re.fullmatch(r"raw-answer\.(\d+)\.md", path.name)
-    return int(match.group(1)) if match else 0
 
 
 def accept_raw_answer(args: argparse.Namespace) -> int:
@@ -961,11 +865,9 @@ def accept_raw_answer(args: argparse.Namespace) -> int:
     reason = args.reason.strip()
     if not reason:
         raise ValueError("--reason に受容理由を指定してください")
+    status_path = run / "status.json"
     with lock_file(run / "status.lock", blocking=True):
-        team = frozen_roster(run, info)
-        if reviewer not in team:
-            raise ValueError("担当は固定済み一覧の " + "・".join(team) + " から選んでください")
-        results = load_status_results(run, team, digest)
+        team, results = _load_locked_reviewer_status(run, info, reviewer, digest)
         prev_reason = str(results[reviewer].get("reason", ""))
         if "読み取り専用以外" in prev_reason:
             raise ValueError(f"{reviewer} は読み取り専用違反で失敗したため accept-raw できません")
@@ -985,7 +887,6 @@ def accept_raw_answer(args: argparse.Namespace) -> int:
             "prompt_sha256": digest,
         }
         results[reviewer].pop("reason", None)
-        status_path = run / "status.json"
         write_json_atomic(status_path, build_report(info, team, digest, results))
     print_summary(results, status_path)
     return 0
@@ -1006,13 +907,10 @@ def record_native(args: argparse.Namespace) -> int:
         raise ValueError("現在の Root の推論レベルを --effort で指定してください")
     planned = plan_reviewer_target(reviewer, product, requested_effort, root_model=args.model)
 
+    status_path = run / "status.json"
     with lock_file(run / "status.lock", blocking=True):
-        _, latest_info = run_path(run)
-        team = frozen_roster(run, latest_info)
-        if reviewer not in team:
-            raise ValueError("担当は固定済み一覧の " + "・".join(team) + " から選んでください")
-
-        results = load_status_results(run, team, digest)
+        latest_info = _load_run_info(run)
+        team, results = _load_locked_reviewer_status(run, latest_info, reviewer, digest)
         check_existing_completed_limits(product, results, prompt)
 
         answer_dir = run / reviewer
@@ -1034,7 +932,6 @@ def record_native(args: argparse.Namespace) -> int:
             row["status"] = "completed"
 
         results[reviewer] = row
-        status_path = run / "status.json"
         write_json_atomic(status_path, build_report(latest_info, team, digest, results))
 
     print_summary(results, status_path)
@@ -1112,6 +1009,111 @@ def main() -> int:
     except (OSError, ValueError, KeyError, subprocess.CalledProcessError, json.JSONDecodeError) as error:
         print(f"エラー: {error}", file=sys.stderr)
         return 2
+
+
+def _load_run_info(run: Path, product: str | None = None, kind: str | None = None) -> dict:
+    info_file = run / "run.json"
+    if not info_file.is_file():
+        raise ValueError(f"実行フォルダではありません: {run}")
+    info = json.loads(info_file.read_text(encoding="utf-8"))
+    run_product = valid_product(info.get("product", ""))
+    run_kind = valid_kind(info.get("kind", ""))
+    if product and run_product != product:
+        raise ValueError(f"製品が一致しません: {run_product}")
+    if kind and run_kind != kind:
+        raise ValueError(f"スキルが一致しません: {run_kind}")
+    expected = (ARTIFACTS / run_kind / run_product).resolve()
+    if run.parent != expected:
+        raise ValueError(f"実行フォルダは artifacts/{run_kind}/{run_product}/ 内に置いてください")
+    return info
+
+
+def _load_locked_reviewer_status(
+    run: Path, info: dict, reviewer: str, digest: str
+) -> tuple[list[str], dict[str, dict]]:
+    team = frozen_roster(run, info)
+    if reviewer not in team:
+        raise ValueError("担当は固定済み一覧の " + "・".join(team) + " から選んでください")
+    return team, load_status_results(run, team, digest)
+
+
+def _verify_source_head(repo: Path, requested_source_head: str | None, *, actual_head: str | None = None) -> tuple[str, str]:
+    head = actual_head if actual_head is not None else git_rev(repo, "HEAD")
+    source_head = git_rev(repo, f"{requested_source_head or head}^{{commit}}")
+    if source_head != head:
+        raise ValueError(f"HEAD が prepare 前に変わりました: 期待 {source_head}, 現在 {head}")
+    return head, source_head
+
+
+def _verify_candidate_tree(repo: Path, requested_candidate_tree: str | None, current_tree: str) -> str:
+    candidate_tree = checked_tree(repo, requested_candidate_tree) if requested_candidate_tree else current_tree
+    if requested_candidate_tree and candidate_tree != current_tree:
+        raise ValueError(f"worktree の tree が承認済み candidate_tree と異なります: {current_tree}")
+    return candidate_tree
+
+
+def _merge_base_scope(repo: Path, target_ref: str, source_head: str) -> tuple[str, str]:
+    target_commit = git_rev(repo, f"{target_ref}^{{commit}}")
+    base = git_text(repo, "merge-base", target_commit, source_head)
+    return base, f"比較先との分岐以降の変更（{base[:12]} から）"
+
+
+def _diff_name_only(repo: Path, before: str, after: str, paths: list[str]) -> list[str]:
+    raw = run_git(
+        repo, "--literal-pathspecs", "diff", "--no-renames", "--name-only", "-z",
+        before, after, "--", *paths,
+    )
+    return [os.fsdecode(p) for p in raw.split(b"\0") if p]
+
+
+def _raw_attempt_num(path: Path) -> int:
+    match = re.fullmatch(r"raw-answer\.(\d+)\.md", path.name)
+    return int(match.group(1)) if match else 0
+
+
+def _snapshot_repo_into_materials(repo: Path, dest_repo: Path) -> bool:
+    """対象リポジトリの Git 追跡ファイルを materials/repo/ へ CoW 複製する。"""
+    if not (repo / ".git").exists():
+        return False
+    try:
+        raw = run_git(repo, "ls-files", "-z")
+    except (OSError, subprocess.CalledProcessError):
+        return False
+    rels = [os.fsdecode(item) for item in raw.split(b"\0") if item]
+    if not rels or len(rels) > MAX_REPO_SNAPSHOT_FILES:
+        return False
+    repo_resolved = repo.resolve()
+    files: list[tuple[Path, str]] = []
+    total_bytes = 0
+    for rel in rels:
+        src = repo / rel
+        if src.is_symlink() or not src.is_file():
+            continue
+        try:
+            st = src.stat()
+            resolved = src.resolve(strict=True)
+        except OSError:
+            continue
+        if not resolved.is_relative_to(repo_resolved):
+            continue
+        total_bytes += st.st_size
+        if total_bytes > MAX_REPO_SNAPSHOT_BYTES:
+            return False
+        files.append((src, rel))
+    if not files:
+        return False
+    dest_repo.mkdir(parents=True, exist_ok=True)
+    use_cow = sys.platform == "darwin"
+    for src, rel in files:
+        dst = dest_repo / rel
+        dst.parent.mkdir(parents=True, exist_ok=True)
+        if use_cow:
+            res = subprocess.run(["cp", "-c", "--", str(src), str(dst)], capture_output=True, check=False)
+            if res.returncode == 0:
+                continue
+            use_cow = False
+        shutil.copyfile(src, dst)
+    return True
 
 
 if __name__ == "__main__":

@@ -7,7 +7,12 @@ if (( $# != 0 )); then
   exit 2
 fi
 
-source "$(dirname "${BASH_SOURCE[0]}")/repo-root.sh" || exit 1
+script_dir=$(cd -P "$(dirname "${BASH_SOURCE[0]}")" && pwd)
+helper_dir=$script_dir
+if [[ ! -f $helper_dir/repo-root.sh && -f $script_dir/../../../scripts/repo-root.sh ]]; then
+  helper_dir=$(cd -P "$script_dir/../../../scripts" && pwd)
+fi
+source "$helper_dir/repo-root.sh" || exit 1
 output_root="$repo_root/artifacts/rename-files"
 
 if [[ -L "$repo_root/artifacts" || -L "$output_root" ]]; then

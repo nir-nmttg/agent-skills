@@ -29,7 +29,7 @@ Claude Code・Codex・Antigravity 向けの汎用スキルを管理する。特�
 
 - 原則として、自社モデルは各製品のネイティブのサブエージェントツールで呼び出し、他社モデルは CLI で呼び出す。Claude Code・Codex はこの方式に統一する。Antigravity でも探索・実装・確認の委任および修正箇所の確認（再レビュー 1 体）はカスタムサブエージェント（`targets/antigravity/agents/*.md`）と `invoke_subagent` に統一し、具体的なモデル名と推論レベルを厳密に固定する Carbon レビューのみ `agy` CLI を使う。
 - Claude スキルで別の Claude に作業を任せるときは、`targets/claude-code/agents/` に定義したサブエージェントを Agent ツールで呼ぶ。`claude -p` で別のセッションを起動しない。リポジトリのフォルダのセッションでしかできない作業（worktree への移動、PR の Auto-fix）を任せるときだけは、デスクトップアプリのツール（`mcp__ccd_session__start_session`）でそのフォルダのセッションを起動してよい。
-- Codex CLI（`codex exec`）は、他社製品（Claude Code・Antigravity）から GPT モデルを呼ぶレビューにだけ使う。`codex exec` を使うスキルには `-c model_context_window=1000000 -c model_auto_compact_token_limit=900000` を付け、1M コンテキストで動かす。
+- Codex CLI（`codex exec`）は、他社製品（Claude Code・Antigravity）から GPT モデルを呼ぶレビューにだけ使う。`codex exec` を呼ぶレビュー実行（`scripts/review_providers.py`）では `-c model_context_window=1000000 -c model_auto_compact_token_limit=900000` を付け、1M コンテキストで動かす。
 - サブエージェントの定義は、ファイル名と定義の `name` を一致させ、利用するツールは役割に必要なものに絞り、description に呼び出し元のスキルを書く（Antigravity は `subagent: true`・`mainAgent: false` を設定する）。モデルと推論レベルは `targets/<製品>/agents/*` に `model`・`effort`・`model_reasoning_effort` を手書きせず、`targets/agent-policies.toml` で次の 3 モードを一元定義して `scripts/build-skills.py` で自動注入する。
   - `fixed`: 探索・実装・確認の委任用に固定設定（Claude Code・Codex はフルのモデル ID 例 `claude-haiku-5-5`・`gpt-6-luna` と推論レベル、Antigravity はモデルティア `flash` / `pro`）を注入する。
   - `inherit`: 修正箇所確認専用の `followup-reviewer` 向けに親モデル・推論レベル継承とする（Claude Code・Antigravity は `model: inherit` を注入し、Codex は `model`・`model_reasoning_effort` を注入しない）。

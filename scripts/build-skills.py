@@ -71,7 +71,7 @@ CLI_FALLBACK_ALLOWED = {
     "check-skills": {"scripts/check_skills.py"},
     "update-skills": {"scripts/update.sh"},
 }
-CLI_SHARED_ASSET_SKILLS = ("review-plan", "review-changes", "review-architecture")
+CLI_SHARED_ASSET_SKILLS = ("configure-reviews", "review-plan", "review-changes", "review-architecture")
 CLI_FORBIDDEN_SYNTAX_RE = re.compile(
     r"&&|\|\||;|\||[<>]|`|\$\(|\$\{|\$[A-Za-z_@*#?0-9]|\{[^}\s]*,[^}\s]*\}|&\s*$"
 )
@@ -216,6 +216,64 @@ def _validate_policy_model_effort(fmt, model, effort, label):
         raise ValueError(f"{label}: エージェントポリシー未対応の配布形式です: {fmt}")
 
 
+def _parse_fixed_policy(role, agent, fmt, entry, label):
+    unknown_keys = set(entry.keys()) - {"agent", "mode", "model", "effort"}
+    if unknown_keys:
+        raise ValueError(f"{label}: mode=fixed に不要なキーがあります: {sorted(unknown_keys)}")
+    if "model" not in entry:
+        raise ValueError(f"{label}: mode=fixed には model が必要です")
+    if fmt == "antigravity" and "effort" in entry:
+        raise ValueError(f"{label}: antigravity では effort を指定できません")
+    if fmt in {"claude-code", "codex"} and "effort" not in entry:
+        raise ValueError(f"{label}: {fmt} の mode=fixed には effort が必要です")
+    model = entry["model"]
+    effort = entry.get("effort")
+    _validate_policy_model_effort(fmt, model, effort, label)
+    return {"role": role, "agent": agent, "mode": "fixed", "model": model, "effort": effort}
+
+
+def _parse_inherit_policy(role, agent, fmt, entry, label):
+    if set(entry.keys()) != {"agent", "mode"}:
+        raise ValueError(f"{label}: mode=inherit では agent と mode のみ指定できます")
+    if fmt not in {"claude-code", "codex", "antigravity"}:
+        raise ValueError(f"{label}: エージェントポリシー未対応の配布形式です: {fmt}")
+    return {"role": role, "agent": agent, "mode": "inherit", "model": None, "effort": None}
+
+
+def _parse_root_mapped_policy(role, target_id, agent, fmt, entry, effort_tiers_set, label):
+    if set(entry.keys()) != {"agent", "mode", "reviewer", "default_tier"}:
+        raise ValueError(f"{label}: mode=root_mapped では agent, mode, reviewer, default_tier が必須です")
+    if fmt not in {"claude-code", "codex"}:
+        raise ValueError(f"{label}: mode=root_mapped は claude-code / codex のみ対応しています")
+    reviewer = entry["reviewer"]
+    default_tier = entry["default_tier"]
+    if not isinstance(reviewer, str) or reviewer not in REVIEWER_SPECS or reviewer not in REVIEWER_EFFORT_TABLE:
+        raise ValueError(f"{label}: 不正な reviewer です: {reviewer!r}")
+    if REVIEWER_SPECS[reviewer].native_product != target_id:
+        raise ValueError(f"{label}: reviewer '{reviewer}' の native_product が '{target_id}' と一致しません")
+    if agent != f"{reviewer}-reviewer":
+        raise ValueError(f"{label}: agent 名は '{reviewer}-reviewer' にしてください")
+    expected_tier = INPUT_EFFORT_TIERS[resolve_root_family(target_id)]["high"]
+    if not isinstance(default_tier, str) or default_tier not in effort_tiers_set or default_tier != expected_tier:
+        raise ValueError(
+            f"{label}: default_tier は '{expected_tier}' と一致させてください（指定={default_tier!r}）"
+        )
+    tier_models = {cell.model for cell in REVIEWER_EFFORT_TABLE[reviewer].values()}
+    if tier_models != {REVIEWER_SPECS[reviewer].base_model}:
+        raise ValueError(f"{label}: REVIEWER_EFFORT_TABLE[{reviewer}] の model が base_model と一致しません")
+    resolved = REVIEWER_EFFORT_TABLE[reviewer][default_tier]
+    _validate_policy_model_effort(fmt, resolved.model, resolved.effort, label)
+    return {
+        "role": role,
+        "agent": agent,
+        "mode": "root_mapped",
+        "reviewer": reviewer,
+        "default_tier": default_tier,
+        "model": resolved.model,
+        "effort": resolved.effort,
+    }
+
+
 def load_agent_policies(targets):
     """targets/agent-policies.toml を検証して読み込み、製品別・エージェント別辞書を返す。"""
     policy_path = ROOT / "targets/agent-policies.toml"
@@ -259,57 +317,11 @@ def load_agent_policies(targets):
 
             fmt = targets[target_id]["format"]
             if mode == "fixed":
-                unknown_keys = set(entry.keys()) - {"agent", "mode", "model", "effort"}
-                if unknown_keys:
-                    raise ValueError(f"{label}: mode=fixed に不要なキーがあります: {sorted(unknown_keys)}")
-                if "model" not in entry:
-                    raise ValueError(f"{label}: mode=fixed には model が必要です")
-                if fmt == "antigravity" and "effort" in entry:
-                    raise ValueError(f"{label}: antigravity では effort を指定できません")
-                if fmt in {"claude-code", "codex"} and "effort" not in entry:
-                    raise ValueError(f"{label}: {fmt} の mode=fixed には effort が必要です")
-                model = entry["model"]
-                effort = entry.get("effort")
-                _validate_policy_model_effort(fmt, model, effort, label)
-                policy = {"role": role, "agent": agent, "mode": mode, "model": model, "effort": effort}
+                policy = _parse_fixed_policy(role, agent, fmt, entry, label)
             elif mode == "inherit":
-                if set(entry.keys()) != {"agent", "mode"}:
-                    raise ValueError(f"{label}: mode=inherit では agent と mode のみ指定できます")
-                if fmt not in {"claude-code", "codex", "antigravity"}:
-                    raise ValueError(f"{label}: エージェントポリシー未対応の配布形式です: {fmt}")
-                policy = {"role": role, "agent": agent, "mode": mode, "model": None, "effort": None}
+                policy = _parse_inherit_policy(role, agent, fmt, entry, label)
             else:
-                if set(entry.keys()) != {"agent", "mode", "reviewer", "default_tier"}:
-                    raise ValueError(f"{label}: mode=root_mapped では agent, mode, reviewer, default_tier が必須です")
-                if fmt not in {"claude-code", "codex"}:
-                    raise ValueError(f"{label}: mode=root_mapped は claude-code / codex のみ対応しています")
-                reviewer = entry["reviewer"]
-                default_tier = entry["default_tier"]
-                if not isinstance(reviewer, str) or reviewer not in REVIEWER_SPECS or reviewer not in REVIEWER_EFFORT_TABLE:
-                    raise ValueError(f"{label}: 不正な reviewer です: {reviewer!r}")
-                if REVIEWER_SPECS[reviewer].native_product != target_id:
-                    raise ValueError(f"{label}: reviewer '{reviewer}' の native_product が '{target_id}' と一致しません")
-                if agent != f"{reviewer}-reviewer":
-                    raise ValueError(f"{label}: agent 名は '{reviewer}-reviewer' にしてください")
-                expected_tier = INPUT_EFFORT_TIERS[resolve_root_family(target_id)]["high"]
-                if not isinstance(default_tier, str) or default_tier not in effort_tiers_set or default_tier != expected_tier:
-                    raise ValueError(
-                        f"{label}: default_tier は '{expected_tier}' と一致させてください（指定={default_tier!r}）"
-                    )
-                tier_models = {cell.model for cell in REVIEWER_EFFORT_TABLE[reviewer].values()}
-                if tier_models != {REVIEWER_SPECS[reviewer].base_model}:
-                    raise ValueError(f"{label}: REVIEWER_EFFORT_TABLE[{reviewer}] の model が base_model と一致しません")
-                resolved = REVIEWER_EFFORT_TABLE[reviewer][default_tier]
-                _validate_policy_model_effort(fmt, resolved.model, resolved.effort, label)
-                policy = {
-                    "role": role,
-                    "agent": agent,
-                    "mode": mode,
-                    "reviewer": reviewer,
-                    "default_tier": default_tier,
-                    "model": resolved.model,
-                    "effort": resolved.effort,
-                }
+                policy = _parse_root_mapped_policy(role, target_id, agent, fmt, entry, effort_tiers_set, label)
             by_target[target_id][agent] = policy
 
         if len(role_modes) != 1:
@@ -409,8 +421,6 @@ def _render_markdown_agent(source, text, kind, policy, *, strict=False):
         if not key_match:
             raise ValueError(f"{source}: frontmatter のトップレベルキーは引用なしの識別子で記述してください: {stripped_nl!r}")
         key_name, raw_rest = key_match.group(1), key_match.group(2)
-        if key_name in FORBIDDEN_AGENT_POLICY_KEYS:
-            raise ValueError(f"{source}: ソースエージェント定義に '{key_name}' を直書きしないでください")
         if key_name == "name":
             name_values.append(raw_rest.strip())
         elif key_name == "description":
@@ -882,7 +892,7 @@ def validate_agent_placeholders(output):
 
 def registry():
     result = {}
-    aliases = {"all", "rules", "allow-dirty", "takeover-runtime"}
+    aliases = {"all", "rules", "backup-replace", "allow-dirty", "takeover-runtime"}
     for config in sorted((ROOT / "targets").glob("*/target.toml")):
         target = read_toml(config)
         key, alias = target["id"], target["alias"]
@@ -1143,7 +1153,7 @@ def validate_cli_shared_parity(stage, targets, chosen, write_mode, *, strict=Fal
         )
 
     for skill_name in CLI_SHARED_ASSET_SKILLS:
-        _assert_resource_parity(product_roots, skill_name, "assets", " assets ", strict=strict)
+        _assert_resource_parity(product_roots, skill_name, "assets", "アセット", strict=strict)
 
 
 def inventory(directory, target):

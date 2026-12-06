@@ -4,20 +4,12 @@ import os
 from pathlib import Path
 import re
 import shutil
-import subprocess
 import sys
 from tempfile import TemporaryDirectory
 import tomllib
 import unittest
 
-ROOT = Path(__file__).resolve().parents[2]
-
-
-def run(*args, cwd=None, check=True, env=None):
-    result = subprocess.run([str(arg) for arg in args], cwd=cwd, capture_output=True, text=True, env=env)
-    if check and result.returncode:
-        raise AssertionError(f"{args}: {result.stdout}\n{result.stderr}")
-    return result
+from _helpers import REPO_ROOT as ROOT, run_cmd as run
 
 
 class Distribution(unittest.TestCase):
@@ -34,6 +26,22 @@ class Distribution(unittest.TestCase):
 
     def build(self, *args, check=True):
         return run(sys.executable, "-B", self.repo / "scripts/build-skills.py", *args, check=check)
+
+    def _assert_build_fails_leaving_dist_untouched(self, *args):
+        snapshot = {
+            path.relative_to(self.dist): path.read_bytes()
+            for path in sorted(self.dist.rglob("*"))
+            if path.is_file()
+        }
+        result = self.build(*args, check=False)
+        self.assertNotEqual(result.returncode, 0, f"expected failure for {args}")
+        after = {
+            path.relative_to(self.dist): path.read_bytes()
+            for path in sorted(self.dist.rglob("*"))
+            if path.is_file()
+        }
+        self.assertEqual(after, snapshot)
+        return result
 
     def test_common_and_native_edits(self):
         self.build("--check")
@@ -398,22 +406,6 @@ class Distribution(unittest.TestCase):
                 hits.append(f"{rel}: {sorted(set(matches))}")
         self.assertEqual(hits, [], "配布物に廃止済みの担当・委任方式が残っています:\n" + "\n".join(hits))
 
-    def _assert_build_fails_leaving_dist_untouched(self, *args):
-        snapshot = {
-            path.relative_to(self.dist): path.read_bytes()
-            for path in sorted(self.dist.rglob("*"))
-            if path.is_file()
-        }
-        result = self.build(*args, check=False)
-        self.assertNotEqual(result.returncode, 0, f"expected failure for {args}")
-        after = {
-            path.relative_to(self.dist): path.read_bytes()
-            for path in sorted(self.dist.rglob("*"))
-            if path.is_file()
-        }
-        self.assertEqual(after, snapshot)
-        return result
-
     def test_agent_policy_manifest_propagation_and_isolated_python(self):
         isolated = run(sys.executable, "-I", "-B", self.repo / "scripts/build-skills.py", "--check")
         self.assertEqual(isolated.returncode, 0)
@@ -733,6 +725,22 @@ class Distribution(unittest.TestCase):
         shutil.rmtree(self.dist / "minimal-tool")
         self.build("--write")
         self.build("--check")
+
+    def test_build_default_warns_on_style_and_strict_fails(self):
+        exec_md = self.repo / "targets/antigravity/skills/review-plan/execution.md"
+        exec_md.write_text(
+            exec_md.read_text(encoding="utf-8") + "\n```bash\nagent-skills review help && echo ok\n```\n",
+            encoding="utf-8",
+        )
+        env = {**os.environ, "PYTHONSAFEPATH": "1"}
+        default_res = run(sys.executable, "-B", self.repo / "scripts/build-skills.py", "--write", cwd=self.repo, env=env, check=False)
+        self.assertEqual(default_res.returncode, 0, default_res.stderr)
+        self.assertIn("警告:", default_res.stderr)
+
+        strict_res = run(
+            sys.executable, "-B", self.repo / "scripts/build-skills.py", "--check", "--strict", cwd=self.repo, env=env, check=False
+        )
+        self.assertNotEqual(strict_res.returncode, 0)
 
 
 if __name__ == "__main__":

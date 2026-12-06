@@ -23,19 +23,87 @@ PYTHON_CANDIDATES = (
     "python3.9",
 )
 
+GIT_ENV_VARS = (
+    "GIT_DIR",
+    "GIT_WORK_TREE",
+    "GIT_INDEX_FILE",
+    "GIT_COMMON_DIR",
+    "GIT_PREFIX",
+)
+
+
+def xdg_dir(env_name: str, default_rel: str) -> Path:
+    configured = os.environ.get(env_name, "").strip()
+    if configured:
+        return Path(configured)
+    return Path.home() / default_rel
+
 
 def cli_config_path() -> Path:
-    xdg_config = os.environ.get("XDG_CONFIG_HOME", "").strip()
-    if xdg_config:
-        return Path(xdg_config) / "agent-skills" / "cli.json"
-    return Path.home() / ".config" / "agent-skills" / "cli.json"
+    return xdg_dir("XDG_CONFIG_HOME", ".config") / "agent-skills" / "cli.json"
 
 
-def legacy_runtime_root() -> Path:
-    xdg_data = os.environ.get("XDG_DATA_HOME", "").strip()
-    if xdg_data:
-        return Path(xdg_data) / "agent-skills" / "runtime"
-    return Path.home() / ".local" / "share" / "agent-skills" / "runtime"
+def clean_child_env(extra: dict[str, str] | None = None, *, strip_git: bool = False) -> dict[str, str]:
+    """外部 CLI・ワーカー起動時に親の AGENT_SKILLS_PRODUCT 等が漏れない環境を返す。"""
+    env = os.environ.copy()
+    names: tuple[str, ...] = ("AGENT_SKILLS_PRODUCT", "PYTHONPATH", "PYTHONHOME")
+    if strip_git:
+        names = (*names, *GIT_ENV_VARS)
+    for name in names:
+        env.pop(name, None)
+    if extra:
+        env.update(extra)
+    return env
+
+
+def build_safe_path(caller_path: str, python_bin: str = "", bash_bin: str = "") -> str:
+    """呼び出し元の PATH を維持しつつ、最小 PATH 環境向けに標準ディレクトリを補完する。"""
+    candidates: list[str] = []
+    if caller_path:
+        candidates.extend(entry for entry in caller_path.split(os.pathsep) if entry)
+    for binary in (python_bin, bash_bin):
+        if binary:
+            candidates.append(str(Path(binary).parent))
+    candidates.extend(STANDARD_BIN_DIRS)
+    candidates.append(str(Path.home() / ".local" / "bin"))
+    return os.pathsep.join(str(d) for d in _dedup_dirs(candidates) if d.is_dir())
+
+
+def resolve_cli(name: str) -> str | None:
+    """PATH および ~/.local/bin から実行ファイルを解決する。"""
+    path_env = os.environ.get("PATH", "")
+    raw = [entry for entry in path_env.split(os.pathsep) if entry]
+    raw.append(str(Path.home() / ".local" / "bin"))
+    for directory in _dedup_dirs(raw):
+        candidate = directory / name
+        if _is_executable_file(candidate):
+            return str(candidate)
+    return None
+
+
+def resolve_python(min_version: tuple[int, int] = (3, 11)) -> str | None:
+    """指定バージョン以上の Python 実行ファイルを探索する。"""
+    env_py = os.environ.get("AGENT_SKILLS_PYTHON", "").strip()
+    if env_py:
+        cand = Path(env_py)
+        if _python_meets_version(cand, min_version):
+            return str(cand)
+    for directory in _search_dirs():
+        for name in PYTHON_CANDIDATES:
+            cand = directory / name
+            if _python_meets_version(cand, min_version):
+                return str(cand)
+    return None
+
+
+def _dedup_dirs(raw_entries: list[str]) -> list[Path]:
+    dirs: list[Path] = []
+    seen: set[str] = set()
+    for entry in raw_entries:
+        if entry and entry not in seen:
+            seen.add(entry)
+            dirs.append(Path(entry))
+    return dirs
 
 
 def _is_executable_file(path: Path) -> bool:
@@ -45,71 +113,14 @@ def _is_executable_file(path: Path) -> bool:
         return False
 
 
-def _search_dirs(extra_dirs: tuple[Path, ...] = ()) -> list[Path]:
-    dirs: list[Path] = []
-    seen: set[str] = set()
+def _search_dirs() -> list[Path]:
     raw_entries: list[str] = []
     path_env = os.environ.get("PATH", "")
     if path_env:
         raw_entries.extend(entry for entry in path_env.split(os.pathsep) if entry)
-    raw_entries.extend(str(d) for d in extra_dirs)
     raw_entries.extend(STANDARD_BIN_DIRS)
     raw_entries.append(str(Path.home() / ".local" / "bin"))
-    for entry in raw_entries:
-        if entry and entry not in seen:
-            seen.add(entry)
-            dirs.append(Path(entry))
-    return dirs
-
-
-def clean_child_env(extra: dict[str, str] | None = None) -> dict[str, str]:
-    """外部 CLI・ワーカー起動時に親の AGENT_SKILLS_PRODUCT 等が漏れない環境を返す。"""
-    env = os.environ.copy()
-    for name in ("AGENT_SKILLS_PRODUCT", "PYTHONPATH", "PYTHONHOME"):
-        env.pop(name, None)
-    if extra:
-        env.update(extra)
-    return env
-
-
-def build_safe_path(caller_path: str, python_bin: str = "", bash_bin: str = "") -> str:
-    """呼び出し元の PATH を維持しつつ、最小 PATH 環境向けに標準ディレクトリを補完する。"""
-    result: list[str] = []
-    seen: set[str] = set()
-    candidates: list[str] = []
-    if caller_path:
-        candidates.extend(entry for entry in caller_path.split(os.pathsep) if entry)
-    for binary in (python_bin, bash_bin):
-        if binary:
-            candidates.append(str(Path(binary).parent))
-    candidates.extend(STANDARD_BIN_DIRS)
-    candidates.append(str(Path.home() / ".local" / "bin"))
-    for entry in candidates:
-        if entry and entry not in seen and Path(entry).is_dir():
-            seen.add(entry)
-            result.append(entry)
-    return os.pathsep.join(result)
-
-
-def resolve_cli(name: str, *, extra_dirs: tuple[Path, ...] = ()) -> str | None:
-    """PATH および ~/.local/bin から実行ファイルを解決する。"""
-    dirs: list[Path] = []
-    seen: set[str] = set()
-    path_env = os.environ.get("PATH", "")
-    for entry in path_env.split(os.pathsep):
-        if entry and entry not in seen:
-            seen.add(entry)
-            dirs.append(Path(entry))
-    for extra in (*extra_dirs, Path.home() / ".local" / "bin"):
-        entry = str(extra)
-        if entry and entry not in seen:
-            seen.add(entry)
-            dirs.append(Path(entry))
-    for directory in dirs:
-        candidate = directory / name
-        if _is_executable_file(candidate):
-            return str(candidate)
-    return None
+    return _dedup_dirs(raw_entries)
 
 
 def _python_meets_version(candidate: Path, min_version: tuple[int, int]) -> bool:
@@ -127,23 +138,3 @@ def _python_meets_version(candidate: Path, min_version: tuple[int, int]) -> bool
         return res.returncode == 0
     except (OSError, subprocess.TimeoutExpired):
         return False
-
-
-def resolve_python(min_version: tuple[int, int] = (3, 11), *, preferred: str = "") -> str | None:
-    """指定バージョン以上の Python 実行ファイルを探索する。"""
-    direct_candidates: list[str] = []
-    if preferred:
-        direct_candidates.append(preferred)
-    env_py = os.environ.get("AGENT_SKILLS_PYTHON", "").strip()
-    if env_py:
-        direct_candidates.append(env_py)
-    for raw in direct_candidates:
-        cand = Path(raw)
-        if _python_meets_version(cand, min_version):
-            return str(cand)
-    for directory in _search_dirs():
-        for name in PYTHON_CANDIDATES:
-            cand = directory / name
-            if _python_meets_version(cand, min_version):
-                return str(cand)
-    return None

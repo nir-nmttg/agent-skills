@@ -10,8 +10,9 @@ import subprocess
 import sys
 import tempfile
 import unittest
+from unittest import mock
 
-ROOT = Path(__file__).resolve().parents[2]
+from _helpers import REPO_ROOT as ROOT, load_script_module
 
 
 class PreflightTests(unittest.TestCase):
@@ -448,11 +449,7 @@ class PreflightTests(unittest.TestCase):
         self.assertNotIn("Claude が実行できるコマンド", out_claude_conflict)
 
     def test_check_skills_targets_tsv_validation_matches_dist_common(self):
-        import importlib.util
-
-        spec = importlib.util.spec_from_file_location("check_skills_mod", ROOT / "scripts/check_skills.py")
-        mod = importlib.util.module_from_spec(spec)
-        spec.loader.exec_module(mod)
+        mod = load_script_module("check_skills_mod", ROOT / "scripts/check_skills.py")
 
         valid_line = "codex\tcodex\t-\t.agents\tskills\tCODEX_HOME\t.codex\tagents\tCODEX_HOME\t.codex\tAGENTS.md\tmarker\n"
         cases = [
@@ -490,6 +487,14 @@ class PreflightTests(unittest.TestCase):
                 self.assertEqual(py_ok, expect_ok, f"Python mismatch for {label}")
                 self.assertEqual(sh_ok, expect_ok, f"Bash mismatch for {label}")
                 self.assertEqual(py_ok, sh_ok, f"Parity mismatch for {label}")
+
+    def test_resolve_bin_dir_works_without_home_when_bin_dir_env_is_set(self):
+        mod = load_script_module("check_skills_bin_dir", ROOT / "scripts/check_skills.py")
+        custom_bin = str(self.base / "custom-bin")
+        with mock.patch.dict(os.environ, {"AGENT_SKILLS_BIN_DIR": custom_bin}, clear=True):
+            self.assertEqual(mod.resolve_bin_dir(), Path(custom_bin))
+        with mock.patch.dict(os.environ, {}, clear=True):
+            self.assertIsNone(mod.resolve_bin_dir())
 
 
 if __name__ == "__main__":

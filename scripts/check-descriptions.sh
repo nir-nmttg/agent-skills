@@ -30,15 +30,8 @@ for loc in C.UTF-8 en_US.UTF-8; do
 done
 
 repo_root=$(cd -P "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)
-py311=""
-for cand in "${AGENT_SKILLS_PYTHON:-}" "$(command -v python3 2>/dev/null || true)" /opt/homebrew/bin/python3 /opt/homebrew/bin/python3.14 /opt/homebrew/bin/python3.13 /opt/homebrew/bin/python3.12 /opt/homebrew/bin/python3.11 /usr/local/bin/python3 /usr/local/bin/python3.14 /usr/local/bin/python3.13 /usr/local/bin/python3.12 /usr/local/bin/python3.11; do
-  [[ -n $cand && -x $cand ]] || continue
-  if "$cand" -B -c 'import tomllib' >/dev/null 2>&1; then
-    py311=$cand
-    break
-  fi
-done
-[[ -n $py311 ]] || py311=python3
+source "$repo_root/scripts/dist-common.sh"
+py311=$(dist_find_python "(3, 11)" || echo python3)
 
 over=0
 warn=0
@@ -56,7 +49,7 @@ for f in "$repo_root"/dist/claude-code/skills/*/SKILL.md "$repo_root"/dist/codex
   frontmatter=$(awk '/^---$/ { n++; next } n == 1' "$f")
   desc=$(sed -n 's/^description:[[:space:]]*//p' <<<"$frontmatter")
   if [[ $desc == \"* ]]; then
-    desc=$(python3 -c 'import json,sys; print(json.load(sys.stdin))' <<<"$desc")
+    desc=$("$py311" -c 'import json,sys; print(json.load(sys.stdin))' <<<"$desc")
   fi
   ui_config="$(dirname "$f")/agents/openai.yaml"
   if grep -q '^disable-model-invocation:[[:space:]]*true' <<<"$frontmatter" || {

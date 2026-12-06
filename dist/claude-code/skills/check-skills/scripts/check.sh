@@ -43,14 +43,18 @@ fi
 has() { command -v "$1" >/dev/null 2>&1; }
 ver() { "$@" 2>/dev/null | head -1 | sed 's/|/\\|/g'; }
 
-# メインの checkout か。worktree からは link-skills.sh が断り、判定できないときも worktree かもしれないので、
-# どちらもリンクを Claude が実行できるコマンドに入れない
+# メインの checkout か。worktree からリンクすると worktree 削除時にリンク切れになるため、
+# メインの checkout での実行を推奨し、自動実行コマンドにもメインの checkout だけを含める
 main_checkout=false
-if has git && gd=$(cd "$repo_root" && git rev-parse --git-dir 2>/dev/null) && gcd=$(cd "$repo_root" && git rev-parse --git-common-dir 2>/dev/null); then
-  [[ $(cd "$repo_root" && cd -P "$gd" && pwd) == "$(cd "$repo_root" && cd -P "$gcd" && pwd)" ]] && main_checkout=true
-fi
+wt_rc=0
+dist_is_worktree "$repo_root" || wt_rc=$?
+(( wt_rc == 1 )) && main_checkout=true
 link_note=""
-$main_checkout || link_note="（git worktree からは実行できないので、メインの checkout で実行する）"
+if (( wt_rc == 0 )); then
+  link_note="（git worktree からは削除時にリンク切れになるため、メインの checkout で実行する）"
+elif (( wt_rc != 1 )); then
+  link_note="（メインの checkout か判定できないため、メインの checkout で実行する）"
+fi
 
 # git で追跡しているファイルの一覧。link-skills.sh は追跡していないスキル・エージェントを新しくリンクしないので、
 # リンクの確認から外す（不足として数えると、直せない不足になる）。git で判定できないときは、すべて追跡しているとみなす
@@ -157,7 +161,7 @@ fi
 check_cmd perl "delegate-implementation" "\`brew install perl\`（macOS には標準で入っている）" perl perl -e 'print "perl $^V\n"'
 check_cmd gh "list-github-todos" "\`brew install gh\` のあと \`gh auth login\`" gh gh --version
 
-if has python3 && ! python3 -I -S -c 'import sys; sys.exit(sys.version_info < (3, 9))' >/dev/null 2>&1; then
+if has python3 && ! python3 -I -S -c 'import sys; sys.exit(0 if sys.version_info >= (3, 9) else 1)' >/dev/null 2>&1; then
   add python3 ng '`python3`' "3.9 以降が必要です" "レビュー、委任、一括整備、rename-files" "Python 3.9 以降の python3 を PATH に通してください"
 else
   check_cmd python3 "レビュー、委任、一括整備、rename-files" "\`brew install python\`" python python3 --version
@@ -203,7 +207,6 @@ fi
 
 agents_dir="$claude_agents_dir"
 agent_users="delegate-exploration, delegate-implementation, delegate-verification, review-plan, review-architecture, review-changes, refactor-codebase"
-unlinked_agents=()
 occupied_links=()
 can_link=false
 # 同名の項目は、リンクが切れていても link-skills.sh が保護する。
@@ -215,39 +218,38 @@ record_missing_link() {
     can_link=true
   fi
 }
-for f in "$agents_src"/*.md; do
-  [[ -f $f ]] || continue
-  tracked "$f" || continue
-  name=$(basename "$f")
-  if [[ ! -L $agents_dir/$name || ! $agents_dir/$name -ef $f ]]; then
-    unlinked_agents+=("${name%.md}")
-    record_missing_link "$agents_dir/$name"
-  fi
-done
-if ((${#unlinked_agents[@]} == 0)); then
+# 指定ディレクトリ配下の .md ファイルがリンク済みか確認し、未リンク名を unlinked_items に格納する。
+check_markdown_links() {
+  local src_dir=$1 dest_dir=$2 strip_ext=${3:-false} f name display
+  unlinked_items=()
+  found_items=false
+  for f in "$src_dir"/*.md; do
+    [[ -f $f ]] || continue
+    tracked "$f" || continue
+    found_items=true
+    name=$(basename "$f")
+    display=$name
+    $strip_ext && display=${name%.md}
+    if [[ ! -L $dest_dir/$name || ! $dest_dir/$name -ef $f ]]; then
+      unlinked_items+=("$display")
+      record_missing_link "$dest_dir/$name"
+    fi
+  done
+}
+check_markdown_links "$agents_src" "$agents_dir" true
+if ((${#unlinked_items[@]} == 0)); then
   add agents-link ok "\`$agents_dir\` へのリンク" "すべてリンク済み" "$agent_users"
 else
-  add agents-link ng "\`$agents_dir\` へのリンク" "未リンク: ${unlinked_agents[*]}" "$agent_users"
+  add agents-link ng "\`$agents_dir\` へのリンク" "未リンク: ${unlinked_items[*]}" "$agent_users"
 fi
 
 if [[ ${DIST_RULES_MODE:-} == link && -d $rules_src ]]; then
-  found_rules=false
-  unlinked_rules=()
-  for f in "$rules_src"/*.md; do
-    [[ -f $f ]] || continue
-    tracked "$f" || continue
-    found_rules=true
-    name=$(basename "$f")
-    if [[ ! -L $rules_dir/$name || ! $rules_dir/$name -ef $f ]]; then
-      unlinked_rules+=("$name")
-      record_missing_link "$rules_dir/$name"
-    fi
-  done
-  if $found_rules; then
-    if ((${#unlinked_rules[@]} == 0)); then
+  check_markdown_links "$rules_src" "$rules_dir" false
+  if $found_items; then
+    if ((${#unlinked_items[@]} == 0)); then
       add rules-link ok "\`$rules_dir\` へのリンク" "すべてリンク済み" "パッシブスキル発動ルール"
     else
-      add rules-link ng "\`$rules_dir\` へのリンク" "未リンク: ${unlinked_rules[*]}" "パッシブスキル発動ルール"
+      add rules-link ng "\`$rules_dir\` へのリンク" "未リンク: ${unlinked_items[*]}" "パッシブスキル発動ルール"
     fi
   fi
 fi
