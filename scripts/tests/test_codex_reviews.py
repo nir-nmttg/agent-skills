@@ -64,6 +64,8 @@ def native_effective_effort(product, base_model, requested):
 def resolve_agy():
     return None
 def reviewer_model(name, product="antigravity"):
+    if name == "root":
+        return "agent", "root"
     if name in CLAUDE_MODELS:
         return ("agent" if product == "claude-code" else "claude"), CLAUDE_MODELS[name]
     if name in AGY_MODELS:
@@ -76,12 +78,12 @@ def check_prompt_limit(provider, prompt, allow_read=None):
 def get_agy_availability(command, reviewers, run, product="antigravity"):
     (Path(run) / "availability.json").write_text(json.dumps({"command": command, "reviewers": reviewers, "product": product}), encoding="utf-8")
     return set(), ""
-def invoke(name, prompt, effort, run, available, catalog_error, product="antigravity", materials_dir=None):
+def invoke(name, prompt, effort, run, available, catalog_error, product="antigravity", materials_dir=None, root_model=None, timeout=None):
     folder = Path(run) / name
     folder.mkdir(exist_ok=True)
     calls = list(folder.glob("invoke-*.json"))
     effective = "high" if name == "carbon" and effort in ("xhigh", "max", "ultra") else effort
-    capture = {"reviewer": name, "prompt": prompt, "effort": effort, "available": sorted(available), "catalog_error": catalog_error, "product": product, "materials_dir": str(materials_dir) if materials_dir else None}
+    capture = {"reviewer": name, "prompt": prompt, "effort": effort, "available": sorted(available), "catalog_error": catalog_error, "product": product, "materials_dir": str(materials_dir) if materials_dir else None, "root_model": root_model, "timeout": timeout}
     (folder / ("invoke-%d.json" % len(calls))).write_text(json.dumps(capture), encoding="utf-8")
     failed = name in os.environ.get("FAKE_FAIL_REVIEWERS", "").split(",")
     if not failed:
@@ -270,12 +272,19 @@ class CodexReviewRunnerTests(unittest.TestCase):
         self.assertFalse((ext_only / "status.json").exists())
 
     def test_followup_generates_design_diff_and_fix_diff_with_followup_prompt(self):
-        # 設計レビューの followup: design.diff と followup-prompt.md が入る
+        # 設計レビューの followup: 担当は root に固定され、design.diff と followup-prompt.md が入る
         plan = self.new_run("review-plan", "plan-1")
         (plan / "requirements.md").write_text("R1: 安全性\n", encoding="utf-8")
         (plan / "design.md").write_text("案A: 初版\n", encoding="utf-8")
         run(PYTHON, "-I", "-S", "-B", self.runner, "prepare", plan, "--cd", self.repo, cwd=self.repo, env=self.env)
-        plan_r2 = self.new_run("review-plan", "plan-r1", "--followup", plan, "--team", "astra")
+        rejected_followup_team = run(
+            PYTHON, "-I", "-S", "-B", self.runner, "new-run", "--product", "codex", "review-plan", "plan-r1-bad",
+            "--followup", plan, "--team", "astra", cwd=self.repo, env=self.env, check=False,
+        )
+        self.assertEqual(rejected_followup_team.returncode, 2)
+        self.assertIn("root", rejected_followup_team.stderr)
+        plan_r2 = self.new_run("review-plan", "plan-r1", "--followup", plan)
+        self.assertEqual(json.loads((plan_r2 / "run.json").read_text(encoding="utf-8"))["reviewers"], ["root"])
         (plan_r2 / "design.md").write_text("案A: 修正版\n", encoding="utf-8")
         (plan_r2 / "fixes.md").write_text("F1: 境界条件を追加\n", encoding="utf-8")
         run(PYTHON, "-I", "-S", "-B", self.runner, "prepare", plan_r2, "--cd", self.repo, cwd=self.repo, env=self.env)
@@ -284,10 +293,20 @@ class CodexReviewRunnerTests(unittest.TestCase):
         self.assertIn("materials/design.diff", plan_prompt)
         self.assertIn("案A: 修正版", (plan_r2 / "materials/design.md").read_text(encoding="utf-8"))
 
-        # 実装レビューの followup: 前回スナップショットからの修正差分が自動抽出される
+        # 前回の run.json と status.json の担当一覧が食い違う場合は followup 作成を拒否する
+        (plan / "status.json").write_text(json.dumps({"reviewers": ["opus"], "results": []}), encoding="utf-8")
+        mismatched_prev = run(
+            PYTHON, "-I", "-S", "-B", self.runner, "new-run", "--product", "codex", "review-plan", "plan-r2-bad",
+            "--followup", plan, cwd=self.repo, env=self.env, check=False,
+        )
+        self.assertEqual(mismatched_prev.returncode, 2)
+        self.assertIn("一致しません", mismatched_prev.stderr)
+
+        # 実装レビューの followup: --team 省略時は既定で root（Root 同モデルサブエージェント）になり record で記録できる
         first = self.prepare_diff("impl-1")
         (self.repo / "src/sample.py").write_text("value = 3\n", encoding="utf-8")
-        fix_run = self.new_run("review-changes", "impl-r1", "--followup", first, "--team", "astra")
+        fix_run = self.new_run("review-changes", "impl-r1", "--followup", first)
+        self.assertEqual(json.loads((fix_run / "run.json").read_text(encoding="utf-8"))["reviewers"], ["root"])
         (fix_run / "fixes.md").write_text("F1: value を 3 に修正\n", encoding="utf-8")
         run(PYTHON, "-I", "-S", "-B", self.runner, "prepare", fix_run, "--cd", self.repo, cwd=self.repo, env=self.env)
         fix_prompt = (fix_run / "prompt.md").read_text(encoding="utf-8")
@@ -296,6 +315,22 @@ class CodexReviewRunnerTests(unittest.TestCase):
         fix_patch = (fix_run / "materials/fix-diff.patch").read_text(encoding="utf-8")
         self.assertIn("-value = 2", fix_patch)
         self.assertIn("+value = 3", fix_patch)
+        rejected_run = self.review(fix_run, check=False)
+        self.assertEqual(rejected_run.returncode, 2)
+        self.assertIn("Root と同じモデル", rejected_run.stderr)
+        (fix_run / "root").mkdir(exist_ok=True)
+        (fix_run / "root/answer.md").write_text("root followup review\n", encoding="utf-8")
+        self.record(fix_run, "root", "--model", "gpt-6.2-astra")
+        fix_status = json.loads((fix_run / "status.json").read_text(encoding="utf-8"))
+        self.assertEqual(fix_status["status"], "completed")
+        self.assertEqual(fix_status["results"][0]["reviewer"], "root")
+        self.assertEqual(fix_status["results"][0]["model"], "gpt-6.2-astra")
+        self.assertEqual(fix_status["results"][0]["effective_effort"], "high")
+        (first / "astra").mkdir(exist_ok=True)
+        (first / "astra/answer.md").write_text("bad\n", encoding="utf-8")
+        rejected_model = self.record(first, "astra", "--model", "gpt-6.2-astra", check=False)
+        self.assertEqual(rejected_model.returncode, 2)
+        self.assertIn("--model", rejected_model.stderr)
 
     def test_non_codex_reviewers_also_require_root_effort_and_persist_results(self):
         self.env["FAKE_REVIEWERS"] = json.dumps({"review-changes": ["opus", "carbon"]})

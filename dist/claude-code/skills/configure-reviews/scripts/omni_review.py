@@ -64,13 +64,10 @@ def auto_configure(product: str) -> dict:
 
     outcomes: dict[str, tuple[str, str]] = {}
     if externals:
-        with ThreadPoolExecutor(max_workers=len(externals)) as pool:
-            futures = {name: pool.submit(review_providers.probe_login_state, name, product) for name in externals}
-            for name, future in futures.items():
-                try:
-                    outcomes[name] = future.result()
-                except Exception as error:
-                    outcomes[name] = ("indeterminate", str(error))
+        try:
+            outcomes = review_providers.probe_login_states(externals, product)
+        except Exception as error:
+            outcomes = {name: ("indeterminate", str(error)) for name in externals}
 
     existing = _existing_phases(product)
 
@@ -128,7 +125,7 @@ def _probe_prompt_text() -> str:
     raise ValueError("probe.md が見つかりません")
 
 
-def probe_reviewers(product: str, raw_effort: str | None) -> None:
+def probe_reviewers(product: str, raw_effort: str | None, root_model: str | None = None) -> None:
     effort = review_providers.resolve_requested_effort(product, raw_effort)
     if not effort:
         raise ValueError("現在の Root の推論レベルを --effort で指定してください")
@@ -191,7 +188,10 @@ def probe_reviewers(product: str, raw_effort: str | None) -> None:
                         "requested_effort": effort,
                         "reason": f"{agy_error}。`agy` を起動してログインとネットワーク接続を確認してください",
                     }
-            result = review_providers.invoke(name, prompt, effort, run, available, agy_error, product)
+            result = review_providers.invoke(
+                name, prompt, effort, run, available, agy_error, product,
+                root_model=root_model,
+            )
             if result["status"] == "completed":
                 if (run / name / "answer.md").read_text(encoding="utf-8").strip() != "OMNI_REVIEW_OK":
                     result.update(status="failed", error_kind="execution_error", reason="確認文への応答が一致しません")
@@ -215,6 +215,7 @@ def main() -> None:
         command.add_argument("--product", choices=PRODUCTS, help="対象製品（CLI 経由時は省略可）")
         if action == "probe":
             command.add_argument("--effort", help="現在の Root の推論レベル")
+            command.add_argument("--root-model", help="現在の Root モデル名（Antigravity で Gemini 以外が Root のときに指定）")
         if action == "save":
             command.add_argument("--team", nargs="+", help="設計用・差分用に共通の担当を一括指定する")
             command.add_argument("--plan", nargs="+", help="設計用の担当を指定する（--diff と併用）")
@@ -223,7 +224,7 @@ def main() -> None:
     product = resolve_product(args.product)
 
     if args.action == "probe":
-        probe_reviewers(product, args.effort)
+        probe_reviewers(product, args.effort, root_model=args.root_model)
         return
     if args.action == "reset":
         reset(product)

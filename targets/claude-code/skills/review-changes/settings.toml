@@ -1,4 +1,4 @@
 argument-hint = "[--team <担当> ...] [--base <ref> | --commit <sha> | --uncommitted] [補足]"
 allowed-tools = "Bash(python3 -I -S -B *review-changes/scripts/review.py*), Read, Grep, Glob, Write(//**/artifacts/review-changes/claude-code/**), Edit(//**/artifacts/review-changes/claude-code/**)"
 target_references = ["review-workflow.md", "reviewers.md"]
-agents = ["opus-reviewer.md"]
+agents = ["opus-reviewer.md", "followup-reviewer.md"]

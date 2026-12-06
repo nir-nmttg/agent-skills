@@ -118,14 +118,29 @@ class OmniSetup(unittest.TestCase):
         self.assertIn("比較対象の元の契約", (initial / "materials/reference/contract.md").read_text())
 
         self.config("claude-code", "save", "--plan", "astra", "--diff", "carbon", "astra")
-        followup = start("fix", "--followup", str(initial), "--team", "opus")
-        self.assertEqual(json.loads((followup / "run.json").read_text())["reviewers"], ["opus"])
+        rejected_team = subprocess.run(
+            [sys.executable, "-I", "-S", "-B", str(review),
+             "new-run", "--product", "claude-code", "review-changes", "fix-bad", "--followup", str(initial), "--team", "opus"],
+            cwd=project, env=env, capture_output=True, text=True,
+        )
+        self.assertEqual(rejected_team.returncode, 2)
+        self.assertIn("root", rejected_team.stderr)
+        followup = start("fix", "--followup", str(initial))
+        self.assertEqual(json.loads((followup / "run.json").read_text())["reviewers"], ["root"])
         source.write_text("修正後の内容\n")
         (followup / "fixes.md").write_text("F1: 指摘箇所を修正\n")
         run(sys.executable, "-I", "-S", "-B", str(review), "prepare", str(followup), "--cd", str(project))
         followup_prompt = (followup / "prompt.md").read_text()
         self.assertIn("# 実装の修正確認", followup_prompt)
         self.assertIn("修正後の内容", (followup / "materials/source/sample.txt").read_text())
+        (followup / "root").mkdir(exist_ok=True)
+        (followup / "root/answer.md").write_text("修正確認 OK\n", encoding="utf-8")
+        run(sys.executable, "-I", "-S", "-B", str(review), "record", str(followup), "root",
+            "--effort", "ultra", "--model", "claude-opus-5-5")
+        followup_status = json.loads((followup / "status.json").read_text())
+        self.assertEqual(followup_status["status"], "completed")
+        self.assertEqual(followup_status["results"][0]["model"], "claude-opus-5-5")
+        self.assertEqual(followup_status["results"][0]["effective_effort"], "max")
 
         configured = start("next")
         self.assertEqual(json.loads((configured / "run.json").read_text())["reviewers"], ["carbon", "astra"])
@@ -262,6 +277,14 @@ class OmniSetup(unittest.TestCase):
         self.assertEqual(rows["opus"]["status"], "completed")
         self.assertEqual(rows["opus"]["effective_effort"], "xhigh")
 
+        # Antigravity で Gemini Root（既定）は high→Carbon high、非 Gemini Root（Opus）は相対変換で high→Carbon medium
+        ag_gemini_high = {r["reviewer"]: r for r in map(json.loads, self.config(
+            "antigravity", "probe", "--effort", "high").splitlines())}
+        self.assertEqual(ag_gemini_high["carbon"]["effective_effort"], "high")
+        ag_opus_high = {r["reviewer"]: r for r in map(json.loads, self.config(
+            "antigravity", "probe", "--effort", "high", "--root-model", "claude-opus-5-5").splitlines())}
+        self.assertEqual(ag_opus_high["carbon"]["effective_effort"], "medium")
+
         ultra_rows = {r["reviewer"]: r for r in map(json.loads, self.config(
             "antigravity", "probe", "--effort", "ultra").splitlines())}
         self.assertEqual(ultra_rows["opus"]["requested_effort"], "ultra")
@@ -276,7 +299,7 @@ class OmniSetup(unittest.TestCase):
                 "claude-code", "probe", *auto_arg).splitlines())}
             self.assertEqual(claude_rows["opus"]["requested_effort"], "high")
             self.assertEqual(claude_rows["carbon"]["requested_effort"], "high")
-            self.assertEqual(claude_rows["carbon"]["effective_effort"], "high")
+            self.assertEqual(claude_rows["carbon"]["effective_effort"], "medium")
 
     def test_probe_distinguishes_not_installed_needs_login_and_execution_error(self):
         # 1) すべて未導入 → unavailable + error_kind=not_installed
@@ -344,7 +367,7 @@ class OmniSetup(unittest.TestCase):
             f"#!{sys.executable}\n"
             "import json, sys\n"
             "if sys.argv[1:] == ['models']:\n"
-            "    print('gemini-4-carbon-high')\n"
+            "    print('gemini-4-carbon-medium\\ngemini-4-carbon-high')\n"
             "    raise SystemExit(0)\n"
             "assert '--disable-slash-commands' in sys.argv, sys.argv\n"
             "assert '--mode' not in sys.argv, sys.argv\n"
@@ -368,7 +391,7 @@ class OmniSetup(unittest.TestCase):
             f"#!{sys.executable}\n"
             "import json, sys\n"
             "if sys.argv[1:] == ['models']:\n"
-            "    print('gemini-4-carbon-high')\n"
+            "    print('gemini-4-carbon-medium\\ngemini-4-carbon-high')\n"
             "    raise SystemExit(0)\n"
             "model = sys.argv[sys.argv.index('--model') + 1]\n"
             "print(json.dumps({'event': 'init', 'init': {'model': model}}))\n"

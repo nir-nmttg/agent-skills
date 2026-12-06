@@ -1,6 +1,7 @@
 agents/delegate-checker.md
 agents/delegate-explorer.md
 agents/delegate-implementer.md
+agents/followup-reviewer.md
 rules/agent-skills.md
 skills/align-architecture/SKILL.md
 skills/align-architecture/references/refactoring.md

@@ -10,7 +10,8 @@ agent-skills review new-run review-changes <slug> [--team <担当>]
 
 ```bash
 agent-skills review prepare <実行フォルダ> [--cd <dir>] [--base <ref> | --commit <sha> | --uncommitted] [--path <相対パス>] [--reference <参照ファイル>]
-agent-skills review run <実行フォルダ> [--only <担当>] --effort <Rootの推論レベル>
+agent-skills review run <実行フォルダ> [--only <担当>] --effort <Rootの推論レベル> [--root-model <Rootのモデル名>] [--timeout <秒>]
+agent-skills review record <実行フォルダ> root --effort <Rootの推論レベル> [--model <Rootのモデル名>]
 ```
 
-`run` の前に、選んだ担当へ共有する範囲を `prompt.md` で確認する。全担当に Root の推論レベルを渡す（上限を超える場合は対象モデルの上限で実行される）。[起動・記録と再レビュー](references/review-workflow.md)・[担当と経路](references/reviewers.md) を参照する。
+`run` の前に、選んだ担当へ共有する範囲を `prompt.md` で確認する。全担当に Root の推論レベルを渡し、Gemini 以外が Root の場合は `--root-model` も渡す（修正箇所の再レビューは `followup-reviewer` で実行し `record` で記録する）。[起動・記録と再レビュー](references/review-workflow.md)・[担当と経路](references/reviewers.md) を参照する。

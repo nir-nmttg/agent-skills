@@ -5,7 +5,7 @@
 # 使い方: scripts/check-descriptions.sh
 #   - 1 行に「種類（auto / manual / agent） 文字数/上限 名前」を出力する
 #   - 上限: 自動で使う・確認されるスキルは 200 文字、明示的に呼び出すスキルとサブエージェント（Claude・Codex・Antigravity）は 120 文字
-#   - サブエージェント（dist/claude-code/agents/*.md・dist/codex/agents/*.toml・dist/antigravity/agents/*.md）は、name とファイル名の一致と、model（Claude・Codex はフルのモデル ID、Antigravity はモデルティア）も確かめる
+#   - サブエージェント（dist/claude-code/agents/*.md・dist/codex/agents/*.toml・dist/antigravity/agents/*.md）は、name とファイル名の一致と、model（Claude・Codex はフルのモデル ID、再レビュー専用の followup-reviewer のみ親継承を許可。Antigravity はモデルティア）も確かめる
 #   - Codex の agents/openai.yaml に short_description・default_prompt がないか、display_name があれば指摘する
 #   - 上限超え、サブエージェントの name・model 不正、または openai.yaml の指摘があれば終了コード 1
 set -euo pipefail
@@ -94,7 +94,12 @@ for f in "$repo_root"/dist/claude-code/agents/*.md; do
     mark+="  ← name（${agent_name:-なし}）がファイル名と違う"
     over=1
   fi
-  if [[ ! "$model" =~ ^claude-[a-z0-9-]+$ ]]; then
+  if [[ "$file_name" == "followup-reviewer" ]]; then
+    if [[ "$model" != "inherit" ]]; then
+      mark+="  ← followup-reviewer の model は inherit にしてください（${model:-なし}）"
+      over=1
+    fi
+  elif [[ ! "$model" =~ ^claude-[a-z0-9-]+$ ]]; then
     mark+="  ← model がフルのモデル ID ではない（${model:-なし}）"
     over=1
   fi
@@ -104,11 +109,16 @@ codex_agent_context=0
 for f in "$repo_root"/dist/codex/agents/*.toml; do
   [[ -f "$f" ]] || continue
   file_name=$(basename "$f" .toml)
-  IFS=$'\t' read -r agent_name model desc < <(python3 -c '
+  {
+    IFS= read -r agent_name
+    IFS= read -r model
+    IFS= read -r desc
+  } < <(python3 -c '
 import sys, tomllib
 with open(sys.argv[1], "rb") as stream:
     data = tomllib.load(stream)
-print("\t".join(str(data.get(k, "")).replace("\t", " ").replace("\n", " ") for k in ("name", "model", "description")))
+for k in ("name", "model", "description"):
+    print(str(data.get(k, "")).replace("\r", " ").replace("\n", " "))
 ' "$f")
   codex_agent_context=$((codex_agent_context + ${#desc}))
   mark=""
@@ -120,7 +130,12 @@ print("\t".join(str(data.get(k, "")).replace("\t", " ").replace("\n", " ") for k
     mark+="  ← name（${agent_name:-なし}）がファイル名と違う"
     over=1
   fi
-  if [[ ! "$model" =~ ^gpt-[a-z0-9.-]+$ ]]; then
+  if [[ "$file_name" == "followup-reviewer" ]]; then
+    if [[ -n "$model" ]]; then
+      mark+="  ← followup-reviewer の model は未設定（親継承）にしてください（${model}）"
+      over=1
+    fi
+  elif [[ ! "$model" =~ ^gpt-[a-z0-9.-]+$ ]]; then
     mark+="  ← model がフルのモデル ID ではない（${model:-なし}）"
     over=1
   fi

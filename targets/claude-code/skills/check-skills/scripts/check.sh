@@ -277,10 +277,9 @@ skill_needs() {
     review-plan | review-changes | review-architecture)
       selected=$(selected_reviewers_for "$1")
       case $1 in
-        review-plan) needs="python3" ;;
-        *) needs="python3 git" ;;
+        review-plan) needs="python3 agents-link" ;;
+        *) needs="python3 git agents-link" ;;
       esac
-      case " $selected " in *" opus "*) needs+=" agents-link" ;; esac
       has_codex_reviewer "$selected" && needs+=" codex codex-login"
       [[ -n $selected ]] || needs+=" review-settings"
       echo "$needs" ;;

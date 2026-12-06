@@ -1,3 +1,4 @@
+agents/followup-reviewer.md
 agents/haiku-checker.md
 agents/haiku-explorer.md
 agents/haiku-implementer.md
