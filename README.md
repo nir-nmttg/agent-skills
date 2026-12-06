@@ -161,7 +161,7 @@ bash scripts/update-skills.sh --all
 | Google AI Ultra の個人アカウントでログイン済みの [`agy`](https://antigravity.google/docs/getting-started)（`--disable-slash-commands` は v1.1.9 以降、`/skills` 確認・Orchestrator 設定は v1.5.14 以降、現行動作は v1.5.24 で確認） | Antigravity の Neon・Hydrogen・Carbon の利用 |
 | Fable・Opus を利用できる Claude Code | Claude Code の通常レビュー |
 | `perl`・`jq` | Claude Code の Haiku への実装委任（`guard.sh`・`locked.sh`） |
-| Git と Python 3.9 以降 | 3 製品のレビュー、実装・確認の委任、一括整備 |
+| Git と Python 3.9 以降（macOS のサンドボックス環境では Apple xcrun シムを避けるため Homebrew 版 `git` を推奨） | 3 製品のレビュー、実装・確認の委任、一括整備 |
 | メインセッションが auto モードであること | Claude Code で実装を Haiku に委任するとき |
 
 #### スキル固有の前提

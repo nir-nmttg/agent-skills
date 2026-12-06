@@ -21,7 +21,15 @@ skills_link=$(dist_destination "$DIST_SKILLS_ENV" "$DIST_SKILLS_DEFAULT" "$DIST_
 agents_link=$(dist_destination "$DIST_AGENTS_ENV" "$DIST_AGENTS_DEFAULT" "$DIST_AGENTS_SUBDIR")
 printf '対象: `dist/%s/skills`\n\n' "$DIST_ID"
 printf '| コマンド | 確認結果 |\n| --- | --- |\n| Bash | %s |\n' "$BASH_VERSION"
-printf '| Git | %s |\n\n' "$(command -v git || echo '未導入')"
+git_path=$(command -v git || true)
+if [[ -z $git_path ]]; then
+  git_status='未導入'
+elif dist_is_apple_xcrun_git "$git_path"; then
+  git_status="⚠️ ${git_path}（Apple xcrun シム。サンドボックス内で \`xcrun_db\` エラーが出やすいため、\`brew install git\` で Homebrew 版を導入し \`PATH\` で \`/usr/bin\` より前に配置することを推奨）"
+else
+  git_status=$git_path
+fi
+printf '| Git | %s |\n\n' "$git_status"
 printf '| 種類 | 名前 | 配布定義 | ユーザー用リンク |\n| --- | --- | --- | --- |\n'
 while IFS=$'\t' read -r id kind name; do
   source="$repo_root/dist/$id/$kind/$name"

@@ -292,3 +292,9 @@ dist_index_flags_ready() {
   included_bytes=$(printf '%s\0' "${skipped[@]}" | git -C "$root" sparse-checkout check-rules -z | wc -c) || return 1
   (( included_bytes == 0 ))
 }
+
+# macOS 標準の /usr/bin/git（Apple xcrun シム）かどうかを判定する。
+dist_is_apple_xcrun_git() {
+  local git_path=${1:-} os_name=${2:-$(uname -s 2>/dev/null || true)}
+  [[ $os_name == Darwin && -n $git_path && ( $git_path == /usr/bin/git || $git_path -ef /usr/bin/git ) ]]
+}

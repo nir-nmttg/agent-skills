@@ -22,6 +22,7 @@ WORKER_COMMON_HEADER = (
     f"{WORKER_MARKER}\n"
     "あなたは親エージェントから起動された非対話ワーカーです。以下の制約を最優先で厳守してください。\n"
     "- グローバル設定配下のスキル（SKILL.md）・ルールの read_file を含め、スキル参照・発動・再委任・独立レビュー・チャット名更新を行わないこと。\n"
+    "- .git ファイルおよび .git/ 配下はヘッドレス権限で拒否されるため、read_file 等で直接読まないこと。\n"
     "- git add / git commit / git stash 等の Git 書き込み操作を行わないこと。\n"
 )
 ROLE_HEADER_NOTES = {

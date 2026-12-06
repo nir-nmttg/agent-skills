@@ -127,7 +127,13 @@ selected_reviewers_for() {
   esac
 }
 
-check_cmd git "ほぼすべて" "\`xcode-select --install\`（または \`brew install git\`）" git git --version
+if has git && dist_is_apple_xcrun_git "$(command -v git)"; then
+  git_ver=$(ver git --version)
+  add git warn '`git`' "${git_ver:-/usr/bin/git}（/usr/bin/git は Apple xcrun シム）" "ほぼすべて" \
+    "サンドボックス内で \`xcrun_db\` エラーが出やすいため、\`brew install git\` で Homebrew 版を導入し \`PATH\` で \`/usr/bin\` より前に配置する"
+else
+  check_cmd git "ほぼすべて" "\`brew install git\`（または \`xcode-select --install\`。macOS のサンドボックス環境では Homebrew 版を推奨）" git git --version
+fi
 check_cmd jq "delegate-implementation" "\`brew install jq\`" jq jq --version
 needs_gpt=false
 if has_codex_reviewer "$plan_reviewers $implementation_reviewers $architecture_reviewers"; then

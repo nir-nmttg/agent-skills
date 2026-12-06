@@ -630,6 +630,9 @@ raise SystemExit(int(os.environ.get("FAKE_EXIT", "0")))
             run_hydrogen.format_denied_actions(sample_denied),
             review_providers._format_denied_actions(sample_denied),
         )
+        for role in ("explore", "verify", "implement"):
+            header = run_hydrogen.build_worker_header(role)
+            self.assertIn(".git ファイルおよび .git/ 配下はヘッドレス権限で拒否されるため、read_file 等で直接読まないこと。", header)
 
     def make_repo(self, parent):
         repo = parent / "project"
