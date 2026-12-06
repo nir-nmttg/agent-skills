@@ -115,16 +115,16 @@ flowchart TD
 <details>
 <summary>推論レベルとタイムアウトの決まり方</summary>
 
-レビューの推論レベルは、Root の系統と推論レベルを共通の内部ティア（`T1`〜`T6`）へ変換したうえで [scripts/review_providers.py](scripts/review_providers.py) の対応表から各担当ごとに決める（上限超過時は上限へ丸め、外部 CLI のタイムアウトは内部ティアごとに一律）。
+レビューの推論レベルは、Root の推論レベルを全系統共通で内部ティア（`T1`〜`T6`）へ変換したうえで [scripts/review_providers.py](scripts/review_providers.py) の対応表から各担当ごとに決める（対応表の上限を超える場合は上限へ丸め、Carbon は `agy models` 欠損時に利用可能な既知モデルがあれば上位優先で代替する。外部 CLI のタイムアウトは内部ティアごとに一律。Gemini Root 列の `—` は Gemini 4 での未提供を表す）。
 
 | 内部ティア | Codex・Claude Root | Gemini Root | Carbon | Fable・Opus | Astra | 外部 CLI タイムアウト |
 | :---: | :---: | :---: | :---: | :---: | :---: | :---: |
-| `T1` | `low` | — | `low` | `low` | `low` | 5 分 |
-| `T2` | `medium` | `low` | `medium` | `medium` | `medium` | 10 分 |
-| `T3` | `high` | `medium` | `medium` | `high` | `high` | 15 分 |
-| `T4` | `xhigh` | `high` / `xhigh` | `high` | `xhigh` | `xhigh` | 20 分 |
-| `T5` | `max` | `max` | `high` | `max` | `max` | 30 分 |
-| `T6` | `ultra` | `ultra` | `high` | `max` | `ultra` | 30 分 |
+| `T1` | `low` | `low` | `low` | `low` | `low` | 5 分 |
+| `T2` | `medium` | `medium` | `medium` | `medium` | `medium` | 10 分 |
+| `T3` | `high` | `high` | `medium` | `high` | `high` | 15 分 |
+| `T4` | `xhigh` | `xhigh` | `high` | `xhigh` | `xhigh` | 20 分 |
+| `T5` | `max` | — | `high` | `max` | `max` | 30 分 |
+| `T6` | `ultra` | — | `high` | `max` | `ultra` | 30 分 |
 
 委任サブエージェントおよび再レビュー（`followup-reviewer`）の方針は [targets/agent-policies.toml](targets/agent-policies.toml) を正とする。
 
