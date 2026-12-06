@@ -307,15 +307,15 @@ class OmniSetup(unittest.TestCase):
                     self.assertEqual(rows[claude_name]["status"], "completed")
                     self.assertEqual(rows[claude_name]["model"], expected_model)
                     self.assertEqual(rows[claude_name]["root_family"], "gemini")
-                    self.assertEqual(rows[claude_name]["effort_tier"], "T4")
+                    self.assertEqual(rows[claude_name]["effort_tier"], "T3")
                     self.assertEqual(rows[claude_name]["requested_effort"], "high")
-                    self.assertEqual(rows[claude_name]["effective_effort"], "xhigh")
+                    self.assertEqual(rows[claude_name]["effective_effort"], "high")
                 self.assertEqual(rows["astra"]["provider"], "codex")
                 self.assertEqual(rows["astra"]["root_family"], "gemini")
-                self.assertEqual(rows["astra"]["effort_tier"], "T4")
-                self.assertEqual(rows["carbon"]["model"], "gemini-4-carbon-high")
+                self.assertEqual(rows["astra"]["effort_tier"], "T3")
+                self.assertEqual(rows["carbon"]["model"], "gemini-4-carbon-medium")
                 self.assertEqual(rows["carbon"]["root_family"], "gemini")
-                self.assertEqual(rows["carbon"]["effort_tier"], "T4")
+                self.assertEqual(rows["carbon"]["effort_tier"], "T3")
             self.assertEqual(rows["carbon"]["phases"], ["plan", "diff"])
             self.assertEqual(rows["fable"]["phases"], ["plan"])
             self.assertEqual(rows["opus"]["phases"], ["diff"])
@@ -369,14 +369,14 @@ class OmniSetup(unittest.TestCase):
         self.assertEqual(rows["opus"]["status"], "completed")
         self.assertEqual(rows["opus"]["effective_effort"], "xhigh")
 
-        # Antigravity で Gemini Root（既定）は high→Carbon high / Fable・Opus xhigh、非 Gemini Root（Opus）は相対変換で high→Carbon medium / Fable・Opus high
+        # Antigravity で Gemini Root（既定）・非 Gemini Root（Opus）とも共通 1:1 入力ティア（high→T3: Carbon medium / Fable・Opus high）
         ag_gemini_high = {r["reviewer"]: r for r in map(json.loads, self.config(
             "antigravity", "probe", "--effort", "high").splitlines())}
-        self.assertEqual(ag_gemini_high["carbon"]["effective_effort"], "high")
-        self.assertEqual(ag_gemini_high["fable"]["effective_effort"], "xhigh")
-        self.assertEqual(ag_gemini_high["opus"]["effective_effort"], "xhigh")
+        self.assertEqual(ag_gemini_high["carbon"]["effective_effort"], "medium")
+        self.assertEqual(ag_gemini_high["fable"]["effective_effort"], "high")
+        self.assertEqual(ag_gemini_high["opus"]["effective_effort"], "high")
         self.assertEqual(ag_gemini_high["carbon"]["root_family"], "gemini")
-        self.assertEqual(ag_gemini_high["carbon"]["effort_tier"], "T4")
+        self.assertEqual(ag_gemini_high["carbon"]["effort_tier"], "T3")
         ag_opus_high = {r["reviewer"]: r for r in map(json.loads, self.config(
             "antigravity", "probe", "--effort", "high", "--root-model", "claude-opus-5-5").splitlines())}
         self.assertEqual(ag_opus_high["carbon"]["effective_effort"], "medium")
@@ -411,7 +411,7 @@ class OmniSetup(unittest.TestCase):
             "antigravity", "probe", "--effort", "high").splitlines())}
         self.assertEqual(set(not_installed), {"carbon", "fable", "opus", "astra"})
         for name, expected_model in (
-            ("carbon", "gemini-4-carbon-high"),
+            ("carbon", "gemini-4-carbon-medium"),
             ("fable", "claude-fable-5-2"),
             ("opus", "claude-opus-5-5"),
             ("astra", "gpt-6.2-astra"),
@@ -420,7 +420,7 @@ class OmniSetup(unittest.TestCase):
             self.assertEqual(not_installed[name]["error_kind"], "not_installed")
             self.assertEqual(not_installed[name]["model"], expected_model)
             self.assertEqual(not_installed[name]["root_family"], "gemini")
-            self.assertEqual(not_installed[name]["effort_tier"], "T4")
+            self.assertEqual(not_installed[name]["effort_tier"], "T3")
             self.assertNotIn("effective_effort", not_installed[name])
             self.assertNotIn("root_model", not_installed[name])
             self.assertNotIn("login_command", not_installed[name])
@@ -463,14 +463,14 @@ class OmniSetup(unittest.TestCase):
             ("fable", "claude auth login", "claude-fable-5-2"),
             ("opus", "claude auth login", "claude-opus-5-5"),
             ("astra", "codex login", "gpt-6.2-astra"),
-            ("carbon", "agy", "gemini-4-carbon-high"),
+            ("carbon", "agy", "gemini-4-carbon-medium"),
         ):
             self.assertEqual(unlogged[name]["status"], "needs_login")
             self.assertEqual(unlogged[name]["error_kind"], "needs_login")
             self.assertEqual(unlogged[name]["login_command"], cmd)
             self.assertEqual(unlogged[name]["model"], expected_model)
             self.assertEqual(unlogged[name]["root_family"], "gemini")
-            self.assertEqual(unlogged[name]["effort_tier"], "T4")
+            self.assertEqual(unlogged[name]["effort_tier"], "T3")
             self.assertNotIn("effective_effort", unlogged[name])
             self.assertIn(cmd, unlogged[name]["reason"])
         unlogged_opus = {r["reviewer"]: r for r in map(json.loads, self.config(

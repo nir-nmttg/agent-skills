@@ -94,14 +94,7 @@ _STANDARD_INPUT_TIERS: dict[str, str] = {
 INPUT_EFFORT_TIERS: dict[str, dict[str, str]] = {
     "codex": _STANDARD_INPUT_TIERS,
     "claude": _STANDARD_INPUT_TIERS,
-    "gemini": {
-        "low": "T2",
-        "medium": "T3",
-        "high": "T4",
-        "xhigh": "T4",
-        "max": "T5",
-        "ultra": "T6",
-    },
+    "gemini": _STANDARD_INPUT_TIERS,
 }
 
 _FABLE_MODEL = "claude-fable-5-2"
