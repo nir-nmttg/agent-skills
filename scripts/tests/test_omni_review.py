@@ -41,30 +41,85 @@ class OmniSetup(unittest.TestCase):
 
     def test_persist_change_cancel_and_reset_for_one_product(self):
         for product, team in (("codex", (["astra"], ["astra"])), ("antigravity", (["carbon"], ["carbon"])),
-                              ("claude-code", (["opus"], ["opus"]))):
+                              ("claude-code", (["fable"], ["opus"]))):
             cfg = json.loads(self.config(product, "show"))
             self.assertEqual((cfg["plan"], cfg["diff"]), team)
-        self.config("codex", "save", "--plan", "astra", "opus", "--diff", "astra", "carbon")
+        self.config("codex", "save", "--plan", "astra", "fable", "--diff", "astra", "carbon")
         cfg = json.loads(self.config("codex", "show"))
-        self.assertEqual(cfg["plan"], ["astra", "opus"])
+        self.assertEqual(cfg["plan"], ["astra", "fable"])
         self.assertEqual(cfg["diff"], ["astra", "carbon"])
-        # --team で設計用・差分用を一括設定でき、--plan/--diff との併用や片側欠落はエラー
+        # --team で両フェーズ共通の担当を一括設定でき、片フェーズ専用担当・--plan/--diff 併用・片側欠落はエラー
         self.config("codex", "save", "--team", "astra", "carbon")
         self.assertEqual(json.loads(self.config("codex", "show")), {"version": 1, "plan": ["astra", "carbon"], "diff": ["astra", "carbon"]})
+        for product, team_args in (
+            ("codex", ("astra", "opus")),
+            ("codex", ("astra", "fable")),
+            ("claude-code", ("fable",)),
+            ("claude-code", ("opus",)),
+            ("antigravity", ("carbon", "fable")),
+        ):
+            entry = ROOT / "dist" / product / "skills" / NAME / "scripts/omni_review.py"
+            bad_team = subprocess.run(
+                [sys.executable, "-I", "-S", "-B", entry, "save", "--product", product, "--team", *team_args],
+                env=self.env, cwd=self.work, text=True, capture_output=True,
+            )
+            self.assertNotEqual(bad_team.returncode, 0)
+            self.assertIn("--plan", bad_team.stderr)
+            self.assertIn("--diff", bad_team.stderr)
         self.config("codex", "save", "--team", "astra", "--plan", "astra", ok=False)
         self.config("codex", "save", "--plan", "astra", ok=False)
         self.config("codex", "save", "--plan", "astra", "--diff", "unknown", ok=False)
-        for retired in ("fable", "sol", "neon", "terra"):
+        # フェーズ違い（plan に opus、diff に fable）は全製品で拒否される
+        for product, default_plan, default_diff in (
+            ("codex", "astra", "astra"),
+            ("antigravity", "carbon", "carbon"),
+            ("claude-code", "fable", "opus"),
+        ):
+            self.config(product, "save", "--plan", "opus", "--diff", default_diff, ok=False)
+            self.config(product, "save", "--plan", default_plan, "--diff", "fable", ok=False)
+        for retired in ("sol", "neon", "terra"):
             self.config("codex", "save", "--plan", retired, "--diff", "astra", ok=False)
             self.config("antigravity", "save", "--plan", "carbon", "--diff", retired, ok=False)
             self.config("claude-code", "save", "--plan", retired, "--diff", "opus", ok=False)
         self.assertEqual(json.loads(self.config("codex", "show"))["diff"], ["astra", "carbon"])
-        self.assertEqual(json.loads(self.config("claude-code", "show"))["plan"], ["opus"])
+        self.assertEqual(json.loads(self.config("claude-code", "show"))["plan"], ["fable"])
         path = self.root / "config/agent-skills/reviews/codex.json"
+        # 旧設定（plan に opus が残存）は show と review-plan ではエラーになるが、差分レビュー（review-changes / review-architecture）は止めない
+        claude_cfg_path = self.root / "config/agent-skills/reviews/claude-code.json"
+        claude_cfg_path.parent.mkdir(parents=True, exist_ok=True)
+        claude_cfg_path.write_text(json.dumps({"version": 1, "plan": ["opus"], "diff": ["opus", "carbon"]}), encoding="utf-8")
+        show_err = subprocess.run(
+            [sys.executable, "-I", "-S", "-B", ROOT / "dist/claude-code/skills" / NAME / "scripts/omni_review.py",
+             "show", "--product", "claude-code"],
+            env=self.env, cwd=self.work, text=True, capture_output=True,
+        )
+        self.assertNotEqual(show_err.returncode, 0)
+        self.assertIn("scripts/link-skills.sh", show_err.stderr)
+        diff_check = subprocess.run(
+            [sys.executable, "-I", "-S", "-B", "-c",
+             "import json, sys; sys.path.insert(0, sys.argv[1]); import review_config; "
+             "print(json.dumps([review_config.reviewers('claude-code', 'review-changes'), "
+             "review_config.reviewers('claude-code', 'review-architecture')]))",
+             str(ROOT / "dist/claude-code/skills/review-changes/scripts")],
+            env=self.env, cwd=self.work, text=True, capture_output=True,
+        )
+        self.assertEqual(diff_check.returncode, 0, diff_check.stderr)
+        self.assertEqual(json.loads(diff_check.stdout), [["opus", "carbon"], ["opus", "carbon"]])
+        plan_check = subprocess.run(
+            [sys.executable, "-I", "-S", "-B", "-c",
+             "import sys; sys.path.insert(0, sys.argv[1]); import review_config; "
+             "review_config.reviewers('claude-code', 'review-plan')",
+             str(ROOT / "dist/claude-code/skills/review-plan/scripts")],
+            env=self.env, cwd=self.work, text=True, capture_output=True,
+        )
+        self.assertNotEqual(plan_check.returncode, 0)
+        self.assertIn("scripts/link-skills.sh", plan_check.stderr)
+        self.config("claude-code", "reset")
         # 廃止担当が片方に残った旧設定はエラーになり、そのまま save で復旧できる
         path.write_text(json.dumps({"version": 1, "plan": ["astra"], "diff": ["sol"]}), encoding="utf-8")
         self.config("codex", "show", ok=False)
-        self.config("codex", "save", "--plan", "astra", "--diff", "astra", "opus")
+        self.config("codex", "save", "--plan", "astra", "fable", "--diff", "astra", "opus")
+        self.assertEqual(json.loads(self.config("codex", "show"))["plan"], ["astra", "fable"])
         self.assertEqual(json.loads(self.config("codex", "show"))["diff"], ["astra", "opus"])
         path.write_text("{")
         self.config("codex", "show", ok=False)
@@ -171,7 +226,7 @@ class OmniSetup(unittest.TestCase):
         run("git", "-c", "user.name=test", "-c", "user.email=test@example.invalid",
             "-c", "commit.gpgSign=false", "commit", "--allow-empty", "-qm", "base")
         (project / "a.py").write_text("x = 1\n")
-        self.config("claude-code", "save", "--plan", "opus", "--diff", "opus", "astra")
+        self.config("claude-code", "save", "--plan", "fable", "--diff", "opus", "astra")
         folder = Path(run(sys.executable, "-I", "-S", "-B", str(review),
                           "new-run", "--product", "claude-code", "review-changes", "mixed").strip())
         self.addCleanup(lambda p=folder: shutil.rmtree(p, ignore_errors=True))
@@ -209,23 +264,24 @@ class OmniSetup(unittest.TestCase):
         for product in ("claude-code", "codex", "antigravity"):
             rows = {r["reviewer"]: r for r in map(json.loads, self.config(
                 product, "probe", "--effort", "high").splitlines())}
-            for retired in ("fable", "sol", "neon", "terra"):
+            for retired in ("sol", "neon", "terra"):
                 self.assertNotIn(retired, rows)
             if product == "claude-code":
-                self.assertEqual(set(rows), {"opus", "astra", "carbon"})
-                self.assertEqual(rows["opus"]["status"], "needs_agent")
-                self.assertEqual(rows["opus"]["model"], "claude-opus-5-5")
-                self.assertEqual(rows["opus"]["root_family"], "claude")
-                self.assertEqual(rows["opus"]["effort_tier"], "T3")
-                self.assertEqual(rows["opus"]["requested_effort"], "high")
-                self.assertEqual(rows["opus"]["effective_effort"], "high")
-                self.assertNotIn("root_model", rows["opus"])
+                self.assertEqual(set(rows), {"fable", "opus", "astra", "carbon"})
+                for native_name, expected_model in (("fable", "claude-fable-5-2"), ("opus", "claude-opus-5-5")):
+                    self.assertEqual(rows[native_name]["status"], "needs_agent")
+                    self.assertEqual(rows[native_name]["model"], expected_model)
+                    self.assertEqual(rows[native_name]["root_family"], "claude")
+                    self.assertEqual(rows[native_name]["effort_tier"], "T3")
+                    self.assertEqual(rows[native_name]["requested_effort"], "high")
+                    self.assertEqual(rows[native_name]["effective_effort"], "high")
+                    self.assertNotIn("root_model", rows[native_name])
                 self.assertEqual(rows["astra"]["provider"], "codex")
                 self.assertEqual(rows["carbon"]["model"], "gemini-4-carbon-medium")
                 self.assertEqual(rows["carbon"]["root_family"], "claude")
                 self.assertEqual(rows["carbon"]["effort_tier"], "T3")
             elif product == "codex":
-                self.assertEqual(set(rows), {"astra", "opus", "carbon"})
+                self.assertEqual(set(rows), {"astra", "fable", "opus", "carbon"})
                 self.assertEqual(rows["astra"]["provider"], "agent")
                 self.assertEqual(rows["astra"]["status"], "needs_agent")
                 self.assertEqual(rows["astra"]["model"], "gpt-6.2-astra")
@@ -233,23 +289,27 @@ class OmniSetup(unittest.TestCase):
                 self.assertEqual(rows["astra"]["effort_tier"], "T3")
                 self.assertEqual(rows["astra"]["requested_effort"], "high")
                 self.assertEqual(rows["astra"]["effective_effort"], "high")
-                self.assertEqual(rows["opus"]["provider"], "claude")
-                self.assertEqual(rows["opus"]["status"], "completed")
-                self.assertEqual(rows["opus"]["root_family"], "codex")
-                self.assertEqual(rows["opus"]["effort_tier"], "T3")
-                self.assertEqual(rows["opus"]["requested_effort"], "high")
-                self.assertEqual(rows["opus"]["effective_effort"], "high")
+                for claude_name, expected_model in (("fable", "claude-fable-5-2"), ("opus", "claude-opus-5-5")):
+                    self.assertEqual(rows[claude_name]["provider"], "claude")
+                    self.assertEqual(rows[claude_name]["status"], "completed")
+                    self.assertEqual(rows[claude_name]["model"], expected_model)
+                    self.assertEqual(rows[claude_name]["root_family"], "codex")
+                    self.assertEqual(rows[claude_name]["effort_tier"], "T3")
+                    self.assertEqual(rows[claude_name]["requested_effort"], "high")
+                    self.assertEqual(rows[claude_name]["effective_effort"], "high")
                 self.assertEqual(rows["carbon"]["model"], "gemini-4-carbon-medium")
                 self.assertEqual(rows["carbon"]["root_family"], "codex")
                 self.assertEqual(rows["carbon"]["effort_tier"], "T3")
             else:
-                self.assertEqual(set(rows), {"carbon", "astra", "opus"})
-                self.assertEqual(rows["opus"]["provider"], "claude")
-                self.assertEqual(rows["opus"]["status"], "completed")
-                self.assertEqual(rows["opus"]["root_family"], "gemini")
-                self.assertEqual(rows["opus"]["effort_tier"], "T4")
-                self.assertEqual(rows["opus"]["requested_effort"], "high")
-                self.assertEqual(rows["opus"]["effective_effort"], "xhigh")
+                self.assertEqual(set(rows), {"carbon", "astra", "fable", "opus"})
+                for claude_name, expected_model in (("fable", "claude-fable-5-2"), ("opus", "claude-opus-5-5")):
+                    self.assertEqual(rows[claude_name]["provider"], "claude")
+                    self.assertEqual(rows[claude_name]["status"], "completed")
+                    self.assertEqual(rows[claude_name]["model"], expected_model)
+                    self.assertEqual(rows[claude_name]["root_family"], "gemini")
+                    self.assertEqual(rows[claude_name]["effort_tier"], "T4")
+                    self.assertEqual(rows[claude_name]["requested_effort"], "high")
+                    self.assertEqual(rows[claude_name]["effective_effort"], "xhigh")
                 self.assertEqual(rows["astra"]["provider"], "codex")
                 self.assertEqual(rows["astra"]["root_family"], "gemini")
                 self.assertEqual(rows["astra"]["effort_tier"], "T4")
@@ -257,7 +317,8 @@ class OmniSetup(unittest.TestCase):
                 self.assertEqual(rows["carbon"]["root_family"], "gemini")
                 self.assertEqual(rows["carbon"]["effort_tier"], "T4")
             self.assertEqual(rows["carbon"]["phases"], ["plan", "diff"])
-            self.assertEqual(rows["opus"]["phases"], ["plan", "diff"])
+            self.assertEqual(rows["fable"]["phases"], ["plan"])
+            self.assertEqual(rows["opus"]["phases"], ["diff"])
             self.assertEqual(rows["astra"]["phases"], ["plan", "diff"])
             self.assertEqual(rows["carbon"]["status"], "unavailable")
         self.env["FAKE_CLAUDE_INVALID"] = "1"
@@ -265,6 +326,7 @@ class OmniSetup(unittest.TestCase):
             for product in ("codex", "antigravity"):
                 invalid_rows = {r["reviewer"]: r for r in map(json.loads, self.config(
                     product, "probe", "--effort", "high").splitlines())}
+                self.assertEqual(invalid_rows["fable"]["status"], "failed")
                 self.assertEqual(invalid_rows["opus"]["status"], "failed")
         finally:
             self.env.pop("FAKE_CLAUDE_INVALID", None)
@@ -300,20 +362,25 @@ class OmniSetup(unittest.TestCase):
         self.assertEqual(rows["carbon"]["model"], "gemini-4-carbon-high")
         self.assertEqual(rows["carbon"]["requested_effort"], "xhigh")
         self.assertEqual(rows["carbon"]["effective_effort"], "high")
+        self.assertEqual(rows["fable"]["provider"], "claude")
+        self.assertEqual(rows["fable"]["status"], "completed")
+        self.assertEqual(rows["fable"]["effective_effort"], "xhigh")
         self.assertEqual(rows["opus"]["provider"], "claude")
         self.assertEqual(rows["opus"]["status"], "completed")
         self.assertEqual(rows["opus"]["effective_effort"], "xhigh")
 
-        # Antigravity で Gemini Root（既定）は high→Carbon high / Opus xhigh、非 Gemini Root（Opus）は相対変換で high→Carbon medium / Opus high
+        # Antigravity で Gemini Root（既定）は high→Carbon high / Fable・Opus xhigh、非 Gemini Root（Opus）は相対変換で high→Carbon medium / Fable・Opus high
         ag_gemini_high = {r["reviewer"]: r for r in map(json.loads, self.config(
             "antigravity", "probe", "--effort", "high").splitlines())}
         self.assertEqual(ag_gemini_high["carbon"]["effective_effort"], "high")
+        self.assertEqual(ag_gemini_high["fable"]["effective_effort"], "xhigh")
         self.assertEqual(ag_gemini_high["opus"]["effective_effort"], "xhigh")
         self.assertEqual(ag_gemini_high["carbon"]["root_family"], "gemini")
         self.assertEqual(ag_gemini_high["carbon"]["effort_tier"], "T4")
         ag_opus_high = {r["reviewer"]: r for r in map(json.loads, self.config(
             "antigravity", "probe", "--effort", "high", "--root-model", "claude-opus-5-5").splitlines())}
         self.assertEqual(ag_opus_high["carbon"]["effective_effort"], "medium")
+        self.assertEqual(ag_opus_high["fable"]["effective_effort"], "high")
         self.assertEqual(ag_opus_high["opus"]["effective_effort"], "high")
         self.assertEqual(ag_opus_high["carbon"]["root_family"], "claude")
         self.assertEqual(ag_opus_high["carbon"]["effort_tier"], "T3")
@@ -321,6 +388,8 @@ class OmniSetup(unittest.TestCase):
 
         ultra_rows = {r["reviewer"]: r for r in map(json.loads, self.config(
             "antigravity", "probe", "--effort", "ultra").splitlines())}
+        self.assertEqual(ultra_rows["fable"]["requested_effort"], "ultra")
+        self.assertEqual(ultra_rows["fable"]["effective_effort"], "max")
         self.assertEqual(ultra_rows["opus"]["requested_effort"], "ultra")
         self.assertEqual(ultra_rows["opus"]["effective_effort"], "max")
         self.assertEqual(ultra_rows["carbon"]["requested_effort"], "ultra")
@@ -331,6 +400,7 @@ class OmniSetup(unittest.TestCase):
         for auto_arg in ((), ("--effort", ""), ("--effort", "auto")):
             claude_rows = {r["reviewer"]: r for r in map(json.loads, self.config(
                 "claude-code", "probe", *auto_arg).splitlines())}
+            self.assertEqual(claude_rows["fable"]["requested_effort"], "high")
             self.assertEqual(claude_rows["opus"]["requested_effort"], "high")
             self.assertEqual(claude_rows["carbon"]["requested_effort"], "high")
             self.assertEqual(claude_rows["carbon"]["effective_effort"], "medium")
@@ -339,8 +409,13 @@ class OmniSetup(unittest.TestCase):
         # 1) すべて未導入 → unavailable + error_kind=not_installed
         not_installed = {r["reviewer"]: r for r in map(json.loads, self.config(
             "antigravity", "probe", "--effort", "high").splitlines())}
-        self.assertEqual(set(not_installed), {"carbon", "opus", "astra"})
-        for name, expected_model in (("carbon", "gemini-4-carbon-high"), ("opus", "claude-opus-5-5"), ("astra", "gpt-6.2-astra")):
+        self.assertEqual(set(not_installed), {"carbon", "fable", "opus", "astra"})
+        for name, expected_model in (
+            ("carbon", "gemini-4-carbon-high"),
+            ("fable", "claude-fable-5-2"),
+            ("opus", "claude-opus-5-5"),
+            ("astra", "gpt-6.2-astra"),
+        ):
             self.assertEqual(not_installed[name]["status"], "unavailable")
             self.assertEqual(not_installed[name]["error_kind"], "not_installed")
             self.assertEqual(not_installed[name]["model"], expected_model)
@@ -385,6 +460,7 @@ class OmniSetup(unittest.TestCase):
         unlogged = {r["reviewer"]: r for r in map(json.loads, self.config(
             "antigravity", "probe", "--effort", "high").splitlines())}
         for name, cmd, expected_model in (
+            ("fable", "claude auth login", "claude-fable-5-2"),
             ("opus", "claude auth login", "claude-opus-5-5"),
             ("astra", "codex login", "gpt-6.2-astra"),
             ("carbon", "agy", "gemini-4-carbon-high"),
@@ -415,6 +491,9 @@ class OmniSetup(unittest.TestCase):
         claude.chmod(0o755)
         errored = {r["reviewer"]: r for r in map(json.loads, self.config(
             "antigravity", "probe", "--effort", "high").splitlines())}
+        self.assertEqual(errored["fable"]["status"], "failed")
+        self.assertEqual(errored["fable"]["error_kind"], "execution_error")
+        self.assertNotIn("login_command", errored["fable"])
         self.assertEqual(errored["opus"]["status"], "failed")
         self.assertEqual(errored["opus"]["error_kind"], "execution_error")
         self.assertNotIn("login_command", errored["opus"])
@@ -462,9 +541,13 @@ class OmniSetup(unittest.TestCase):
 
     def test_auto_configure_detects_logged_in_clis_handles_indeterminate_and_standalone(self):
         # 1) 全外部 CLI 未導入 → 自製品の既定担当 1 体のみを保存
-        for product, default in (("claude-code", ["opus"]), ("codex", ["astra"]), ("antigravity", ["carbon"])):
+        for product, expected_plan, expected_diff in (
+            ("claude-code", ["fable"], ["opus"]),
+            ("codex", ["astra"], ["astra"]),
+            ("antigravity", ["carbon"], ["carbon"]),
+        ):
             saved = json.loads(self.config(product, "auto"))
-            self.assertEqual(saved, {"version": 1, "plan": default, "diff": default})
+            self.assertEqual(saved, {"version": 1, "plan": expected_plan, "diff": expected_diff})
 
         # 2) ~/.local/bin/claude（PATH 外の安全フォールバック）と agy（ログイン済み・carbon あり）、codex（未ログイン）
         local_bin = self.home / ".local/bin"
@@ -497,9 +580,12 @@ class OmniSetup(unittest.TestCase):
         )
         agy.chmod(0o755)
 
-        self.assertEqual(json.loads(self.config("codex", "auto"))["plan"], ["astra", "opus", "carbon"])
-        self.assertEqual(json.loads(self.config("antigravity", "auto"))["plan"], ["carbon", "opus"])
-        self.assertEqual(json.loads(self.config("claude-code", "auto"))["plan"], ["opus", "carbon"])
+        self.assertEqual(json.loads(self.config("codex", "auto")),
+                         {"version": 1, "plan": ["astra", "fable", "carbon"], "diff": ["astra", "opus", "carbon"]})
+        self.assertEqual(json.loads(self.config("antigravity", "auto")),
+                         {"version": 1, "plan": ["carbon", "fable"], "diff": ["carbon", "opus"]})
+        self.assertEqual(json.loads(self.config("claude-code", "auto")),
+                         {"version": 1, "plan": ["fable", "carbon"], "diff": ["opus", "carbon"]})
 
         # 到達不能な表外上位モデル (xhigh) のみ掲載時は model_unavailable 扱いとなり採用されない
         agy.write_text(
@@ -510,7 +596,7 @@ class OmniSetup(unittest.TestCase):
             encoding="utf-8",
         )
         agy.chmod(0o755)
-        self.assertEqual(json.loads(self.config("codex", "auto"))["plan"], ["astra", "opus"])
+        self.assertEqual(json.loads(self.config("codex", "auto"))["plan"], ["astra", "fable"])
         agy.write_text(
             f"#!{sys.executable}\n"
             "import sys\n"
@@ -520,12 +606,13 @@ class OmniSetup(unittest.TestCase):
         )
         agy.chmod(0o755)
 
-        # 3) 廃止担当（terra）を含む無効な既存設定も auto で上書き復旧できる
+        # 3) 旧設定（plan に opus / diff に廃止担当 terra）も auto で上書き復旧できる
         codex_cfg = self.root / "config/agent-skills/reviews/codex.json"
-        codex_cfg.write_text(json.dumps({"version": 1, "plan": ["astra"], "diff": ["terra"]}), encoding="utf-8")
+        codex_cfg.write_text(json.dumps({"version": 1, "plan": ["astra", "opus"], "diff": ["terra"]}), encoding="utf-8")
         self.config("codex", "show", ok=False)
         recovered = json.loads(self.config("codex", "auto"))
-        self.assertEqual(recovered, {"version": 1, "plan": ["astra", "opus", "carbon"], "diff": ["astra", "opus", "carbon"]})
+        self.assertEqual(recovered, {"version": 1, "plan": ["astra", "fable", "carbon"], "diff": ["astra", "opus", "carbon"]})
+        self.assertEqual(json.loads(self.config("codex", "show"))["plan"], ["astra", "fable", "carbon"])
         self.assertEqual(json.loads(self.config("codex", "show"))["diff"], ["astra", "opus", "carbon"])
 
         # 4) 通常非ゼロ終了（未ログイン・ログアウト）は claude・agy とも既存設定から確実に除外される
@@ -559,6 +646,18 @@ class OmniSetup(unittest.TestCase):
                          {"version": 1, "plan": ["astra", "carbon"], "diff": ["astra", "opus"]})
         self.assertIn("既存フェーズの設定のみ維持", kept.stderr)
 
+        # 旧設定（plan に opus が残存）かつ claude 判定不能時は、同一プロバイダとして plan の fable も維持する
+        codex_cfg.write_text(
+            json.dumps({"version": 1, "plan": ["astra", "opus"], "diff": ["astra", "opus"]}),
+            encoding="utf-8",
+        )
+        kept_migrated = subprocess.run([sys.executable, "-I", "-S", "-B", entry, "auto", "--product", "codex"],
+                                       env=self.env, cwd=self.work, text=True, capture_output=True)
+        self.assertEqual(kept_migrated.returncode, 0, kept_migrated.stderr)
+        self.assertEqual(json.loads(kept_migrated.stdout),
+                         {"version": 1, "plan": ["astra", "fable"], "diff": ["astra", "opus"]})
+        self.assertIn("既存設定を維持", kept_migrated.stderr)
+
         self.config("codex", "reset")
         excluded = subprocess.run([sys.executable, "-I", "-S", "-B", entry, "auto", "--product", "codex"],
                                   env=self.env, cwd=self.work, text=True, capture_output=True)
@@ -575,4 +674,4 @@ class OmniSetup(unittest.TestCase):
         safe_res = subprocess.run([sys.executable, "-I", "-S", "-B", entry, "auto", "--product", "claude-code"],
                                   env=unsafe_env, cwd=self.work, text=True, capture_output=True)
         self.assertEqual(safe_res.returncode, 0, safe_res.stderr)
-        self.assertEqual(json.loads(safe_res.stdout)["plan"], ["opus"])
+        self.assertEqual(json.loads(safe_res.stdout), {"version": 1, "plan": ["fable"], "diff": ["opus"]})

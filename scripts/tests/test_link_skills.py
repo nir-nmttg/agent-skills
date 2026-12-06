@@ -825,20 +825,21 @@ class ProductLinkTests(unittest.TestCase):
         self.assertEqual(res_claude.returncode, 0, res_claude.stderr)
         self.assertNotIn("POISONED_PYC", res_claude.stderr)
         self.assertIn("[reviews] claude-code", res_claude.stdout)
-        self.assertIn("configured  opus・astra・carbon", res_claude.stdout)
+        self.assertIn("configured  plan: fable・astra・carbon / diff: opus・astra・carbon", res_claude.stdout)
         claude_cfg = self.home / ".config/agent-skills/reviews/claude-code.json"
-        self.assertEqual(json.loads(claude_cfg.read_text(encoding="utf-8"))["plan"], ["opus", "astra", "carbon"])
+        self.assertEqual(json.loads(claude_cfg.read_text(encoding="utf-8")),
+                         {"version": 1, "plan": ["fable", "astra", "carbon"], "diff": ["opus", "astra", "carbon"]})
 
         # 2) 廃止担当入りの旧設定も再リンク時に上書き復旧される
         codex_cfg = self.home / ".config/agent-skills/reviews/codex.json"
         codex_cfg.parent.mkdir(parents=True, exist_ok=True)
-        codex_cfg.write_text(json.dumps({"version": 1, "plan": ["astra"], "diff": ["terra"]}), encoding="utf-8")
+        codex_cfg.write_text(json.dumps({"version": 1, "plan": ["astra", "opus"], "diff": ["terra"]}), encoding="utf-8")
         (fake_bin / "agy").write_text("#!/bin/sh\nif [ \"$1\" = models ]; then echo other-model; exit 0; fi\nexit 1\n", encoding="utf-8")
         (fake_bin / "agy").chmod(0o755)
         res_codex = self.run_linker("--codex", overrides=path_override)
         self.assertEqual(res_codex.returncode, 0, res_codex.stderr)
         self.assertEqual(json.loads(codex_cfg.read_text(encoding="utf-8")),
-                         {"version": 1, "plan": ["astra", "opus"], "diff": ["astra", "opus"]})
+                         {"version": 1, "plan": ["astra", "fable"], "diff": ["astra", "opus"]})
 
         # 3) シンボリックリンク改ざん・片方欠損・auto 実行失敗でも自動設定は警告スキップし、リンク導入自体は成功する
         omni = self.root / "scripts/omni_review.py"

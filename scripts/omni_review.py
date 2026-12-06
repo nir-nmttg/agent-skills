@@ -38,12 +38,21 @@ def _existing_phases(product: str) -> dict[str, set[str]]:
         return {"plan": set(), "diff": set()}
     result: dict[str, set[str]] = {}
     for phase, kind in (("plan", "review-plan"), ("diff", "review-changes")):
-        allowed = set(candidates(product, kind))
+        allowed = candidates(product, kind)
         team = raw.get(phase)
-        if isinstance(team, list):
-            result[phase] = {name for name in team if isinstance(name, str) and name in allowed}
-        else:
+        if not isinstance(team, list):
             result[phase] = set()
+            continue
+        kept = {name for name in team if isinstance(name, str) and name in allowed}
+        existing_providers = {
+            review_providers.reviewer_model(name, product)[0]
+            for name in team
+            if isinstance(name, str) and name in review_providers.REVIEWER_SPECS
+        } - {"agent"}
+        for name in allowed:
+            if name not in kept and review_providers.reviewer_model(name, product)[0] in existing_providers:
+                kept.add(name)
+        result[phase] = kept
     return result
 
 
@@ -220,7 +229,7 @@ def main() -> None:
             command.add_argument("--effort", help="現在の Root の推論レベル")
             command.add_argument("--root-model", help="現在の Root モデル名（Antigravity で Gemini 以外が Root のときに指定）")
         if action == "save":
-            command.add_argument("--team", nargs="+", help="設計用・差分用に共通の担当を一括指定する")
+            command.add_argument("--team", nargs="+", help="設計用・差分用に共通で使える担当を一括指定する（Fable・Opus を含む場合は --plan / --diff を併用）")
             command.add_argument("--plan", nargs="+", help="設計用の担当を指定する（--diff と併用）")
             command.add_argument("--diff", nargs="+", help="差分用の担当を指定する（--plan と併用）")
     args = parser.parse_args()
@@ -235,6 +244,18 @@ def main() -> None:
         if args.team:
             if args.plan or args.diff:
                 raise ValueError("--team は --plan / --diff と同時に指定できません")
+            plan_allowed = set(candidates(product, "review-plan"))
+            diff_allowed = set(candidates(product, "review-changes"))
+            phase_only = [
+                name for name in args.team
+                if (name in plan_allowed) != (name in diff_allowed)
+            ]
+            if phase_only:
+                names = ", ".join(dict.fromkeys(phase_only))
+                raise ValueError(
+                    f"{names} は設計用と差分用で担当が異なるため --team では一括指定できません。"
+                    "--plan <設計担当...> --diff <差分担当...> で分けて指定してください"
+                )
             plan, diff = args.team, args.team
         elif args.plan and args.diff:
             plan, diff = args.plan, args.diff

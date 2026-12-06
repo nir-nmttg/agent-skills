@@ -18,6 +18,11 @@ claude-code = { agent = "followup-reviewer", mode = "inherit" }
 codex       = { agent = "followup-reviewer", mode = "inherit" }
 antigravity = { agent = "followup-reviewer", mode = "inherit" }
 
-[roles.native-review]
+[roles.native-plan-review]
+claude-code = { agent = "fable-reviewer", mode = "root_mapped", reviewer = "fable", default_tier = "T3" }
+
+[roles.native-diff-review]
 claude-code = { agent = "opus-reviewer", mode = "root_mapped", reviewer = "opus", default_tier = "T3" }
+
+[roles.native-review]
 codex       = { agent = "astra-reviewer", mode = "root_mapped", reviewer = "astra", default_tier = "T3" }

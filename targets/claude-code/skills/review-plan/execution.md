@@ -1,6 +1,6 @@
 ## Claude Code での実行
 
-未設定時の担当は Opus。`/configure-reviews` で設計用担当を保存していればその組み合わせを使う。その回だけ担当を指定する場合は `--team`（複数可）を渡す。
+未設定時の担当は Fable。`/configure-reviews` で設計用担当を保存していればその組み合わせを使う。その回だけ担当を指定する場合は `--team`（複数可）を渡す。
 
 ```bash
 python3 -I -S -B "${CLAUDE_SKILL_DIR}/scripts/review.py" new-run --product claude-code review-plan <slug> [--team <担当>]

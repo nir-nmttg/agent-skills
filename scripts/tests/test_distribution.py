@@ -128,9 +128,13 @@ class Distribution(unittest.TestCase):
                 self.assertFalse((self.dist / target / "agents/sol-reviewer.toml").exists())
                 self.assertFalse((self.dist / target / "agents/terra-reviewer.toml").exists())
             if target == "claude-code":
-                for agent in ("opus-reviewer.md", "followup-reviewer.md"):
+                for agent in ("fable-reviewer.md", "opus-reviewer.md", "followup-reviewer.md"):
                     self.assertTrue((self.dist / target / "agents" / agent).is_file())
-                self.assertFalse((self.dist / target / "agents/fable-reviewer.md").exists())
+                plan_skill_md = (package / "SKILL.md").read_text(encoding="utf-8")
+                self.assertIn("未設定時の担当は Fable", plan_skill_md)
+                self.assertNotIn("opus-reviewer", plan_skill_md)
+                plan_settings = tomllib.loads((self.repo / "targets/claude-code/skills/review-plan/settings.toml").read_text(encoding="utf-8"))
+                self.assertEqual(plan_settings["agents"], ["fable-reviewer.md", "followup-reviewer.md"])
             if target == "antigravity":
                 self.assertTrue((self.dist / target / "agents/followup-reviewer.md").is_file())
             self.assertTrue((package / "assets/review-prompt.md").is_file())
@@ -140,6 +144,8 @@ class Distribution(unittest.TestCase):
                           "new-run", "--product", target, "review-plan", "smoke", cwd=self.workspace, env=env)
             folder = Path(created.stdout.strip())
             self.assertEqual(folder.parent, self.repo / f"artifacts/review-plan/{target}")
+            expected_default = {"claude-code": ["fable"], "codex": ["astra"], "antigravity": ["carbon"]}[target]
+            self.assertEqual(json.loads((folder / "run.json").read_text(encoding="utf-8"))["reviewers"], expected_default)
             (folder / "requirements.md").write_text("R1: 配布する\n")
             (folder / "design.md").write_text("単体で準備する\n")
             run(sys.executable, "-I", "-S", "-B", package / "scripts/review.py",
@@ -396,7 +402,7 @@ class Distribution(unittest.TestCase):
 
     def test_dist_excludes_retired_reviewers(self):
         retired = re.compile(
-            r"(?<![A-Za-z0-9_])(?:fable|sol|neon|terra|hydrogen|claude-fable-5-2|gpt-6\.2-sol|gpt-6\.1-terra|gemini-4-neon|gemini-4-hydrogen|fable-reviewer|sol-reviewer|terra-reviewer|run_hydrogen)(?![A-Za-z0-9_])",
+            r"(?<![A-Za-z0-9_])(?:sol|neon|terra|hydrogen|gpt-6\.2-sol|gpt-6\.1-terra|gemini-4-neon|gemini-4-hydrogen|sol-reviewer|terra-reviewer|run_hydrogen)(?![A-Za-z0-9_])",
             re.IGNORECASE,
         )
         hits = []
@@ -487,18 +493,22 @@ class Distribution(unittest.TestCase):
         orig_providers = providers_file.read_text(encoding="utf-8")
         updated_providers = (
             orig_providers
+            .replace('_FABLE_MODEL = "claude-fable-5-2"', '_FABLE_MODEL = "claude-fable-5-3"')
             .replace('_OPUS_MODEL = "claude-opus-5-5"', '_OPUS_MODEL = "claude-opus-5-6"')
             .replace('_ASTRA_MODEL = "gpt-6.2-astra"', '_ASTRA_MODEL = "gpt-6.3-astra"')
-            .replace('"T3": EffortTarget(_OPUS_MODEL, "high"),', '"T3": EffortTarget(_OPUS_MODEL, "xhigh"),')
+            .replace('"T3": EffortTarget(model, "high"),', '"T3": EffortTarget(model, "xhigh"),')
             .replace('"T3": EffortTarget(_ASTRA_MODEL, "high"),', '"T3": EffortTarget(_ASTRA_MODEL, "xhigh"),')
         )
         providers_file.write_text(updated_providers, encoding="utf-8")
         review_diff = self.build("--check", check=False)
         self.assertNotEqual(review_diff.returncode, 0)
+        self.assertIn("dist/claude-code/agents/fable-reviewer.md", review_diff.stdout)
         self.assertIn("dist/claude-code/agents/opus-reviewer.md", review_diff.stdout)
         self.assertIn("dist/codex/agents/astra-reviewer.toml", review_diff.stdout)
         self.build("--write")
         self.build("--check")
+        fable_dist = (self.dist / "claude-code/agents/fable-reviewer.md").read_text(encoding="utf-8")
+        self.assertIn("model: claude-fable-5-3\neffort: xhigh\n", fable_dist)
         opus_dist = (self.dist / "claude-code/agents/opus-reviewer.md").read_text(encoding="utf-8")
         self.assertIn("model: claude-opus-5-6\neffort: xhigh\n", opus_dist)
         astra_dist = tomllib.loads((self.dist / "codex/agents/astra-reviewer.toml").read_text(encoding="utf-8"))
@@ -593,6 +603,7 @@ class Distribution(unittest.TestCase):
                 'agent = "haiku-explorer"',
             ),
             # root_mapped の不正 reviewer / 製品不一致 / 不正 default_tier
+            orig_policy.replace('reviewer = "fable"', 'reviewer = "unknown"'),
             orig_policy.replace('reviewer = "opus"', 'reviewer = "unknown"'),
             orig_policy.replace('reviewer = "opus"', 'reviewer = "carbon"'),
             orig_policy.replace('reviewer = "astra"', 'reviewer = "opus"'),

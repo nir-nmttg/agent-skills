@@ -243,16 +243,21 @@ class PreflightTests(unittest.TestCase):
         for product in ("claude-code", "codex", "antigravity"):
             with self.subTest(product=product):
                 (config_dir / f"{product}.json").write_text(json.dumps(
-                    {"version": 1, "plan": ["carbon", "opus", "astra"], "diff": ["carbon", "opus", "astra"]}))
+                    {"version": 1, "plan": ["carbon", "fable", "astra"], "diff": ["carbon", "opus", "astra"]}))
                 output = self.check(product)
                 lowered = output.lower()
-                for name in ("carbon", "opus", "astra"):
+                for name in ("carbon", "fable", "opus", "astra"):
                     self.assertIn(name, lowered)
                 self.assertIn("対応: low/medium/high", output)
-                if product == "antigravity":
+                if product == "claude-code":
+                    self.assertIn("fable (agent, claude-fable-5-2): Claude Code の Agent 一覧で fable-reviewer を確認", output)
+                    self.assertIn("opus (agent, claude-opus-5-5): Claude Code の Agent 一覧で opus-reviewer を確認", output)
+                elif product == "antigravity":
+                    self.assertIn("fable (claude, claude-fable-5-2): ログイン済み", output)
                     self.assertIn("opus (claude, claude-opus-5-5): ログイン済み", output)
                 elif product == "codex":
                     self.assertIn("astra (agent, gpt-6.2-astra): Codex のサブエージェント一覧で astra-reviewer を確認", output)
+                    self.assertIn("fable (claude, claude-fable-5-2): ログイン済み", output)
                     self.assertIn("opus (claude, claude-opus-5-5): ログイン済み", output)
 
     def test_antigravity_skills_query_is_skipped_before_cli_1514(self) -> None:
