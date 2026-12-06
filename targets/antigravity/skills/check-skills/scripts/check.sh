@@ -33,6 +33,24 @@ while IFS=$'\t' read -r id kind name; do
   printf '| %s | %s |\n' "$name" "$link"
 done <<< "$entries"
 
+if [[ ${DIST_RULES_MODE:-} == link ]] && grep -q $'\trules\t' <<<"$entries"; then
+  rules_link=$(dist_destination "$DIST_RULES_ENV" "$DIST_RULES_DEFAULT" "$DIST_RULES_SUBDIR") || {
+    echo 'Antigravity のルール導入先を解決できません。' >&2; exit 1;
+  }
+  echo
+  printf 'global rules: `%s`\n\n' "$rules_link"
+  printf '| ルール | 既定位置のリンク |\n| --- | --- |\n'
+  while IFS=$'\t' read -r id kind name; do
+    [[ $id == "$DIST_ID" && $kind == rules ]] || continue
+    source="$repo_root/dist/$id/rules/$name"
+    dest="$rules_link/$name"
+    if [[ -L $dest && $dest -ef $source ]]; then link='✅ 配布先へリンク済み'
+    elif [[ -L $dest || -e $dest ]]; then link='⚠️ 同名の項目を確認'
+    else link='未リンク'; fi
+    printf '| %s | %s |\n' "$name" "$link"
+  done <<< "$entries"
+fi
+
 agy=
 if command -v agy >/dev/null 2>&1; then
   agy=$(command -v agy)

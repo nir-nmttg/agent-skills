@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # agent-skills を origin の既定ブランチまで fast-forward し、指定した環境のリンクと確認結果を表示する。
 #
-# 使い方: update-skills.sh [--all | --claude | --codex | --antigravity]（省略時はClaude CodeとCodex）
+# 使い方: update-skills.sh --claude | --codex | --antigravity | --登録別名
 #   - メインの checkout が既定ブランチにいるときだけ、取り込みとリンクを行う
 #   - 取り込みは git fetch origin <既定ブランチ> のあと merge --ff-only --no-autostash。
 #     未コミットの変更が衝突する・履歴が分かれているときは、作業ツリーを変えずに取り込みを飛ばす
@@ -9,19 +9,12 @@
 #   - 結果は Markdown で返す。リンク失敗は非ゼロ、不正な引数は 2
 set -uo pipefail
 
-mode=${1:---all}
-legacy_default=false
-(( $# > 0 )) || legacy_default=true
-if [[ $mode == --all ]] && ! $legacy_default; then
-  export AGENT_SKILLS_LINK_ALL_PRODUCTS=1
-else
-  unset AGENT_SKILLS_LINK_ALL_PRODUCTS
-fi
-script_root=$(cd -P "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)
-if (( $# > 1 )) || [[ ! $mode =~ ^--[a-z0-9]+(-[a-z0-9]+)*$ ]]; then
-  echo "使い方: update-skills.sh [--all | --登録した製品の別名]（省略時はClaude CodeとCodex）" >&2
+if (( $# != 1 )) || [[ $1 == --all || ! $1 =~ ^--[a-z0-9]+(-[a-z0-9]+)*$ ]]; then
+  echo "使い方: update-skills.sh --claude | --codex | --antigravity | --登録別名" >&2
   exit 2
 fi
+mode=$1
+script_root=$(cd -P "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)
 lib="$script_root/scripts/dist-common.sh"
 if [[ ! -f $lib || ! -r $lib || -L $lib ]] ||
   { [[ -e $script_root/.git ]] && ! git -C "$script_root" ls-files --error-unmatch -- scripts/dist-common.sh >/dev/null 2>&1; }; then
@@ -29,11 +22,8 @@ if [[ ! -f $lib || ! -r $lib || -L $lib ]] ||
   exit 1
 fi
 source "$lib" || exit 1
-selected_id=
-if [[ $mode != --all ]]; then
-  dist_find_target "$script_root/dist/targets.tsv" "${mode#--}" || { echo "登録されていない製品です: $mode" >&2; exit 2; }
-  selected_id=$DIST_ID
-fi
+dist_find_target "$script_root/dist/targets.tsv" "${mode#--}" || { echo "登録されていない製品です: $mode" >&2; exit 2; }
+selected_id=$DIST_ID
 
 # 取り込みで自分自身が書き換わっても、読み込み済みの main を最後まで実行する
 main() {
@@ -71,13 +61,9 @@ main() {
     return
   fi
 
-  if $legacy_default; then
-    dist_lock_checkout "$repo_root" "$repo_root/scripts/update-skills.sh" || return 1
-  else
-    dist_lock_checkout "$repo_root" "$repo_root/scripts/update-skills.sh" "$mode" || return 1
-  fi
+  dist_lock_checkout "$repo_root" "$repo_root/scripts/update-skills.sh" "$mode" || return 1
 
-  local default_branch remote_head branch can_link=false offline_links=false expected_link_head=""
+  local default_branch remote_head branch can_link=false expected_link_head=""
   configure_git_connection "$repo_root"
   branch=$(git -C "$repo_root" symbolic-ref --short -q HEAD 2>/dev/null)
 
@@ -90,12 +76,6 @@ main() {
     default_branch=""
     code_block "$remote_head"
   fi
-  if [[ -z "$default_branch" && "$mode" == --all ]]; then
-    # 従来の一括保守では、取得できない場合も手元の既定ブランチからリンクだけを行う。
-    default_branch=$(dist_default_branch_offline "$repo_root")
-    offline_links=true
-    echo "origin の既定ブランチを確認できないため、取り込みを見送り、手元の $default_branch にいる場合だけ両環境のリンクを更新します。"
-  fi
   if [[ -z "$default_branch" ]] || ! git check-ref-format "refs/heads/$default_branch"; then
     echo "origin の既定ブランチを確認できないため、取り込みとリンクを見送ります。"
   elif [[ $branch != "$default_branch" ]]; then
@@ -103,7 +83,7 @@ main() {
     echo "メインの checkout（${repo_root}）が ${branch:-detached HEAD} にあり、${default_branch} ではないので、取り込みもリンクもしていません。"
     echo "$default_branch に戻してから実行し直してください。"
   else
-    if $offline_links || update "$repo_root" "$default_branch" || [[ "$mode" == --all ]]; then
+    if update "$repo_root" "$default_branch"; then
       if [[ "$(git -C "$repo_root" symbolic-ref --short -q HEAD 2>/dev/null)" == "$default_branch" ]]; then
         can_link=true
       else
@@ -115,7 +95,7 @@ main() {
 
   echo "## リンク"
   echo
-  if $can_link && { [[ "$mode" == --all ]] || checkout_ready "$repo_root" "$default_branch" "$expected_link_head"; }; then
+  if $can_link && checkout_ready "$repo_root" "$default_branch" "$expected_link_head"; then
     link "$repo_root" || return 1
   else
     echo "飛ばしました（上の「更新」を参照）。"
@@ -163,7 +143,7 @@ checkout_ready() {
 update() {
   local git_error=""
   update_once "$@" && return 0
-  if [[ "$mode" != --all && ( "$git_error" == *"cannot lock ref "* || "$git_error" == *".lock"*": File exists"* ) ]]; then
+  if [[ "$git_error" == *"cannot lock ref "* || "$git_error" == *".lock"*": File exists"* ]]; then
     echo "別の Git 操作と競合したため、状態を確認し直して一度だけ再試行します。"
     sleep 1
     git_error=""
@@ -177,7 +157,7 @@ update() {
 update_once() {
   local repo_root=$1 default_branch=$2 out before after count target
   before=$(git -C "$repo_root" rev-parse --verify HEAD) || return 1
-  if [[ "$mode" != --all ]] && ! checkout_ready "$repo_root" "$default_branch" "$before"; then
+  if ! checkout_ready "$repo_root" "$default_branch" "$before"; then
     return 1
   fi
   if ! out=$(LC_ALL=C git -C "$repo_root" fetch --quiet origin "+refs/heads/$default_branch:refs/remotes/origin/$default_branch" </dev/null 2>&1); then
@@ -191,12 +171,12 @@ update_once() {
     return 1
   fi
   target=$(git -C "$repo_root" rev-parse --verify "refs/remotes/origin/$default_branch") || return 1
-  if [[ "$mode" != --all ]] && ! git -C "$repo_root" merge-base --is-ancestor "$before" "$target"; then
+  if ! git -C "$repo_root" merge-base --is-ancestor "$before" "$target"; then
     echo "手元の $default_branch から origin/$default_branch に fast-forward できないため、取り込みとリンクを見送ります。"
     return 1
   fi
 
-  if [[ "$mode" != --all ]] && ! checkout_ready "$repo_root" "$default_branch" "$before" "$target"; then
+  if ! checkout_ready "$repo_root" "$default_branch" "$before" "$target"; then
     return 1
   fi
   if ! out=$(LC_ALL=C git -C "$repo_root" merge --ff-only --no-autostash "$target" </dev/null 2>&1); then
@@ -219,11 +199,9 @@ update_once() {
 
 # link <repo_root>
 link() {
-  local repo_root=$1 script out status changes current_mode=--all
-  if [[ -n $selected_id ]]; then
-    dist_find_target_id "$repo_root/dist/targets.tsv" "$selected_id" || { echo "更新後の配布先がありません: $selected_id" >&2; return 1; }
-    current_mode=--$DIST_ALIAS
-  fi
+  local repo_root=$1 script out status changes current_mode
+  dist_find_target_id "$repo_root/dist/targets.tsv" "$selected_id" || { echo "更新後の配布先がありません: $selected_id" >&2; return 1; }
+  current_mode=--$DIST_ALIAS
   script="$repo_root/scripts/link-skills.sh"
   if [[ ! -f $script ]]; then
     echo "\`scripts/link-skills.sh\` が見つからないので、リンクしていません。"
@@ -233,27 +211,25 @@ link() {
   if [[ -n "$default_branch" ]] && git -C "$repo_root" show-ref --verify --quiet "refs/remotes/origin/$default_branch" 2>/dev/null; then
     git -C "$repo_root" symbolic-ref refs/remotes/origin/HEAD "refs/remotes/origin/$default_branch" 2>/dev/null || true
   fi
-  if $legacy_default && [[ -z $selected_id ]]; then
-    out=$( (unset AGENT_SKILLS_RUNTIME_DIR; "${AGENT_SKILLS_BASH:-bash}" "$script" </dev/null 2>&1) )
-  else
-    out=$( (unset AGENT_SKILLS_RUNTIME_DIR; "${AGENT_SKILLS_BASH:-bash}" "$script" "$current_mode" </dev/null 2>&1) )
-  fi
+  out=$( (unset AGENT_SKILLS_RUNTIME_DIR; "${AGENT_SKILLS_BASH:-bash}" "$script" "$current_mode" </dev/null 2>&1) )
   status=$?
   if ((status != 0)); then
     echo "リンクに失敗しました（終了コード ${status}）。"
     code_block "$out"
     return "$status"
   fi
-  changes=$(grep -E '^(added|relinked|removed|skip) ' <<<"$out")
+  changes=$(grep -E '^(added|relinked|removed|unlinked|skip) |^注: ' <<<"$out")
   if [[ -z $changes ]]; then
     echo "変更なし（対象のスキルはリンク済み）。"
     return
   fi
-  # どちら向けの変更かわかるよう、[Claude Code] などの見出し行も残す
-  code_block "$(grep -E '^(\[|(added|relinked|removed|skip) )' <<<"$out")"
+  # どちら向けの変更かわかるよう、[Claude Code] などの見出し行や注意案内も残す
+  code_block "$(grep -E '^(\[|(added|relinked|removed|unlinked|skip) |注: )' <<<"$out")"
   if grep -q '^added ' <<<"$changes"; then
     echo "追加したスキル・サブエージェントが表示されない場合は、新しいセッションで確認してください。"
-    [[ "$mode" == --claude ]] || echo "Codex では再起動が必要な場合があります。"
+    if [[ "$selected_id" == codex ]]; then
+      echo "Codex では再起動が必要な場合があります。"
+    fi
   fi
 }
 
@@ -271,11 +247,11 @@ run_checks() {
 }
 check_target() {
   local id=$1 alias=$2 label checker
-  [[ -z $selected_id || $id == "$selected_id" ]] || return 0
-  if $legacy_default && [[ $id != claude-code && $id != codex ]]; then return 0; fi
+  [[ $id == "$selected_id" ]] || return 0
   case $id in
     claude-code) label="Claude Code" ;;
     codex) label="Codex" ;;
+    antigravity) label="Antigravity" ;;
     *) label=$id ;;
   esac
   echo "### $label"
