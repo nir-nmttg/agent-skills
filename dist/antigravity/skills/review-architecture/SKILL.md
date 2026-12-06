@@ -13,7 +13,7 @@ description: "配置・責務・依存・共通化など構造上の判断を含
 
 ## Antigravity での実行
 
-未設定時の担当は Neon。`/configure-reviews` で差分用担当を保存していればその組み合わせを使う。その回だけ担当を指定する場合は `--team`（複数可）を渡す。
+未設定時の担当は Carbon。`/configure-reviews` で差分用担当を保存していればその組み合わせを使う。その回だけ担当を指定する場合は `--team`（複数可）を渡す。
 
 ```bash
 agent-skills review new-run --product antigravity review-architecture <slug> [--team <担当>]

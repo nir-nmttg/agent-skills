@@ -71,7 +71,7 @@ class AntigravityReviews(unittest.TestCase):
         path = self.xdg / "agent-skills/reviews/antigravity.json"
         path.parent.mkdir(parents=True, exist_ok=True)
         path.write_text(json.dumps({"version": 1, "plan": plan or ["carbon"],
-                                    "diff": diff or ["neon"]}), encoding="utf-8")
+                                    "diff": diff or ["carbon"]}), encoding="utf-8")
 
     def git(self, *args):
         return run("git", "-C", self.project, *args)
@@ -98,10 +98,10 @@ class AntigravityReviews(unittest.TestCase):
         plan = self.new_run("review-plan", "default-plan")
         diff = self.new_run("review-changes", "default-diff")
         self.assertEqual(json.loads((plan / "run.json").read_text())["reviewers"], ["carbon"])
-        self.assertEqual(json.loads((diff / "run.json").read_text())["reviewers"], ["neon"])
+        self.assertEqual(json.loads((diff / "run.json").read_text())["reviewers"], ["carbon"])
 
         # new-run --team で 1 名に固定した実行は完了・followup ともその 1 名を引き継ぐ
-        self.configure(plan=["carbon", "fable", "astra"])
+        self.configure(plan=["carbon", "opus", "astra"])
         first = self.new_run("review-plan", "one-reviewer", "--team", "carbon")
         (first / "requirements.md").write_text("R1: 固定 roster を確認する\n", encoding="utf-8")
         (first / "design.md").write_text("同じ入力を使う。\n", encoding="utf-8")
@@ -126,27 +126,27 @@ class AntigravityReviews(unittest.TestCase):
         self.assertEqual(partial.returncode, 1)
         partial_status = json.loads((three / "status.json").read_text())
         self.assertEqual(partial_status["status"], "incomplete")
-        self.assertEqual(partial_status["reviewers"], ["carbon", "fable", "astra"])
-        self.assertEqual(json.loads((three / "run.json").read_text())["reviewers"], ["carbon", "fable", "astra"])
+        self.assertEqual(partial_status["reviewers"], ["carbon", "opus", "astra"])
+        self.assertEqual(json.loads((three / "run.json").read_text())["reviewers"], ["carbon", "opus", "astra"])
 
     def test_workflow_team_is_not_shrunk_by_initial_only(self):
-        self.configure(diff=["neon", "opus", "sol"])
+        self.configure(diff=["carbon", "opus", "astra"])
         run_dir = self.new_run("review-changes", "workflow-roster")
         (run_dir / "requirements.md").write_text("R1: 候補全体を確認する\n", encoding="utf-8")
         (self.project / "src/app.py").write_text("value = 2\n", encoding="utf-8")
         tree = self.candidate_tree()
         run(sys.executable, "-I", "-S", "-B", self.runner, "prepare", run_dir,
             "--cd", self.project, "--uncommitted", "--candidate-tree", tree,
-            "--source-head", self.head, "--team", "neon", "--team", "opus", "--team", "sol", env=self.env)
-        self.env["FAKE_AGY_MODELS"] = "gemini-4-neon-high\ngemini-4-neon-xhigh"
-        partial = run(sys.executable, "-I", "-S", "-B", self.runner, "run", run_dir, "--only", "neon",
+            "--source-head", self.head, "--team", "carbon", "--team", "opus", "--team", "astra", env=self.env)
+        self.env["FAKE_AGY_MODELS"] = "gemini-4-carbon-high\ngemini-4-carbon-xhigh"
+        partial = run(sys.executable, "-I", "-S", "-B", self.runner, "run", run_dir, "--only", "carbon",
                       "--effort", "high", cwd=self.project, env=self.env, check=False)
         self.assertEqual(partial.returncode, 1)
         status = json.loads((run_dir / "status.json").read_text())
         self.assertEqual(status["status"], "incomplete")
-        self.assertEqual(status["reviewers"], ["neon", "opus", "sol"])
+        self.assertEqual(status["reviewers"], ["carbon", "opus", "astra"])
         self.assertEqual([row["status"] for row in status["results"]], ["completed", "pending", "pending"])
-        self.assertEqual(status["results"][0]["model"], "gemini-4-neon-high")
+        self.assertEqual(status["results"][0]["model"], "gemini-4-carbon-high")
         self.assertEqual(status["results"][0]["effective_effort"], "high")
 
     def prepare_candidate(self, kind="review-changes", slug="candidate"):
@@ -227,12 +227,12 @@ class AntigravityReviews(unittest.TestCase):
         self.assertLess(max(len(line) for line in prompt.splitlines()), 1000)
 
     def test_malformed_provider_results_leave_other_reviewers_intact(self):
-        self.configure(plan=["carbon", "fable", "astra"])
+        self.configure(plan=["carbon", "opus", "astra"])
         folder = self.new_run("review-plan", "null-answers")
         run(sys.executable, "-I", "-S", "-B", self.runner, "prepare", folder,
             "--cd", self.project, env=self.env)
         self.write_cli("agy", AGY_STUB.replace('"init":{"model":model,"cwd":os.getcwd(),"tools":[]}', '"init":None'))
-        self.write_cli("claude", CLAUDE_STUB.replace('"result":"Fable review completed"', '"result":None'))
+        self.write_cli("claude", CLAUDE_STUB.replace('"result":"Opus review completed"', '"result":None'))
         result = run(sys.executable, "-I", "-S", "-B", self.runner, "run", folder,
                      "--effort", "high", env={**self.env, "FAKE_AGY_MODELS": "gemini-4-carbon-high"},
                      check=False)
@@ -241,7 +241,7 @@ class AntigravityReviews(unittest.TestCase):
         self.assertEqual([r["status"] for r in report["results"]], ["failed", "failed", "completed"])
 
     def test_plan_review_uses_same_input_and_aggregates_exact_models(self):
-        self.configure(plan=["carbon", "fable", "astra"])
+        self.configure(plan=["carbon", "opus", "astra"])
         run_dir = self.new_run("review-plan", "design")
         (run_dir / "requirements.md").write_text("R1: 読み取り専用\n", encoding="utf-8")
         (run_dir / "design.md").write_text("レビュー資料のみに判断を限定する。\n", encoding="utf-8")
@@ -262,7 +262,7 @@ class AntigravityReviews(unittest.TestCase):
         final_status = json.loads(status_path.read_text())
         self.assertEqual(final_status["status"], "completed")
         self.assertEqual(initial["results"][1:], final_status["results"][1:])
-        self.assertEqual(initial["reviewers"], ["carbon", "fable", "astra"])
+        self.assertEqual(initial["reviewers"], ["carbon", "opus", "astra"])
         self.assertEqual(final_status["results"][0]["model"], "gemini-4-carbon-low")
         self.assertEqual(final_status["results"][0]["effective_effort"], "low")
         self.assertEqual(final_status["results"][1]["effective_effort"], "high")
@@ -294,7 +294,7 @@ class AntigravityReviews(unittest.TestCase):
         self.assertTrue(any('model_reasoning_effort="high"' == entry for entry in by_provider["codex"]["args"]))
 
     def test_implementation_record_matches_candidate_and_never_falls_back(self):
-        self.configure(diff=["neon", "opus", "sol"])
+        self.configure(diff=["carbon", "opus", "astra"])
         run_dir, info, tree, _ = self.prepare_candidate()
         self.env["FAKE_AGY_MODELS"] = "gemini-4-hydrogen-high\n"
         result = run(sys.executable, "-I", "-S", "-B", self.runner, "run", run_dir,
@@ -303,30 +303,29 @@ class AntigravityReviews(unittest.TestCase):
         status_file = Path(result.stdout.split("結果: ")[-1].strip())
         status = json.loads(status_file.read_text(encoding="utf-8"))
         self.assertEqual(status["status"], "incomplete")
-        self.assertEqual(status["reviewers"], ["neon", "opus", "sol"])
+        self.assertEqual(status["reviewers"], ["carbon", "opus", "astra"])
         self.assertEqual(status["source_repository"], str(self.project.resolve()))
         self.assertEqual(status["source_head"], self.head)
         self.assertIsNone(status["target_commit"])
         self.assertEqual(status["candidate_tree"], tree)
         self.assertEqual(set(status["candidate_files"]), {"src/app.py", "src/new.py"})
-        neon = next(item for item in status["results"] if item["reviewer"] == "neon")
+        carbon = next(item for item in status["results"] if item["reviewer"] == "carbon")
         opus = next(item for item in status["results"] if item["reviewer"] == "opus")
-        self.assertEqual(neon["status"], "unavailable")
-        self.assertIn("gemini-4-neon-medium", neon["reason"])
+        self.assertEqual(carbon["status"], "unavailable")
+        self.assertIn("gemini-4-carbon-medium", carbon["reason"])
         self.assertEqual(opus["provider"], "claude")
         self.assertEqual(opus["status"], "completed")
         self.assertEqual(opus["effective_effort"], "medium")
-        self.assertEqual([item["status"] for item in status["results"] if item["reviewer"] == "sol"], ["completed"])
+        self.assertEqual([item["status"] for item in status["results"] if item["reviewer"] == "astra"], ["completed"])
         self.assertEqual(info["candidate_tree"], tree)
         prompt = (run_dir / "prompt.md").read_text(encoding="utf-8")
         self.assertIn("value = 2", prompt)
         self.assertIn("print('new')", prompt)
 
     def test_effort_alignment_clamps_carbon_and_uses_claude_cli_for_opus(self):
-        self.configure(plan=["carbon", "fable", "astra"], diff=["neon", "opus", "sol"])
+        self.configure(plan=["carbon", "opus", "astra"], diff=["carbon", "opus", "astra"])
         self.env["FAKE_AGY_MODELS"] = (
             "gemini-4-carbon-low\ngemini-4-carbon-medium\ngemini-4-carbon-high\n"
-            "gemini-4-neon-low\ngemini-4-neon-medium\ngemini-4-neon-high\ngemini-4-neon-xhigh\n"
         )
         plan_dir = self.prepare_plan("effort-plan")
         missing = run(sys.executable, "-I", "-S", "-B", self.runner, "run", plan_dir, "--only", "carbon",
@@ -341,19 +340,22 @@ class AntigravityReviews(unittest.TestCase):
         self.assertEqual(plan_status["carbon"]["model"], "gemini-4-carbon-high")
         self.assertEqual(plan_status["carbon"]["requested_effort"], "xhigh")
         self.assertEqual(plan_status["carbon"]["effective_effort"], "high")
-        self.assertEqual(plan_status["fable"]["effective_effort"], "xhigh")
+        self.assertEqual(plan_status["opus"]["effective_effort"], "xhigh")
         self.assertEqual(plan_status["astra"]["effective_effort"], "xhigh")
 
+        self.env["FAKE_AGY_MODELS"] = (
+            "gemini-4-carbon-low\ngemini-4-carbon-medium\ngemini-4-carbon-high\ngemini-4-carbon-xhigh\n"
+        )
         diff_dir, _, _, _ = self.prepare_candidate(slug="effort-diff")
         run(sys.executable, "-I", "-S", "-B", self.runner, "run", diff_dir,
             "--effort", "xhigh", cwd=self.project, env=self.env)
         diff_status = {r["reviewer"]: r for r in json.loads((diff_dir / "status.json").read_text())["results"]}
-        self.assertEqual(diff_status["neon"]["model"], "gemini-4-neon-xhigh")
-        self.assertEqual(diff_status["neon"]["effective_effort"], "xhigh")
+        self.assertEqual(diff_status["carbon"]["model"], "gemini-4-carbon-xhigh")
+        self.assertEqual(diff_status["carbon"]["effective_effort"], "xhigh")
         self.assertEqual(diff_status["opus"]["provider"], "claude")
         self.assertEqual(diff_status["opus"]["model"], "claude-opus-5-5")
         self.assertEqual(diff_status["opus"]["effective_effort"], "xhigh")
-        self.assertEqual(diff_status["sol"]["effective_effort"], "xhigh")
+        self.assertEqual(diff_status["astra"]["effective_effort"], "xhigh")
 
     def test_approved_candidate_tree_mismatch_is_rejected(self):
         run_dir = self.new_run("review-changes", "mismatch")
@@ -377,19 +379,19 @@ class AntigravityReviews(unittest.TestCase):
         self.assertNotIn("MUST_NOT_APPEAR_8fb18e", prompt)
 
     def test_claude_configuration_error_is_not_retried(self):
-        run_dir = self.new_run("review-plan", "fable-failure", "--team", "fable")
+        run_dir = self.new_run("review-plan", "opus-failure", "--team", "opus")
         (run_dir / "requirements.md").write_text("R1: 依頼\n", encoding="utf-8")
         (run_dir / "design.md").write_text("設計\n", encoding="utf-8")
         run(sys.executable, "-I", "-S", "-B", self.runner, "prepare", run_dir,
             "--cd", self.project, cwd=self.project, env=self.env)
         self.env["FAKE_CLAUDE_STDERR"] = "Invalid MCP configuration: mcpServers expected record"
-        result = run(sys.executable, "-I", "-S", "-B", self.runner, "run", run_dir, "--only", "fable",
+        result = run(sys.executable, "-I", "-S", "-B", self.runner, "run", run_dir, "--only", "opus",
                      "--effort", "high", cwd=self.project, env=self.env, check=False)
         self.assertEqual(result.returncode, 1)
         status = json.loads(Path(result.stdout.split("結果: ")[-1].strip()).read_text(encoding="utf-8"))
-        fable = next(item for item in status["results"] if item["reviewer"] == "fable")
-        self.assertEqual(fable["status"], "failed")
-        self.assertIn("Invalid MCP configuration", fable["reason"])
+        opus = next(item for item in status["results"] if item["reviewer"] == "opus")
+        self.assertEqual(opus["status"], "failed")
+        self.assertIn("Invalid MCP configuration", opus["reason"])
 
     def test_glob_path_staged_diff_unborn_head_and_followup_guards(self):
         # 1. glob 文字（[id]）を含むファイルと親ディレクトリの AGENTS.md が欠落せず取得される
@@ -413,7 +415,7 @@ class AntigravityReviews(unittest.TestCase):
         self.assertIn("+value = 3", prompt)
 
         # 3. 差分レビューの再レビュー上限（最大 1 回）・fixes.md 未記入（CRLF 含む）拒否・無変更 followup 拒否
-        followup1 = self.new_run("review-changes", "glob-r1", "--followup", run_dir, "--team", "neon")
+        followup1 = self.new_run("review-changes", "glob-r1", "--followup", run_dir, "--team", "carbon")
         (followup1 / "fixes.md").write_bytes((followup1 / "fixes.md").read_bytes().replace(b"\n", b"\r\n"))
         unmodified = run(sys.executable, "-I", "-S", "-B", self.runner, "prepare", followup1,
                          "--cd", self.project, env=self.env, check=False)
@@ -548,7 +550,7 @@ class AntigravityReviews(unittest.TestCase):
         ok, reason = run_case(
             "wrong-model",
             [
-                {"event": "init", "init": {"model": "gemini-4-neon-high"}},
+                {"event": "init", "init": {"model": "gemini-4-hydrogen-high"}},
                 {"event": "result", "result": {"status": "SUCCESS", "response": "ok"}},
             ],
             stderr_text="model stderr",
@@ -604,7 +606,7 @@ if os.environ.get("FAKE_CLAUDE_STDERR"):
     print(os.environ["FAKE_CLAUDE_STDERR"], file=sys.stderr)
     raise SystemExit(1)
 model = args[args.index("--model") + 1]
-print(json.dumps({"type":"result","subtype":"success","is_error":False,"result":"Fable review completed","modelUsage":{model:{}}}))
+print(json.dumps({"type":"result","subtype":"success","is_error":False,"result":"Opus review completed","modelUsage":{model:{}}}))
 '''
 
 

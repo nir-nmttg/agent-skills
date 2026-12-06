@@ -86,7 +86,7 @@ implementation_reviewers=$(review_team review-changes) || implementation_reviewe
 architecture_reviewers=$(review_team review-architecture) || architecture_reviewers=""
 if [[ -z $plan_reviewers || -z $implementation_reviewers || -z $architecture_reviewers ]]; then
   add review-settings ng "クロスレビュー担当の設定" "読み取れません" "review-plan, review-changes, review-architecture" \
-    "\`omni_review.py show claude-code\` で設定と JSON の形式を確認する"
+    "\`/configure-reviews\` で再設定する（初期化する場合のみ \`python3 -I -S -B \"$script_dir/omni_review.py\" reset claude-code\` を実行する）"
 fi
 
 # --- コマンド -----------------------------------------------------------------
@@ -110,17 +110,17 @@ check_cmd() {
 
 # Claude のクロスレビュー担当は check-review.py が設定と選択中の経路を診断する。
 
-codex_users="設定で GPT（Astra・Sol）を選んだレビュー"
+codex_users="設定で GPT（Astra）を選んだレビュー"
 
 has_codex_reviewer() {
   case " $1 " in
-    *" astra "* | *" sol "*) return 0 ;;
+    *" astra "*) return 0 ;;
     *) return 1 ;;
   esac
 }
 has_agy_reviewer() {
   case " $1 " in
-    *" carbon "* | *" neon "*) return 0 ;;
+    *" carbon "*) return 0 ;;
     *) return 1 ;;
   esac
 }
@@ -273,7 +273,7 @@ skill_needs() {
         review-plan) needs="python3" ;;
         *) needs="python3 git" ;;
       esac
-      case " $selected " in *" opus "* | *" fable "*) needs+=" agents-link" ;; esac
+      case " $selected " in *" opus "*) needs+=" agents-link" ;; esac
       has_codex_reviewer "$selected" && needs+=" codex codex-login"
       [[ -n $selected ]] || needs+=" review-settings"
       echo "$needs" ;;

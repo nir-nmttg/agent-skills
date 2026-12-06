@@ -7,16 +7,15 @@ import json
 import os
 from pathlib import Path
 import re
-import shutil
 import stat
 import subprocess
 import sys
 import tempfile
 
 
-AGY_MODELS = {"carbon": "gemini-4-carbon", "neon": "gemini-4-neon"}
-CODEX_MODELS = {"astra": "gpt-6.2-astra", "sol": "gpt-6.2-sol", "terra": "gpt-6.1-terra"}
-CLAUDE_MODELS = {"fable": "claude-fable-5-2", "opus": "claude-opus-5-5"}
+AGY_MODELS = {"carbon": "gemini-4-carbon"}
+CODEX_MODELS = {"astra": "gpt-6.2-astra"}
+CLAUDE_MODELS = {"opus": "claude-opus-5-5"}
 EFFORTS = ("low", "medium", "high", "xhigh", "max", "ultra")
 EFFORT_ALIASES = {"extra": "xhigh"}
 CLAUDE_EFFORTS = ("low", "medium", "high", "xhigh", "max")
@@ -143,14 +142,25 @@ def _is_safe_fallback_dir(directory: Path) -> bool:
     return True
 
 
-def resolve_agy() -> str | None:
-    command = shutil.which("agy")
-    if command:
-        return command
-    candidate = Path.home() / ".local/bin/agy"
+def resolve_cli(provider: str) -> str | None:
+    path_env = os.environ.get("PATH", "")
+    for raw_dir in path_env.split(os.pathsep):
+        if not raw_dir:
+            continue
+        directory = Path(raw_dir)
+        if not _is_safe_fallback_dir(directory):
+            continue
+        candidate = directory / provider
+        if candidate.is_file() and os.access(candidate, os.X_OK):
+            return str(candidate)
+    candidate = Path.home() / ".local/bin" / provider
     if not _is_safe_fallback_dir(candidate.parent):
         return None
     return str(candidate) if candidate.is_file() and os.access(candidate, os.X_OK) else None
+
+
+def resolve_agy() -> str | None:
+    return resolve_cli("agy")
 
 
 def parse_json_lines(data: bytes) -> list[dict]:
@@ -380,7 +390,7 @@ def invoke(name, prompt, effort, run, available, catalog_error, product="antigra
         result["reason"] = "現在の Root の推論レベルを指定してください"
         return result
     result["requested_effort"] = requested
-    command = resolve_agy() if provider == "agy" else shutil.which(provider)
+    command = resolve_cli(provider)
     if not command:
         result["reason"] = f"{provider} CLI が見つかりません"
         return result
@@ -409,35 +419,97 @@ def invoke(name, prompt, effort, run, available, catalog_error, product="antigra
     return result
 
 
-def cli_login_state(provider: str) -> tuple[str, str | None]:
-    command = resolve_agy() if provider == "agy" else shutil.which(provider)
+def cli_login_state(provider: str, timeout: int = 20) -> tuple[str, str | None]:
+    command = resolve_cli(provider)
     if not command:
         return "not_installed", None
     if provider == "agy":
         return "unknown", command
     args = ["auth", "status"] if provider == "claude" else ["login", "status"]
     try:
-        checked = subprocess.run([command, *args], timeout=20, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        checked = subprocess.run(
+            [command, *args],
+            timeout=timeout,
+            stdin=subprocess.DEVNULL,
+            stdout=subprocess.DEVNULL,
+            stderr=subprocess.DEVNULL,
+        )
     except (OSError, subprocess.TimeoutExpired):
+        return "unknown", command
+    if checked.returncode < 0:
         return "unknown", command
     return ("logged_in" if checked.returncode == 0 else "needs_login"), command
 
 
-def get_agy_availability(command: str | None, reviewers: list[str], batch: Path, product: str = "antigravity") -> tuple[set[str], str]:
+def _query_agy_models(command: str, timeout: int = 120) -> tuple[str, bytes, bytes, str]:
+    try:
+        result = subprocess.run(
+            [command, "models"],
+            stdin=subprocess.DEVNULL,
+            capture_output=True,
+            timeout=timeout,
+        )
+    except (OSError, subprocess.TimeoutExpired) as error:
+        return "indeterminate", b"", b"", f"agy models を確認できません: {error}"
+    if result.returncode < 0:
+        return "indeterminate", result.stdout, result.stderr, f"agy models がシグナル終了しました (exit={result.returncode})"
+    if result.returncode > 0:
+        return "nonzero", result.stdout, result.stderr, f"agy models が失敗しました (exit={result.returncode})"
+    return "ok", result.stdout, result.stderr, ""
+
+
+def probe_login_state(name: str, product: str = "antigravity") -> tuple[str, str]:
+    """外部 CLI の軽量なログイン・モデル確認を 3 値（logged_in / not_logged_in / indeterminate）で返す。"""
+    try:
+        provider, _ = reviewer_model(name, product)
+        if provider == "agent":
+            return "logged_in", ""
+        if provider in ("claude", "codex"):
+            state, _ = cli_login_state(provider, timeout=15)
+            if state == "logged_in":
+                return "logged_in", ""
+            if state in ("not_installed", "needs_login"):
+                return "not_logged_in", state
+            return "indeterminate", f"{provider} CLI のログイン状態を確認できませんでした"
+        if provider == "agy":
+            command = resolve_cli("agy")
+            if not command:
+                return "not_logged_in", "not_installed"
+            status, stdout, _, error = _query_agy_models(command, timeout=20)
+            if status == "indeterminate":
+                return "indeterminate", error
+            if status == "nonzero":
+                return "not_logged_in", "needs_login"
+            text = re.sub(rb"\x1b\[[0-9;]*m", b"", stdout).decode("utf-8", errors="replace")
+            found = {line.strip().split()[0] for line in text.splitlines() if line.strip()}
+            base = AGY_MODELS[name]
+            if any(f"{base}-{level}" in found for level in EFFORTS):
+                return "logged_in", ""
+            return "not_logged_in", "model_unavailable"
+        return "indeterminate", f"未知のプロバイダです: {provider}"
+    except Exception as error:
+        return "indeterminate", str(error)
+
+
+def get_agy_availability(
+    command: str | None,
+    reviewers: list[str],
+    batch: Path | None = None,
+    product: str = "antigravity",
+    timeout: int = 120,
+) -> tuple[set[str], str]:
     bases = {AGY_MODELS[name] for name in reviewers if reviewer_model(name, product)[0] == "agy"}
     if not bases:
         return set(), ""
     if not command:
         return set(), "agy が PATH または ~/.local/bin/agy にありません"
-    try:
-        result = subprocess.run([command, "models"], capture_output=True, timeout=120)
-    except (OSError, subprocess.TimeoutExpired) as error:
-        return set(), f"agy models を確認できません: {error}"
-    (batch / "agy-models.stdout").write_bytes(result.stdout)
-    (batch / "agy-models.stderr").write_bytes(result.stderr)
-    if result.returncode:
-        return set(), f"agy models が失敗しました (exit={result.returncode})"
-    text = re.sub(rb"\x1b\[[0-9;]*m", b"", result.stdout).decode("utf-8", errors="replace")
+    status, stdout, stderr, error = _query_agy_models(command, timeout=timeout)
+    if batch is not None and (stdout or stderr or status != "indeterminate"):
+        (batch / "agy-models.stdout").write_bytes(stdout)
+        (batch / "agy-models.stderr").write_bytes(stderr)
+    if status != "ok":
+        return set(), error
+    text = re.sub(rb"\x1b\[[0-9;]*m", b"", stdout).decode("utf-8", errors="replace")
     found = {line.strip().split()[0] for line in text.splitlines() if line.strip()}
     wanted = {f"{base}-{level}" for base in bases for level in EFFORTS}
     return wanted & found, ""
