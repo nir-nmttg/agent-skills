@@ -2,7 +2,7 @@
 # 生成済みの製品を一括でリンクする。生成・依存解決は保守側で済ませる。
 set -euo pipefail
 
-usage='使い方: scripts/link-skills.sh [--all | --claude | --codex | --antigravity | --登録別名] [--rules] [--allow-dirty] [--takeover-runtime]'
+usage='使い方: scripts/link-skills.sh --claude | --codex | --antigravity | --登録別名 [--rules] [--allow-dirty] [--takeover-runtime]'
 if (( $# == 1 )) && [[ $1 == -h || $1 == --help ]]; then echo "$usage"; exit 0; fi
 usage_error() { echo "$usage" >&2; exit 2; }
 selection= sync_rules=false allow_dirty=false takeover_runtime=false
@@ -16,6 +16,7 @@ for option in "$@"; do
     *) usage_error ;;
   esac
 done
+[[ -z $selection || $selection == all ]] && usage_error
 
 root=$(cd -P "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)
 lib="$root/scripts/dist-common.sh"
@@ -40,18 +41,9 @@ for file in .agent-skills-root dist/targets.tsv scripts/dist-common.sh scripts/u
     exit 1
   fi
 done
-# 以前の update-skills.sh は暗黙の既定値を --all にして、ロックを引き継いで新版へ渡す。
-# その呼び出しだけは既存2製品を維持する。新版の明示的な --all は marker で区別する。
-if [[ $selection == all ]]; then
-  if [[ ${AGENT_SKILLS_LINK_LOCK:-} == "$root" && ${AGENT_SKILLS_LINK_ALL_PRODUCTS:-} != 1 ]]; then
-    selection=
-  else
-    export AGENT_SKILLS_LINK_ALL_PRODUCTS=1
-  fi
-fi
 dist_lock_checkout "$root" "$0" "$@" || exit 1
 registry="$root/dist/targets.tsv"
-if [[ -n $selection && $selection != all ]] && ! dist_find_target "$registry" "$selection"; then
+if ! dist_find_target "$registry" "$selection"; then
   echo "登録されていない製品です: $selection" >&2
   exit 2
 fi
@@ -125,8 +117,7 @@ trap cleanup_link_state EXIT
 
 selected_product() {
   local id=$1 alias=$2
-  [[ $selection == all || $selection == "$alias" ||
-    ( -z $selection && ( $id == claude-code || $id == codex ) ) ]]
+  [[ $selection == "$alias" ]]
 }
 is_cli_target() {
   [[ -n $cli_targets_raw ]] && grep -qxF -- "$1" <<<"$cli_targets_raw"
@@ -134,8 +125,9 @@ is_cli_target() {
 
 selected_ids=()
 selected_cli_products=()
+selected_phys_paths=()
 prepare_product() {
-  local id=$1 alias=$2
+  local id=$1 alias=$2 skills_dest agents_dest rules_dest phys
   if [[ $alias == rules || $alias == allow-dirty || $alias == takeover-runtime ]]; then
     if $sync_rules && [[ $alias == rules ]]; then
       echo '製品の別名 rules が導入オプションと重複しています。' >&2
@@ -148,13 +140,19 @@ prepare_product() {
   fi
   selected_product "$id" "$alias" || return 0
   selected_ids+=("$id")
-  dist_destination "$3" "$4" "$5" >/dev/null && dist_destination "$6" "$7" "$8" >/dev/null || {
+  skills_dest=$(dist_destination "$3" "$4" "$5") && agents_dest=$(dist_destination "$6" "$7" "$8") || {
     echo "$alias の導入先に HOME または設定ディレクトリが必要です。" >&2; return 1
   }
+  phys=$(resolve_physical_path "$skills_dest") || { echo "$alias のスキル導入先を解決できません: $skills_dest" >&2; return 1; }
+  selected_phys_paths+=("$phys")
+  phys=$(resolve_physical_path "$agents_dest") || { echo "$alias のエージェント導入先を解決できません: $agents_dest" >&2; return 1; }
+  selected_phys_paths+=("$phys")
   if [[ ${12:--} != - ]]; then
-    dist_destination "$9" "${10}" "${11}" >/dev/null || {
+    rules_dest=$(dist_destination "$9" "${10}" "${11}") || {
       echo "$alias のルール導入先に HOME または設定ディレクトリが必要です。" >&2; return 1
     }
+    phys=$(resolve_physical_path "$rules_dest") || { echo "$alias のルール導入先を解決できません: $rules_dest" >&2; return 1; }
+    selected_phys_paths+=("$phys")
   fi
   dist_package_ready "$root" "$id" >> "$plan" || return 1
   if $cli_targets_available && is_cli_target "$id"; then
@@ -162,6 +160,27 @@ prepare_product() {
   fi
 }
 dist_targets "$registry" prepare_product || exit 1
+
+check_destination_conflict() {
+  local id=$1 alias=$2 rules_env=${9:--} rules_default=${10:--} rules_subdir=${11:--} rules_mode=${12:--}
+  selected_product "$id" "$alias" && return 0
+  local dest phys sel_path
+  for dest in \
+    "$(dist_destination "$3" "$4" "$5" 2>/dev/null || true)" \
+    "$(dist_destination "$6" "$7" "$8" 2>/dev/null || true)" \
+    "$([[ $rules_mode != - ]] && dist_destination "$rules_env" "$rules_default" "$rules_subdir" 2>/dev/null || true)"; do
+    [[ -n $dest ]] || continue
+    phys=$(resolve_physical_path "$dest" 2>/dev/null || true)
+    [[ -n $phys ]] || continue
+    for sel_path in "${selected_phys_paths[@]}"; do
+      if [[ $phys == "$sel_path" ]]; then
+        echo "エラー: $selection の導入先と $id の導入先が同じ物理パス（${phys}）を指しているため停止しました。" >&2
+        return 1
+      fi
+    done
+  done
+}
+dist_targets "$registry" check_destination_conflict || exit 1
 
 # dist/cli-targets.txt 未展開時の扱い: Claude Code 単体以外は展開手順を案内して停止する（R5 既存 non-cone 互換）
 if ! $cli_targets_available; then
@@ -179,26 +198,79 @@ if ! $cli_targets_available; then
 fi
 
 rules_script="$root/scripts/configure-rules.py"
-if $sync_rules; then
+py_rules=
+ensure_rules_tools() {
+  if [[ -n $py_rules ]]; then
+    return 0
+  fi
   if [[ ! -f $rules_script || ! -r $rules_script || -L $rules_script ]] ||
     ! dist_is_tracked scripts/configure-rules.py; then
     echo "導入に必要なファイルがありません: $rules_script" >&2
-    exit 1
+    return 1
   fi
-  py_rules=$(find_python39) || { echo 'ルール同期には Python 3.9 以降が必要です。' >&2; exit 1; }
-  check_marker_rules() {
-    local id=$1 alias=$2 rules_env=${9:--} rules_default=${10:--} rules_subdir=${11:--} rules_mode=${12:--}
-    selected_product "$id" "$alias" || return 0
-    [[ $rules_mode == marker ]] || return 0
-    local dest src="$root/dist/$id/rules/agent-skills.md"
+  py_rules=$(find_python39) || { echo 'ルール同期・解除には Python 3.9 以降が必要です。' >&2; return 1; }
+}
+
+has_other_checkout_links_for_product() {
+  local id=$1 skill_dir=$2 agent_dir=$3 dir dest current
+  for dir in "$skill_dir" "$agent_dir"; do
+    [[ -n $dir && -d $dir ]] || continue
+    for dest in "$dir"/*; do
+      [[ -L $dest ]] || continue
+      current=$(readlink "$dest") || continue
+      if [[ $current == */dist/$id/* && $current != "$root/dist/$id/"* ]]; then
+        if [[ -e $dest ]] || ! matches_takeover_target "$current" "dist/$id/${dest##*/}"; then
+          if [[ -e $dest ]] || ! $takeover_runtime; then
+            return 0
+          fi
+        fi
+      fi
+    done
+  done
+  return 1
+}
+
+other_checkout_owns_marker_product() {
+  local id=$1 skill_dir=$2 agent_dir=$3
+  if has_other_checkout_links_for_product "$id" "$skill_dir" "$agent_dir"; then
+    return 0
+  fi
+  if [[ ( ${runtime_status:-} == other_alive || ( ${runtime_status:-} == other_missing && ! $takeover_runtime ) ) && ",${runtime_installed_products:-}," == *",$id,"* ]]; then
+    return 0
+  fi
+  return 1
+}
+
+check_marker_rules() {
+  local id=$1 alias=$2 rules_env=${9:--} rules_default=${10:--} rules_subdir=${11:--} rules_mode=${12:--}
+  [[ $rules_mode == marker ]] || return 0
+  local dest skill_dir agent_dir
+  if selected_product "$id" "$alias"; then
+    $sync_rules || return 0
+    local src="$root/dist/$id/rules/agent-skills.md"
     [[ -f $src ]] || return 0
     dest=$(dist_destination "$rules_env" "$rules_default" "$rules_subdir") || return 1
     if [[ -e $dest && ! -L $dest ]]; then
+      ensure_rules_tools || return 1
       "$py_rules" -I -S -B "$rules_script" --check "$src" "$dest" || return 1
     fi
-  }
-  dist_targets "$registry" check_marker_rules || exit 1
-fi
+  else
+    skill_dir=$(dist_destination "$3" "$4" "$5" 2>/dev/null || true)
+    agent_dir=$(dist_destination "$6" "$7" "$8" 2>/dev/null || true)
+    if other_checkout_owns_marker_product "$id" "$skill_dir" "$agent_dir"; then
+      return 0
+    fi
+    dest=$(dist_destination "$rules_env" "$rules_default" "$rules_subdir" 2>/dev/null || true)
+    [[ -n $dest ]] || return 0
+    if [[ -f $dest && ! -L $dest ]]; then
+      if [[ -r $dest ]] && ! grep -qF '<!-- agent-skills:' "$dest" 2>/dev/null; then
+        return 0
+      fi
+      ensure_rules_tools || return 1
+      "$py_rules" -I -S -B "$rules_script" --check-remove "$dest" || return 1
+    fi
+  fi
+}
 
 # CLI ランタイム事前検証・ステージング（スキルリンク変更前に完了させる）
 runtime_installer="$root/scripts/runtime-install.py"
@@ -207,7 +279,41 @@ runtime_root=
 bin_dir=
 entry_link=
 generation_id=
+deactivate_cli=false
+runtime_status=
+runtime_owner=
+runtime_installed_products=
 takeover_roots=()
+
+is_self_managed_entry_link() {
+  local link_path=$1 rt_root=$2 current_target expected_target expected_resolved
+  [[ -L $link_path && -n $rt_root ]] || return 1
+  current_target=$(readlink "$link_path") || return 1
+  expected_target="$rt_root/current/bin/agent-skills"
+  expected_resolved=$(resolve_physical_path "$rt_root")/current/bin/agent-skills
+  [[ $current_target == "$expected_target" || $current_target == "$expected_resolved" ]]
+}
+
+inspect_runtime_state() {
+  local rt_root=$1 inspect_kv key val
+  local inspect_args=(--runtime-root "$rt_root" --checkout "$root" --format kv)
+  if $takeover_runtime; then
+    inspect_args+=(--takeover-runtime)
+  fi
+  inspect_kv=$("$py39" -I -S -B -- "$runtime_installer" inspect-runtime "${inspect_args[@]}") || return 1
+  runtime_status=
+  runtime_owner=
+  runtime_installed_products=
+  takeover_roots=()
+  while IFS=$'\t' read -r key val; do
+    case $key in
+      status) runtime_status=$val ;;
+      owner) runtime_owner=$val ;;
+      installed_products) runtime_installed_products=$val ;;
+      takeover_root) takeover_roots+=("$val") ;;
+    esac
+  done <<<"$inspect_kv"
+}
 
 if (( ${#selected_cli_products[@]} > 0 )); then
   for cli_file in scripts/agent-skills.in scripts/agent-skills-dispatch.py scripts/runtime-install.py; do
@@ -264,11 +370,9 @@ if (( ${#selected_cli_products[@]} > 0 )); then
     exit 1
   }
   entry_link="$bin_dir/agent-skills"
-  expected_entry_target="$runtime_root/current/bin/agent-skills"
-  expected_entry_target_resolved=$(resolve_physical_path "$runtime_root")/current/bin/agent-skills
   if [[ -L $entry_link ]]; then
-    current_entry_target=$(readlink "$entry_link") || exit 1
-    if [[ $current_entry_target != "$expected_entry_target" && $current_entry_target != "$expected_entry_target_resolved" ]]; then
+    if ! is_self_managed_entry_link "$entry_link" "$runtime_root"; then
+      current_entry_target=$(readlink "$entry_link") || exit 1
       echo "エラー: $entry_link は別の場所へのリンクです（${current_entry_target}）。衝突を避けるため導入全体を停止しました。" >&2
       echo "既存の $entry_link を確認・退避するか、AGENT_SKILLS_BIN_DIR で別の配置先を指定してください。" >&2
       exit 1
@@ -284,40 +388,25 @@ if (( ${#selected_cli_products[@]} > 0 )); then
     exit 1
   }
 
-  inspect_args=(--runtime-root "$runtime_root" --checkout "$root" --format kv)
-  if $takeover_runtime; then
-    inspect_args+=(--takeover-runtime)
-  fi
-  inspect_kv=$("$py39" -I -S -B -- "$runtime_installer" inspect-runtime "${inspect_args[@]}") || exit 1
-  runtime_status=
-  runtime_owner=
-  prev_installed_csv=
-  while IFS=$'\t' read -r key val; do
-    case $key in
-      status) runtime_status=$val ;;
-      owner) runtime_owner=$val ;;
-      installed_products) prev_installed_csv=$val ;;
-      takeover_root) takeover_roots+=("$val") ;;
-    esac
-  done <<<"$inspect_kv"
+  inspect_runtime_state "$runtime_root" || exit 1
 
   case $runtime_status in
     empty|same|takeover) ;;
     other_alive)
       echo "エラー: $runtime_root/current は別のメイン checkout（${runtime_owner}）が所有しており、その checkout は現在も存在します。" >&2
-      echo "誤上書きを防ぐため停止しました。元の checkout を移動・削除した後に \`scripts/link-skills.sh --all --takeover-runtime\` を実行してください。" >&2
+      echo "誤上書きを防ぐため停止しました。元の checkout を移動・削除した後に \`scripts/link-skills.sh --${selection} --takeover-runtime\` を実行してください。" >&2
       exit 1
       ;;
     other_missing)
       echo "エラー: $runtime_root/current は存在しない旧 checkout（${runtime_owner}）を指しています。" >&2
       echo "checkout を移動・再配置した場合は、壊れたスキルリンクの貼り替えを含めて引き継ぐため次を実行してください:" >&2
-      echo "  scripts/link-skills.sh --all --takeover-runtime" >&2
+      echo "  scripts/link-skills.sh --${selection} --takeover-runtime" >&2
       echo "（注: 旧ランタイムを手動削除するだけでは既存のスキル symlink は自動貼り替えされません）" >&2
       exit 1
       ;;
     corrupt)
       echo "エラー: $runtime_root/current の所有者メタデータが壊れています。" >&2
-      echo "\`scripts/link-skills.sh --all --takeover-runtime\` で再構築してください。" >&2
+      echo "\`scripts/link-skills.sh --${selection} --takeover-runtime\` で再構築してください。" >&2
       exit 1
       ;;
     *)
@@ -326,35 +415,13 @@ if (( ${#selected_cli_products[@]} > 0 )); then
       ;;
   esac
 
-  ready_others=()
-  if [[ $runtime_status != takeover && -n $prev_installed_csv ]]; then
-    IFS=',' read -r -a prev_installed_arr <<<"$prev_installed_csv"
-    for other in "${prev_installed_arr[@]}"; do
-      [[ -n $other ]] || continue
-      is_cli_target "$other" || continue
-      already_selected=false
-      for sel in "${selected_cli_products[@]}"; do
-        [[ $sel != "$other" ]] || { already_selected=true; break; }
-      done
-      $already_selected && continue
-      if dist_package_ready "$root" "$other" >/dev/null 2>&1; then
-        ready_others+=("$other")
-      fi
-    done
-  fi
-
   selected_cli_csv=$(IFS=','; echo "${selected_cli_products[*]}")
-  ready_others_csv=
-  if (( ${#ready_others[@]} > 0 )); then
-    ready_others_csv=$(IFS=','; echo "${ready_others[*]}")
-  fi
 
   stage_args=(
     --checkout "$root"
     --runtime-root "$runtime_root"
     --selected "$selected_cli_csv"
     --cli-targets "$cli_targets_csv"
-    --ready-others "$ready_others_csv"
     --owner-pid "$$"
     --format kv
   )
@@ -371,23 +438,69 @@ if (( ${#selected_cli_products[@]} > 0 )); then
     esac
   done <<<"$stage_kv"
 else
-  # CLI 非対象のみ（例: --claude 単体）でも、直前の --takeover-runtime 記録が自 checkout にあれば救済対象を読み取る
-  if [[ -f $runtime_installer && ! -L $runtime_installer ]] &&
-    runtime_root_opt=$(dist_runtime_root 2>/dev/null) && [[ -d $runtime_root_opt/current ]]; then
-    if py_opt=$(find_python39 2>/dev/null); then
-      opt_kv=$("$py_opt" -I -S -B -- "$runtime_installer" inspect-runtime --runtime-root "$runtime_root_opt" --checkout "$root" --format kv 2>/dev/null || true)
-      if [[ -n $opt_kv ]]; then
-        opt_status=
-        while IFS=$'\t' read -r key val; do
-          case $key in
-            status) opt_status=$val ;;
-            takeover_root) [[ $opt_status == same ]] && takeover_roots+=("$val") ;;
-          esac
-        done <<<"$opt_kv"
-      fi
+  runtime_root=$(dist_runtime_root 2>/dev/null || true)
+  bin_dir=$(dist_bin_dir 2>/dev/null || true)
+  if [[ -n $runtime_root && -L $runtime_root ]]; then
+    echo "エラー: ランタイム配置先には実ディレクトリを使ってください: $runtime_root" >&2
+    exit 1
+  fi
+  has_runtime_state=false
+  if [[ -n $runtime_root ]]; then
+    if [[ -L $runtime_root/current ]]; then
+      has_runtime_state=true
+    elif [[ -d $runtime_root ]]; then
+      for rt_child in "$runtime_root"/* "$runtime_root"/.*; do
+        [[ -e $rt_child || -L $rt_child ]] || continue
+        rt_base=${rt_child##*/}
+        [[ $rt_base == . || $rt_base == .. || $rt_base == .runtime.lock ]] && continue
+        has_runtime_state=true
+        break
+      done
     fi
   fi
+  is_self_managed_entry=false
+  if [[ -n $bin_dir && -n $runtime_root ]] && is_self_managed_entry_link "$bin_dir/agent-skills" "$runtime_root"; then
+    is_self_managed_entry=true
+  fi
+  if $has_runtime_state || $is_self_managed_entry; then
+    if [[ ! -f $runtime_installer || ! -r $runtime_installer || -L $runtime_installer ]] ||
+      ! dist_is_tracked scripts/runtime-install.py; then
+      echo "エラー: 既存の専用 CLI ランタイムを検査・解除できないため停止しました（scripts/runtime-install.py を確認してください）。" >&2
+      exit 1
+    fi
+    py39=$(find_python39) || {
+      echo "エラー: 既存の専用 CLI ランタイムを検査・解除できないため停止しました（Python 3.9 以降が必要です）。" >&2
+      exit 1
+    }
+    inspect_runtime_state "$runtime_root" || exit 1
+    case $runtime_status in
+      empty|same|takeover)
+        deactivate_cli=true
+        ;;
+      other_alive)
+        if $takeover_runtime; then
+          echo "エラー: $runtime_root/current は別のメイン checkout（${runtime_owner}）が所有しており、その checkout は現在も存在します。" >&2
+          echo "誤上書きを防ぐため停止しました。元の checkout を移動・削除した後に \`scripts/link-skills.sh --${selection} --takeover-runtime\` を実行してください。" >&2
+          exit 1
+        fi
+        echo "注: $runtime_root/current は別のメイン checkout（${runtime_owner}）が所有しているため保持しました。" >&2
+        ;;
+      other_missing)
+        echo "注: $runtime_root/current は存在しない旧 checkout（${runtime_owner}）を指しているため保持しました。壊れたスキルリンクの貼り替えと旧ランタイムの一括解除を行う場合は \`scripts/link-skills.sh --${selection} --takeover-runtime\` を実行してください。" >&2
+        ;;
+      corrupt)
+        echo "注: $runtime_root/current の所有者メタデータが壊れているため保持しました。中身を確認のうえ不要であれば手動で退避・削除してください。" >&2
+        ;;
+      *)
+        echo "エラー: ランタイム状態の検査に失敗しました（${runtime_status}）。" >&2
+        exit 1
+        ;;
+    esac
+  fi
 fi
+
+# ランタイム所有権の検査結果（other_alive / other_missing）を踏まえてマーカールールの事前検証を行う
+dist_targets "$registry" check_marker_rules || exit 1
 
 # ここから実反映フェーズ: ランタイム原子切替と入口 symlink 確定を同一ロック内で完了させてからスキルリンクを更新する
 if [[ -n $stage_dir ]]; then
@@ -479,6 +592,7 @@ install_marker_rule() {
     echo "skip $dest: 別の場所へのリンクを保持します（${current}）" >&2
   elif [[ -e $dest ]]; then
     if $sync_rules; then
+      ensure_rules_tools || return 1
       "$py_rules" -I -S -B "$rules_script" "$source" "$dest" || return 1
     else
       echo "skip $dest: 既存のルールファイルを保持します（追記するには --rules を付けて実行してください）。" >&2
@@ -527,6 +641,126 @@ install_product() {
   fi
 }
 dist_targets "$registry" install_product || exit 1
+
+is_self_managed_link() {
+  local dest=$1 current=$2 rel_path=$3
+  [[ $current == "$root/$rel_path" ]] || { [[ ! -e $dest ]] && matches_takeover_target "$current" "$rel_path"; }
+}
+
+is_tracked_dist_entry() {
+  local id=$1 kind=$2 dest=$3 rel_path=$4 tracked_path=$4 prior manifest
+  [[ $kind != skills ]] || tracked_path="$rel_path/SKILL.md"
+  if $DIST_TRACKED; then
+    if dist_is_tracked "$tracked_path"; then
+      return 0
+    fi
+    [[ ! -e $dest ]] || return 1
+    prior=$(git --literal-pathspecs -C "$root" log -1 --format=%H -- "$tracked_path") || return 1
+    [[ -n $prior ]]
+  else
+    manifest="$root/dist/$id/files.txt"
+    [[ -f $manifest && -r $manifest && ! -L $manifest ]] || return 1
+    grep -Fqx -- "${tracked_path#dist/$id/}" "$manifest"
+  fi
+}
+
+unlink_managed_symlink() {
+  local id=$1 kind=$2 name=$3 dest=$4 display=$5 current rel_path
+  [[ -L $dest ]] || return 0
+  current=$(readlink "$dest") || return 1
+  rel_path="dist/$id/$kind/$name"
+  is_self_managed_link "$dest" "$current" "$rel_path" || return 0
+  is_tracked_dist_entry "$id" "$kind" "$dest" "$rel_path" || return 0
+  [[ -L $dest && $(readlink "$dest") == "$current" ]] || return 0
+  if [[ $current != "$root/$rel_path" && -e $dest ]]; then
+    return 0
+  fi
+  rm -f "$dest" || return 1
+  unlink_lines+=("unlinked  $display")
+}
+
+unlink_dir_links() {
+  local id=$1 kind=$2 dir=$3 dest name
+  [[ -n $dir && -d $dir ]] || return 0
+  for dest in "$dir"/*; do
+    [[ -L $dest ]] || continue
+    name=${dest##*/}
+    unlink_managed_symlink "$id" "$kind" "$name" "$dest" "$name" || return 1
+  done
+}
+
+unlink_product() {
+  local id=$1 alias=$2 rules_env=${9:--} rules_default=${10:--} rules_subdir=${11:--} rules_mode=${12:--}
+  selected_product "$id" "$alias" && return 0
+  local skill_dir agent_dir rules_dest header_dir remove_out line
+  local unlink_lines=()
+  skill_dir=$(dist_destination "$3" "$4" "$5" 2>/dev/null || true)
+  agent_dir=$(dist_destination "$6" "$7" "$8" 2>/dev/null || true)
+  if [[ $rules_mode != - ]]; then
+    rules_dest=$(dist_destination "$rules_env" "$rules_default" "$rules_subdir" 2>/dev/null || true)
+  else
+    rules_dest=
+  fi
+  header_dir=${skill_dir:-${agent_dir:-$rules_dest}}
+  unlink_dir_links "$id" skills "$skill_dir" || return 1
+  unlink_dir_links "$id" agents "$agent_dir" || return 1
+  if [[ $rules_mode == link ]]; then
+    unlink_dir_links "$id" rules "$rules_dest" || return 1
+  elif [[ $rules_mode == marker && -n $rules_dest ]]; then
+    if [[ -L $rules_dest ]]; then
+      unlink_managed_symlink "$id" rules "agent-skills.md" "$rules_dest" "$rules_dest" || return 1
+    elif [[ -f $rules_dest ]]; then
+      if other_checkout_owns_marker_product "$id" "$skill_dir" "$agent_dir"; then
+        if [[ ! -r $rules_dest ]] || grep -qF '<!-- agent-skills:' "$rules_dest" 2>/dev/null; then
+          echo "注: 別 checkout の $id 導入が検出されたため、${rules_dest} のマーカー区間は保持しました。" >&2
+        fi
+      elif [[ ! -r $rules_dest ]] || grep -qF '<!-- agent-skills:' "$rules_dest" 2>/dev/null; then
+        ensure_rules_tools || return 1
+        remove_out=$("$py_rules" -I -S -B "$rules_script" --remove "$rules_dest") || return 1
+        if [[ $remove_out == removed\ * ]]; then
+          unlink_lines+=("unlinked  ${rules_dest}（マーカー区間を除去しました。再導入時は --rules を併用してください）")
+        fi
+      fi
+    fi
+  fi
+  if (( ${#unlink_lines[@]} > 0 )); then
+    echo "[$id] $header_dir"
+    for line in "${unlink_lines[@]}"; do
+      echo "$line"
+    done
+  fi
+}
+dist_targets "$registry" unlink_product || exit 1
+
+if (( ${#selected_cli_products[@]} == 0 )) && $deactivate_cli; then
+  deact_args=(--runtime-root "$runtime_root" --checkout "$root" --format kv)
+  if [[ -n $bin_dir ]]; then
+    deact_args+=(--bin-dir "$bin_dir")
+  fi
+  if $takeover_runtime; then
+    deact_args+=(--takeover-runtime)
+  fi
+  deact_kv=$("$py39" -I -S -B -- "$runtime_installer" deactivate "${deact_args[@]}") || exit 1
+  deact_status=
+  deact_entry_removed=0
+  deact_runtime_removed=0
+  while IFS=$'\t' read -r key val; do
+    case $key in
+      status) deact_status=$val ;;
+      entry_removed) deact_entry_removed=$val ;;
+      runtime_removed) deact_runtime_removed=$val ;;
+    esac
+  done <<<"$deact_kv"
+  if [[ $deact_status == skipped:corrupt ]]; then
+    echo "注: $runtime_root/current の所有者メタデータが壊れているため保持しました。中身を確認のうえ不要であれば手動で退避・削除してください。" >&2
+  elif [[ $deact_entry_removed == 1 ]]; then
+    echo "[cli] $bin_dir"
+    echo "unlinked  agent-skills"
+  elif [[ $deact_runtime_removed == 1 ]]; then
+    echo "[cli] $runtime_root"
+    echo "unlinked  runtime"
+  fi
+fi
 
 # CLI 配置後の呼び出し元 PATH 診断
 if (( ${#selected_cli_products[@]} > 0 )); then

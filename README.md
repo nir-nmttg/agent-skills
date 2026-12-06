@@ -109,22 +109,21 @@ flowchart TD
 
 ### 導入する
 
-メイン checkout（`git worktree` ではない元の作業ツリー）のルートで、利用する製品に合わせて実行する。
+メイン checkout（`git worktree` ではない元の作業ツリー）のルートで、利用する 1 つの製品を指定して実行する。
 
 | 導入先 | コマンド |
 | --- | --- |
-| 全製品（Claude Code・Codex・Antigravity） | `scripts/link-skills.sh --all` |
-| Claude Code のみ | `scripts/link-skills.sh --claude` |
-| Codex のみ | `scripts/link-skills.sh --codex` |
-| Antigravity のみ | `scripts/link-skills.sh --antigravity` |
+| Claude Code | `scripts/link-skills.sh --claude` |
+| Codex | `scripts/link-skills.sh --codex` |
+| Antigravity | `scripts/link-skills.sh --antigravity` |
 
-- 引数を省略した `scripts/link-skills.sh` は、後方互換のため Claude Code と Codex に導入する。
-- Antigravity または Codex を含む導入では、ホスト実行スクリプト用の専用 CLI を `~/.local/bin/agent-skills`（スナップショット本体は `~/.local/share/agent-skills/runtime/`）へ配置する。\
+- 排他 1 環境リンク方式のため、別の製品を指定すると他製品の自管理リンク・Codex のマーカー区間・不要になった自管理 CLI が自動で解除される。
+- Antigravity または Codex を導入する場合は、ホスト実行スクリプト用の専用 CLI を `~/.local/bin/agent-skills`（スナップショット本体は `~/.local/share/agent-skills/runtime/`）へ配置する。\
   `PATH` に `~/.local/bin` が含まれていない環境では、非対話シェルからも使えるよう zsh は `~/.zshenv`（bash は `~/.bashrc` 等）へ `export PATH="$HOME/.local/bin:$PATH"` を追加する（デスクトップアプリは必要に応じて再起動する）。
 - CLI 配置を伴う導入は、未レビュー変更の誤実行を防ぐため既定ブランチのクリーンな状態でのみ許可する。\
   開発確認で作業ブランチや未コミット変更を反映したい場合だけ `--allow-dirty` を明示指定する。\
-  メイン checkout を別パスへ移動・削除した後に引き継ぐ場合は `scripts/link-skills.sh --all --takeover-runtime` を実行する（旧ランタイムの手動削除だけでは壊れたスキルリンクは貼り替わらない）。
-- 既存の通常ファイル `~/.codex/AGENTS.md` がある Codex 環境では、`--rules` を併用してパッシブスキル発動ルール（専用マーカー区間）を同期する（例: `scripts/link-skills.sh --codex --rules`、`scripts/link-skills.sh --all --rules`）。
+  メイン checkout を別パスへ移動・削除した後に引き継ぐ場合は `scripts/link-skills.sh --<製品> --takeover-runtime` を実行する（旧ランタイムの手動削除だけでは壊れたスキルリンクは貼り替わらない）。
+- 既存の通常ファイル `~/.codex/AGENTS.md` がある Codex 環境では、`--rules` を併用してパッシブスキル発動ルール（専用マーカー区間）を同期する（例: `scripts/link-skills.sh --codex --rules`）。
 - 既存の同名ファイルや管理外のリンクは上書きしない（Codex の通常ファイル `AGENTS.md` のみ、`--rules` 指定時に専用マーカー区間を追記・更新する）。\
   別場所へのリンクがある場合は `skip` されるため、リンク先に発動ルールがあるか確認する。\
   ただし `~/.local/bin/agent-skills` に管理外のファイルや別リンクがある場合は誤承認を防ぐため導入全体を停止する。
@@ -137,15 +136,16 @@ flowchart TD
 | 導入直後に導入状態と前提を確認する | `/check-skills` | `$check-skills` | `/check-skills` |
 | 導入済みのスキルを更新する | `/update-skills` | `$update-skills` | `/update-skills` |
 
-メイン checkout が既定ブランチにいる状態で、最新版の取り込み・全製品のリンク整備・導入状態の確認をまとめて行う場合は次を実行する（各製品の確認結果は出力で確認する）。
+メイン checkout が既定ブランチにいる状態で、最新版の取り込み・指定製品のリンク整備・導入状態の確認をまとめて行う場合は次を実行する（確認結果は出力で確認する）。
 
 ```bash
-bash scripts/update-skills.sh --all
+bash scripts/update-skills.sh --claude   # または --codex / --antigravity
 ```
 
+- 旧版からの更新時に引数なしまたは `--all` の `update-skills.sh` を実行すると、取り込み後のリンカー呼び出しが終了コード 2 で失敗するため、利用する製品を指定（`--claude` / `--codex` / `--antigravity`）して再実行する。
 - 進行中の作業（委任・レビュー・リファクタリングの再レビューや工程確定を含む）を終えてから更新する。
-- スキルの追加・改名・削除後や手動更新後にリンクだけを整えたい場合は、利用する製品に合わせて `scripts/link-skills.sh` を再実行する（全製品で共有している場合は `--all`、Codex の既存 `AGENTS.md` のルールも揃える場合は `--rules` を併用する）。\
-  たとえば Codex 単独なら `scripts/link-skills.sh --codex --rules`、全製品なら `scripts/link-skills.sh --all --rules` を使う。
+- スキルの追加・改名・削除後や手動更新後にリンクだけを整えたい場合は、利用する 1 製品を指定して `scripts/link-skills.sh` を再実行する（Codex で既存 `AGENTS.md` のルールも揃える場合は `--rules` を併用する）。\
+  たとえば Codex なら `scripts/link-skills.sh --codex --rules` を使う。
 - 再リンクしても反映されない場合は、新しいセッションを始めるか Codex を再起動する（Antigravity CLI のスキル一覧は `/skills reload` でも更新できる）。
 
 ### 詳細・環境別の設定
@@ -173,7 +173,7 @@ bash scripts/update-skills.sh --all
 | `gh` のログイン | list-github-todos、suggest-next-step の PR 確認、CI のログ確認 |
 | 現在の会話名を読み書きできるデスクトップ環境 | mark-session-status |
 | 操作可能なブラウザ（Antigravity CLI は Chrome） | verify-web-ui |
-| Python 3.9 以降 | rename-files、`--rules` でのルール同期、Codex・Antigravity の専用 CLI（`agent-skills`）の配置・実行・診断 |
+| Python 3.9 以降 | rename-files、`--rules` でのルール同期・切替時のマーカー区間除去、Codex・Antigravity の専用 CLI（`agent-skills`）の配置・実行・診断、Claude Code 切替時の自管理 CLI 解除 |
 | macOS・Linux（WSL を含む） | 3 製品の delegate-implementation の worktree 補助と refactor-codebase |
 | 未コミットの変更がない Git 作業ツリー | refactor-codebase |
 | `git sparse-checkout check-rules` | 一部のディレクトリだけを展開したスキル集での単独更新 |
@@ -195,6 +195,7 @@ bash scripts/update-skills.sh --all
   既存の通常ファイル `~/.codex/AGENTS.md` がある環境で `--rules` を付けて実行すると、既存の記述を壊さずに専用マーカー区間だけを追記・更新する（別場所へのリンクは `skip` される）。
 - Git checkout では追跡済みの製品ファイル、アーカイブでは同梱の `files.txt` をもとに、配布物が揃っていることを確認してからリンクする。\
   同名の既存ファイルや管理外のリンクは上書きせず、そのまま残す。
+- ホームディレクトリ（`~`）を Antigravity のワークスペースに含めると、`~/.agents/skills/` 配下の管理外スキルが優先読み込みされるため注意する。
 
 </details>
 
@@ -231,15 +232,13 @@ rm -rf "${XDG_DATA_HOME:-$HOME/.local/share}/agent-skills/runtime"
 <details>
 <summary>一部だけチェックアウトしている場合（sparse checkout）</summary>
 
-sparse checkout を使っている場合は、導入前に利用する製品の配布物を丸ごと展開する。\
-旧 2 製品版から初めて更新する環境で `flock` と `lockf` のどちらも使えないときは、`--claude` または `--codex` を指定して更新し、もう一方のリンクも必要に応じて整える。
+sparse checkout を使っている場合は、導入前に利用する 1 製品の配布物を丸ごと展開する。
 
 | 導入先 | コマンド |
 | --- | --- |
 | Claude Code | `git sparse-checkout add scripts dist/claude-code` |
 | Codex | `git sparse-checkout add scripts dist/codex` |
 | Antigravity | `git sparse-checkout add scripts dist/antigravity` |
-| Claude Code と Codex | `git sparse-checkout add scripts dist/codex dist/claude-code` |
 
 non-cone 形式では、ルートの管理ファイルもあわせて指定する。\
 既存の non-cone 環境から更新する場合は、先に `/dist/cli-targets.txt` を展開対象へ追加してから再リンクする（Claude Code 単体導入は追加前でも継続できる）。\
@@ -290,7 +289,7 @@ git sparse-checkout add '/.agent-skills-root' '/.gitignore' '/scripts/' '/dist/t
 | スキル | エージェント | できること |
 | --- | --- | --- |
 | check-skills | [Claude Code](dist/claude-code/skills/check-skills/SKILL.md)・[Codex](dist/codex/skills/check-skills/SKILL.md)・[Antigravity](dist/antigravity/skills/check-skills/SKILL.md) | コマンド・認証・リンクなど、スキルを使う前提を確認する |
-| update-skills | [Claude Code](dist/claude-code/skills/update-skills/SKILL.md)・[Codex](dist/codex/skills/update-skills/SKILL.md)・[Antigravity](dist/antigravity/skills/update-skills/SKILL.md) | スキル集を更新し、呼び出した環境のリンクを整えて導入状態を確認する |
+| update-skills | [Claude Code](dist/claude-code/skills/update-skills/SKILL.md)・[Codex](dist/codex/skills/update-skills/SKILL.md)・[Antigravity](dist/antigravity/skills/update-skills/SKILL.md) | スキル集を更新し、呼び出した環境のリンクを整えて他製品の自管理リンクを解除し導入状態を確認する |
 
 ### 設定系
 

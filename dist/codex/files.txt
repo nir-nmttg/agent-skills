@@ -12,6 +12,7 @@ skills/check-skills/SKILL.md
 skills/check-skills/agents/openai.yaml
 skills/check-skills/scripts/check-review.py
 skills/check-skills/scripts/check.sh
+skills/check-skills/scripts/configure-rules.py
 skills/check-skills/scripts/dist-common.sh
 skills/check-skills/scripts/omni_review.py
 skills/check-skills/scripts/repo-root.sh

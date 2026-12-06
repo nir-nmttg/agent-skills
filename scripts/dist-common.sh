@@ -10,7 +10,6 @@ dist_lock_checkout() {
   [[ -f $root/.agent-skills-root && ! -L $root/.agent-skills-root ]] || {
     echo "管理用マーカーがありません: $root/.agent-skills-root" >&2; return 1
   }
-  [[ ${AGENT_SKILLS_LINK_ALL_PRODUCTS:-} != 1 ]] || lock_env+=("AGENT_SKILLS_LINK_ALL_PRODUCTS=1")
   if command -v flock >/dev/null; then
     exec flock -n "$root/.agent-skills-root" env "${lock_env[@]}" "${AGENT_SKILLS_BASH:-bash}" "$script" "$@"
   elif command -v lockf >/dev/null; then
@@ -194,6 +193,9 @@ dist_preflight_script() {
   local required=(check.sh repo-root.sh dist-common.sh)
   if dist_is_cli_target "$root" "$id"; then
     required+=(runtime-install.py)
+  fi
+  if (dist_find_target_id "$root/dist/targets.tsv" "$id" 2>/dev/null && [[ ${DIST_RULES_MODE:-} == marker ]]); then
+    required+=(configure-rules.py)
   fi
   if [[ $(cd -P "$root/$unit" 2>/dev/null && pwd) != "$root/$unit" ]]; then
     echo "導入確認に使える実ディレクトリがありません: $unit" >&2; return 1

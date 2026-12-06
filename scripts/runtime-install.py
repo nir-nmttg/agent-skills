@@ -458,10 +458,9 @@ def cmd_stage(args: argparse.Namespace) -> int:
     runtime_root_resolved = runtime_root.resolve()
 
     cli_targets = [x for x in args.cli_targets.split(",") if x]
-    selected = [x for x in args.selected.split(",") if x and x in cli_targets]
-    ready_others = [x for x in args.ready_others.split(",") if x and x in cli_targets]
-    if not selected:
-        raise ValueError("CLI 対象の選択製品がありません")
+    selected = sorted({x for x in args.selected.split(",") if x and x in cli_targets})
+    if len(selected) != 1:
+        raise ValueError("CLI 対象の選択製品は 1 つだけ指定してください")
 
     owner_pid = args.owner_pid if args.owner_pid and args.owner_pid > 0 else os.getpid()
     python_bin, bash_bin = resolve_interpreters()
@@ -487,51 +486,11 @@ def cmd_stage(args: argparse.Namespace) -> int:
             shutil.copyfile(checkout / "dist/targets.tsv", dist_dst / "targets.tsv")
             shutil.copyfile(checkout / "dist/cli-targets.txt", dist_dst / "cli-targets.txt")
 
-            products_meta: dict[str, dict] = {}
-            prev_products = prev_meta.get("products", {}) if isinstance(prev_meta.get("products"), dict) else {}
-
-            for prod in sorted(set(selected)):
-                products_meta[prod] = _stage_checkout_product(checkout, dist_dst, prod, new_gen, commit)
-
-            # 実際に所有者が切り替わる takeover 以外のときだけ導入済み他 CLI 製品をマージする
-            if not actual_takeover and current_dir is not None:
-                for prod in sorted(prev_products.keys()):
-                    if prod in products_meta or prod not in cli_targets:
-                        continue
-                    if prod in ready_others:
-                        products_meta[prod] = _stage_checkout_product(checkout, dist_dst, prod, new_gen, commit)
-                    else:
-                        old_prod_dir = current_dir / "dist" / prod
-                        old_info = prev_products.get(prod, {})
-                        old_expected = old_info.get("tree_digest") if isinstance(old_info, dict) else None
-                        old_manifest = old_prod_dir / "files.txt"
-                        if (
-                            old_prod_dir.is_symlink()
-                            or not old_prod_dir.is_dir()
-                            or old_manifest.is_symlink()
-                            or not old_manifest.is_file()
-                        ):
-                            raise ValueError(
-                                f"旧スナップショットの {prod} が欠損または破損しています。"
-                                f"checkout で {prod} を展開してから再リンクしてください"
-                            )
-                        dst = dist_dst / prod
-                        digest = copy_product_dist(old_prod_dir, dst)
-                        if not isinstance(old_expected, str) or not old_expected or digest != old_expected:
-                            raise ValueError(
-                                f"旧スナップショットの {prod} が破損しています（ダイジェスト不一致）。"
-                                f"checkout で {prod} を展開してから再リンクしてください"
-                            )
-                        products_meta[prod] = {
-                            "updated_generation": old_info.get("updated_generation", prev_gen),
-                            "commit": old_info.get("commit", "archive"),
-                            "tree_digest": digest,
-                        }
-
-            latest_product = sorted(
-                products_meta.keys(),
-                key=lambda p: (-int(products_meta[p]["updated_generation"]), p),
-            )[0]
+            prod = selected[0]
+            products_meta: dict[str, dict] = {
+                prod: _stage_checkout_product(checkout, dist_dst, prod, new_gen, commit)
+            }
+            latest_product = prod
 
             takeover_from: list[str] = []
             if actual_takeover and owner_path is not None and not checkout_exists(owner_path):
@@ -641,13 +600,22 @@ def _replace_symlink_atomic(target: str, link_path: Path, temp_prefix: str) -> N
         raise
 
 
+def _entry_allowed_targets(runtime_root_raw: Path, runtime_root: Path | None = None) -> set[str]:
+    targets = {str(runtime_root_raw / "current/bin/agent-skills")}
+    if runtime_root is not None:
+        targets.add(str(runtime_root / "current/bin/agent-skills"))
+    else:
+        try:
+            targets.add(str(runtime_root_raw.resolve() / "current/bin/agent-skills"))
+        except OSError:
+            pass
+    return targets
+
+
 def _validate_entry_symlink_locked(runtime_root_raw: Path, runtime_root: Path, bin_dir: Path) -> str | None:
     """ランタイム切替前後にロック内で入口 symlink の衝突を検証し、既存リンク先（未配置時は None）を返す。"""
     entry_link = bin_dir / "agent-skills"
-    allowed_targets = {
-        str(runtime_root / "current/bin/agent-skills"),
-        str(runtime_root_raw / "current/bin/agent-skills"),
-    }
+    allowed_targets = _entry_allowed_targets(runtime_root_raw, runtime_root)
     if entry_link.is_symlink():
         current_target = os.readlink(entry_link)
         if current_target not in allowed_targets:
@@ -675,6 +643,177 @@ def _sync_entry_symlink_locked(runtime_root_raw: Path, runtime_root: Path, bin_d
     return "added"
 
 
+def _cleanup_stale_temp_entries(runtime_root: Path, *, exclude: set[str] | frozenset[str] = frozenset()) -> bool:
+    removed = False
+    for child in runtime_root.iterdir():
+        if child.name in exclude or not STAGE_OR_CUR_RE.fullmatch(child.name):
+            continue
+        if _is_active_temp_entry(child.name):
+            continue
+        if child.is_symlink() or child.is_file():
+            try:
+                child.unlink()
+                removed = True
+            except OSError:
+                pass
+        elif child.is_dir():
+            shutil.rmtree(child, ignore_errors=True)
+            removed = True
+    return removed
+
+
+def _owner_in_allowed(owner_path: Path | None, allowed_owners: set[str]) -> bool:
+    if owner_path is None:
+        return False
+    if str(owner_path) in allowed_owners:
+        return True
+    try:
+        return str(owner_path.resolve()) in allowed_owners
+    except OSError:
+        return False
+
+
+def _allowed_owners_for_cleanup(checkout: Path, ownership: dict, cur_owner_path: Path | None) -> set[str]:
+    allowed_owners: set[str] = {str(checkout)}
+    status = ownership.get("status")
+    if status == "same" or (status == "takeover" and cur_owner_path is not None and not checkout_exists(cur_owner_path)):
+        for root_str in ownership.get("takeover_roots", []):
+            if not root_str:
+                continue
+            candidate = Path(root_str)
+            if not checkout_exists(candidate):
+                allowed_owners.add(root_str)
+                try:
+                    allowed_owners.add(str(candidate.resolve()))
+                except OSError:
+                    pass
+    return allowed_owners
+
+
+def _emit_deactivate_result(fmt: str, status: str, *, entry_removed: bool = False, runtime_removed: bool = False, owner: str = "") -> None:
+    if fmt == "kv":
+        print(f"status\t{status}")
+        print(f"entry_removed\t{1 if entry_removed else 0}")
+        print(f"runtime_removed\t{1 if runtime_removed else 0}")
+        if owner:
+            print(f"owner\t{owner}")
+    elif status.startswith("skipped:"):
+        reason = status.split(":", 1)[1]
+        print(f"skipped\t{reason}\t{owner}")
+    else:
+        print(status)
+
+
+def _generation_is_clean_owned(gen_dir: Path, allowed_owners: set[str]) -> bool:
+    child_owner, child_meta = load_generation_state(gen_dir)
+    if not _owner_in_allowed(child_owner, allowed_owners):
+        return False
+    meta_file = gen_dir / ".agent-skills-meta"
+    if meta_file.is_symlink() or not meta_file.is_file() or not child_meta:
+        return False
+    return True
+
+
+def cmd_deactivate(args: argparse.Namespace) -> int:
+    runtime_root_raw = Path(args.runtime_root)
+    if runtime_root_raw.is_symlink():
+        raise ValueError(f"ランタイムルートには実ディレクトリを使ってください: {runtime_root_raw}")
+    checkout = Path(args.checkout).resolve()
+    bin_dir = Path(args.bin_dir) if args.bin_dir else None
+    entry_link = bin_dir / "agent-skills" if bin_dir is not None else None
+    allowed_targets = _entry_allowed_targets(runtime_root_raw)
+    fmt = args.format
+
+    if not runtime_root_raw.exists():
+        if entry_link is not None and entry_link.is_symlink():
+            try:
+                current_target = os.readlink(entry_link)
+            except OSError:
+                current_target = ""
+            if current_target in allowed_targets and not entry_link.exists():
+                entry_link.unlink()
+                _emit_deactivate_result(fmt, "removed", entry_removed=True)
+                return 0
+        _emit_deactivate_result(fmt, "noop")
+        return 0
+
+    if not runtime_root_raw.is_dir():
+        raise ValueError(f"ランタイムルートには実ディレクトリを使ってください: {runtime_root_raw}")
+
+    runtime_root = runtime_root_raw.resolve()
+    allowed_targets = _entry_allowed_targets(runtime_root_raw, runtime_root)
+
+    with runtime_lock(runtime_root):
+        ownership = evaluate_ownership(runtime_root, checkout, args.takeover_runtime)
+        status = ownership["status"]
+        owner = ownership["owner"]
+        if status in ("other_alive", "other_missing", "corrupt"):
+            _emit_deactivate_result(fmt, f"skipped:{status}", owner=owner)
+            return 0
+
+        current_dir, cur_owner_path, _ = load_current_state(runtime_root)
+        # current が実在するのに所有元メタデータが欠損している（corrupt + --takeover-runtime）場合は保護する
+        if status == "takeover" and current_dir is not None and cur_owner_path is None:
+            _emit_deactivate_result(fmt, "skipped:corrupt")
+            return 0
+
+        allowed_owners = _allowed_owners_for_cleanup(checkout, ownership, cur_owner_path)
+        current_target_name = current_dir.name if current_dir is not None else None
+
+        entry_removed = False
+        runtime_removed = False
+        if entry_link is not None and entry_link.is_symlink():
+            try:
+                current_target = os.readlink(entry_link)
+            except OSError:
+                current_target = ""
+            if current_target in allowed_targets:
+                entry_link.unlink()
+                entry_removed = True
+
+        # 先に current 以外の自管理世代を削除し、中断しても current 経由で引き継ぎ根拠を維持できるようにする
+        for child in runtime_root.iterdir():
+            if child.name in ("current", ".runtime.lock") or child.name == current_target_name:
+                continue
+            if GEN_DIR_RE.fullmatch(child.name) and child.is_dir() and not child.is_symlink():
+                if _generation_is_clean_owned(child, allowed_owners):
+                    shutil.rmtree(child)
+                    runtime_removed = True
+
+        current_link = runtime_root / "current"
+        if current_link.is_symlink():
+            try:
+                cur_link_target = os.readlink(current_link)
+            except OSError:
+                cur_link_target = ""
+            is_managed_current_target = bool(GEN_DIR_RE.fullmatch(cur_link_target))
+            broken_managed_current = not current_link.exists() and is_managed_current_target
+            if is_managed_current_target and (
+                broken_managed_current
+                or status == "same"
+                or (status == "takeover" and _owner_in_allowed(cur_owner_path, allowed_owners))
+            ):
+                current_link.unlink()
+                runtime_removed = True
+
+        if (
+            current_dir is not None
+            and current_dir.parent == runtime_root
+            and current_dir.is_dir()
+            and not current_dir.is_symlink()
+        ):
+            if GEN_DIR_RE.fullmatch(current_dir.name) and _generation_is_clean_owned(current_dir, allowed_owners):
+                shutil.rmtree(current_dir)
+                runtime_removed = True
+
+        if _cleanup_stale_temp_entries(runtime_root):
+            runtime_removed = True
+
+    overall = "removed" if (entry_removed or runtime_removed) else "noop"
+    _emit_deactivate_result(fmt, overall, entry_removed=entry_removed, runtime_removed=runtime_removed)
+    return 0
+
+
 def cmd_activate(args: argparse.Namespace) -> int:
     runtime_root_raw = Path(args.runtime_root)
     if runtime_root_raw.is_symlink():
@@ -696,6 +835,9 @@ def cmd_activate(args: argparse.Namespace) -> int:
         if args.bin_dir:
             _validate_entry_symlink_locked(runtime_root_raw, runtime_root, Path(args.bin_dir))
 
+        _, cur_owner_path, _ = load_current_state(runtime_root)
+        allowed_owners = _allowed_owners_for_cleanup(checkout, ownership, cur_owner_path)
+
         prev_target_name: str | None = None
         current_link = runtime_root / "current"
         if current_link.is_symlink():
@@ -714,22 +856,12 @@ def cmd_activate(args: argparse.Namespace) -> int:
         keep = {gen_id}
         if prev_target_name:
             keep.add(prev_target_name)
+        _cleanup_stale_temp_entries(runtime_root, exclude=keep)
         for child in runtime_root.iterdir():
             if child.name in ("current", ".runtime.lock") or child.name in keep:
                 continue
-            if STAGE_OR_CUR_RE.fullmatch(child.name):
-                if _is_active_temp_entry(child.name):
-                    continue
-                if child.is_symlink() or child.is_file():
-                    try:
-                        child.unlink()
-                    except OSError:
-                        pass
-                elif child.is_dir():
-                    shutil.rmtree(child, ignore_errors=True)
-            elif GEN_DIR_RE.fullmatch(child.name) and child.is_dir() and not child.is_symlink():
-                # インストーラーが作成した世代ディレクトリ（.agent-skills-meta または .agent-skills-checkout を持つ）のみ削除
-                if (child / ".agent-skills-meta").is_file() or (child / ".agent-skills-checkout").is_file():
+            if GEN_DIR_RE.fullmatch(child.name) and child.is_dir() and not child.is_symlink():
+                if _generation_is_clean_owned(child, allowed_owners):
                     shutil.rmtree(child, ignore_errors=True)
     if entry_action:
         print(entry_action)
@@ -951,7 +1083,6 @@ def main(argv: list[str]) -> int:
     p_stage.add_argument("--runtime-root", required=True)
     p_stage.add_argument("--selected", required=True)
     p_stage.add_argument("--cli-targets", required=True)
-    p_stage.add_argument("--ready-others", default="")
     p_stage.add_argument("--owner-pid", type=int, default=0)
     p_stage.add_argument("--takeover-runtime", action="store_true")
     p_stage.add_argument("--format", choices=("json", "kv"), default="json")
@@ -963,6 +1094,13 @@ def main(argv: list[str]) -> int:
     p_act.add_argument("--checkout", required=True)
     p_act.add_argument("--bin-dir", default="")
     p_act.add_argument("--takeover-runtime", action="store_true")
+
+    p_deact = sub.add_parser("deactivate")
+    p_deact.add_argument("--runtime-root", required=True)
+    p_deact.add_argument("--checkout", required=True)
+    p_deact.add_argument("--bin-dir", default="")
+    p_deact.add_argument("--takeover-runtime", action="store_true")
+    p_deact.add_argument("--format", choices=("text", "kv"), default="text")
 
     p_diag = sub.add_parser("diagnose")
     p_diag.add_argument("--product", required=True)
@@ -984,6 +1122,8 @@ def main(argv: list[str]) -> int:
             return cmd_stage(args)
         if args.command == "activate":
             return cmd_activate(args)
+        if args.command == "deactivate":
+            return cmd_deactivate(args)
         if args.command == "diagnose":
             return cmd_diagnose(args)
         if args.command == "check-path-shadow":
