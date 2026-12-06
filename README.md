@@ -4,9 +4,9 @@ Claude Code・Codex・Antigravity に、役割分担と品質ゲートを組み�
 
 | 特徴 | 内容 |
 | --- | --- |
-| **3 製品で共通の開発体験** | Claude Code・Codex・Antigravity に同じスキル体系とパッシブスキル発動ルールを配置し、どの環境でも同じ流れで開発できる |
-| **分業と品質ゲート** | 設計・判断は Root が担い、広い探索・編集・検証はサブエージェントへ委任する。計画作成後・テスト後・完了報告やコミット前の節目で該当するレビューや画面確認を挟む |
-| **複数モデルによる並列レビュー** | 導入時（`link-skills.sh`）にログイン済みの Claude・GPT・Gemini CLI を自動検出して並列レビューを設定する（手動調整・実応答確認・単体復帰は `configure-reviews` で行える） |
+| **3 製品で共通の開発体験** | Claude Code・Codex・Antigravity に同じスキル体系と発動ルールを配置し、どの環境でも同じ流れで開発できる |
+| **分業と品質ゲート** | 設計・判断は Root、広い探索・編集・検証はサブエージェントが担い、節目ごとにレビューや画面確認を挟む |
+| **複数モデルの並列レビュー** | 導入時にログイン済みの Claude・GPT・Gemini CLI を自動検出し、独立した並列レビューを構成する |
 
 ## 導入後の開発フロー
 
@@ -17,7 +17,7 @@ flowchart TD
         会話全体を通して、mark-session-status による状態表示と report-in-japanese による進捗・質問・報告が随時働く。
         調査・設計では、広い探索を委任して Root が計画を作成し、review-plan で Fable・Astra・Carbon が同じ入力を並列レビューして Root が突合・判断する。
         実装・検証では、条件に合う編集とテストを各製品のサブエージェントへ委任する。
-        品質ゲートでは、構造変更があれば review-architecture、Web UI 変更があれば verify-web-ui を通し、完了報告・コミット前に review-changes で Opus・Astra・Carbon が並列レビューして Root が突合・判断する。
+        品質ゲートでは、構造変更があれば review-architecture で Opus・Astra・Carbon が並列レビューして Root が突合・判断し、Web UI 変更があれば verify-web-ui を通し、完了報告・コミット前に review-changes で Opus・Astra・Carbon が並列レビューして Root が突合・判断する。
         すべて通過したら依頼に応じてコミット・PR を作成し、report-in-japanese で完了報告する。
     }
 
@@ -55,7 +55,12 @@ flowchart TD
     end
 
     subgraph Phase3["③ 品質ゲート（該当するものをすべて実行）"]
-        GateStruct{"設計適合: review-architecture（構造変更 / 複数モデル対応）"}
+        subgraph ArchReview["設計適合レビュー: review-architecture（構造変更 / 並列実行）"]
+            AR1["Opus（Claude）"]
+            AR2["Astra（GPT）"]
+            AR3["Carbon（Gemini）"]
+        end
+        ArchJudge{"Root が指摘を突合・判断"}
         GateUI{"画面確認: verify-web-ui（Web UI 変更）"}
         subgraph DiffReview["差分レビュー: review-changes（意味が変わる差分 / 並列実行）"]
             DR1["Opus（Claude）"]
@@ -63,7 +68,10 @@ flowchart TD
             DR3["Carbon（Gemini）"]
         end
         DiffJudge{"Root が指摘を突合・判断"}
-        GateStruct -- "OK / 該当なし" --> GateUI
+        AR1 --> ArchJudge
+        AR2 --> ArchJudge
+        AR3 --> ArchJudge
+        ArchJudge -- "OK" --> GateUI
         GateUI -- "OK / 該当なし" --> DR1
         GateUI -- "OK / 該当なし" --> DR2
         GateUI -- "OK / 該当なし" --> DR3
@@ -78,8 +86,11 @@ flowchart TD
     Start --> Explore
     Plan -- "該当なし" --> Impl
     PlanJudge -- "OK" --> Impl
-    Verify --> GateStruct
-    GateStruct -- "修正" --> Impl
+    Verify -- "構造変更なし" --> GateUI
+    Verify --> AR1
+    Verify --> AR2
+    Verify --> AR3
+    ArchJudge -- "修正" --> Impl
     GateUI -- "修正" --> Impl
     GateUI -- "差分レビュー不要" --> Commit
     DiffJudge -- "修正" --> Impl
@@ -87,73 +98,73 @@ flowchart TD
     Commit --> Done
 ```
 
-図の 3 モデル並列レビューはログイン済み CLI が揃った環境の構成例（未設定時や外部 CLI 未ログイン時は各製品の既定モデル 1 体で完結し、修正箇所だけの再確認は Root と同じモデルの読み取り専用サブエージェント 1 体で行う）。\
-パッシブスキルは、ユーザーの明示的な省略指示や非対話ワーカー実行時には自動発動しない。\
-各スキルの詳しい発動条件は [パッシブスキル](#パッシブスキル) の表を参照する。
+図の 3 モデル並列レビューはログイン済み CLI が揃った環境の構成例（外部 CLI 未ログイン時は各製品の既定 1 体で完結、修正箇所の再確認は Root 同モデルのサブエージェント 1 体）。\
+パッシブスキルは明示的な省略指示や非対話ワーカー実行時には自動発動しない（詳しい条件は [パッシブスキル](#パッシブスキル) を参照）。
 
 | 役割 | Claude Code | Codex | Antigravity |
 | --- | --- | --- | --- |
-| 設計・判断・進行（Root） | セッションで選んだモデル | セッションで選んだモデル | セッションで選んだモデル |
-| 探索・編集・確認の委任 | Haiku（推論レベル `max`） | Luna（推論レベル `max`） | カスタムサブエージェント（探索・確認 `flash` / 実装 `pro`） |
+| 設計・判断・進行（Root） | セッション選択モデル | セッション選択モデル | セッション選択モデル |
+| 探索・編集・確認の委任 | Haiku（`max`） | Luna（`max`） | カスタムサブエージェント（探索・確認 `flash` / 実装 `pro`） |
 | 設計レビュー（既定） | Fable | Astra | Carbon |
 | 実装・設計適合レビュー（既定） | Opus | Astra | Carbon |
 
-上表の委任サブエージェントおよび再レビュー（`followup-reviewer`）のモデル・推論レベル設定は `targets/agent-policies.toml` を正とする（通常レビュー担当のモデル・推論レベル対応表は `scripts/review_providers.py` を正とする）。
-
-| レビュー方針 | 特徴 | 設定と適用範囲 |
+| レビュー方針 | 構成 | 設定・変更 |
 | --- | --- | --- |
-| **複数モデル並列レビュー（自動設定・推奨）** | 導入・更新時（`link-skills.sh`）にログイン済みの外部 CLI（Claude Code CLI・Codex CLI・`agy`）を自動検出し、同じ入力を独立レビューする並列構成を保存する。 | `${XDG_CONFIG_HOME:-~/.config}/agent-skills/reviews/<製品>.json` に保存し、別リポジトリや新しいチャットでも自動・明示のレビュー、一括整備、前提確認に適用される。再検出（`auto`）・実応答確認付きの手動変更（`save`）・単体復帰（`reset`）は Claude Code・Antigravity では `/configure-reviews`、Codex では `$configure-reviews` で行う。 |
-| **自製品完結レビュー（外部 CLI 未ログイン時・単体指定時）** | 自製品内だけで完結し、設計・実装・設計適合レビューを各製品の既定モデル（Claude Code は設計 Fable・差分 Opus）1 体が担当する。 | 外部 CLI 未ログイン時は自動でこの構成になる。単体に戻す場合は `configure-reviews` の `reset` を使う（次回の `link-skills.sh` / `update-skills.sh` 実行時にはログイン済み CLI に合わせて再設定される）。 |
+| **複数モデル並列（自動・推奨）** | ログイン済み外部 CLI（Claude・Codex・`agy`）を並列起動して同じ入力を独立レビュー | 導入・更新時に `${XDG_CONFIG_HOME:-~/.config}/agent-skills/reviews/<製品>.json` へ自動保存。手動調整・再検出・単体復帰は `configure-reviews` |
+| **自製品完結** | 各製品の既定モデル 1 体のみで完結（Claude Code は設計 Fable・差分 Opus） | 外部 CLI 未ログイン時の既定。単体へ戻す場合は `configure-reviews` の `reset` |
 
-いずれの方針でも、レビューの推論レベルは Root の系統（`gemini` / `claude` / `codex`）と推論レベルを共通の内部ティア（`T1`〜`T6`）へ変換したうえで、内部対応表（`scripts/review_providers.py`）を通じて各担当に合わせて決まる。\
-Codex・Claude が Root の場合は Carbon を `low`→`low`・`medium`/`high`→`medium`・`xhigh`/`max`/`ultra`→`high`（Fable・Opus は `ultra`→`max`）、Gemini が Root の場合は Carbon を `low`/`medium`/`high` 同値（`xhigh` 以上は `high`）・Fable・Opus と Astra を `low`→`low`・`medium`→`high`・`high`→`xhigh` へ変換し、上限超過時は上限へ丸める。\
-外部 CLI レビューの実行タイムアウトも、適用後の推論レベルに応じて切り替わる。
+<details>
+<summary>推論レベルとタイムアウトの決まり方</summary>
+
+レビューの推論レベルは、Root の系統と推論レベルを共通の内部ティア（`T1`〜`T6`）へ変換したうえで [scripts/review_providers.py](scripts/review_providers.py) の対応表から各担当ごとに決める（上限超過時は上限へ丸め、外部 CLI のタイムアウトは内部ティアごとに一律）。
+
+| 内部ティア | Codex・Claude Root | Gemini Root | Carbon | Fable・Opus | Astra | 外部 CLI タイムアウト |
+| :---: | :---: | :---: | :---: | :---: | :---: | :---: |
+| `T1` | `low` | — | `low` | `low` | `low` | 5 分 |
+| `T2` | `medium` | `low` | `medium` | `medium` | `medium` | 10 分 |
+| `T3` | `high` | `medium` | `medium` | `high` | `high` | 15 分 |
+| `T4` | `xhigh` | `high` / `xhigh` | `high` | `xhigh` | `xhigh` | 20 分 |
+| `T5` | `max` | `max` | `high` | `max` | `max` | 30 分 |
+| `T6` | `ultra` | `ultra` | `high` | `max` | `ultra` | 30 分 |
+
+委任サブエージェントおよび再レビュー（`followup-reviewer`）の方針は [targets/agent-policies.toml](targets/agent-policies.toml) を正とする。
+
+</details>
 
 ## 導入と更新
 
 ### 導入する
 
-メイン checkout（`git worktree` ではない元の作業ツリー）のルートで、利用する 1 つの製品を指定して実行する。
+メイン checkout（`git worktree` ではない作業ツリー）のルートで、利用する 1 製品を指定して実行する。
 
 | 導入先 | コマンド |
 | --- | --- |
 | Claude Code | `scripts/link-skills.sh --claude` |
-| Codex | `scripts/link-skills.sh --codex` |
+| Codex | `scripts/link-skills.sh --codex`（既存 `~/.codex/AGENTS.md` がある場合は `--rules` を併用） |
 | Antigravity | `scripts/link-skills.sh --antigravity` |
 
-- 排他 1 環境リンク方式のため、別の製品を指定すると他製品の自管理リンク・Codex のマーカー区間・不要になった自管理 CLI が自動で解除される。
-- Antigravity または Codex を導入する場合は、ホスト実行スクリプト用の専用 CLI を `~/.local/bin/agent-skills`（スナップショット本体は `~/.local/share/agent-skills/runtime/`）へ配置する。\
-  `PATH` に `~/.local/bin` が含まれていない環境では、非対話シェルからも使えるよう zsh は `~/.zshenv`（bash は `~/.bashrc` 等）へ `export PATH="$HOME/.local/bin:$PATH"` を追加する（デスクトップアプリは必要に応じて再起動する）。
-- CLI 配置を伴う導入は、未レビュー変更の誤実行を防ぐため既定ブランチのクリーンな状態でのみ許可する。\
-  開発確認で作業ブランチや未コミット変更を反映したい場合だけ `--allow-dirty` を明示指定する。\
-  メイン checkout を別パスへ移動・削除した後に引き継ぐ場合は `scripts/link-skills.sh --<製品> --takeover-runtime` を実行する（旧ランタイムの手動削除だけでは壊れたスキルリンクは貼り替わらない）。
-- 既存の通常ファイル `~/.codex/AGENTS.md` がある Codex 環境では、`--rules` を併用してパッシブスキル発動ルール（専用マーカー区間）を同期する（例: `scripts/link-skills.sh --codex --rules`）。
-- 既存の同名ファイルや管理外のリンクは上書きしない（Codex の通常ファイル `AGENTS.md` のみ、`--rules` 指定時に専用マーカー区間を追記・更新する）。\
-  別場所へのリンクがある場合は `skip` されるため、リンク先に発動ルールがあるか確認する。\
-  ただし `~/.local/bin/agent-skills` に管理外のファイルや別リンクがある場合は誤承認を防ぐため導入全体を停止する。
-- 導入・更新の完了時に、ログイン済みの外部 CLI（`claude auth status`・`codex login status`・`agy models`）を自動検出して `${XDG_CONFIG_HOME:-~/.config}/agent-skills/reviews/<製品>.json` を上書き保存する（外部 CLI が未ログインなら自製品の既定モデル 1 体で保存する）。\
-  実行時に判定不能（一時タイムアウト等）だった担当は既存の有効設定があれば維持して注記する。
-- 導入直後は次の「確認・更新する」にある `check-skills` で導入状態と前提を確認する。
+- 排他 1 環境リンク方式のため、別の製品を指定すると他製品の自管理リンク・Codex マーカー区間・不要な自管理 CLI は自動解除される。
+- Antigravity・Codex では専用 CLI を `~/.local/bin/agent-skills` へ配置する。\
+  `PATH` に `~/.local/bin` がない場合は、非対話シェルからも使えるよう `~/.zshenv` 等へ `export PATH="$HOME/.local/bin:$PATH"` を追加する。
+- 導入完了時にログイン済みの外部 CLI を自動検出して並列レビュー構成を保存する。\
+  導入直後は下の `check-skills` で導入状態と前提を確認する。
 
 ### 確認・更新する
 
 | やりたいこと | Claude Code | Codex | Antigravity |
 | --- | --- | --- | --- |
-| 導入直後に導入状態と前提を確認する | `/check-skills` | `$check-skills` | `/check-skills` |
+| 導入状態と前提を確認する | `/check-skills` | `$check-skills` | `/check-skills` |
 | 導入済みのスキルを更新する | `/update-skills` | `$update-skills` | `/update-skills` |
 
-メイン checkout が既定ブランチにいる状態で、最新版の取り込み・指定製品のリンク整備・導入状態の確認をまとめて行う場合は次を実行する（確認結果は出力で確認する）。
+ターミナルから最新版取り込み・再リンク・導入確認をまとめて行う場合は、既定ブランチのメイン checkout で次を実行する。
 
 ```bash
 bash scripts/update-skills.sh --claude   # または --codex / --antigravity
 ```
 
-- 旧版からの更新時に引数なしまたは `--all` の `update-skills.sh` を実行すると、取り込み後のリンカー呼び出しが終了コード 2 で失敗するため、利用する製品を指定（`--claude` / `--codex` / `--antigravity`）して再実行する。
-- 進行中の作業（委任・レビュー・リファクタリングの再レビューや工程確定を含む）を終えてから更新する。\
-  更新・再リンク時にレビュー担当はログイン済み CLI に合わせて自動で再設定される（自動設定を飛ばした場合や手動調整したい場合は `configure-reviews` で `auto`・`save`・`reset` を使う）。
-- スキルの追加・改名・削除後や手動更新後にリンクだけを整えたい場合は、利用する 1 製品を指定して `scripts/link-skills.sh` を再実行する（Codex で既存 `AGENTS.md` のルールも揃える場合は `--rules` を併用する）。\
-  たとえば Codex なら `scripts/link-skills.sh --codex --rules` を使う。
-- 再リンクしても反映されない場合は、新しいセッションを始めるか Codex を再起動する（Antigravity CLI のスキル一覧は `/skills reload` でも更新できるが、カスタムサブエージェントの追加・更新の反映には新しいセッションを開始する）。
+- 進行中の作業（委任・レビュー・一括整備）を終えてから更新する。\
+  更新・再リンク時にレビュー担当はログイン済み CLI に合わせて再設定される。
+- 再リンク後に反映されない場合は、新しいセッションを開始するかアプリを再起動する（Antigravity CLI のスキル一覧は `/skills reload` でも更新可）。
 
 ### 詳細・環境別の設定
 
@@ -165,68 +176,64 @@ bash scripts/update-skills.sh --claude   # または --codex / --antigravity
 | 前提 | 使う場面 |
 | --- | --- |
 | Astra・Luna を指定できるサブエージェント | Codex の通常レビューと探索・実装・確認の委任 |
-| Google AI Ultra の個人アカウントでログイン済みの [`agy`](https://antigravity.google/docs/getting-started)（`--disable-slash-commands` は v1.1.9 以降、`/skills` 確認は v1.5.14 以降、現行動作は v1.5.24 で確認） | Antigravity の Carbon レビューの利用 |
-| Fable・Opus を利用できる Claude Code | Claude Code の通常レビュー（設計 Fable・実装/設計適合 Opus） |
-| `perl`・`jq` | Claude Code の Haiku への実装委任（`guard.sh`・`locked.sh`） |
-| Git と Python 3.9 以降（macOS のサンドボックス環境では Apple xcrun シムを避けるため Homebrew 版 `git` を推奨） | 3 製品のレビュー、実装・確認の委任、一括整備 |
-| メインセッションが auto モードであること | Claude Code で実装を Haiku に委任するとき |
+| Google AI Ultra の個人アカウントでログイン済みの [`agy`](https://antigravity.google/docs/getting-started)（v1.5.24 で現行動作確認） | Antigravity の Carbon レビュー |
+| Fable・Opus を利用できる Claude Code | Claude Code の通常レビュー（設計 Fable・差分 Opus） |
+| `perl`・`jq`、メインセッションの auto モード | Claude Code の Haiku への実装委任 |
+| Git・Python 3.9 以降（macOS は Homebrew 版 `git` 推奨） | 3 製品のレビュー、実装・確認の委任、一括整備 |
 
 #### スキル固有の前提
 
 | 前提 | 使う場面 |
 | --- | --- |
-| 追加する担当の CLI・認証 | 複数モデルでのレビューの接続確認と実行（他製品から使う GPT は Codex CLI、Carbon は `agy`、他製品から使う Fable・Opus は Claude Code CLI） |
+| 追加担当の CLI・認証（Claude Code CLI / Codex CLI / `agy`） | 複数モデル並列レビューの接続確認と実行 |
 | Python 3.11 以降 | 原稿からの配布物生成・照合 |
-| `gh` のログイン | list-github-todos、suggest-next-step の PR 確認、CI のログ確認 |
-| 現在の会話名を読み書きできるデスクトップ環境 | mark-session-status |
-| 操作可能なブラウザ（Antigravity CLI は Chrome） | verify-web-ui |
-| Python 3.9 以降 | rename-files、`--rules` でのルール同期・切替時のマーカー区間除去、Codex・Antigravity の専用 CLI（`agent-skills`）の配置・実行・診断、Claude Code 切替時の自管理 CLI 解除 |
-| macOS・Linux（WSL を含む） | Claude Code・Codex の delegate-implementation の worktree 補助と 3 製品の refactor-codebase |
-| 未コミットの変更がない Git 作業ツリー | refactor-codebase |
-| `git sparse-checkout check-rules` | 一部のディレクトリだけを展開したスキル集での単独更新 |
+| Python 3.9 以降 | `rename-files`、`--rules` 同期、専用 CLI（`agent-skills`）の配置・実行・診断 |
+| `gh` のログイン | `list-github-todos`、`suggest-next-step` の PR 確認、CI ログ確認 |
+| 会話名を読み書きできるデスクトップ環境 | `mark-session-status` |
+| 操作可能なブラウザ（Antigravity CLI は Chrome） | `verify-web-ui` |
+| macOS・Linux（WSL を含む）、未コミット変更のない Git 作業ツリー | `delegate-implementation` の worktree 補助、`refactor-codebase` |
+| `git sparse-checkout check-rules` | sparse checkout 環境での単独更新 |
 
 </details>
 
 <details>
-<summary>リンク先と環境変数を確認する</summary>
+<summary>リンク先・環境変数・導入オプション</summary>
 
 | 環境 | スキル | サブエージェント | 共通ルール | 専用 CLI |
 | --- | --- | --- | --- | --- |
 | Claude Code | `~/.claude/skills/` | `~/.claude/agents/` | `~/.claude/rules/agent-skills.md` | 不使用（`allowed-tools` を維持） |
-| Codex | `~/.agents/skills/` | `~/.codex/agents/` | `~/.codex/AGENTS.md`（既存ファイルがある場合は `--rules` でマーカー区間を更新） | `~/.local/bin/agent-skills` → `~/.local/share/agent-skills/runtime/current/bin/agent-skills` |
+| Codex | `~/.agents/skills/` | `~/.codex/agents/` | `~/.codex/AGENTS.md`（既存ファイルは `--rules` でマーカー区間を更新） | `~/.local/bin/agent-skills` → `~/.local/share/agent-skills/runtime/current/bin/agent-skills` |
 | Antigravity | `~/.gemini/config/skills/` | `~/.gemini/config/agents/` | `~/.gemini/config/rules/agent-skills.md` | `~/.local/bin/agent-skills` → `~/.local/share/agent-skills/runtime/current/bin/agent-skills` |
 
-- `CLAUDE_CONFIG_DIR` で Claude Code のスキル・サブエージェント・共通ルールのリンク先を指定できる。\
-  `CODEX_HOME` で Codex のサブエージェント・共通ルール（`AGENTS.md`）の配置先を指定できる。\
-  `AGENT_SKILLS_BIN_DIR` で専用 CLI 入口の配置先、`XDG_DATA_HOME` でランタイムスナップショット（`$XDG_DATA_HOME/agent-skills/runtime/`）の配置先を変更できる。\
-  既存の通常ファイル `~/.codex/AGENTS.md` がある環境で `--rules` を付けて実行すると、既存の記述を壊さずに専用マーカー区間だけを追記・更新する（別場所へのリンクは `skip` される）。
-- Git checkout では追跡済みの製品ファイル、アーカイブでは同梱の `files.txt` をもとに、配布物が揃っていることを確認してからリンクする。\
-  同名の既存ファイルや管理外のリンクは上書きせず、そのまま残す。
-- ホームディレクトリ（`~`）を Antigravity のワークスペースに含めると、`~/.agents/skills/` 配下の管理外スキルが優先読み込みされるため注意する。
+- **環境変数**：`CLAUDE_CONFIG_DIR`（Claude Code 配置先）、`CODEX_HOME`（Codex のエージェント・ルール配置先）、`AGENT_SKILLS_BIN_DIR`（専用 CLI 入口）、`XDG_DATA_HOME`（ランタイムスナップショット配置先）。
+- **導入オプション**：CLI 配置を伴う導入は既定ブランチのクリーンな状態でのみ許可される（開発確認時のみ `--allow-dirty` を明示指定）。\
+  メイン checkout を別パスへ移動・削除した後に引き継ぐ場合は `--takeover-runtime` を付ける。
+- **保護動作**：既存の同名ファイルや管理外のリンクは上書きせず `skip` する（ただし `~/.local/bin/agent-skills` に管理外のファイルや別リンクがある場合は導入全体を停止する）。\
+  自動検出時に判定不能だったレビュー担当は既存の有効設定があれば維持する。\
+  ホームディレクトリ（`~`）を Antigravity のワークスペースに含めると `~/.agents/skills/` 配下が優先読み込みされるため注意する。
 
 </details>
 
 <details>
 <summary>専用 CLI の常時許可（Antigravity・Codex）とロールバック手順</summary>
 
-Antigravity と Codex では、ホスト実行スクリプトを専用 CLI `agent-skills <サブコマンド>` として呼び出す。\
-サブコマンド単位のプレフィックス許可（Antigravity は Settings → Permissions の `command(agent-skills <サブコマンド>)`、Codex は `prefix_rule(pattern=["agent-skills", "<サブコマンド>"], decision="allow")`）を使うと、安全な管理コマンドの承認待ちを減らせる。
+Antigravity・Codex ではホスト実行スクリプトを専用 CLI `agent-skills <サブコマンド>` で呼ぶ。\
+サブコマンド単位のプレフィックス許可（Antigravity は `command(agent-skills <サブコマンド>)`、Codex は `prefix_rule(pattern=["agent-skills", "<サブコマンド>"], decision="allow")`）を設定すると承認待ちを減らせる。
 
 | サブコマンド | 主な副作用・外部起動 | 常時許可の目安 |
 | --- | --- | --- |
 | `agent-skills workflow` | 対象リポジトリのブランチ作成、`artifacts/refactor-codebase/` 記録、Git 読取 | 推奨 |
-| `agent-skills review` | `artifacts/review-*/` 記録、`run` 時に固定入力で設定済み外部 CLI（`agy`・`codex`・`claude`）を起動 | 推奨 |
-| `agent-skills configure-reviews` | `${XDG_CONFIG_HOME:-~/.config}/agent-skills/reviews/<製品>.json` の読取・保存・単体復帰、`auto` 時のログイン確認、`probe` 時の固定確認文による外部 CLI 疎通確認（`probe` を個別承認にしたい場合は `show`・`auto`・`save`・`reset` ごとに許可する） | 推奨 |
-| `agent-skills worktree` | `artifacts/delegate-implementation/` 配下の worktree 作成・差分確認・反映・片づけ（Codex 専用、`--discard` による残存変更の破棄を含む） | 推奨 |
-| `agent-skills changes` | `artifacts/delegate-verification/` 配下の作業ツリー前後比較 | 推奨 |
-| `agent-skills check-skills` | 読み取り専用の導入・リンク・CLI 世代診断のみ | 推奨 |
-| `agent-skills list-github-todos` | `gh api graphql` の読み取りクエリのみ | 任意 |
-| `agent-skills git-pr-state` | `git`・`gh pr view` の読み取りのみ | 任意 |
-| `agent-skills update-skills` | メイン checkout の `git fetch`・`merge --ff-only` とリンク・ランタイム再同期（例外的にメイン checkout の `update-skills.sh` を実行する） | **常時許可しない（個別承認）** |
+| `agent-skills review` | `artifacts/review-*/` 記録、`run` 時に外部 CLI（`agy`・`codex`・`claude`）を起動 | 推奨 |
+| `agent-skills configure-reviews` | レビュー設定 JSON の読取・保存・復帰、外部 CLI のログイン・疎通確認 | 推奨 |
+| `agent-skills worktree` | `artifacts/delegate-implementation/` 配下の worktree 操作（Codex 専用） | 推奨 |
+| `agent-skills changes` | `artifacts/delegate-verification/` 配下の前後比較 | 推奨 |
+| `agent-skills check-skills` | 読み取り専用の導入・リンク・CLI 診断 | 推奨 |
+| `agent-skills list-github-todos` | `gh api graphql` の読み取り | 任意 |
+| `agent-skills git-pr-state` | `git`・`gh pr view` の読み取り | 任意 |
+| `agent-skills update-skills` | メイン checkout の `git fetch` / `merge --ff-only` と再同期 | **常時許可しない（個別承認）** |
 | `agent-skills rename-run` | `artifacts/rename-files/` 配下に実行フォルダを作成 | 個別承認推奨 |
 
-旧バージョンへ戻す場合は、checkout を戻したあとに次を実行して専用 CLI とランタイムスナップショットを削除する（`AGENT_SKILLS_BIN_DIR` や `XDG_DATA_HOME` を変更している場合は実際の配置先に置き換え、登録した常時許可ルールも必要に応じて見直す）。\
-レビュー担当の構成変更を含む更新から戻した場合、`${XDG_CONFIG_HOME:-~/.config}/agent-skills/reviews/<製品>.json` が旧版の候補と合わずエラーになることがあるため、戻したあとに旧版の `configure-reviews`（または `reset`）で設定し直す。
+旧バージョンへ戻す場合は、checkout を戻したあとに専用 CLI とランタイムを削除する（レビュー担当の構成変更を含む場合は旧版の `configure-reviews` で再設定する）。
 
 ```bash
 rm -f "${AGENT_SKILLS_BIN_DIR:-$HOME/.local/bin}/agent-skills"
@@ -238,7 +245,7 @@ rm -rf "${XDG_DATA_HOME:-$HOME/.local/share}/agent-skills/runtime"
 <details>
 <summary>一部だけチェックアウトしている場合（sparse checkout）</summary>
 
-sparse checkout を使っている場合は、導入前に利用する 1 製品の配布物を丸ごと展開する。
+導入前に利用する 1 製品の配布物を展開する。
 
 | 導入先 | コマンド |
 | --- | --- |
@@ -246,9 +253,7 @@ sparse checkout を使っている場合は、導入前に利用する 1 製品�
 | Codex | `git sparse-checkout add scripts dist/codex` |
 | Antigravity | `git sparse-checkout add scripts dist/antigravity` |
 
-non-cone 形式では、ルートの管理ファイルもあわせて指定する。\
-既存の non-cone 環境から更新する場合は、先に `/dist/cli-targets.txt` を展開対象へ追加してから再リンクする（Claude Code 単体導入は追加前でも継続できる）。\
-次は Codex 用の例で、末尾には利用する製品の配布ディレクトリを指定する。
+non-cone 形式ではルートの管理ファイルも指定する（Codex の例）。
 
 ```bash
 git sparse-checkout add '/.agent-skills-root' '/.gitignore' '/scripts/' '/dist/targets.tsv' '/dist/cli-targets.txt' '/dist/codex/'
@@ -303,8 +308,6 @@ git sparse-checkout add '/.agent-skills-root' '/.gitignore' '/scripts/' '/dist/t
 | --- | --- | --- |
 | configure-reviews | [Claude Code](dist/claude-code/skills/configure-reviews/SKILL.md)・[Codex](dist/codex/skills/configure-reviews/SKILL.md)・[Antigravity](dist/antigravity/skills/configure-reviews/SKILL.md) | ログイン済み CLI からの自動設定や応答確認をもとに、今後の設計・差分レビューの担当を保存する |
 
-既定の担当や設定ファイルの保存先・適用範囲は [導入後の開発フロー](#導入後の開発フロー) を参照する。
-
 ### 補助系
 
 | スキル | エージェント | できること |
@@ -345,8 +348,7 @@ flowchart LR
 | 製品の配置・サブエージェント | [Claude Code](targets/claude-code/)・[Codex](targets/codex/)・[Antigravity](targets/antigravity/) |
 | サブエージェントのモデル・推論レベル方針 | `targets/agent-policies.toml` |
 
-全製品のサブエージェントのモデル・推論レベル方針は `targets/agent-policies.toml` で一元管理し（`root_mapped` は `scripts/review_providers.py` の対応表を参照）、`scripts/build-skills.py` で `dist/` へ注入する。\
-定義の項目と資材の配置は [作成・変更ルール](AGENTS.md) を参照する。
+定義の項目と資材の配置ルールは [作成・変更ルール](AGENTS.md) を参照する。
 
 <details>
 <summary>配布物と実行記録の扱い</summary>
@@ -358,10 +360,7 @@ flowchart LR
 
 ### 配布物を生成・確認する
 
-全体を展開した checkout で Python 3.11 以降を使って実行する。\
-`python3` が古い場合は、たとえば `python3.13` に置き換える。
-
-`dist/` に個人用ファイルを置いている場合は、別の場所に移してから生成・導入する。
+全体を展開した checkout で Python 3.11 以降を使って実行し、確認が通ったら原稿と配布物を一緒にコミットする。
 
 ```bash
 python3 scripts/build-skills.py --write
@@ -371,14 +370,11 @@ python3 -B -m unittest discover -s scripts/tests -v
 git diff --check
 ```
 
-確認が通ったら、原稿と配布物を一緒にコミットする。
-
 <details>
 <summary>配布先を追加する</summary>
 
-[Claude Code](targets/claude-code/target.toml) や [Codex](targets/codex/target.toml) と同じ形式で、製品の識別子、コマンドの別名、表示名（`display_name`）、配布形式、スキル・サブエージェント・共通ルール（`[rules]`）の導入先、必要に応じて `host_execution_note` と `cli_host_commands` を登録する。\
-`include_skills` で必要なスキルとその依存だけを選び、共通の本文で表せない実行手順をその製品の `execution.md` に追加する。\
-サブエージェントを使う場合（`claude-code`・`codex`・`antigravity` 形式）は、`targets/<製品>/agents/` に定義本体を置き、`targets/agent-policies.toml` に `fixed`（委任固定）・`inherit`（再レビュー継承）・`root_mapped`（`scripts/review_providers.py` の対応表連動）のいずれかで登録する。
+[Claude Code](targets/claude-code/target.toml) や [Codex](targets/codex/target.toml) と同じ形式で `targets/<製品>/target.toml` と `execution.md` を追加する。\
+サブエージェントを使う場合は `targets/<製品>/agents/` に定義本体を置き、`targets/agent-policies.toml` に方針（`fixed` / `inherit` / `root_mapped`）を登録する。
 
 </details>
 

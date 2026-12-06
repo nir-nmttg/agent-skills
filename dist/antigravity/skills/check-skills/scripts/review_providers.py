@@ -94,7 +94,7 @@ INPUT_EFFORT_TIERS: dict[str, dict[str, str]] = {
     "codex": _STANDARD_INPUT_TIERS,
     "claude": _STANDARD_INPUT_TIERS,
     "gemini": {
-        "low": "T1",
+        "low": "T2",
         "medium": "T3",
         "high": "T4",
         "xhigh": "T4",
@@ -147,13 +147,13 @@ REVIEWER_SPECS: dict[str, ReviewerSpec] = {
     "astra": ReviewerSpec(base_model=_ASTRA_MODEL, external_provider="codex", native_product="codex"),
     FOLLOWUP_NATIVE_REVIEWER: ReviewerSpec(base_model=FOLLOWUP_NATIVE_REVIEWER, external_provider="agent"),
 }
-REVIEW_TIMEOUTS = {
-    "low": 300,
-    "medium": 600,
-    "high": 900,
-    "xhigh": 1200,
-    "max": 1800,
-    "ultra": 1800,
+REVIEW_TIMEOUTS: dict[str, int] = {
+    "T1": 300,
+    "T2": 600,
+    "T3": 900,
+    "T4": 1200,
+    "T5": 1800,
+    "T6": 1800,
 }
 LOGIN_COMMANDS = {
     "claude": "claude auth login",
@@ -331,8 +331,10 @@ def apply_agy_catalog(
     return None
 
 
-def review_timeout(effort: str) -> int:
-    return REVIEW_TIMEOUTS.get(effort, REVIEW_TIMEOUTS["high"])
+def review_timeout(effort_tier: str) -> int:
+    if effort_tier not in REVIEW_TIMEOUTS:
+        raise ValueError(f"未対応の内部ティアです: {effort_tier}")
+    return REVIEW_TIMEOUTS[effort_tier]
 
 
 def resolve_requested_effort(product: str, raw: str | None) -> str | None:
@@ -440,7 +442,7 @@ def invoke_agy(
     attempt_dir: Path,
     *,
     materials_dir: Path | None = None,
-    timeout: int = REVIEW_TIMEOUTS["high"],
+    timeout: int = REVIEW_TIMEOUTS["T3"],
 ) -> tuple[bool, str]:
     # Allow read-only inspection when materials/ is attached; deny all tools otherwise (e.g. probe).
     allow_read = materials_dir is not None
@@ -550,7 +552,7 @@ def invoke_claude(
     attempt_dir: Path,
     *,
     allow_read: bool = False,
-    timeout: int = REVIEW_TIMEOUTS["high"],
+    timeout: int = REVIEW_TIMEOUTS["T3"],
 ) -> tuple[bool, str]:
     settings = json.dumps({"fallbackModel": [], "autoMemoryEnabled": False})
     if allow_read:
@@ -602,7 +604,7 @@ def invoke_codex(
     attempt_dir: Path,
     *,
     allow_read: bool = False,
-    timeout: int = REVIEW_TIMEOUTS["high"],
+    timeout: int = REVIEW_TIMEOUTS["T3"],
 ) -> tuple[bool, str]:
     answer = attempt_dir / "answer.md"
     answer.unlink(missing_ok=True)
@@ -693,7 +695,7 @@ def invoke(
     else:
         final_target = intended
 
-    effective_timeout = review_timeout(final_target.effort) if timeout is None else timeout
+    effective_timeout = review_timeout(planned.effort_tier) if timeout is None else timeout
     result["model"] = final_target.model
     result["effective_effort"] = final_target.effort
     result["timeout_seconds"] = effective_timeout
