@@ -4,6 +4,7 @@ from __future__ import annotations
 import json
 import os
 from pathlib import Path
+import shlex
 import shutil
 import subprocess
 import sys
@@ -330,6 +331,60 @@ class PreflightTests(unittest.TestCase):
         self.assertNotIn("configure-reviews", broken_blocked)
         for name in ("review-plan", "review-changes", "review-architecture", "refactor-codebase"):
             self.assertIn(f"{name}（review-settings）", broken_blocked)
+
+    def test_macos_apple_xcrun_git_shim_emits_warning_across_all_products(self) -> None:
+        dist_common = self.repo / "scripts/dist-common.sh"
+        helper_cases = (
+            ("/usr/bin/git", "Darwin", 0),
+            ("/opt/homebrew/bin/git", "Darwin", 1),
+            ("/usr/bin/git", "Linux", 1),
+            ("", "Darwin", 1),
+        )
+        for git_path, os_name, expected_rc in helper_cases:
+            with self.subTest(git_path=git_path, os_name=os_name):
+                res = subprocess.run(
+                    ["bash", "-c", 'source "$1"; dist_is_apple_xcrun_git "$2" "$3"', "_", str(dist_common), git_path, os_name],
+                    check=False,
+                    capture_output=True,
+                    text=True,
+                )
+                self.assertEqual(res.returncode, expected_rc)
+
+        if not os.access("/usr/bin/git", os.X_OK):
+            self.skipTest("/usr/bin/git が存在しない環境のためエンドツーエンド検証をスキップ")
+
+        darwin_bin = self.base / "darwin-bin"
+        darwin_bin.mkdir()
+        uname_stub = darwin_bin / "uname"
+        uname_stub.write_text("#!/bin/sh\necho Darwin\n", encoding="utf-8")
+        uname_stub.chmod(0o755)
+        py_stub = darwin_bin / "python3"
+        py_stub.write_text(f"#!/bin/sh\nexec {shlex.quote(sys.executable)} \"$@\"\n", encoding="utf-8")
+        py_stub.chmod(0o755)
+        shim_path = os.pathsep.join([str(darwin_bin), str(self.fake_bin), "/usr/bin", "/bin", os.environ.get("PATH", "")])
+
+        for product in ("antigravity", "codex", "claude-code"):
+            with self.subTest(product=product):
+                output = self.check(product, {"PATH": shim_path})
+                self.assertIn("Apple xcrun シム", output)
+                self.assertIn("brew install git", output)
+                self.assertIn("`/usr/bin` より前に配置", output)
+                if product == "claude-code":
+                    self.assertIn("| ⚠️ | `git` |", output)
+                    self.assertNotIn("不足あり:", output)
+
+        # 非 /usr/bin/git（brew_bin/git）が優先される場合は警告を出さない
+        real_git = shutil.which("git") or "/usr/bin/git"
+        brew_bin = self.base / "brew-bin"
+        brew_bin.mkdir()
+        git_stub = brew_bin / "git"
+        git_stub.write_text(f"#!/bin/sh\nif [ \"$1\" = --version ]; then echo 'git version 2.56.1'; else exec {shlex.quote(real_git)} \"$@\"; fi\n", encoding="utf-8")
+        git_stub.chmod(0o755)
+        brew_path = os.pathsep.join([str(darwin_bin), str(brew_bin), str(self.fake_bin), os.environ.get("PATH", "")])
+        for product in ("antigravity", "codex", "claude-code"):
+            with self.subTest(non_shim_product=product):
+                output = self.check(product, {"PATH": brew_path})
+                self.assertNotIn("Apple xcrun シム", output)
 
     def test_rules_diagnostics_across_codex_antigravity_and_claude_code(self) -> None:
         # 1. Codex: symlink / 未リンク / マーカー同期済み / 読み取り専用同期済み / 未同期 / 破損 / 別リンク

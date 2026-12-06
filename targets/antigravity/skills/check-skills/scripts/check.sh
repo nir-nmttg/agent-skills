@@ -21,6 +21,14 @@ skills_link=$(dist_destination "$DIST_SKILLS_ENV" "$DIST_SKILLS_DEFAULT" "$DIST_
   echo 'Antigravity のスキル導入先を解決できません。' >&2; exit 1;
 }
 printf '対象: `dist/%s/skills` / global skills: `%s`\n\n' "$DIST_ID" "$skills_link"
+git_path=$(command -v git || true)
+if [[ -z $git_path ]]; then
+  printf 'Git: ❌ 未導入（`brew install git` 等で導入してください）\n\n'
+elif dist_is_apple_xcrun_git "$git_path"; then
+  printf 'Git: ⚠️ `%s`（Apple xcrun シム。サンドボックス内で `xcrun_db` エラーが出やすいため、`brew install git` で Homebrew 版を導入し `PATH` で `/usr/bin` より前に配置することを推奨）\n\n' "$git_path"
+else
+  printf 'Git: ✅ `%s`\n\n' "$git_path"
+fi
 
 printf '| スキル | 既定位置のリンク |\n| --- | --- |\n'
 while IFS=$'\t' read -r id kind name; do
