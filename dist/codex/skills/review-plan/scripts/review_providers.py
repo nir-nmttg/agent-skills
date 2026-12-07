@@ -73,8 +73,10 @@ ReviewerSpec = make_dataclass(
 
 _CARBON_MODEL = "gemini-4-carbon"
 _NEON_MODEL = "gemini-4-neon"
+_HYDROGEN_MODEL = "gemini-4-hydrogen"
 _FABLE_MODEL = "claude-fable-5-2"
 _OPUS_MODEL = "claude-opus-5-5"
+_SONNET_MODEL = "claude-sonnet-5-5"
 _ASTRA_MODEL = "gpt-6.2-astra"
 _SOL_MODEL = "gpt-6.2-sol"
 
@@ -86,6 +88,7 @@ def _agy_effort_variants(base_model: str) -> tuple[EffortTarget, ...]:
 AGY_KNOWN_MODELS: dict[str, tuple[EffortTarget, ...]] = {
     "carbon": _agy_effort_variants(_CARBON_MODEL),
     "neon": _agy_effort_variants(_NEON_MODEL),
+    "hydrogen": _agy_effort_variants(_HYDROGEN_MODEL),
 }
 
 _CARBON_BY_EFFORT: dict[str, EffortTarget] = {
@@ -93,6 +96,9 @@ _CARBON_BY_EFFORT: dict[str, EffortTarget] = {
 }
 _NEON_BY_EFFORT: dict[str, EffortTarget] = {
     item.effort: item for item in AGY_KNOWN_MODELS["neon"]
+}
+_HYDROGEN_BY_EFFORT: dict[str, EffortTarget] = {
+    item.effort: item for item in AGY_KNOWN_MODELS["hydrogen"]
 }
 
 _STANDARD_INPUT_TIERS: dict[str, str] = {
@@ -169,8 +175,17 @@ REVIEWER_EFFORT_TABLE: dict[str, dict[str, EffortTarget]] = {
         "T5": _NEON_BY_EFFORT["xhigh"],
         "T6": _NEON_BY_EFFORT["xhigh"],
     },
+    "hydrogen": {
+        "T1": _HYDROGEN_BY_EFFORT["low"],
+        "T2": _HYDROGEN_BY_EFFORT["medium"],
+        "T3": _HYDROGEN_BY_EFFORT["medium"],
+        "T4": _HYDROGEN_BY_EFFORT["high"],
+        "T5": _HYDROGEN_BY_EFFORT["xhigh"],
+        "T6": _HYDROGEN_BY_EFFORT["xhigh"],
+    },
     "fable": _claude_effort_targets(_FABLE_MODEL),
     "opus": _claude_effort_targets(_OPUS_MODEL),
+    "sonnet": _claude_effort_targets(_SONNET_MODEL),
     "astra": _codex_effort_targets(_ASTRA_MODEL),
     "sol": _codex_effort_targets(_SOL_MODEL),
 }
@@ -178,8 +193,10 @@ REVIEWER_EFFORT_TABLE: dict[str, dict[str, EffortTarget]] = {
 REVIEWER_SPECS: dict[str, ReviewerSpec] = {
     "carbon": ReviewerSpec(base_model=_CARBON_MODEL, external_provider="agy"),
     "neon": ReviewerSpec(base_model=_NEON_MODEL, external_provider="agy"),
+    "hydrogen": ReviewerSpec(base_model=_HYDROGEN_MODEL, external_provider="agy"),
     "fable": ReviewerSpec(base_model=_FABLE_MODEL, external_provider="claude", native_product="claude-code"),
     "opus": ReviewerSpec(base_model=_OPUS_MODEL, external_provider="claude", native_product="claude-code"),
+    "sonnet": ReviewerSpec(base_model=_SONNET_MODEL, external_provider="claude", native_product="claude-code"),
     "astra": ReviewerSpec(base_model=_ASTRA_MODEL, external_provider="codex", native_product="codex"),
     "sol": ReviewerSpec(base_model=_SOL_MODEL, external_provider="codex", native_product="codex"),
     FOLLOWUP_NATIVE_REVIEWER: ReviewerSpec(base_model=FOLLOWUP_NATIVE_REVIEWER, external_provider="agent"),
@@ -292,7 +309,7 @@ def resolve_root_family(product: str, root_model: str | None = None) -> str:
     if re.search(r"(?:^|[^a-z0-9])carbon(?:[^a-z0-9]|$)", cleaned):
         return "gemini-carbon"
     if any(token in cleaned for token in ("gemini", "orchestrator")) or re.search(
-        r"(?:^|[^a-z0-9])neon(?:[^a-z0-9]|$)", cleaned
+        r"(?:^|[^a-z0-9])(?:neon|hydrogen)(?:[^a-z0-9]|$)", cleaned
     ):
         return "gemini"
     return "codex"

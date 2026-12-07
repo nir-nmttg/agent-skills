@@ -281,8 +281,9 @@ def print_review_diagnostics(product: str) -> None:
         print(f"設定を確認できません: {error}")
         return
     print("設計: " + "・".join(config["plan"]))
-    print("実装・設計適合: " + "・".join(config["diff"]))
-    names = list(dict.fromkeys(config["plan"] + config["diff"]))
+    print("設計適合: " + "・".join(config["architecture"]))
+    print("実装: " + "・".join(config["diff"]))
+    names = list(dict.fromkeys(config["plan"] + config["architecture"] + config["diff"]))
     routes = {name: reviewer_model(name, product) for name in names}
     providers = {provider for provider, _ in routes.values()}
     login_map = {
