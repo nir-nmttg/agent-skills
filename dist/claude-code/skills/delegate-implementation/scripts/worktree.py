@@ -213,6 +213,7 @@ def verify_worktree_state(repo, worktree, state):
 
 def cleanup_worktree(repo, worktree, state, applied, *, discard=False, require_exact_patch=False):
     verify_worktree_state(repo, worktree, state)
+    disable_filters.cache_clear()
     base_tree = state["base_tree"]
     linked = state.get("linked", [])
     _, current_final_tree = snapshot(worktree, literal=True, exclude=linked)
@@ -246,7 +247,7 @@ def cleanup_worktree(repo, worktree, state, applied, *, discard=False, require_e
     print(f"worktree を片づけました ({worktree})")
 
 
-def inspect(run, command, *, discard=False, cleanup=False):
+def inspect(run, command, *, discard=False, cleanup=False, stat=False):
     state = json.loads((run / "worktree.json").read_text(encoding="utf-8"))
     worktree = run / "worktree"
     repo = Path(state["repo"])
@@ -270,6 +271,13 @@ def inspect(run, command, *, discard=False, cleanup=False):
             )
         saved.write_bytes(patch)
         print(saved)
+        if stat and patch:
+            stat_text = git(
+                worktree, "--literal-pathspecs", "diff", "--stat", "--no-color",
+                "--no-ext-diff", "--no-textconv", base_tree, final_tree,
+            ).decode("utf-8", errors="replace").rstrip("\r\n")
+            if stat_text:
+                print(stat_text)
     elif command == "apply":
         if applied.exists():
             raise ValueError("反映済みです。作業ツリーを確認してから cleanup を使ってください")
@@ -332,6 +340,8 @@ def main():
     for command in ("diff", "apply", "cleanup"):
         sub = commands.add_parser(command)
         sub.add_argument("run_dir", type=Path)
+        if command == "diff":
+            sub.add_argument("--stat", action="store_true", help="変更ファイル・行数のサマリーも表示する")
         if command == "apply":
             sub.add_argument("--keep", action="store_true", help="反映後も worktree を片づけずに残す")
         if command == "cleanup":
@@ -362,6 +372,7 @@ def main():
                     args.command,
                     discard=getattr(args, "discard", False),
                     cleanup=not getattr(args, "keep", False),
+                    stat=getattr(args, "stat", False),
                 )
     except subprocess.CalledProcessError as error:
         print("Git の処理に失敗しました: " + error.stderr.decode(errors="replace").strip(), file=sys.stderr)

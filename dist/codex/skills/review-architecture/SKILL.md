@@ -15,9 +15,10 @@ description: "配置・責務・依存・共通化など構造上の判断を含
 
 未設定時の担当は Sol。`$configure-reviews` で設計適合用担当を保存していればその組み合わせを使う。その回だけ担当を指定する場合は `--team`（複数可）を渡す。
 
-対象 checkout 外の一時ファイル（`/tmp` 等）へ決定済みの配置・責務・依存の制約を用意すれば、`exec --prepare-only` で実行フォルダ作成と入力固定を 1 コマンドで行える（段階的に行う場合は `new-run`・`prepare` を使う）。
+短い制約は `--constraints '<制約>'` で直接渡して一時ファイル作成を省き、長文や複数入力はサンドボックス内の対象 checkout 外の一時ファイル（`/tmp` 等）へ用意して `--constraints-file <制約ファイル>` を使うと、`exec --prepare-only` で実行フォルダ作成と入力固定を 1 コマンドで行える（段階的に行う場合は `new-run`・`prepare` を使う）。
 
 ```bash
+agent-skills review exec review-architecture <slug> --constraints '<制約>' [--team <担当>] [--cd <dir>] [--base <ref> | --commit <sha> | --uncommitted] [--path <相対パス>] [--exclude-path <除外パターン>] [--include-generated] [--reference <参照ファイル>] --prepare-only
 agent-skills review exec review-architecture <slug> --constraints-file <制約ファイル> [--team <担当>] [--cd <dir>] [--base <ref> | --commit <sha> | --uncommitted] [--path <相対パス>] [--exclude-path <除外パターン>] [--include-generated] [--reference <参照ファイル>] --prepare-only
 ```
 

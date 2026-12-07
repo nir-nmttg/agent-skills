@@ -1,7 +1,10 @@
+from contextlib import redirect_stdout
+import io
 import json
 import os
 from pathlib import Path
 import shutil
+import subprocess
 import sys
 from tempfile import TemporaryDirectory
 import unittest
@@ -138,6 +141,24 @@ class WorkflowSpeedTests(unittest.TestCase):
         lines = [line.split(": ", 1)[1] for line in res.stdout.splitlines() if line.startswith("実行フォルダ: ")]
         self.assertTrue(lines, f"実行フォルダ行が見つかりません:\nSTDOUT:\n{res.stdout}\nSTDERR:\n{res.stderr}")
         return Path(lines[0])
+
+    def _load_isolated_review_module(self, label: str):
+        isolated_names = (
+            "safe_env", "git_state", "agy_client", "review_config", "review_providers", "review_diff", "review",
+        )
+        saved_modules = {name: sys.modules.get(name) for name in isolated_names}
+        saved_path = list(sys.path)
+        for name in isolated_names:
+            sys.modules.pop(name, None)
+        try:
+            return load_script_module(label, self.review_script)
+        finally:
+            for name, mod in saved_modules.items():
+                if mod is None:
+                    sys.modules.pop(name, None)
+                else:
+                    sys.modules[name] = mod
+            sys.path[:] = saved_path
 
     def test_generated_and_lockfile_auto_exclusion_and_edge_cases(self):
         # 通常変更 + dist/* (linguist-generated) + package-lock.json
@@ -672,6 +693,442 @@ class WorkflowSpeedTests(unittest.TestCase):
                     )
             self.assertEqual(row["status"], "skipped_oversized")
             self.assertIn("実パス超過", row["reason"])
+
+    def test_record_answer_file_stdin_atomic_idempotent_and_guards(self):
+        # claude-code review-changes でネイティブ担当 opus を用意
+        req_file = self.base / "req-rec.md"
+        req_file.write_text("# 要件\nR1: record --answer-file テスト\n", encoding="utf-8")
+        (self.project / "src/app.py").write_text("x = 301\n", encoding="utf-8")
+        prep_res = self.review(
+            "exec", "--product", "claude-code", "review-changes", "rec-af",
+            "--team", "opus", "--requirements-file", str(req_file), "--uncommitted", "--prepare-only",
+        )
+        self.assertEqual(prep_res.returncode, 0, prep_res.stderr)
+        rd = self._extract_run_dir(prep_res)
+
+        # 1. --failed と --answer-file の同時指定、空指定、旧廃止 --answer は exit 2 で拒否
+        ans_src = self.base / "ans-v1.md"
+        ans_src.write_text("指摘なし\r\nR1: OK（src/app.py）\r\n", encoding="utf-8")
+        both_err = self.review("record", str(rd), "opus", "--failed", "--answer-file", str(ans_src))
+        self.assertEqual(both_err.returncode, 2)
+        self.assertIn("同時に指定できません", both_err.stderr)
+
+        empty_arg = self.review("record", str(rd), "opus", "--answer-file", "")
+        self.assertEqual(empty_arg.returncode, 2)
+
+        old_opt = self.review("record", str(rd), "opus", "--answer", str(ans_src))
+        self.assertEqual(old_opt.returncode, 2)
+
+        # 2. 空文字（ファイル / stdin）、symlink ファイル、非 UTF-8 入力（ファイル / stdin）は拒否
+        empty_file = self.base / "empty.md"
+        empty_file.write_text("  \n\t\n", encoding="utf-8")
+        self.assertEqual(self.review("record", str(rd), "opus", "--answer-file", str(empty_file)).returncode, 2)
+        self.assertEqual(self.review("record", str(rd), "opus", "--answer-file", "-", input_text=" \n ").returncode, 2)
+
+        sym_file = self.base / "sym.md"
+        sym_file.symlink_to(ans_src)
+        self.assertEqual(self.review("record", str(rd), "opus", "--answer-file", str(sym_file)).returncode, 2)
+
+        bad_bin = self.base / "bad-utf8.md"
+        bad_bin.write_bytes(b"\xff\xfe\x80")
+        self.assertEqual(self.review("record", str(rd), "opus", "--answer-file", str(bad_bin)).returncode, 2)
+
+        bad_stdin = subprocess.run(
+            [sys.executable, "-I", "-S", "-B", str(self.review_script), "record", str(rd), "opus", "--answer-file", "-"],
+            cwd=self.project, env=self.env, input=b"\xff\xfe\x80", capture_output=True, check=False,
+        )
+        self.assertEqual(bad_stdin.returncode, 2)
+        self.assertIn("UTF-8", bad_stdin.stderr.decode("utf-8", errors="replace"))
+        self.assertFalse((rd / "opus/answer.md").exists())
+        self.assertFalse((rd / "status.json").exists())
+
+        # 3. まず --failed にした後でも、未完了状態として --answer-file <path> で上書き完了できる（\r\n 含む内容一致）
+        fail_rec = self.review("record", str(rd), "opus", "--failed", "--reason", "初回失敗")
+        self.assertEqual(fail_rec.returncode, 1)
+        ok_file = self.review("record", str(rd), "opus", "--answer-file", str(ans_src))
+        self.assertEqual(ok_file.returncode, 0, ok_file.stderr)
+        ans_path = rd / "opus/answer.md"
+        self.assertEqual(ans_path.read_bytes().decode("utf-8"), "指摘なし\r\nR1: OK（src/app.py）\r\n")
+        self.assertEqual(json.loads((rd / "status.json").read_text(encoding="utf-8"))["status"], "completed")
+
+        # 4. 既に completed かつ answer.md 存在時：同一本文は status.json（effort/elapsed_seconds 等）を書き換えず冪等成功、
+        #    異なる本文・遅着 --failed・answer.md 欠損時はエラーで拒否する
+        status_before = json.loads((rd / "status.json").read_text(encoding="utf-8"))
+        idem_file = self.review("record", str(rd), "opus", "--answer-file", str(ans_src), "--effort", "low")
+        self.assertEqual(idem_file.returncode, 0, idem_file.stderr)
+        self.assertEqual(json.loads((rd / "status.json").read_text(encoding="utf-8")), status_before)
+        idem_stdin = subprocess.run(
+            [sys.executable, "-I", "-S", "-B", str(self.review_script), "record", str(rd), "opus", "--answer-file", "-"],
+            cwd=self.project, env=self.env, input="指摘なし\r\nR1: OK（src/app.py）\r\n".encode("utf-8"),
+            capture_output=True, check=False,
+        )
+        self.assertEqual(idem_stdin.returncode, 0, idem_stdin.stderr.decode("utf-8", errors="replace"))
+        self.assertEqual(json.loads((rd / "status.json").read_text(encoding="utf-8")), status_before)
+
+        late_fail = self.review("record", str(rd), "opus", "--failed", "--reason", "遅着失敗")
+        self.assertEqual(late_fail.returncode, 2)
+        self.assertEqual(json.loads((rd / "status.json").read_text(encoding="utf-8")), status_before)
+
+        diff_file = self.base / "ans-v2.md"
+        diff_file.write_text("異なる回答内容\n", encoding="utf-8")
+        diff_err_file = self.review("record", str(rd), "opus", "--answer-file", str(diff_file))
+        self.assertEqual(diff_err_file.returncode, 2)
+        diff_err_stdin = self.review("record", str(rd), "opus", "--answer-file", "-", input_text="異なる標準入力\n")
+        self.assertEqual(diff_err_stdin.returncode, 2)
+        self.assertEqual(ans_path.read_bytes().decode("utf-8"), "指摘なし\r\nR1: OK（src/app.py）\r\n")
+
+        # 5. completed だが answer.md が欠損している場合は照合不能として拒否する
+        ans_path.unlink()
+        missing_err = self.review("record", str(rd), "opus", "--answer-file", "-", input_text="再作成された回答\n")
+        self.assertEqual(missing_err.returncode, 2)
+        self.assertFalse(ans_path.exists())
+
+        # 6. --answer-file の読み取り・検証・書き込みが status.lock ロック内で処理されること（および既存引数なし record 互換）
+        review_mod = self._load_isolated_review_module("review_rec_lock")
+        self.assertEqual(review_mod.ARTIFACTS.resolve(), (self.skills_root / "artifacts").resolve())
+        prep_res2 = self.review(
+            "exec", "--product", "claude-code", "review-changes", "rec-lock",
+            "--team", "opus", "--requirements-file", str(req_file), "--uncommitted", "--prepare-only",
+        )
+        self.assertEqual(prep_res2.returncode, 0, prep_res2.stderr)
+        rd2 = self._extract_run_dir(prep_res2)
+
+        events = []
+        orig_lock = review_mod.lock_file
+        orig_read_stdin = review_mod._read_stdin_utf8
+        orig_write_atomic = review_mod._write_text_atomic
+        orig_write_json = review_mod.write_json_atomic
+
+        class _LockSpy:
+            def __init__(self, inner):
+                self._inner = inner
+
+            def __enter__(self):
+                events.append("lock_enter")
+                return self._inner.__enter__()
+
+            def __exit__(self, *exc):
+                events.append("lock_exit")
+                return self._inner.__exit__(*exc)
+
+        def wrapped_lock(path, *, blocking):
+            return _LockSpy(orig_lock(path, blocking=blocking))
+
+        def wrapped_stdin():
+            events.append("read_stdin")
+            return orig_read_stdin()
+
+        def wrapped_write_atomic(path, content):
+            events.append("write_answer_atomic")
+            return orig_write_atomic(path, content)
+
+        def wrapped_write_json(path, data, **kwargs):
+            events.append("write_status_json")
+            return orig_write_json(path, data, **kwargs)
+
+        with (
+            patch.dict(os.environ, self.env, clear=False),
+            patch.object(sys, "stdin", io.StringIO("ロック内 stdin 回答\n")),
+            patch.object(review_mod, "lock_file", side_effect=wrapped_lock),
+            patch.object(review_mod, "_read_stdin_utf8", side_effect=wrapped_stdin),
+            patch.object(review_mod, "_write_text_atomic", side_effect=wrapped_write_atomic),
+            patch.object(review_mod, "write_json_atomic", side_effect=wrapped_write_json),
+        ):
+            parser = review_mod.build_parser()
+            ns = parser.parse_args(["record", str(rd2), "opus", "--answer-file", "-"])
+            buf = io.StringIO()
+            with redirect_stdout(buf):
+                rc = review_mod.record_native(ns)
+        self.assertEqual(rc, 0)
+        self.assertEqual(events, ["lock_enter", "read_stdin", "write_answer_atomic", "write_status_json", "lock_exit"])
+        self.assertEqual((rd2 / "opus/answer.md").read_text(encoding="utf-8"), "ロック内 stdin 回答\n")
+
+        # 引数なし既存 record 互換も確認
+        prep_res3 = self.review(
+            "exec", "--product", "claude-code", "review-changes", "rec-compat",
+            "--team", "opus", "--requirements-file", str(req_file), "--uncommitted", "--prepare-only",
+        )
+        rd3 = self._extract_run_dir(prep_res3)
+        (rd3 / "opus").mkdir(exist_ok=True)
+        (rd3 / "opus/answer.md").write_text("既存パス互換\n", encoding="utf-8")
+        compat = self.review("record", str(rd3), "opus")
+        self.assertEqual(compat.returncode, 0, compat.stderr)
+        self.assertEqual((rd3 / "opus/answer.md").read_text(encoding="utf-8"), "既存パス互換\n")
+
+    def test_print_summary_includes_report_fields_across_run_record_and_exec(self):
+        (self.project / "src/app.py").write_text("x = 401\n", encoding="utf-8")
+        req_file = self.base / "req-sum.md"
+        req_file.write_text("# 要件\nR1: summary 検証\n", encoding="utf-8")
+
+        # 1. exec 完了時の出力（外部 CLI + ネイティブ混在: claude-code で opus + neon + sol）
+        # neon で carbon/neon のうち中間欠損させて fallback_reason を発火させる
+        exec_res = self.review(
+            "exec", "--product", "claude-code", "review-changes", "sum-exec",
+            "--team", "opus", "--team", "neon", "--team", "sol",
+            "--requirements-file", str(req_file), "--uncommitted", "--effort", "medium",
+            env_extra={"FAKE_AGY_MODELS_OUT": "gemini-4-neon-low\ngemini-4-neon-xhigh"},
+        )
+        self.assertEqual(exec_res.returncode, 0, exec_res.stderr + exec_res.stdout)
+        rd = self._extract_run_dir(exec_res)
+        info = json.loads((rd / "run.json").read_text(encoding="utf-8"))
+        status_mid = json.loads((rd / "status.json").read_text(encoding="utf-8"))
+        self.assertEqual(status_mid["status"], "incomplete")
+        self.assertIn("状態: incomplete", exec_res.stdout)
+        self.assertIn(f"prompt_sha256={info['prompt_sha256']}", exec_res.stdout)
+        self.assertIn("opus: pending", exec_res.stdout)
+        self.assertIn("neon: completed (gemini-4-neon-xhigh, effort=medium→xhigh)", exec_res.stdout)
+        self.assertIn("root_family=claude", exec_res.stdout)
+        self.assertIn("effort_tier=T2", exec_res.stdout)
+        self.assertIn("fallback_reason:", exec_res.stdout)
+        self.assertIn(f"answer: {(rd / 'neon/answer.md').resolve()}", exec_res.stdout)
+        self.assertIn(f"answer: {(rd / 'sol/answer.md').resolve()}", exec_res.stdout)
+        self.assertIn(f"結果: {rd / 'status.json'}", exec_res.stdout)
+
+        # 2. record 完了時の出力（全体 completed + 全担当詳細 + answer.md 絶対パス）
+        rec_res = self.review(
+            "record", str(rd), "opus", "--answer-file", "-", "--effort", "medium",
+            input_text="opus 完了回答\n",
+        )
+        self.assertEqual(rec_res.returncode, 0, rec_res.stderr + rec_res.stdout)
+        self.assertIn("状態: completed", rec_res.stdout)
+        self.assertIn(f"prompt_sha256={info['prompt_sha256']}", rec_res.stdout)
+        self.assertIn("opus: completed (claude-opus-5-5, effort=medium)", rec_res.stdout)
+        self.assertIn(f"answer: {(rd / 'opus/answer.md').resolve()}", rec_res.stdout)
+        self.assertIn(f"answer: {(rd / 'neon/answer.md').resolve()}", rec_res.stdout)
+        self.assertIn(f"answer: {(rd / 'sol/answer.md').resolve()}", rec_res.stdout)
+        self.assertTrue(rec_res.stdout.rstrip().endswith(f"結果: {rd / 'status.json'}"))
+
+        # 3. run 完了時の unavailable（effective_effort 未適用）でも model / root_family / effort_tier / requested_effort が表示され、結果行が末尾
+        prep_unavail = self.review(
+            "exec", "--product", "antigravity", "review-changes", "sum-unavail",
+            "--team", "neon", "--requirements-file", str(req_file), "--uncommitted", "--prepare-only",
+        )
+        rd_u = self._extract_run_dir(prep_unavail)
+        info_u = json.loads((rd_u / "run.json").read_text(encoding="utf-8"))
+        run_unavail = self.review(
+            "run", str(rd_u), "--effort", "high",
+            env_extra={"FAKE_AGY_MODELS_OUT": "gemini-4-carbon-low"},
+        )
+        self.assertEqual(run_unavail.returncode, 1)
+        self.assertIn("状態: incomplete", run_unavail.stdout)
+        self.assertIn(f"prompt_sha256={info_u['prompt_sha256']}", run_unavail.stdout)
+        self.assertIn("neon: unavailable (gemini-4-neon-high, requested_effort=high)", run_unavail.stdout)
+        self.assertIn("root_family=gemini", run_unavail.stdout)
+        self.assertIn("effort_tier=T4", run_unavail.stdout)
+        self.assertNotIn("answer:", run_unavail.stdout)
+        self.assertEqual(Path(run_unavail.stdout.split("結果: ")[-1].strip()), rd_u / "status.json")
+
+        # 4. print_summary が build_report() 辞書と同一ソースを受け取る契約の単体確認
+        review_mod = self._load_isolated_review_module("review_summary_unit")
+        sample_info = {"product": "antigravity", "kind": "review-changes", "diff": {}}
+        sample_results = {
+            "carbon": {
+                "reviewer": "carbon",
+                "status": "completed",
+                "model": "gemini-4-carbon-xhigh",
+                "root_family": "gemini",
+                "effort_tier": "T3",
+                "requested_effort": "medium",
+                "effective_effort": "xhigh",
+                "fallback_reason": "要求モデル不在のため代替",
+            },
+            "astra": {"reviewer": "astra", "status": "pending"},
+        }
+        report = review_mod.build_report(sample_info, ["carbon", "astra"], "deadbeef", sample_results)
+        buf = io.StringIO()
+        status_p = self.base / "fake-run/status.json"
+        with redirect_stdout(buf):
+            review_mod.print_summary(report, status_p)
+        out = buf.getvalue()
+        self.assertIn("状態: incomplete (prompt_sha256=deadbeef)", out)
+        self.assertIn("carbon: completed (gemini-4-carbon-xhigh, effort=medium→xhigh) [root_family=gemini, effort_tier=T3]", out)
+        self.assertIn("  fallback_reason: 要求モデル不在のため代替", out)
+        self.assertIn(f"  answer: {(status_p.parent / 'carbon/answer.md').resolve()}", out)
+        self.assertIn("astra: pending", out)
+        self.assertTrue(out.rstrip().endswith(f"結果: {status_p}"))
+
+    def test_repo_note_and_inlined_candidate_files_metadata(self):
+        expected_note = "未同梱ファイルは推測で開かず、必ず `materials/repo-files.txt` で実在パスを確認してから必要な行範囲だけ読んでください。"
+        # 850 行の既存ファイルを先にコミットしておき、差分は小さく保ったまま変更後コード全体だけネイティブ行数上限（760行）を超過させる
+        (self.project / "src/oversized.py").write_text("".join(f"v_{i} = {i}\n" for i in range(850)), encoding="utf-8")
+        self.git("add", "src/oversized.py")
+        self.git("commit", "-qm", "add-oversized-base")
+        (self.project / "src/small.py").write_text("s = 1\n", encoding="utf-8")
+        (self.project / "src/oversized.py").write_text(
+            "v_0 = 999\n" + "".join(f"v_{i} = {i}\n" for i in range(1, 850)),
+            encoding="utf-8",
+        )
+        req_file = self.base / "req-meta.md"
+        req_file.write_text("# 要件\nR1: repo_note と inlined_candidate_files 確認\n", encoding="utf-8")
+
+        def extract_meta(prompt_text: str) -> dict:
+            raw = prompt_text.split("<review-metadata>\n", 1)[1].split("\n</review-metadata>", 1)[0]
+            return json.loads(raw)
+
+        # 1. スナップショットあり＋一部変更後ファイルのみインライン採用（claude-code ネイティブありで 760 行超ファイルだけスキップ）
+        res_partial = self.review(
+            "exec", "--product", "claude-code", "review-changes", "meta-partial",
+            "--requirements-file", str(req_file), "--uncommitted", "--prepare-only",
+        )
+        self.assertEqual(res_partial.returncode, 0, res_partial.stderr)
+        rd_p = self._extract_run_dir(res_partial)
+        prompt_p = (rd_p / "prompt.md").read_text(encoding="utf-8")
+        self.assertIn(expected_note, prompt_p)
+        meta_p = extract_meta(prompt_p)
+        self.assertTrue(meta_p.get("inlined"))
+        self.assertEqual(meta_p["inlined_candidate_files"], ["src/small.py"])
+        self.assertIn("src/oversized.py", meta_p["candidate_files"])
+        self.assertIn('path="materials/repo/src/small.py"', prompt_p)
+        self.assertNotIn('path="materials/repo/src/oversized.py"', prompt_p)
+
+        # 2. --no-inline 時はスナップショットありでも inlined_candidate_files が空リスト
+        res_no = self.review(
+            "exec", "--product", "antigravity", "review-changes", "meta-noinline",
+            "--requirements-file", str(req_file), "--uncommitted", "--no-inline", "--prepare-only",
+        )
+        self.assertEqual(res_no.returncode, 0, res_no.stderr)
+        prompt_no = (self._extract_run_dir(res_no) / "prompt.md").read_text(encoding="utf-8")
+        self.assertIn(expected_note, prompt_no)
+        self.assertEqual(extract_meta(prompt_no)["inlined_candidate_files"], [])
+
+        # 3. --commit（スナップショットなし）時は repo_note 追加文が含まれず、source/ 同梱の変更後ファイルが inlined_candidate_files に含まれる
+        self.git("add", "src/small.py")
+        self.git("commit", "-qm", "small-commit")
+        res_commit = self.review(
+            "exec", "--product", "antigravity", "review-changes", "meta-commit",
+            "--requirements-file", str(req_file), "--commit", "HEAD", "--prepare-only",
+        )
+        self.assertEqual(res_commit.returncode, 0, res_commit.stderr)
+        prompt_c = (self._extract_run_dir(res_commit) / "prompt.md").read_text(encoding="utf-8")
+        self.assertNotIn(expected_note, prompt_c)
+        self.assertIn('path="materials/source/src/small.py"', prompt_c)
+        self.assertEqual(extract_meta(prompt_c)["inlined_candidate_files"], ["src/small.py"])
+
+        # 4. review-plan（変更後ファイルなし）時は inlined_candidate_files が空リスト
+        des_file = self.base / "des-meta.md"
+        des_file.write_text("# 設計\n案A\n", encoding="utf-8")
+        res_plan = self.review(
+            "exec", "--product", "antigravity", "review-plan", "meta-plan",
+            "--requirements-file", str(req_file), "--design-file", str(des_file), "--prepare-only",
+        )
+        self.assertEqual(res_plan.returncode, 0, res_plan.stderr)
+        prompt_plan = (self._extract_run_dir(res_plan) / "prompt.md").read_text(encoding="utf-8")
+        self.assertEqual(extract_meta(prompt_plan)["inlined_candidate_files"], [])
+
+    def test_dedup_effort_resolution_reference_batch_and_disable_filters_cache(self):
+        # 1. exec_review で resolve_requested_effort が 1 回だけ呼ばれる（--prepare-only では 0 回）
+        review_mod = self._load_isolated_review_module("review_dedup_test")
+        (self.project / "src/app.py").write_text("x = 505\n", encoding="utf-8")
+        (self.project / "ref1.txt").write_text("ref1\n", encoding="utf-8")
+        (self.project / "ref2.txt").write_text("ref2\n", encoding="utf-8")
+        (self.project / "ref3.txt").write_text("ref3\n", encoding="utf-8")
+        self.git("add", "ref1.txt", "ref2.txt", "ref3.txt")
+        self.git("commit", "-qm", "add-refs")
+
+        req_file = self.base / "req-dedup.md"
+        req_file.write_text("# 要件\nR1: 重複削減検証\n", encoding="utf-8")
+        parser = review_mod.build_parser()
+
+        with (
+            patch.dict(os.environ, self.env, clear=False),
+            patch.object(review_mod, "resolve_requested_effort", wraps=review_mod.resolve_requested_effort) as spy_effort,
+        ):
+            ns_prep = parser.parse_args([
+                "exec", "--product", "antigravity", "review-changes", "dedup-prep",
+                "--cd", str(self.project), "--requirements-file", str(req_file),
+                "--uncommitted", "--prepare-only",
+            ])
+            with redirect_stdout(io.StringIO()):
+                rc_prep = review_mod.exec_review(ns_prep)
+            self.assertEqual(rc_prep, 0)
+            self.assertEqual(spy_effort.call_count, 0)
+
+            ns_run = parser.parse_args([
+                "exec", "--product", "antigravity", "review-changes", "dedup-run",
+                "--cd", str(self.project), "--requirements-file", str(req_file),
+                "--uncommitted", "--team", "neon", "--effort", "high",
+            ])
+            with redirect_stdout(io.StringIO()):
+                rc_run = review_mod.exec_review(ns_run)
+            self.assertEqual(rc_run, 0)
+            self.assertEqual(spy_effort.call_count, 1)
+
+        # 2. load_references が複数 --reference に対して tree_texts を 1 回だけ一括呼び出しする
+        tree = git_state.rev(self.project, "HEAD^{tree}")
+        with patch.object(review_mod, "tree_texts", wraps=review_mod.tree_texts) as spy_tt:
+            loaded = review_mod.load_references(self.project, ["ref1.txt", "ref2.txt", "ref3.txt", "ref1.txt"], tree)
+            self.assertEqual(spy_tt.call_count, 1)
+            self.assertEqual(spy_tt.call_args.args[2], ["ref1.txt", "ref2.txt", "ref3.txt", "ref1.txt"])
+            self.assertEqual(loaded, [("ref1.txt", "ref1\n"), ("ref2.txt", "ref2\n"), ("ref3.txt", "ref3\n"), ("ref1.txt", "ref1\n")])
+            self.assertEqual(review_mod.load_reference(self.project, "ref2.txt", tree), ("ref2.txt", "ref2\n"))
+            self.assertEqual(review_mod.load_references(self.project, [], tree), [])
+
+        with self.assertRaises(ValueError):
+            review_mod.load_references(self.project, ["ref1.txt", "missing.txt"], tree)
+
+        # prepare 全体でも --reference 3 件指定時の tree_texts 呼び出し回数は 1 件時と同じ
+        with patch.object(review_mod, "tree_texts", wraps=review_mod.tree_texts) as spy_prep1:
+            rd_one = self._extract_run_dir(self.review(
+                "exec", "--product", "antigravity", "review-changes", "ref-1",
+                "--requirements-file", str(req_file), "--uncommitted", "--reference", "ref1.txt", "--prepare-only",
+            ))
+            ns_p1 = parser.parse_args([
+                "prepare", str(rd_one), "--cd", str(self.project), "--uncommitted",
+                "--reference", "ref1.txt", "--force",
+            ])
+            with redirect_stdout(io.StringIO()):
+                review_mod.prepare(ns_p1)
+            count_one = spy_prep1.call_count
+
+        with patch.object(review_mod, "tree_texts", wraps=review_mod.tree_texts) as spy_prep3:
+            ns_p3 = parser.parse_args([
+                "prepare", str(rd_one), "--cd", str(self.project), "--uncommitted",
+                "--reference", "ref1.txt", "--reference", "ref2.txt", "--reference", "ref3.txt", "--force",
+            ])
+            with redirect_stdout(io.StringIO()):
+                review_mod.prepare(ns_p3)
+            self.assertEqual(spy_prep3.call_count, count_one)
+        for ref_name in ("ref1.txt", "ref2.txt", "ref3.txt"):
+            self.assertTrue((rd_one / f"materials/reference/{ref_name}").is_file())
+
+        # 3. git_state.disable_filters(repo) が repo.resolve() 単位でキャッシュされ安全に動作する
+        git_state.disable_filters.cache_clear()
+        proj_symlink = self.base / "proj-link"
+        proj_symlink.symlink_to(self.project)
+        other_repo = init_git_repo(self.base / "other-project", initial_commit=True)
+        run_cmd("git", "-C", other_repo, "config", "--local", "filter.lfs.clean", "cat", check=True)
+        run_cmd("git", "-C", other_repo, "config", "--local", "filter.lfs.required", "true", check=True)
+
+        with patch.object(git_state, "git", wraps=git_state.git) as spy_git:
+            res1 = git_state.disable_filters(self.project)
+            self.assertEqual(res1, [])
+            res1.append("mutated")
+            res2 = git_state.disable_filters(str(self.project) + "/")
+            res3 = git_state.disable_filters(proj_symlink)
+            self.assertEqual(res2, [])
+            self.assertEqual(res3, [])
+            self.assertEqual(spy_git.call_count, 1)
+
+            other1 = git_state.disable_filters(other_repo)
+            other2 = git_state.disable_filters(str(other_repo))
+            expected_other = [
+                "-c", "filter.lfs.clean=",
+                "-c", "filter.lfs.smudge=",
+                "-c", "filter.lfs.process=",
+                "-c", "filter.lfs.required=false",
+            ]
+            self.assertEqual(other1, expected_other)
+            self.assertEqual(other2, expected_other)
+            self.assertEqual(spy_git.call_count, 2)
+
+            # 失敗時はキャッシュされないこと
+            non_repo = self.base / "missing-dir"
+            with patch.object(git_state, "git", side_effect=[OSError("boom"), b""]) as err_git:
+                with self.assertRaises(OSError):
+                    git_state.disable_filters(non_repo)
+                self.assertEqual(git_state.disable_filters(non_repo), [])
+                self.assertEqual(err_git.call_count, 2)
+            git_state.disable_filters.cache_clear()
 
 
 if __name__ == "__main__":

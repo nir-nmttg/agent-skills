@@ -2,9 +2,10 @@
 
 未設定時の担当は Hydrogen。`/configure-reviews` で設計適合用担当を保存していればその組み合わせを使う。その回だけ担当を指定する場合は `--team`（複数可）を渡す。
 
-共有範囲（`--base` / `--commit` / `--path` 等）を明示して事前に確定できる通常レビューでは、対象 checkout 外の一時ファイル（`/tmp` 等）へ決定済みの配置・責務・依存の制約を用意し、`exec` で作成・固定・並列実行を 1 コマンドで行える。範囲オプションを省略する場合や固定資料を確認してから外部送信したい場合は `--prepare-only` を付けるか、`new-run`・`prepare`・`run` を段階実行する。
+共有範囲（`--base` / `--commit` / `--path` 等）を明示して事前に確定できる通常レビューでは、短い制約は `--constraints '<制約>'` で直接渡して一時ファイル作成を省き、長文や複数入力はサンドボックス内の対象 checkout 外の一時ファイル（`/tmp` 等）へ用意して `--constraints-file <制約ファイル>` を使い、`exec` で作成・固定・並列実行を 1 コマンドで行える。範囲オプションを省略する場合や固定資料を確認してから外部送信したい場合は `--prepare-only` を付けるか、`new-run`・`prepare`・`run` を段階実行する。
 
 ```bash
+agent-skills review exec review-architecture <slug> --constraints '<制約>' [--team <担当>] [--cd <dir>] [--base <ref> | --commit <sha> | --uncommitted] [--path <相対パス>] [--exclude-path <除外パターン>] [--include-generated] [--reference <参照ファイル>] --effort <Rootの推論レベル> --root-model <Rootのモデル名> [--timeout <秒>] [--prepare-only]
 agent-skills review exec review-architecture <slug> --constraints-file <制約ファイル> [--team <担当>] [--cd <dir>] [--base <ref> | --commit <sha> | --uncommitted] [--path <相対パス>] [--exclude-path <除外パターン>] [--include-generated] [--reference <参照ファイル>] --effort <Rootの推論レベル> --root-model <Rootのモデル名> [--timeout <秒>] [--prepare-only]
 ```
 

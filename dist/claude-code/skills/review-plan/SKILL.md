@@ -18,9 +18,10 @@ allowed-tools: "Bash(python3 -I -S -B *review-plan/scripts/review.py*), Read, Gr
 
 未設定時の担当は Opus。`/configure-reviews` で設計用担当を保存していればその組み合わせを使う。Fable 指定セッションでは `--fable` を付け、その回だけ担当一覧全体を上書きする場合は `--team`（複数可）を渡す。
 
-既存の設計書ファイルと標準入力（`--requirements-file -` 等）を組み合わせれば、`exec --prepare-only` で実行フォルダ作成と入力固定を 1 コマンドで行える（2 ファイルを新規編集する場合は下の段階実行を使う）。
+短い要件や設計案は `--requirements` / `--design` で直接渡し、長文は標準入力（`--requirements-file -` または `--design-file -` のどちらか一方のみ）や既存の設計書ファイル（`--*-file <ファイル>`）と組み合わせれば、`exec --prepare-only` で実行フォルダ作成と入力固定を 1 コマンドで行える（2 ファイルを新規編集する場合は下の段階実行を使う）。
 
 ```bash
+python3 -I -S -B "${CLAUDE_SKILL_DIR}/scripts/review.py" exec --product claude-code review-plan <slug> --requirements '<要件>' --design '<設計案>' [--fable | --team <担当>] [--cd <dir>] [--reference <参照ファイル>] --prepare-only
 python3 -I -S -B "${CLAUDE_SKILL_DIR}/scripts/review.py" exec --product claude-code review-plan <slug> --requirements-file - --design-file <設計書ファイル> [--fable | --team <担当>] [--cd <dir>] [--reference <参照ファイル>] --prepare-only
 ```
 

@@ -1,6 +1,7 @@
 """レビューと委任で使う Git の作業ツリーの記録と共通ヘルパー。"""
 from __future__ import annotations
 
+from functools import lru_cache
 import os
 from pathlib import Path
 import shutil
@@ -45,20 +46,29 @@ def repository(directory):
     return Path(os.fsdecode(git(directory, "rev-parse", "--show-toplevel").rstrip(b"\n"))).resolve()
 
 
-def disable_filters(repo):
+@lru_cache(maxsize=64)
+def _disable_filters_cached(resolved_repo: Path) -> tuple[str, ...]:
     try:
-        keys = git(repo, "config", "--null", "--name-only", "--get-regexp",
+        keys = git(resolved_repo, "config", "--null", "--name-only", "--get-regexp",
                    r"^filter\..*\.(clean|smudge|process|required)$")
     except subprocess.CalledProcessError as error:
         if error.returncode == 1 and not error.stderr:
-            return []
+            return ()
         raise
     names = {os.fsdecode(key).rsplit(".", 1)[0] for key in keys.split(b"\0") if key}
     options = []
     for name in sorted(names):
         for key, value in (("clean", ""), ("smudge", ""), ("process", ""), ("required", "false")):
             options.extend(("-c", f"{name}.{key}={value}"))
-    return options
+    return tuple(options)
+
+
+def disable_filters(repo):
+    return list(_disable_filters_cached(Path(repo).resolve()))
+
+
+disable_filters.cache_clear = _disable_filters_cached.cache_clear
+disable_filters.cache_info = _disable_filters_cached.cache_info
 
 
 def snapshot(repo, *, literal=False, allow_unmerged=False, exclude=()):
