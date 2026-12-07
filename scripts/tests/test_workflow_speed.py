@@ -142,6 +142,11 @@ class WorkflowSpeedTests(unittest.TestCase):
         self.assertTrue(lines, f"実行フォルダ行が見つかりません:\nSTDOUT:\n{res.stdout}\nSTDERR:\n{res.stderr}")
         return Path(lines[0])
 
+    def _extract_prompt_metadata(self, run_dir: Path) -> dict:
+        prompt_text = (run_dir / "prompt.md").read_text(encoding="utf-8")
+        raw = prompt_text.split("<review-metadata>\n", 1)[1].split("\n</review-metadata>", 1)[0]
+        return json.loads(raw)
+
     def _load_isolated_review_module(self, label: str):
         isolated_names = (
             "safe_env", "git_state", "agy_client", "review_config", "review_providers", "review_diff", "review",
@@ -317,7 +322,8 @@ class WorkflowSpeedTests(unittest.TestCase):
         self.assertFalse((rd_no / "materials/patches").exists())
         self.assertIn("src/extra.py", (rd_no / "materials/repo-files.txt").read_text(encoding="utf-8"))
 
-        # ネイティブ担当（claude-code opus）では 42 KB 未満でも 760 行超の入力が非インラインへフォールバックする
+        # ネイティブ担当（claude-code opus）では 42 KB 未満でも 760 行超の差分は非インラインへフォールバックし、
+        # 必須テキスト入力（requirements.md）のみ部分インラインを維持する。必須入力自体が 760 行超の場合は非インラインになる。
         (self.project / "src/long.py").write_text("".join(f"line_{i} = {i}\n" for i in range(800)), encoding="utf-8")
         res_nat_lines = self.review(
             "exec", "--product", "claude-code", "review-changes", "native-line-cap",
@@ -327,10 +333,26 @@ class WorkflowSpeedTests(unittest.TestCase):
         rd_nat_lines = self._extract_run_dir(res_nat_lines)
         info_nat_lines = json.loads((rd_nat_lines / "run.json").read_text(encoding="utf-8"))
         self.assertLess(info_nat_lines["diff_bytes"], 42_000)
-        self.assertFalse(info_nat_lines["inline_mode"])
+        self.assertTrue(info_nat_lines["inline_mode"])
+        by_path_nat_lines = {
+            e["path"]: e["inlined"] for e in self._extract_prompt_metadata(rd_nat_lines)["materials"]
+        }
+        self.assertTrue(by_path_nat_lines["materials/requirements.md"])
+        self.assertFalse(by_path_nat_lines["materials/diff.patch"])
+
+        long_req = self.base / "req-800lines.md"
+        long_req.write_text("".join(f"R{i}: check\n" for i in range(800)), encoding="utf-8")
+        res_nat_req_lines = self.review(
+            "exec", "--product", "claude-code", "review-changes", "native-req-line-cap",
+            "--requirements-file", str(long_req), "--uncommitted", "--prepare-only",
+        )
+        self.assertEqual(res_nat_req_lines.returncode, 0, res_nat_req_lines.stderr)
+        rd_nat_req_lines = self._extract_run_dir(res_nat_req_lines)
+        info_nat_req_lines = json.loads((rd_nat_req_lines / "run.json").read_text(encoding="utf-8"))
+        self.assertFalse(info_nat_req_lines["inline_mode"])
         (self.project / "src/long.py").unlink()
 
-        # 70 KB 超〜120 KB 未満の差分は外部 CLI のみ構成でインライン有効、ネイティブ担当あり構成では非インライン
+        # 70 KB 超〜120 KB 未満の差分は外部 CLI のみ構成で差分も含めてインライン有効、ネイティブ担当あり構成では差分は非インライン
         (self.project / "src/medium.py").write_text("".join(f"line_{i:04d} = 'payload_value_{i:04d}_abcdefghij'\n" for i in range(1800)), encoding="utf-8")
         res_med = self.review(
             "exec", "--product", "antigravity", "review-changes", "inline-70kb",
@@ -341,6 +363,8 @@ class WorkflowSpeedTests(unittest.TestCase):
         info_med = json.loads((rd_med / "run.json").read_text(encoding="utf-8"))
         self.assertGreater(info_med["diff_bytes"], 70_000)
         self.assertTrue(info_med["inline_mode"])
+        by_path_med = {e["path"]: e["inlined"] for e in self._extract_prompt_metadata(rd_med)["materials"]}
+        self.assertTrue(by_path_med["materials/diff.patch"])
 
         res_nat = self.review(
             "exec", "--product", "claude-code", "review-changes", "native-cap",
@@ -349,7 +373,10 @@ class WorkflowSpeedTests(unittest.TestCase):
         self.assertEqual(res_nat.returncode, 0, res_nat.stderr)
         rd_nat = self._extract_run_dir(res_nat)
         info_nat = json.loads((rd_nat / "run.json").read_text(encoding="utf-8"))
-        self.assertFalse(info_nat["inline_mode"])
+        self.assertTrue(info_nat["inline_mode"])
+        by_path_nat = {e["path"]: e["inlined"] for e in self._extract_prompt_metadata(rd_nat)["materials"]}
+        self.assertTrue(by_path_nat["materials/requirements.md"])
+        self.assertFalse(by_path_nat["materials/diff.patch"])
 
         # --commit 指定時は repo スナップショットを省き、従来どおり materials/source/ を生成する（prepare --force で残留しない）
         self.git("add", "src/app.py")
@@ -1129,6 +1156,257 @@ class WorkflowSpeedTests(unittest.TestCase):
                 self.assertEqual(git_state.disable_filters(non_repo), [])
                 self.assertEqual(err_git.call_count, 2)
             git_state.disable_filters.cache_clear()
+
+    def test_large_diff_partial_inline_keeps_core_mandatory_and_summary(self):
+        # diff.patch > 120KB でも requirements.md / diff-summary.md / constraints.md / fixes.md はインライン維持され、
+        # diff.patch 等の差分ファイルだけが inlined: false になる
+        (self.project / "src/huge_diff.py").write_text(
+            "".join(f"item_{i:04d} = 'value_{i:04d}_0123456789abcdef0123456789abcdef'\n" for i in range(2500)),
+            encoding="utf-8",
+        )
+        # 自動除外を発生させて materials/diff-summary.md も生成させる
+        (self.project / "package-lock.json").write_text('{"lockfileVersion": 3, "v": 9}\n', encoding="utf-8")
+
+        req_file = self.base / "req-large.md"
+        req_file.write_text("# 要件\nR1: 大規模差分での部分インライン確認\n", encoding="utf-8")
+
+        res = self.review(
+            "exec", "--product", "antigravity", "review-changes", "large-diff-partial",
+            "--requirements-file", str(req_file), "--uncommitted", "--prepare-only",
+        )
+        self.assertEqual(res.returncode, 0, res.stderr)
+        rd = self._extract_run_dir(res)
+        info = json.loads((rd / "run.json").read_text(encoding="utf-8"))
+        self.assertGreater(info["diff_bytes"], 120_000)
+        self.assertTrue(info["inline_mode"])
+
+        prompt_text = (rd / "prompt.md").read_text(encoding="utf-8")
+        meta = self._extract_prompt_metadata(rd)
+        by_path = {entry["path"]: entry["inlined"] for entry in meta["materials"]}
+        self.assertTrue(meta.get("inlined"))
+        self.assertTrue(by_path["materials/requirements.md"])
+        self.assertTrue(by_path["materials/diff-summary.md"])
+        self.assertFalse(by_path["materials/diff.patch"])
+        self.assertIn('path="materials/requirements.md"', prompt_text)
+        self.assertIn('path="materials/diff-summary.md"', prompt_text)
+        self.assertNotIn('path="materials/diff.patch"', prompt_text)
+        self.assertIn("inlined: false", prompt_text)
+
+        # --no-inline 指定時は従来どおり inline_mode=False
+        res_no = self.review(
+            "exec", "--product", "antigravity", "review-changes", "large-diff-no-inline",
+            "--requirements-file", str(req_file), "--uncommitted", "--no-inline", "--prepare-only",
+        )
+        self.assertEqual(res_no.returncode, 0, res_no.stderr)
+        rd_no = self._extract_run_dir(res_no)
+        info_no = json.loads((rd_no / "run.json").read_text(encoding="utf-8"))
+        self.assertFalse(info_no["inline_mode"])
+        prompt_no = (rd_no / "prompt.md").read_text(encoding="utf-8")
+        self.assertNotIn("<inlined-materials-", prompt_no)
+        meta_no = self._extract_prompt_metadata(rd_no)
+        self.assertNotIn("inlined", meta_no)
+        by_path_no = {entry["path"]: entry["inlined"] for entry in meta_no["materials"]}
+        self.assertFalse(by_path_no["materials/requirements.md"])
+        self.assertFalse(by_path_no["materials/diff.patch"])
+
+        # review-architecture でも constraints.md がインライン維持され diff.patch が inlined: false
+        con_file = self.base / "constraints-large.md"
+        con_file.write_text("# 制約\nC1: 配置ルール維持\n", encoding="utf-8")
+        res_arch = self.review(
+            "exec", "--product", "antigravity", "review-architecture", "large-diff-arch",
+            "--constraints-file", str(con_file), "--uncommitted", "--prepare-only",
+        )
+        self.assertEqual(res_arch.returncode, 0, res_arch.stderr)
+        rd_arch = self._extract_run_dir(res_arch)
+        info_arch = json.loads((rd_arch / "run.json").read_text(encoding="utf-8"))
+        self.assertTrue(info_arch["inline_mode"])
+        by_path_arch = {entry["path"]: entry["inlined"] for entry in self._extract_prompt_metadata(rd_arch)["materials"]}
+        self.assertTrue(by_path_arch["materials/constraints.md"])
+        self.assertFalse(by_path_arch["materials/diff.patch"])
+
+        # 必須テキスト入力（requirements.md）自体が 120KB を超える場合は inline_mode=False に落ちる
+        huge_req = self.base / "huge-req.md"
+        huge_req.write_text("R1: " + ("x" * 125_000) + "\n", encoding="utf-8")
+        res_huge_req = self.review(
+            "exec", "--product", "antigravity", "review-changes", "huge-core-req",
+            "--requirements-file", str(huge_req), "--uncommitted", "--prepare-only",
+        )
+        self.assertEqual(res_huge_req.returncode, 0, res_huge_req.stderr)
+        rd_huge_req = self._extract_run_dir(res_huge_req)
+        self.assertFalse(json.loads((rd_huge_req / "run.json").read_text(encoding="utf-8"))["inline_mode"])
+
+        # followup の fixes.md + 120KB 超 fix-diff.patch でも requirements.md / fixes.md がインライン維持される
+        review_mod = self._load_isolated_review_module("review_partial_followup")
+        huge_patch = "diff --git a/x.py b/x.py\n" + ("+x = 1\n" * 20_000)
+        base_metadata = {
+            "kind": "review-changes",
+            "followup": True,
+            "scope": "followup",
+            "candidate_files": ["x.py"],
+            "materials": [
+                {"path": "materials/requirements.md", "bytes": 10, "sha256": "a"},
+                {"path": "materials/fixes.md", "bytes": 10, "sha256": "b"},
+                {"path": "materials/fix-diff.patch", "bytes": len(huge_patch), "sha256": "c"},
+            ],
+        }
+        prompt_fu, inline_fu = review_mod._plan_prompt(
+            product="antigravity",
+            kind="review-changes",
+            roster=["neon"],
+            is_followup=True,
+            no_inline=False,
+            repo_snapshotted=False,
+            diff_summary_for_prompt="",
+            base_metadata=base_metadata,
+            regular_inline_entries=[
+                ("requirements.md", "R1: test\n"),
+                ("fixes.md", "F1: fixed\n"),
+                ("fix-diff.patch", huge_patch),
+            ],
+        )
+        self.assertTrue(inline_fu)
+        fu_meta = json.loads(prompt_fu.split("<review-metadata>\n", 1)[1].split("\n</review-metadata>", 1)[0])
+        by_fu = {entry["path"]: entry["inlined"] for entry in fu_meta["materials"]}
+        self.assertTrue(by_fu["materials/requirements.md"])
+        self.assertTrue(by_fu["materials/fixes.md"])
+        self.assertFalse(by_fu["materials/fix-diff.patch"])
+        self.assertIn("差分本体（`materials/fix-diff.patch`）は未同梱のため必ず `materials/` から確認してください。", prompt_fu)
+
+    def test_diff_summary_hunk_ranges_and_truncation(self):
+        review_diff_mod = load_script_module("review_diff_unit", self.skills_root / "scripts/review_diff.py")
+
+        # 1. _split_unified_diff と build_diff_summary_text の単体検証（単一・複数・count=0/1/省略・5件超省略・内容中の@@無視・hunkなし）
+        synthetic_patch = (
+            "diff --git a/a.py b/a.py\n"
+            "--- a/a.py\n"
+            "+++ b/a.py\n"
+            "@@ -1,2 +1,4 @@ def f():\n"
+            "+@@ -99,9 +99,9 @@\n"
+            "@@ -10 +12 @@\n"
+            "+z = 1\n"
+            "diff --git a/b.py b/b.py\n"
+            "--- a/b.py\n"
+            "+++ b/b.py\n"
+            "@@ -1 +1 @@\n"
+            "@@ -10,3 +10,0 @@\n"
+            "@@ -20,2 +17,5 @@\n"
+            "@@ -30,1 +33,1 @@\n"
+            "@@ -40 +43,2 @@\n"
+            "@@ -50,4 +54,4 @@\n"
+            "diff --git a/empty.py b/empty.py\n"
+            "new file mode 100644\n"
+            "index 0000000..e69de29\n"
+            "diff --git a/deleted.py b/deleted.py\n"
+            "deleted file mode 100644\n"
+            "--- a/deleted.py\n"
+            "+++ /dev/null\n"
+            "@@ -1,5 +0,0 @@\n"
+            "-x = 1\n"
+            "diff --git a/img.bin b/img.bin\n"
+            "GIT binary patch\n"
+            "literal 3\n"
+            "KcmZQz0000100001\n"
+        )
+        split = review_diff_mod._split_unified_diff(synthetic_patch, ["a.py", "b.py", "empty.py", "deleted.py", "img.bin"])
+        self.assertEqual(split["a.py"]["hunks"], ["L1-4", "L12"])
+        self.assertEqual(split["b.py"]["hunks"], ["L1", "L10", "L17-21", "L33", "L43-44", "L54-57"])
+        self.assertEqual(split["empty.py"]["hunks"], [])
+        self.assertEqual(split["deleted.py"]["hunks"], [])
+        self.assertEqual(split["img.bin"]["hunks"], [])
+
+        summary_unit = review_diff_mod.build_diff_summary_text(
+            ["a.py", "b.py", "empty.py", "deleted.py", "img.bin", "no_split.py"],
+            {
+                "a.py": ("3", "0"),
+                "b.py": ("6", "6"),
+                "empty.py": ("0", "0"),
+                "deleted.py": ("0", "5"),
+                "img.bin": ("-", "-"),
+                "no_split.py": ("1", "0"),
+            },
+            split,
+            [],
+            max_entries=None,
+            max_excluded=None,
+        )
+        self.assertIn("| ファイル | 変更行数 | 変更箇所 | パッチ範囲 |", summary_unit)
+        self.assertIn("| --- | --- | --- | --- |", summary_unit)
+        self.assertIn("| `a.py` | +3/-0 | L1-4, L12 | L", summary_unit)
+        self.assertIn("| `b.py` | +6/-6 | L1, L10, L17-21, L33 (+2) | L", summary_unit)
+        self.assertIn("| `empty.py` | +0/-0 | - | L", summary_unit)
+        self.assertIn("| `deleted.py` | +0/-5 | - | L", summary_unit)
+        self.assertIn("| `img.bin` | binary | - | L", summary_unit)
+        self.assertIn("| `no_split.py` | +1/-0 | - | - |", summary_unit)
+
+        # 2. 実リポジトリの collect_diff（通常経路・missing_split 経路）と diff-summary.md / prompt.md の出力検証
+        (self.project / "src/multi.py").write_text(
+            "".join(f"line_{i:03d} = {i}\n" for i in range(1, 121)),
+            encoding="utf-8",
+        )
+        (self.project / "src/two.py").write_text(
+            "".join(f"line_{i:03d} = {i}\n" for i in range(1, 31)),
+            encoding="utf-8",
+        )
+        (self.project / "src/single.py").write_text("v = 1\n", encoding="utf-8")
+        self.git("add", "src/multi.py", "src/two.py", "src/single.py")
+        self.git("commit", "-qm", "add-hunk-targets")
+
+        multi_lines = [f"line_{i:03d} = {i}\n" for i in range(1, 121)]
+        for idx in (1, 21, 41, 61, 81, 101):
+            multi_lines[idx] = f"line_{idx + 1:03d} = 999\n"
+        (self.project / "src/multi.py").write_text("".join(multi_lines), encoding="utf-8")
+
+        two_lines = [f"line_{i:03d} = {i}\n" for i in range(1, 31)]
+        two_lines[1] = "line_002 = 200\n"
+        two_lines[2] = "line_003 = 300\n"
+        two_lines[27] = "line_028 = 280\n"
+        (self.project / "src/two.py").write_text("".join(two_lines), encoding="utf-8")
+        (self.project / "src/single.py").write_text("v = 2\n", encoding="utf-8")
+
+        (self.project / "src/empty_added.py").write_text("", encoding="utf-8")
+        (self.project / "src/blob.bin").write_bytes(b"\x00\x01\x02\x03")
+        # 自動除外を起こして materials/diff-summary.md を生成させる
+        (self.project / "package-lock.json").write_text('{"lockfileVersion": 3, "v": 10}\n', encoding="utf-8")
+
+        expected_multi_hunks = ["L1-5", "L19-25", "L39-45", "L59-65", "L79-85", "L99-105"]
+        expected_two_hunks = ["L1-6", "L25-30"]
+        collected = review_diff_mod.collect_diff(self.project, uncommitted=True)
+        self.assertEqual(collected.split_info["src/multi.py"]["hunks"], expected_multi_hunks)
+        self.assertEqual(collected.split_info["src/two.py"]["hunks"], expected_two_hunks)
+        self.assertEqual(collected.split_info["src/single.py"]["hunks"], ["L1"])
+        self.assertEqual(collected.split_info["src/empty_added.py"]["hunks"], [])
+        self.assertEqual(collected.split_info["src/blob.bin"]["hunks"], [])
+
+        # missing_split 経路でも split_info[rel]["hunks"] が補完される
+        with patch.object(review_diff_mod, "_split_unified_diff", return_value={}):
+            collected_ms = review_diff_mod.collect_diff(self.project, uncommitted=True)
+        self.assertIsNone(collected_ms.split_info["src/multi.py"]["start_line"])
+        self.assertEqual(collected_ms.split_info["src/multi.py"]["hunks"], expected_multi_hunks)
+        self.assertEqual(collected_ms.split_info["src/two.py"]["hunks"], expected_two_hunks)
+        self.assertEqual(collected_ms.split_info["src/single.py"]["hunks"], ["L1"])
+        self.assertEqual(collected_ms.split_info["src/empty_added.py"]["hunks"], [])
+        self.assertEqual(collected_ms.split_info["src/blob.bin"]["hunks"], [])
+
+        req_file = self.base / "req-hunks.md"
+        req_file.write_text("# 要件\nR1: hunk サマリー確認\n", encoding="utf-8")
+        res = self.review(
+            "exec", "--product", "antigravity", "review-changes", "hunk-summary",
+            "--requirements-file", str(req_file), "--uncommitted", "--prepare-only",
+        )
+        self.assertEqual(res.returncode, 0, res.stderr)
+        rd = self._extract_run_dir(res)
+        diff_summary_file = rd / "materials/diff-summary.md"
+        self.assertTrue(diff_summary_file.is_file())
+        diff_summary_text = diff_summary_file.read_text(encoding="utf-8")
+        prompt_text = (rd / "prompt.md").read_text(encoding="utf-8")
+
+        for doc in (diff_summary_text, prompt_text):
+            self.assertIn("| ファイル | 変更行数 | 変更箇所 | パッチ範囲 |", doc)
+            self.assertIn("| `src/multi.py` | +6/-6 | L1-5, L19-25, L39-45, L59-65 (+2) | ", doc)
+            self.assertIn("| `src/two.py` | +3/-3 | L1-6, L25-30 | ", doc)
+            self.assertIn("| `src/single.py` | +1/-1 | L1 | ", doc)
+            self.assertIn("| `src/empty_added.py` | +0/-0 | - | ", doc)
+            self.assertIn("| `src/blob.bin` | binary | - | ", doc)
 
 
 if __name__ == "__main__":

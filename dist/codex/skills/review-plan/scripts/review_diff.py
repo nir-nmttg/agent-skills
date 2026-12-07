@@ -5,9 +5,10 @@ from __future__ import annotations
 import fnmatch
 import os
 from pathlib import Path
+import re
 import subprocess
 import sys
-from typing import NamedTuple
+from typing import Iterable, NamedTuple
 
 HERE = Path(__file__).resolve().parent
 if str(HERE) not in sys.path:
@@ -23,6 +24,7 @@ from git_state import (
 )
 
 DIFF_PATH_CHUNK = 200
+_HUNK_HEADER_RE = re.compile(r"^@@ -\d+(?:,\d+)? \+(\d+)(?:,(\d+))? @@")
 GENERATED_LOCKFILES = frozenset({
     "package-lock.json",
     "pnpm-lock.yaml",
@@ -236,10 +238,12 @@ def collect_diff(
                 git_diff(top, effective_base, resolved_candidate_tree, rel, no_renames=True, no_quotepath=True), [rel]
             )
             if single.strip():
+                single_text = single.decode("utf-8", errors="replace")
                 split_info[rel] = {
                     "bytes": len(single),
                     "start_line": None,
                     "end_line": None,
+                    "hunks": _extract_hunk_ranges(single_text.split("\n")),
                 }
 
     metadata["source"] = str(top)
@@ -270,19 +274,20 @@ def build_diff_summary_text(
         shown = paths if max_entries is None else paths[:max_entries]
         lines.append(f"## 変更ファイル一覧（対象 {len(paths)} 件）")
         lines.append("")
-        lines.append("| ファイル | 変更行数 | パッチ範囲 |")
-        lines.append("| --- | --- | --- |")
+        lines.append("| ファイル | 変更行数 | 変更箇所 | パッチ範囲 |")
+        lines.append("| --- | --- | --- | --- |")
         for rel in shown:
             added, deleted = numstat.get(rel, ("-", "-"))
             stat_label = "binary" if added == "-" and deleted == "-" else f"+{added}/-{deleted}"
             sinfo = split_info.get(rel)
+            hunk_label = _format_hunks_label(sinfo.get("hunks") if sinfo else None)
             if sinfo and sinfo.get("start_line") is not None and sinfo.get("end_line") is not None:
                 loc = f"L{sinfo['start_line']}-L{sinfo['end_line']} ({sinfo['bytes']:,}B)"
             elif sinfo:
                 loc = f"({sinfo['bytes']:,}B)"
             else:
                 loc = "-"
-            lines.append(f"| `{rel}` | {stat_label} | {loc} |")
+            lines.append(f"| `{rel}` | {stat_label} | {hunk_label} | {loc} |")
         if max_entries is not None and len(paths) > max_entries:
             lines.append("")
             lines.append(f"（ほか {len(paths) - max_entries} 件。全件明細は `materials/diff-summary.md` を参照）")
@@ -507,8 +512,34 @@ def _git_numstat(repo: Path, before: str, after: str, paths: list[str], *, omit_
     return result
 
 
+def _format_hunks_label(hunks: list[str] | tuple[str, ...] | None) -> str:
+    if not hunks:
+        return "-"
+    if len(hunks) <= 4:
+        return ", ".join(hunks)
+    return f"{', '.join(hunks[:4])} (+{len(hunks) - 4})"
+
+
+def _extract_hunk_ranges(lines: Iterable[str]) -> list[str]:
+    """unified diff ブロック内の @@ ヘッダから変更後ファイルの行範囲一覧を抽出する。"""
+    hunks: list[str] = []
+    for line in lines:
+        match = _HUNK_HEADER_RE.match(line)
+        if not match:
+            continue
+        start = int(match.group(1))
+        count = int(match.group(2)) if match.group(2) is not None else 1
+        if start == 0 and count == 0:
+            continue
+        if count <= 1:
+            hunks.append(f"L{start}")
+        else:
+            hunks.append(f"L{start}-{start + count - 1}")
+    return hunks
+
+
 def _split_unified_diff(patch_text: str, expected_paths: list[str]) -> dict[str, dict]:
-    """--no-renames / quotepath=false の unified diff を \\n 行単位で分割し、行範囲とバイト数を返す。"""
+    """--no-renames / quotepath=false の unified diff を \\n 行単位で分割し、行範囲とバイト数・変更箇所を返す。"""
     if not patch_text:
         return {}
     expected_set = set(expected_paths)
@@ -526,15 +557,19 @@ def _split_unified_diff(patch_text: str, expected_paths: list[str]) -> dict[str,
         end_idx = boundaries[i + 1][0] if i + 1 < len(boundaries) else len(lines)
         if rel is None or rel not in expected_set:
             continue
-        block_bytes = len("".join(lines[start_idx:end_idx]).encode("utf-8"))
+        block_lines = lines[start_idx:end_idx]
+        block_bytes = len("".join(block_lines).encode("utf-8"))
+        block_hunks = _extract_hunk_ranges(block_lines)
         if rel in result:
             result[rel]["bytes"] += block_bytes
             result[rel]["end_line"] = end_idx
+            result[rel]["hunks"].extend(block_hunks)
         else:
             result[rel] = {
                 "bytes": block_bytes,
                 "start_line": start_idx + 1,
                 "end_line": end_idx,
+                "hunks": block_hunks,
             }
     return result
 
