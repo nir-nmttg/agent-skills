@@ -91,10 +91,10 @@ def load_config() -> dict:
     if not isinstance(installed, str) or not installed:
         installed = cli_products[0] if len(cli_products) == 1 else ""
     python_bin = data.get("python_bin") if isinstance(data.get("python_bin"), str) else ""
-    if not python_bin or not Path(python_bin).is_file():
+    if not python_bin or not Path(python_bin).is_absolute() or not Path(python_bin).is_file():
         python_bin = resolve_python((3, 11)) or resolve_python((3, 9)) or sys.executable
     bash_bin = data.get("bash_bin") if isinstance(data.get("bash_bin"), str) else ""
-    if not bash_bin or not Path(bash_bin).is_file():
+    if not bash_bin or not Path(bash_bin).is_absolute() or not Path(bash_bin).is_file():
         bash_bin = resolve_cli("bash") or "/bin/bash"
     return {
         "checkout_dir": str(CHECKOUT_DIR),

@@ -82,6 +82,8 @@ def resolve_cli(name: str) -> str | None:
     raw = [entry for entry in path_env.split(os.pathsep) if entry]
     raw.append(str(Path.home() / ".local" / "bin"))
     for directory in _dedup_dirs(raw):
+        if not directory.is_absolute():
+            continue
         candidate = directory / name
         if _is_executable_file(candidate):
             return str(candidate)
@@ -89,13 +91,26 @@ def resolve_cli(name: str) -> str | None:
 
 
 def resolve_python(min_version: tuple[int, int] = (3, 11)) -> str | None:
-    """指定バージョン以上の Python 実行ファイルを探索する。"""
+    """指定バージョン以上の Python 実行ファイルを探索する（常に絶対パスを返す）。"""
     env_py = os.environ.get("AGENT_SKILLS_PYTHON", "").strip()
     if env_py:
-        cand = Path(env_py)
-        if _python_meets_version(cand, min_version):
+        if "/" in env_py or (os.sep in env_py):
+            raw_cand = Path(env_py)
+            if raw_cand.is_absolute():
+                cand: Path | None = Path(os.path.abspath(env_py))
+            else:
+                try:
+                    cand = raw_cand.parent.resolve(strict=True) / raw_cand.name
+                except OSError:
+                    cand = None
+        else:
+            resolved_cli = resolve_cli(env_py)
+            cand = Path(resolved_cli) if resolved_cli else None
+        if cand is not None and cand.is_absolute() and _python_meets_version(cand, min_version):
             return str(cand)
     for directory in _search_dirs():
+        if not directory.is_absolute():
+            continue
         for name in PYTHON_CANDIDATES:
             cand = directory / name
             if _python_meets_version(cand, min_version):
@@ -158,13 +173,15 @@ def _python_meets_version(candidate: Path, min_version: tuple[int, int]) -> bool
     major, minor = min_version
     try:
         res = subprocess.run(
-            [str(candidate), "-B", "-c", f"import sys; sys.exit(0 if sys.version_info >= ({major}, {minor}) else 1)"],
-            stdout=subprocess.DEVNULL,
-            stderr=subprocess.DEVNULL,
+            [str(candidate), "-B", "-c", f"import sys; print('OK' if sys.version_info >= ({major}, {minor}) else 'NG')"],
+            stdin=subprocess.DEVNULL,
+            capture_output=True,
+            text=True,
+            errors="replace",
             timeout=10,
             check=False,
         )
-        return res.returncode == 0
+        return res.returncode == 0 and res.stdout.strip() == "OK"
     except (OSError, subprocess.TimeoutExpired):
         return False
 

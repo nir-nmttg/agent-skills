@@ -12,7 +12,7 @@ import tempfile
 import unittest
 from unittest import mock
 
-from _helpers import REPO_ROOT as ROOT, load_script_module
+from _helpers import REPO_ROOT as ROOT, init_git_repo, load_script_module, write_executable
 
 
 class PreflightTests(unittest.TestCase):
@@ -26,7 +26,6 @@ class PreflightTests(unittest.TestCase):
         self.home.mkdir()
         self.claude_config = self.base / "claude config"
         self.codex_home = self.base / "codex home"
-        self.gemini_config = self.base / "gemini config"
         self.fake_bin = self.base / "fake bin"
         self.fake_bin.mkdir()
         self.update_capture = self.base / "update args"
@@ -111,14 +110,14 @@ class PreflightTests(unittest.TestCase):
         if target == "claude-code":
             return self.claude_config / "skills"
         if target == "antigravity":
-            return self.gemini_config / "skills"
+            return self.home / ".gemini/config/skills"
         return self.home / ".agents/skills"
 
     def _agents_destination(self, target: str) -> Path:
         if target == "claude-code":
             return self.claude_config / "agents"
         if target == "antigravity":
-            return self.gemini_config / "agents"
+            return self.home / ".gemini/config/agents"
         return self.codex_home / ".codex/agents"
 
     def _rules_destination(self, target: str) -> Path:
@@ -139,14 +138,10 @@ class PreflightTests(unittest.TestCase):
             "agy": '#!/bin/sh\nif [ "$1" = --version ]; then printf "%s\\n" "agy ${AGY_VERSION:-1.5.24}"; elif [ "$1" = models ]; then printf "Hydrogen 1\\nHydrogen 2\\ngemini-4-carbon-low\\ngemini-4-carbon-medium\\ngemini-4-carbon-high\\ngemini-4-hydrogen-low\\ngemini-4-hydrogen-medium\\ngemini-4-hydrogen-high\\ngemini-4-hydrogen-xhigh\\ngemini-4-neon-low\\ngemini-4-neon-medium\\ngemini-4-neon-high\\ngemini-4-neon-xhigh\\n"; elif [ "$1" = -p ]; then printf "%s\\n" "$@" > "$AGY_ARGS_FILE"; echo "diagnostic on stderr" >&2; printf "%s\\n" "$AGY_SKILLS_JSON"; else exit 2; fi\n',
         }
         for name, content in stubs.items():
-            path = self.fake_bin / name
-            path.write_text(content, encoding="utf-8")
-            path.chmod(0o755)
+            write_executable(self.fake_bin / name, content)
 
     def _commit_fixture(self) -> None:
-        subprocess.run(["git", "init", "-q"], cwd=self.repo, check=True)
-        subprocess.run(["git", "config", "user.name", "Preflight tests"], cwd=self.repo, check=True)
-        subprocess.run(["git", "config", "user.email", "preflight-tests@example.invalid"], cwd=self.repo, check=True)
+        init_git_repo(self.repo, initial_commit=False)
         subprocess.run(["git", "add", "-A"], cwd=self.repo, check=True)
         subprocess.run(["git", "commit", "-qm", "fixture"], cwd=self.repo, check=True)
 
@@ -235,6 +230,8 @@ class PreflightTests(unittest.TestCase):
     def test_antigravity_preflight_checks_models_adopted_paths_and_invocation_mode(self) -> None:
         output = self.check("antigravity")
         self.assertIn("Hydrogen 1", output)
+        self.assertIn("| plain | ✅ 配布先へリンク済み | ✅ 採用元・呼び出し区分が一致 |", output)
+        self.assertIn("| checker.md | ✅ 配布先へリンク済み |", output)
         self.assertIn("採用元・呼び出し区分が一致", output)
         self.assertIn("実行権限・実行環境・本体 workflow の動作は未確認", output)
         self.assertIn("carbon (agy, gemini-4-carbon): モデル一覧に掲載（対応: low/medium/high）", output)
@@ -402,12 +399,8 @@ class PreflightTests(unittest.TestCase):
 
         darwin_bin = self.base / "darwin-bin"
         darwin_bin.mkdir()
-        uname_stub = darwin_bin / "uname"
-        uname_stub.write_text("#!/bin/sh\necho Darwin\n", encoding="utf-8")
-        uname_stub.chmod(0o755)
-        py_stub = darwin_bin / "python3"
-        py_stub.write_text(f"#!/bin/sh\nexec {shlex.quote(sys.executable)} \"$@\"\n", encoding="utf-8")
-        py_stub.chmod(0o755)
+        write_executable(darwin_bin / "uname", "#!/bin/sh\necho Darwin\n")
+        write_executable(darwin_bin / "python3", f"#!/bin/sh\nexec {shlex.quote(sys.executable)} \"$@\"\n")
         shim_path = os.pathsep.join([str(darwin_bin), str(self.fake_bin), "/usr/bin", "/bin", os.environ.get("PATH", "")])
 
         for product in ("antigravity", "codex", "claude-code"):
@@ -424,9 +417,10 @@ class PreflightTests(unittest.TestCase):
         real_git = shutil.which("git") or "/usr/bin/git"
         brew_bin = self.base / "brew-bin"
         brew_bin.mkdir()
-        git_stub = brew_bin / "git"
-        git_stub.write_text(f"#!/bin/sh\nif [ \"$1\" = --version ]; then echo 'git version 2.56.1'; else exec {shlex.quote(real_git)} \"$@\"; fi\n", encoding="utf-8")
-        git_stub.chmod(0o755)
+        write_executable(
+            brew_bin / "git",
+            f"#!/bin/sh\nif [ \"$1\" = --version ]; then echo 'git version 2.56.1'; else exec {shlex.quote(real_git)} \"$@\"; fi\n",
+        )
         brew_path = os.pathsep.join([str(darwin_bin), str(brew_bin), str(self.fake_bin), os.environ.get("PATH", "")])
         for product in ("antigravity", "codex", "claude-code"):
             with self.subTest(non_shim_product=product):
@@ -470,11 +464,20 @@ class PreflightTests(unittest.TestCase):
 
         # 2. Antigravity: リンク済み / 未リンク / 別項目衝突
         ag_rules = self._rules_destination("antigravity")
-        self.assertIn("| agent-skills.md | ✅ 配布先へリンク済み |", self.check("antigravity"))
+        ag_agent = self._agents_destination("antigravity") / "checker.md"
+        out_ag_linked = self.check("antigravity")
+        self.assertIn("| agent-skills.md | ✅ 配布先へリンク済み |", out_ag_linked)
+        self.assertIn("| checker.md | ✅ 配布先へリンク済み |", out_ag_linked)
         ag_rules.unlink()
-        self.assertIn("| agent-skills.md | 未リンク |", self.check("antigravity"))
+        ag_agent.unlink()
+        out_ag_missing = self.check("antigravity")
+        self.assertIn("| agent-skills.md | 未リンク |", out_ag_missing)
+        self.assertIn("| checker.md | 未リンク |", out_ag_missing)
         ag_rules.write_text("conflict\n", encoding="utf-8")
-        self.assertIn("| agent-skills.md | ⚠️ 同名の項目を確認 |", self.check("antigravity"))
+        ag_agent.write_text("conflict\n", encoding="utf-8")
+        out_ag_conflict = self.check("antigravity")
+        self.assertIn("| agent-skills.md | ⚠️ 同名の項目を確認 |", out_ag_conflict)
+        self.assertIn("| checker.md | ⚠️ 同名の項目を確認 |", out_ag_conflict)
 
         # 3. Claude Code: リンク済み / 未リンク / 別項目衝突
         claude_rules = self._rules_destination("claude-code")

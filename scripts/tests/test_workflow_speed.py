@@ -7,13 +7,18 @@ from tempfile import TemporaryDirectory
 import unittest
 from unittest.mock import patch
 
-from _helpers import REPO_ROOT as ROOT, copy_review_scripts, init_git_repo, run_cmd, write_executable
+from _helpers import (
+    REPO_ROOT as ROOT,
+    copy_review_scripts,
+    init_git_repo,
+    load_script_module,
+    run_cmd,
+    write_executable,
+)
 
-sys.path.insert(0, str(ROOT / "scripts"))
-
-import agy_client
-import git_state
-import safe_env
+agy_client = load_script_module("agy_client", ROOT / "scripts/agy_client.py")
+git_state = load_script_module("git_state", ROOT / "scripts/git_state.py")
+safe_env = load_script_module("safe_env", ROOT / "scripts/safe_env.py")
 
 AGY_STUB = '''#!/usr/bin/env python3
 import json, os, sys, time
