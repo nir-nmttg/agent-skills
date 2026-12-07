@@ -288,8 +288,9 @@ skill_needs() {
       [[ -n $selected ]] || needs+=" review-settings"
       echo "$needs" ;;
     delegate-implementation) echo "git python3 perl agents-link" ;;
-    delegate-verification) echo "git python3 agents-link" ;;
+    delegate-verification) echo "git agents-link" ;;
     delegate-exploration) echo "agents-link" ;;
+    configure-reviews) echo "python3" ;;
     refactor-codebase)
       needs="git python3 agents-link"
       has_codex_reviewer "$(selected_providers_for refactor-codebase)" && needs+=" codex codex-login"
@@ -297,6 +298,7 @@ skill_needs() {
       echo "$needs" ;;
     list-github-todos) echo "gh gh-login" ;;
     rename-files) echo "python3" ;;
+    suggest-next-step) echo "git" ;;
     update-skills) echo "git" ;;
     *) echo "" ;;
   esac

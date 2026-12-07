@@ -25,7 +25,7 @@ def run_cmd(
     env: dict[str, str] | None = None,
     check: bool = True,
     input_text: str | None = None,
-    errors: str | None = None,
+    errors: str | None = "replace",
 ) -> subprocess.CompletedProcess[str]:
     result = subprocess.run(
         [str(arg) for arg in args],

@@ -36,6 +36,7 @@ from git_state import (
     write_json_atomic,
 )
 from review_config import (
+    KINDS as REVIEW_CONFIG_KINDS,
     apply_fable_override,
     reviewers,
     run_candidates,
@@ -64,7 +65,7 @@ from review_providers import (
 )
 from safe_env import clone_or_copy
 
-KINDS = ("review-plan", "review-changes", "review-architecture")
+KINDS = tuple(REVIEW_CONFIG_KINDS)
 MAX_FOLLOWUP_DEPTH = {
     "review-plan": 3,
     "review-changes": 1,
@@ -275,10 +276,6 @@ def load_frozen_prompt(run: Path, info: dict) -> tuple[str, str, Path | None]:
     ):
         raise ValueError("run.json の変更後コードハッシュ一覧が不正です")
     return prompt, digest, verify_materials(run, expected_materials, repo_candidate_expected)
-
-
-def _format_repo_file_line(rel: str) -> str:
-    return json.dumps(rel, ensure_ascii=False) if ("\n" in rel or "\r" in rel) else rel
 
 
 def write_materials(
@@ -1071,95 +1068,6 @@ def exec_review(args: argparse.Namespace) -> int:
     return rc
 
 
-def build_parser() -> argparse.ArgumentParser:
-    root = argparse.ArgumentParser(description="全製品共通のレビュー入力固定・実行・記録ツール")
-    sub = root.add_subparsers(dest="command", required=True)
-
-    create = sub.add_parser("new-run", help="レビュー用の実行フォルダを作る")
-    create.add_argument("--product", choices=PRODUCTS, help="対象製品（CLI 経由時は省略可）")
-    create.add_argument("kind", choices=KINDS)
-    create.add_argument("slug")
-    create.add_argument("--team", action="append", help="今回の担当を明示する（複数回指定可）")
-    create.add_argument("--fable", action="store_true", help="review-plan で保存済み設計担当の opus を fable に置き換える（不在時は fable を追加）")
-    create.add_argument("--followup", help="前回の実行フォルダから引き継ぐ")
-    create.set_defaults(func=new_run)
-
-    prep = sub.add_parser("prepare", help="レビュー入力を一度だけ固定する")
-    prep.add_argument("run_dir")
-    _add_prepare_args(prep)
-    prep.add_argument("--force", action="store_true", help="全担当が未開始（pending）の間だけ入力を上書き再生成する")
-    prep.set_defaults(func=prepare)
-
-    one = sub.add_parser("exec", help="実行フォルダ作成・入力固定・外部 CLI 実行を一括で行う")
-    one.add_argument("--product", choices=PRODUCTS, help="対象製品（CLI 経由時は省略可）")
-    one.add_argument("kind", choices=KINDS)
-    one.add_argument("slug")
-    one.add_argument("--team", action="append", help="今回の担当を明示する（複数回指定可）")
-    one.add_argument("--fable", action="store_true", help="review-plan で保存済み設計担当の opus を fable に置き換える（不在時は fable を追加）")
-    one.add_argument("--followup", help="前回の実行フォルダから引き継ぐ")
-    one.add_argument("--requirements", help="requirements.md の本文")
-    one.add_argument("--requirements-file", help="requirements.md の読み込み元ファイル（- で標準入力）")
-    one.add_argument("--design", help="design.md の本文")
-    one.add_argument("--design-file", help="design.md の読み込み元ファイル（- で標準入力）")
-    one.add_argument("--constraints", help="constraints.md の本文")
-    one.add_argument("--constraints-file", help="constraints.md の読み込み元ファイル（- で標準入力）")
-    one.add_argument("--fixes", help="fixes.md の本文（--followup 時）")
-    one.add_argument("--fixes-file", help="fixes.md の読み込み元ファイル（- で標準入力）")
-    _add_prepare_args(one)
-    one.add_argument("--only", action="append", help="固定済み一覧から実行する外部 CLI 担当を絞る（複数回指定可）")
-    one.add_argument("--effort", help="現在の Root の推論レベルを指定する")
-    one.add_argument("--root-model", help="現在の Root モデル名（Antigravity で指定。省略時は 4 段階の Gemini 既定扱い）")
-    one.add_argument("--timeout", type=int, help="実行タイムアウト秒数（未指定時は内部ティア別の既定値）")
-    one.add_argument("--prepare-only", action="store_true", help="実行フォルダ作成と入力固定までで終了する")
-    one.set_defaults(func=exec_review)
-
-    review = sub.add_parser("run", help="外部 CLI 担当を同じ入力で実行する")
-    review.add_argument("run_dir")
-    review.add_argument("--only", action="append", help="固定済み一覧から実行する担当を絞る（複数回指定可）")
-    review.add_argument("--effort", help="現在の Root の推論レベルを指定する")
-    review.add_argument("--root-model", help="現在の Root モデル名（Antigravity で指定。省略時は 4 段階の Gemini 既定扱い）")
-    review.add_argument("--timeout", type=int, help="実行タイムアウト秒数（未指定時は内部ティア別の既定値）")
-    review.set_defaults(func=run_reviews)
-
-    rec = sub.add_parser("record", help="ネイティブサブエージェントのレビュー結果を記録する")
-    rec.add_argument("run_dir")
-    rec.add_argument("reviewer")
-    rec.add_argument("--failed", action="store_true", help="未完了・失敗として記録する")
-    rec.add_argument("--reason", default="", help="失敗時の理由")
-    rec.add_argument("--effort", help="現在の Root の推論レベルを指定する")
-    rec.add_argument("--model", help="再レビュー担当 root を記録するときの Root モデル名")
-    rec.set_defaults(func=record_native)
-
-    st = sub.add_parser("start", help="ネイティブ担当への引き渡し前に開始状態（in_progress）を記録する")
-    st.add_argument("run_dir")
-    st.add_argument("reviewer")
-    st.set_defaults(func=start_native)
-
-    excl = sub.add_parser("exclude", help="上限超過などの担当を理由付きで明示除外する")
-    excl.add_argument("run_dir")
-    excl.add_argument("reviewer")
-    excl.add_argument("--reason", required=True, help="除外理由")
-    excl.set_defaults(func=exclude_reviewer)
-
-    acc = sub.add_parser("accept-raw", help="事後検証で失敗し保全された生回答を理由付きで明示受容する")
-    acc.add_argument("run_dir")
-    acc.add_argument("reviewer")
-    acc.add_argument("--reason", required=True, help="受容理由")
-    acc.set_defaults(func=accept_raw_answer)
-
-    return root
-
-
-def main() -> int:
-    args = build_parser().parse_args()
-    try:
-        result = args.func(args)
-        return result if isinstance(result, int) else 0
-    except (OSError, ValueError, KeyError, subprocess.CalledProcessError, json.JSONDecodeError) as error:
-        print(f"エラー: {error}", file=sys.stderr)
-        return 2
-
-
 def _resolve_run_setup(
     product: str,
     kind: str,
@@ -1585,6 +1493,10 @@ def _raw_attempt_num(path: Path) -> int:
     return int(match.group(1)) if match else 0
 
 
+def _format_repo_file_line(rel: str) -> str:
+    return json.dumps(rel, ensure_ascii=False) if ("\n" in rel or "\r" in rel) else rel
+
+
 def _plan_repo_snapshot(
     repo: Path,
     candidate_tree: str | None,
@@ -1671,6 +1583,95 @@ def _plan_repo_snapshot(
         "listing_text": listing_text,
         "candidate_hashes": candidate_hashes,
     }
+
+
+def build_parser() -> argparse.ArgumentParser:
+    root = argparse.ArgumentParser(description="全製品共通のレビュー入力固定・実行・記録ツール")
+    sub = root.add_subparsers(dest="command", required=True)
+
+    create = sub.add_parser("new-run", help="レビュー用の実行フォルダを作る")
+    create.add_argument("--product", choices=PRODUCTS, help="対象製品（CLI 経由時は省略可）")
+    create.add_argument("kind", choices=KINDS)
+    create.add_argument("slug")
+    create.add_argument("--team", action="append", help="今回の担当を明示する（複数回指定可）")
+    create.add_argument("--fable", action="store_true", help="review-plan で保存済み設計担当の opus を fable に置き換える（不在時は fable を追加）")
+    create.add_argument("--followup", help="前回の実行フォルダから引き継ぐ")
+    create.set_defaults(func=new_run)
+
+    prep = sub.add_parser("prepare", help="レビュー入力を一度だけ固定する")
+    prep.add_argument("run_dir")
+    _add_prepare_args(prep)
+    prep.add_argument("--force", action="store_true", help="全担当が未開始（pending）の間だけ入力を上書き再生成する")
+    prep.set_defaults(func=prepare)
+
+    one = sub.add_parser("exec", help="実行フォルダ作成・入力固定・外部 CLI 実行を一括で行う")
+    one.add_argument("--product", choices=PRODUCTS, help="対象製品（CLI 経由時は省略可）")
+    one.add_argument("kind", choices=KINDS)
+    one.add_argument("slug")
+    one.add_argument("--team", action="append", help="今回の担当を明示する（複数回指定可）")
+    one.add_argument("--fable", action="store_true", help="review-plan で保存済み設計担当の opus を fable に置き換える（不在時は fable を追加）")
+    one.add_argument("--followup", help="前回の実行フォルダから引き継ぐ")
+    one.add_argument("--requirements", help="requirements.md の本文")
+    one.add_argument("--requirements-file", help="requirements.md の読み込み元ファイル（- で標準入力）")
+    one.add_argument("--design", help="design.md の本文")
+    one.add_argument("--design-file", help="design.md の読み込み元ファイル（- で標準入力）")
+    one.add_argument("--constraints", help="constraints.md の本文")
+    one.add_argument("--constraints-file", help="constraints.md の読み込み元ファイル（- で標準入力）")
+    one.add_argument("--fixes", help="fixes.md の本文（--followup 時）")
+    one.add_argument("--fixes-file", help="fixes.md の読み込み元ファイル（- で標準入力）")
+    _add_prepare_args(one)
+    one.add_argument("--only", action="append", help="固定済み一覧から実行する外部 CLI 担当を絞る（複数回指定可）")
+    one.add_argument("--effort", help="現在の Root の推論レベルを指定する")
+    one.add_argument("--root-model", help="現在の Root モデル名（Antigravity で指定。省略時は 4 段階の Gemini 既定扱い）")
+    one.add_argument("--timeout", type=int, help="実行タイムアウト秒数（未指定時は内部ティア別の既定値）")
+    one.add_argument("--prepare-only", action="store_true", help="実行フォルダ作成と入力固定までで終了する")
+    one.set_defaults(func=exec_review)
+
+    review = sub.add_parser("run", help="外部 CLI 担当を同じ入力で実行する")
+    review.add_argument("run_dir")
+    review.add_argument("--only", action="append", help="固定済み一覧から実行する担当を絞る（複数回指定可）")
+    review.add_argument("--effort", help="現在の Root の推論レベルを指定する")
+    review.add_argument("--root-model", help="現在の Root モデル名（Antigravity で指定。省略時は 4 段階の Gemini 既定扱い）")
+    review.add_argument("--timeout", type=int, help="実行タイムアウト秒数（未指定時は内部ティア別の既定値）")
+    review.set_defaults(func=run_reviews)
+
+    rec = sub.add_parser("record", help="ネイティブサブエージェントのレビュー結果を記録する")
+    rec.add_argument("run_dir")
+    rec.add_argument("reviewer")
+    rec.add_argument("--failed", action="store_true", help="未完了・失敗として記録する")
+    rec.add_argument("--reason", default="", help="失敗時の理由")
+    rec.add_argument("--effort", help="現在の Root の推論レベルを指定する")
+    rec.add_argument("--model", help="再レビュー担当 root を記録するときの Root モデル名")
+    rec.set_defaults(func=record_native)
+
+    st = sub.add_parser("start", help="ネイティブ担当への引き渡し前に開始状態（in_progress）を記録する")
+    st.add_argument("run_dir")
+    st.add_argument("reviewer")
+    st.set_defaults(func=start_native)
+
+    excl = sub.add_parser("exclude", help="上限超過などの担当を理由付きで明示除外する")
+    excl.add_argument("run_dir")
+    excl.add_argument("reviewer")
+    excl.add_argument("--reason", required=True, help="除外理由")
+    excl.set_defaults(func=exclude_reviewer)
+
+    acc = sub.add_parser("accept-raw", help="事後検証で失敗し保全された生回答を理由付きで明示受容する")
+    acc.add_argument("run_dir")
+    acc.add_argument("reviewer")
+    acc.add_argument("--reason", required=True, help="受容理由")
+    acc.set_defaults(func=accept_raw_answer)
+
+    return root
+
+
+def main() -> int:
+    args = build_parser().parse_args()
+    try:
+        result = args.func(args)
+        return result if isinstance(result, int) else 0
+    except (OSError, ValueError, KeyError, subprocess.CalledProcessError, json.JSONDecodeError) as error:
+        print(f"エラー: {error}", file=sys.stderr)
+        return 2
 
 
 if __name__ == "__main__":

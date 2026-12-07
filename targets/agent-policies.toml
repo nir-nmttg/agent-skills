@@ -27,7 +27,7 @@ claude-code = { agent = "sonnet-reviewer", mode = "root_mapped", reviewer = "son
 [roles.native-plan-review]
 codex       = { agent = "astra-reviewer", mode = "root_mapped", reviewer = "astra", default_tier = "T3" }
 
-[roles.native-diff-review]
+[roles.native-changes-review]
 codex       = { agent = "sol-reviewer", mode = "root_mapped", reviewer = "sol", default_tier = "T3" }
 
 [roles.native-optional-plan-review]

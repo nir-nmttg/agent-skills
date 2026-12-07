@@ -21,7 +21,7 @@ SUBCOMMANDS = {
         "python",
         "any",
         "skills/review-changes/scripts/review.py",
-        "設計・差分・設計適合レビューの準備・実行・記録を行う",
+        "設計・設計適合・実装レビューの準備・実行・記録を行う",
     ),
     "configure-reviews": (
         "python",
