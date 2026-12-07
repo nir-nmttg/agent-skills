@@ -412,18 +412,69 @@ def resolve_requested_effort(product: str, raw: str | None) -> str | None:
     return None
 
 
-def agy_request_payload(prompt: str, *, allow_read: bool = True) -> bytes:
-    header = AGY_WORKER_HEADER if allow_read else AGY_STATIC_WORKER_HEADER
+_AGY_PATH_MARGIN_MATERIALS_DIR = Path("/" + "x" * 240) / "materials"
+
+
+def _agy_worker_header(
+    *,
+    allow_read: bool = True,
+    materials_dir: Path | None = None,
+    reserve_path_margin: bool = False,
+) -> str:
+    if not allow_read:
+        return AGY_STATIC_WORKER_HEADER
+    header = AGY_WORKER_HEADER
+    if materials_dir is not None:
+        resolved = materials_dir.resolve()
+        header += f"- 読み取り・検索ツール（read_file 等）には必ず以下の絶対パスを使うこと: {resolved}\n"
+        if (resolved / "repo").is_dir():
+            header += f"- 変更後ファイル・周辺コードのルート絶対パス: {resolved / 'repo'}\n"
+    elif reserve_path_margin:
+        header += f"- 読み取り・検索ツール（read_file 等）には必ず以下の絶対パスを使うこと: {_AGY_PATH_MARGIN_MATERIALS_DIR}\n"
+        header += f"- 変更後ファイル・周辺コードのルート絶対パス: {_AGY_PATH_MARGIN_MATERIALS_DIR / 'repo'}\n"
+    return header
+
+
+def agy_request_payload(
+    prompt: str,
+    *,
+    allow_read: bool = True,
+    materials_dir: Path | None = None,
+    reserve_path_margin: bool = False,
+) -> bytes:
+    header = _agy_worker_header(
+        allow_read=allow_read,
+        materials_dir=materials_dir,
+        reserve_path_margin=reserve_path_margin,
+    )
     content = f"{header}\n{prompt}"
     return (json.dumps({"event": "user", "message": {"content": content}}, ensure_ascii=False) + "\n").encode("utf-8")
 
 
-def check_prompt_limit(provider: str, prompt: str, *, allow_read: bool | None = None) -> str | None:
+def check_prompt_limit(
+    provider: str,
+    prompt: str,
+    *,
+    allow_read: bool | None = None,
+    materials_dir: Path | None = None,
+    reserve_path_margin: bool = True,
+) -> str | None:
     if provider == "agy":
-        if allow_read is None:
-            actual = max(len(agy_request_payload(prompt, allow_read=True)), len(agy_request_payload(prompt, allow_read=False)))
+        if materials_dir is not None:
+            actual = len(agy_request_payload(prompt, allow_read=True, materials_dir=materials_dir))
+        elif allow_read is None:
+            actual = max(
+                len(agy_request_payload(prompt, allow_read=True, reserve_path_margin=reserve_path_margin)),
+                len(agy_request_payload(prompt, allow_read=False)),
+            )
         else:
-            actual = len(agy_request_payload(prompt, allow_read=allow_read))
+            actual = len(
+                agy_request_payload(
+                    prompt,
+                    allow_read=allow_read,
+                    reserve_path_margin=bool(allow_read and reserve_path_margin),
+                )
+            )
         if actual > AGY_MAX_PROMPT_BYTES:
             return (
                 f"agy の入力上限（{AGY_MAX_PROMPT_BYTES:,} バイト）を超えています"
@@ -466,7 +517,12 @@ def invoke_agy(
         "toolPermission": "proceed-in-sandbox" if allow_read else "strict",
         "permissions": {"deny": deny},
     })
-    payload = agy_request_payload(prompt, allow_read=allow_read)
+    payload = agy_request_payload(prompt, allow_read=allow_read, materials_dir=materials_dir)
+    if len(payload) > AGY_MAX_PROMPT_BYTES:
+        return False, (
+            f"agy の入力上限（{AGY_MAX_PROMPT_BYTES:,} バイト）を超えています"
+            f"（現在 {len(payload):,} バイト）。切り詰めを防ぐため起動を中止しました"
+        )
     args = [command, "--input-format", "stream-json", "--output-format", "stream-json",
             "--sandbox", "--disable-slash-commands", "--settings", settings, "--model", model]
     try:
@@ -739,7 +795,7 @@ def invoke(
 
     started = time.monotonic()
     with tempfile.TemporaryDirectory(prefix="omni-review-") as temporary:
-        workspace = Path(temporary)
+        workspace = Path(temporary).resolve()
         try:
             if materials_dir is not None:
                 _copy_materials(Path(materials_dir), workspace / "materials")
@@ -760,6 +816,13 @@ def invoke(
             )
         else:
             agy_materials = workspace / "materials" if materials_dir is not None else None
+            if agy_materials is not None:
+                final_limit_error = check_prompt_limit("agy", prompt, allow_read=True, materials_dir=agy_materials)
+                if final_limit_error:
+                    result["status"] = "skipped_oversized"
+                    result["reason"] = final_limit_error
+                    result["elapsed_seconds"] = round(time.monotonic() - started, 1)
+                    return result
             success, reason = invoke_agy(
                 command, final_target.model, prompt, workspace, folder,
                 materials_dir=agy_materials,

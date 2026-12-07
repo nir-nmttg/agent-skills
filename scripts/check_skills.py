@@ -15,7 +15,7 @@ from tempfile import TemporaryDirectory
 HERE = Path(__file__).resolve().parent
 if str(HERE) not in sys.path:
     sys.path.insert(0, str(HERE))
-from agy_client import query_agy_models, strip_ansi
+from agy_client import parse_agy_model_list, query_agy_models, strip_ansi
 from review_config import PRODUCTS, read_config
 from review_providers import (
     agy_known_targets,
@@ -265,7 +265,11 @@ def link_status(dest: Path, source: Path, *, linked_label: str = "✅ リンク�
     return "未リンク"
 
 
-def print_review_diagnostics(product: str) -> None:
+def print_review_diagnostics(
+    product: str,
+    *,
+    agy_models_result: tuple[str, bytes, str] | None = None,
+) -> None:
     print("\n**現在のレビュー担当**\n")
     try:
         config = read_config(product)
@@ -291,10 +295,17 @@ def print_review_diagnostics(product: str) -> None:
     available: set[str] = set()
     agy_error = ""
     if "agy" in providers:
-        with TemporaryDirectory(prefix="preflight-models-") as directory:
-            available, agy_error, _ = get_agy_availability_with_meta(
-                resolve_agy(), names, Path(directory), product, force_refresh=True
-            )
+        if agy_models_result is not None:
+            state, models_out, models_error = agy_models_result
+            if state == "ok":
+                available = parse_agy_model_list(models_out)
+            else:
+                agy_error = models_error
+        else:
+            with TemporaryDirectory(prefix="preflight-models-") as directory:
+                available, agy_error, _ = get_agy_availability_with_meta(
+                    resolve_agy(), names, Path(directory), product, force_refresh=True
+                )
     for name, (provider, model) in routes.items():
         if provider == "agy":
             reachable = agy_reachable_models(name)
@@ -478,8 +489,10 @@ def check_antigravity(repo_root: Path, row: dict[str, str], entries: list[tuple[
     adopted_map: dict[str, str] | None = None
     adopted_note = ""
     model_list: str | None = None
+    agy_models_result: tuple[str, bytes, str] | None = None
     if agy:
-        state, models_out, _, _ = query_agy_models(agy, timeout=30, force_refresh=True)
+        state, models_out, _, models_error = query_agy_models(agy, timeout=120, force_refresh=True)
+        agy_models_result = (state, models_out, models_error)
         if state == "ok":
             model_list = strip_ansi(models_out).strip()
         adopted_map, adopted_note = query_antigravity_skills(agy, repo_root / "dist" / row["id"] / "skills", skill_names)
@@ -541,7 +554,7 @@ def check_antigravity(repo_root: Path, row: dict[str, str], entries: list[tuple[
             print(f"\n{adopted_note}")
         print("\nモデルの実行権限・実行環境・本体 workflow の動作は未確認です。モデル実行やレビューは行っていません。")
 
-    print_review_diagnostics("antigravity")
+    print_review_diagnostics("antigravity", agy_models_result=agy_models_result)
     print_runtime_diagnostics("antigravity", repo_root, row["alias"])
     return 0
 

@@ -101,6 +101,7 @@ REQUIRED_INPUTS = {
     "review-changes": ("requirements.md",),
     "review-architecture": ("constraints.md",),
 }
+MANDATORY_DIFF_KEYS = frozenset({"design.diff", "diff.patch", "fix-diff.patch", "staged-diff.patch"})
 _EXEC_INPUT_FIELDS = (
     ("requirements", "requirements.md"),
     ("design", "design.md"),
@@ -337,7 +338,7 @@ def check_existing_completed_limits(product: str, results: dict[str, dict], prom
         if row.get("status") != "completed":
             continue
         provider, _ = reviewer_model(name, product)
-        limit_error = check_prompt_limit(provider, prompt)
+        limit_error = check_prompt_limit(provider, prompt, reserve_path_margin=False)
         if limit_error:
             raise ValueError(f"既存の完了済み結果（{name}）が現在の上限を超えています: {limit_error}。new-run から作り直してください")
 
@@ -633,14 +634,17 @@ def prepare(args: argparse.Namespace) -> None:
         )
     repo_snapshotted = repo_plan is not None
     repo_candidate_materials: dict[str, str] = {}
+    extra_inline_entries: list[tuple[str, str]] = []
     if repo_plan is not None:
         materials["repo-files.txt"] = repo_plan["listing_text"]
         repo_candidate_materials = repo_plan["candidate_hashes"]
+        if kind != "review-plan":
+            extra_inline_entries = [(f"repo/{relative}", content) for relative, content in candidate_texts.items()]
     elif kind != "review-plan":
         for relative, content in candidate_texts.items():
             materials[f"source/{relative}"] = content
 
-    encoded_materials, material_hashes, material_entries, regular_inline_entries, raw_inline_bytes = _encode_materials(
+    encoded_materials, material_hashes, material_entries, regular_inline_entries = _encode_materials(
         materials,
         inline_exclude=frozenset({"repo-files.txt"}),
     )
@@ -668,7 +672,7 @@ def prepare(args: argparse.Namespace) -> None:
         diff_summary_for_prompt=diff_summary_for_prompt,
         base_metadata=base_metadata,
         regular_inline_entries=regular_inline_entries,
-        raw_inline_bytes=raw_inline_bytes,
+        extra_inline_entries=extra_inline_entries,
     )
 
     _warn_prompt_limits(product, info["reviewers"], prompt)
@@ -1191,12 +1195,11 @@ def _encode_materials(
     materials: dict[str, str],
     *,
     inline_exclude: frozenset[str] = frozenset(),
-) -> tuple[dict[str, bytes], dict[str, str], list[dict], list[tuple[str, str]], int]:
+) -> tuple[dict[str, bytes], dict[str, str], list[dict], list[tuple[str, str]]]:
     encoded_materials: dict[str, bytes] = {}
     material_hashes: dict[str, str] = {}
     material_entries: list[dict] = []
     regular_inline_entries: list[tuple[str, str]] = []
-    raw_inline_bytes = 0
     for key, content in materials.items():
         safe_material_rel(key)
         data = content.encode("utf-8")
@@ -1206,8 +1209,7 @@ def _encode_materials(
         material_entries.append({"path": f"materials/{key}", "bytes": len(data), "sha256": digest})
         if key not in inline_exclude:
             regular_inline_entries.append((key, content))
-            raw_inline_bytes += len(data)
-    return encoded_materials, material_hashes, material_entries, regular_inline_entries, raw_inline_bytes
+    return encoded_materials, material_hashes, material_entries, regular_inline_entries
 
 
 def _build_inlined_materials_block(entries: list[tuple[str, str]]) -> tuple[str, str]:
@@ -1259,6 +1261,42 @@ def _can_inline_prompt(
     return True
 
 
+def _is_mandatory_inline_key(key: str, kind: str) -> bool:
+    return key in REQUIRED_INPUTS[kind] or key == "fixes.md" or key in MANDATORY_DIFF_KEYS
+
+
+def _optional_inline_priority(key: str) -> int:
+    if key.startswith("reference/"):
+        return 0
+    if key.startswith("repo/") or key.startswith("source/"):
+        return 1
+    if key == "diff-summary.md":
+        return 2
+    if key.startswith("project-instructions/"):
+        return 3
+    return 4
+
+
+def _with_inlined_flags(base_metadata: dict, inlined_keys: set[str], *, inline_mode: bool) -> dict:
+    meta = dict(base_metadata)
+    materials_meta = []
+    for entry in base_metadata.get("materials", []):
+        rel = entry["path"].removeprefix("materials/")
+        materials_meta.append({**entry, "inlined": bool(inline_mode and rel in inlined_keys)})
+    meta["materials"] = materials_meta
+    if inline_mode:
+        meta["inlined"] = True
+    return meta
+
+
+def _has_non_inlined_regular_materials(base_metadata: dict, inlined_keys: set[str]) -> bool:
+    for entry in base_metadata.get("materials", []):
+        rel = entry["path"].removeprefix("materials/")
+        if rel != "repo-files.txt" and rel not in inlined_keys:
+            return True
+    return False
+
+
 def _render_prompt(
     guidance: str,
     repo_note: str,
@@ -1268,10 +1306,15 @@ def _render_prompt(
     repo_snapshotted: bool = False,
     inline_nonce: str | None = None,
     inline_block: str = "",
+    has_non_inlined_materials: bool = False,
 ) -> str:
     if inline_nonce:
-        if repo_snapshotted:
+        if repo_snapshotted and has_non_inlined_materials:
+            follow_ref = "未同梱資料（`<review-metadata>` で `inlined: false`）や変更後ファイル全体・周辺コードの確認が必要な場合のみ `materials/`（リポジトリ全体は `materials/repo/`、一覧は `materials/repo-files.txt`）を確認してください。"
+        elif repo_snapshotted:
             follow_ref = "変更後ファイル全体や周辺コードの確認が必要な場合のみ `materials/repo/`（一覧は `materials/repo-files.txt`）を確認してください。"
+        elif has_non_inlined_materials:
+            follow_ref = "未同梱資料（`<review-metadata>` で `inlined: false`）の確認が必要な場合のみ `materials/` を確認してください。"
         else:
             follow_ref = "未同梱資料の確認が必要な場合のみ `materials/` を確認してください。"
         inline_note = (
@@ -1312,9 +1355,9 @@ def _plan_prompt(
     diff_summary_for_prompt: str,
     base_metadata: dict,
     regular_inline_entries: list[tuple[str, str]],
-    raw_inline_bytes: int,
+    extra_inline_entries: list[tuple[str, str]] = (),
 ) -> tuple[str, bool]:
-    """インライン同梱可否を副作用なしで決定し (prompt, inline_mode) を返す。"""
+    """必須資料を保証したうえで空き枠へ任意資料を同梱し (prompt, inline_mode) を返す。"""
     guidance = prompt_template(kind, followup=is_followup, product=product)
     summary_section = f"\n\n{diff_summary_for_prompt}" if diff_summary_for_prompt else ""
     repo_note = (
@@ -1324,26 +1367,71 @@ def _plan_prompt(
         else "独立した複数ファイルの確認は同一ターンで並列にツール呼び出ししてください。"
     )
 
-    if not no_inline and regular_inline_entries and raw_inline_bytes <= INLINE_MAX_BYTES:
-        inline_nonce, inline_block = _build_inlined_materials_block(regular_inline_entries)
-        candidate_meta = {**base_metadata, "inlined": True}
-        candidate_prompt = _render_prompt(
-            guidance,
-            repo_note,
-            summary_section,
-            candidate_meta,
-            repo_snapshotted=repo_snapshotted,
-            inline_nonce=inline_nonce,
-            inline_block=inline_block,
-        )
-        if _can_inline_prompt(product, roster, raw_inline_bytes, candidate_prompt):
-            return candidate_prompt, True
+    all_candidates = [*regular_inline_entries, *extra_inline_entries]
+    mandatory_entries = [(key, content) for key, content in all_candidates if _is_mandatory_inline_key(key, kind)]
+    optional_entries = [(key, content) for key, content in all_candidates if not _is_mandatory_inline_key(key, kind)]
+    optional_entries.sort(key=lambda item: _optional_inline_priority(item[0]))
+
+    if not no_inline and mandatory_entries:
+        mandatory_bytes = sum(len(content.encode("utf-8")) for _, content in mandatory_entries)
+        if mandatory_bytes <= INLINE_MAX_BYTES:
+            selected = list(mandatory_entries)
+            selected_keys = {key for key, _ in selected}
+            selected_bytes = mandatory_bytes
+            inline_nonce, inline_block = _build_inlined_materials_block(selected)
+            candidate_meta = _with_inlined_flags(base_metadata, selected_keys, inline_mode=True)
+            candidate_prompt = _render_prompt(
+                guidance,
+                repo_note,
+                summary_section,
+                candidate_meta,
+                repo_snapshotted=repo_snapshotted,
+                inline_nonce=inline_nonce,
+                inline_block=inline_block,
+                has_non_inlined_materials=_has_non_inlined_regular_materials(base_metadata, selected_keys),
+            )
+            if _can_inline_prompt(product, roster, selected_bytes, candidate_prompt):
+                best_prompt = candidate_prompt
+                has_native = any(reviewer_model(name, product)[0] == "agent" for name in roster)
+                for key, content in optional_entries:
+                    content_bytes = len(content.encode("utf-8"))
+                    if selected_bytes + content_bytes > INLINE_MAX_BYTES:
+                        continue
+                    if has_native:
+                        if selected_bytes + content_bytes > INLINE_NATIVE_MAX_PROMPT_BYTES:
+                            continue
+                        content_lines = content.split("\n")
+                        if len(content_lines) > INLINE_NATIVE_MAX_PROMPT_LINES or any(
+                            len(line) > INLINE_NATIVE_MAX_LINE_CHARS for line in content_lines
+                        ):
+                            continue
+                    trial = [*selected, (key, content)]
+                    trial_keys = selected_keys | {key}
+                    trial_bytes = selected_bytes + content_bytes
+                    trial_nonce, trial_block = _build_inlined_materials_block(trial)
+                    trial_meta = _with_inlined_flags(base_metadata, trial_keys, inline_mode=True)
+                    trial_prompt = _render_prompt(
+                        guidance,
+                        repo_note,
+                        summary_section,
+                        trial_meta,
+                        repo_snapshotted=repo_snapshotted,
+                        inline_nonce=trial_nonce,
+                        inline_block=trial_block,
+                        has_non_inlined_materials=_has_non_inlined_regular_materials(base_metadata, trial_keys),
+                    )
+                    if _can_inline_prompt(product, roster, trial_bytes, trial_prompt):
+                        selected = trial
+                        selected_keys = trial_keys
+                        selected_bytes = trial_bytes
+                        best_prompt = trial_prompt
+                return best_prompt, True
 
     prompt = _render_prompt(
         guidance,
         repo_note,
         summary_section,
-        dict(base_metadata),
+        _with_inlined_flags(base_metadata, set(), inline_mode=False),
         repo_snapshotted=repo_snapshotted,
     )
     return prompt, False
