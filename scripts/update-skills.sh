@@ -263,13 +263,17 @@ check_target() {
 
 # run_check <check.sh|check_skills.py>
 run_check() {
-  local script=$1 out status
+  local script=$1 out status py
   if [[ ! -f $script ]]; then
     echo "\`$script\` が見つかりません。"
     return
   fi
   if [[ $script == *.py ]]; then
-    out=$( (unset AGENT_SKILLS_PRODUCT; PYTHONSAFEPATH=1 "${AGENT_SKILLS_PYTHON:-python3}" -B -- "$script" </dev/null 2>&1) )
+    if ! py=$(dist_find_python "(3, 11)" "(3, 9)" </dev/null); then
+      echo "Python 3.9 以上が見つからないため、\`$script\` を実行できません。"
+      return
+    fi
+    out=$( (unset AGENT_SKILLS_PRODUCT; PYTHONSAFEPATH=1 "$py" -B -- "$script" </dev/null 2>&1) )
   else
     out=$( (unset AGENT_SKILLS_PRODUCT; "${AGENT_SKILLS_BASH:-bash}" "$script" </dev/null 2>&1) )
   fi

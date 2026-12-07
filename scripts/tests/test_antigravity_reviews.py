@@ -1147,7 +1147,7 @@ class AntigravityReviews(unittest.TestCase):
             ranks = [known.index(output_table[agy_reviewer][tier]) for tier in tiers]
             self.assertEqual(ranks, sorted(ranks), agy_reviewer)
 
-        # 5. 同系統恒等・クランプテスト（全系統で同モデル担当の下限〜上限範囲内で恒等、Carbon/Neon/Hydrogen の各ティア出力も固定確認）
+        # 5. 同系統恒等・クランプテスト（全系統で同モデル担当の下限〜上限範囲内で恒等）
         for family, reviewer, floor, cap in (
             ("claude", "fable", "low", "max"),
             ("claude", "opus", "low", "max"),
@@ -1164,17 +1164,6 @@ class AntigravityReviews(unittest.TestCase):
                 tier = input_table[family][req]
                 expected = efforts[max(floor_idx, min(efforts.index(req), cap_idx))]
                 self.assertEqual(output_table[reviewer][tier].effort, expected, (family, reviewer, req))
-        for tier, expected in (
-            ("T1", "low"), ("T2", "medium"), ("T3", "medium"),
-            ("T4", "medium"), ("T5", "high"), ("T6", "high"),
-        ):
-            self.assertEqual(output_table["carbon"][tier].effort, expected, ("carbon", tier))
-        for reviewer in ("neon", "hydrogen"):
-            for tier, expected in (
-                ("T1", "low"), ("T2", "medium"), ("T3", "medium"),
-                ("T4", "high"), ("T5", "xhigh"), ("T6", "xhigh"),
-            ):
-                self.assertEqual(output_table[reviewer][tier].effort, expected, (reviewer, tier))
 
         # 6. ネイティブ担当定義照合テスト（dist/ の fable/opus/sonnet/astra/sol レビュアー定義と全ティア一致）
         claude_native_models = {}

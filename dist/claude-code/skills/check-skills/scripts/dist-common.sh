@@ -336,16 +336,23 @@ dist_is_worktree() {
 
 # 指定バージョン以上の Python を探索する（例: dist_find_python "(3, 11)" "(3, 9)"）。
 dist_find_python() {
-  local min_ver cand
+  local min_ver cand env_py=""
+  if [[ -n ${AGENT_SKILLS_PYTHON:-} ]]; then
+    if [[ $AGENT_SKILLS_PYTHON == */* ]]; then
+      env_py=$AGENT_SKILLS_PYTHON
+    else
+      env_py=$(command -v -- "$AGENT_SKILLS_PYTHON" 2>/dev/null || true)
+    fi
+  fi
   for min_ver in "$@"; do
     for cand in \
-      "${AGENT_SKILLS_PYTHON:-}" \
+      "$env_py" \
       "$(command -v python3 2>/dev/null || true)" \
       /opt/homebrew/bin/python3 /opt/homebrew/bin/python3.14 /opt/homebrew/bin/python3.13 /opt/homebrew/bin/python3.12 /opt/homebrew/bin/python3.11 \
       /usr/local/bin/python3 /usr/local/bin/python3.14 /usr/local/bin/python3.13 /usr/local/bin/python3.12 /usr/local/bin/python3.11 \
       /usr/bin/python3; do
       [[ -n $cand && -x $cand ]] || continue
-      if "$cand" -B -c "import sys; sys.exit(0 if sys.version_info >= ${min_ver} else 1)" >/dev/null 2>&1; then
+      if "$cand" -B -c "import sys; sys.exit(0 if sys.version_info >= ${min_ver} else 1)" </dev/null >/dev/null 2>&1; then
         printf '%s' "$cand"
         return 0
       fi
