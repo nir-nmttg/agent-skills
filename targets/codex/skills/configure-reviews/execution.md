@@ -6,7 +6,7 @@
 agent-skills configure-reviews show
 agent-skills configure-reviews auto
 agent-skills configure-reviews probe
-agent-skills configure-reviews save --plan <設計担当名...> --architecture <設計適合担当名...> --diff <実装担当名...>
+agent-skills configure-reviews save --plan <設計担当名...> --architecture <設計適合担当名...> --changes <実装担当名...>
 agent-skills configure-reviews reset
 ```
 

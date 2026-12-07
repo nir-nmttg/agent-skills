@@ -813,7 +813,7 @@ class ProductLinkTests(unittest.TestCase):
         res_claude = self.run_linker("--claude", overrides=path_override)
         self.assertEqual(res_claude.returncode, 0, res_claude.stderr)
         self.assertIn("[reviews] claude-code", res_claude.stdout)
-        self.assertIn("configured  plan: opus・astra・carbon / architecture: sonnet・sol・hydrogen / diff: opus・sol・neon", res_claude.stdout)
+        self.assertIn("configured  plan: opus・astra・carbon / architecture: sonnet・sol・hydrogen / changes: opus・sol・neon", res_claude.stdout)
         claude_cfg = self.home / ".config/agent-skills/reviews/claude-code.json"
         self.assertEqual(
             json.loads(claude_cfg.read_text(encoding="utf-8")),
@@ -821,11 +821,11 @@ class ProductLinkTests(unittest.TestCase):
                 "version": 1,
                 "plan": ["opus", "astra", "carbon"],
                 "architecture": ["sonnet", "sol", "hydrogen"],
-                "diff": ["opus", "sol", "neon"],
+                "changes": ["opus", "sol", "neon"],
             },
         )
 
-        # 2) 旧設計担当（fable）・旧差分担当入りの旧 2 区分設定も再リンク時に 3 区分へ上書き復旧される
+        # 2) 旧設計担当（fable）や旧キー（diff）入りの設定も再リンク時に現行 3 区分へ上書き復旧される
         codex_cfg = self.home / ".config/agent-skills/reviews/codex.json"
         codex_cfg.parent.mkdir(parents=True, exist_ok=True)
         codex_cfg.write_text(json.dumps({"version": 1, "plan": ["astra", "fable"], "diff": ["astra", "carbon"]}), encoding="utf-8")
@@ -839,7 +839,7 @@ class ProductLinkTests(unittest.TestCase):
                 "version": 1,
                 "plan": ["astra", "opus"],
                 "architecture": ["sol", "sonnet"],
-                "diff": ["sol", "opus"],
+                "changes": ["sol", "opus"],
             },
         )
 

@@ -125,7 +125,7 @@ class AntigravityReviews(unittest.TestCase):
             "FAKE_AGY_MODELS": "",
         }
 
-    def configure(self, plan=None, architecture=None, diff=None):
+    def configure(self, plan=None, architecture=None, changes=None):
         path = self.xdg / "agent-skills/reviews/antigravity.json"
         path.parent.mkdir(parents=True, exist_ok=True)
         path.write_text(
@@ -133,7 +133,7 @@ class AntigravityReviews(unittest.TestCase):
                 "version": 1,
                 "plan": plan or ["carbon"],
                 "architecture": architecture or ["hydrogen"],
-                "diff": diff or ["neon"],
+                "changes": changes or ["neon"],
             }),
             encoding="utf-8",
         )
@@ -231,7 +231,7 @@ class AntigravityReviews(unittest.TestCase):
         self.assertEqual(json.loads((three / "run.json").read_text())["reviewers"], ["carbon", "opus", "astra"])
 
     def test_workflow_team_is_not_shrunk_by_initial_only(self):
-        self.configure(diff=["neon", "opus", "sol"])
+        self.configure(changes=["neon", "opus", "sol"])
         run_dir = self.new_run("review-changes", "workflow-roster")
         (run_dir / "requirements.md").write_text("R1: 候補全体を確認する\n", encoding="utf-8")
         (self.project / "src/app.py").write_text("value = 2\n", encoding="utf-8")
@@ -392,7 +392,7 @@ class AntigravityReviews(unittest.TestCase):
             self.assertIn("materials/reference/src/app.py", by_provider[provider_name]["workspace_files"])
 
     def test_implementation_record_matches_candidate_and_never_falls_back(self):
-        self.configure(diff=["neon", "opus", "sol"])
+        self.configure(changes=["neon", "opus", "sol"])
         run_dir, info, tree = self.prepare_candidate()
         self.env["FAKE_AGY_MODELS"] = "gemini-4-hydrogen-high\n"
         result = run(sys.executable, "-I", "-S", "-B", self.runner, "run", run_dir,
@@ -430,7 +430,7 @@ class AntigravityReviews(unittest.TestCase):
         self.assertFalse((run_dir / "materials/source").exists())
 
     def test_effort_alignment_clamps_carbon_and_uses_claude_cli_for_opus(self):
-        self.configure(plan=["carbon", "opus", "astra"], diff=["neon", "opus", "sol"])
+        self.configure(plan=["carbon", "opus", "astra"], changes=["neon", "opus", "sol"])
         self.env["FAKE_AGY_MODELS"] = (
             "gemini-4-carbon-low\ngemini-4-carbon-medium\ngemini-4-carbon-high\n"
         )
@@ -1494,7 +1494,7 @@ class AntigravityReviews(unittest.TestCase):
         # 4. check_skills.py の print_review_diagnostics が到達可能モデル基準で対応レベル表示を行うこと
         shutil.copy2(SOURCE_ROOT / "scripts/check_skills.py", self.skills / "scripts/check_skills.py")
         check_skills_mod = load_script_module("check_skills_under_test", self.skills / "scripts/check_skills.py")
-        self.configure(plan=["carbon"], diff=["neon"])
+        self.configure(plan=["carbon"], changes=["neon"])
         buf = io.StringIO()
         with redirect_stdout(buf):
             with mock.patch.dict(os.environ, {**self.env, "FAKE_AGY_MODELS": "gemini-4-carbon-low\ngemini-4-carbon-medium\ngemini-4-carbon-high\ngemini-4-neon-low\ngemini-4-neon-medium\ngemini-4-neon-high\ngemini-4-neon-xhigh"}, clear=False):
@@ -1521,7 +1521,7 @@ class AntigravityReviews(unittest.TestCase):
         self.assertNotIn("fable", claude_rows)
         self.assertEqual(claude_rows["opus"]["status"], "needs_agent")
         self.assertEqual(claude_rows["opus"]["model"], "claude-opus-5-5")
-        self.assertEqual(claude_rows["opus"]["phases"], ["plan", "diff"])
+        self.assertEqual(claude_rows["opus"]["phases"], ["plan", "changes"])
         self.assertEqual(claude_rows["opus"]["root_family"], "claude")
         self.assertEqual(claude_rows["opus"]["effort_tier"], "T3")
         self.assertEqual(claude_rows["opus"]["effective_effort"], "high")
@@ -1565,7 +1565,7 @@ class AntigravityReviews(unittest.TestCase):
         self.assertNotIn("effective_effort", login_rows["carbon"])
         self.assertNotIn("fable", login_rows)
         self.assertEqual(login_rows["opus"]["status"], "completed")
-        self.assertEqual(login_rows["opus"]["phases"], ["plan", "diff"])
+        self.assertEqual(login_rows["opus"]["phases"], ["plan", "changes"])
         self.assertEqual(login_rows["opus"]["effective_effort"], "xhigh")
 
         # auto: 表外（carbon xhigh / hydrogen max / neon max）のみでは carbon・hydrogen・neon 除外、シグナル終了 indeterminate 時は既存設定を保持
@@ -1574,24 +1574,24 @@ class AntigravityReviews(unittest.TestCase):
         auto_excluded = json.loads(run(sys.executable, "-I", "-S", "-B", omni_script, "auto", "--product", "antigravity", env=login_env).stdout)
         self.assertEqual(auto_excluded["plan"], ["carbon", "opus"])  # antigravity native=carbon + logged_in opus
         self.assertEqual(auto_excluded["architecture"], ["hydrogen", "sonnet"])
-        self.assertEqual(auto_excluded["diff"], ["neon", "opus"])
+        self.assertEqual(auto_excluded["changes"], ["neon", "opus"])
         auto_codex = json.loads(run(sys.executable, "-I", "-S", "-B", omni_script, "auto", "--product", "codex", env=login_env).stdout)
         self.assertEqual(auto_codex["plan"], ["astra", "opus"])  # carbon は表外 xhigh のみのため model_unavailable で除外
         self.assertEqual(auto_codex["architecture"], ["sol", "sonnet"])  # hydrogen は表外 max のみのため model_unavailable で除外
-        self.assertEqual(auto_codex["diff"], ["sol", "opus"])  # neon は表外 max のみのため model_unavailable で除外
-        self.configure(plan=["carbon", "opus"], architecture=["hydrogen", "sonnet"], diff=["neon", "opus"])
+        self.assertEqual(auto_codex["changes"], ["sol", "opus"])  # neon は表外 max のみのため model_unavailable で除外
+        self.configure(plan=["carbon", "opus"], architecture=["hydrogen", "sonnet"], changes=["neon", "opus"])
         (login_bin / "agy").write_text(f"#!{sys.executable}\nimport os, signal\nos.kill(os.getpid(), signal.SIGTERM)\n", encoding="utf-8")
         (login_bin / "agy").chmod(0o755)
         auto_kept = json.loads(run(sys.executable, "-I", "-S", "-B", omni_script, "auto", "--product", "codex", env=login_env).stdout)
         self.assertEqual(auto_kept["plan"], ["astra", "opus"])  # codex 用 config は未設定だったので除外
         (self.xdg / "agent-skills/reviews/codex.json").write_text(
-            json.dumps({"version": 1, "plan": ["astra", "carbon"], "architecture": ["sol"], "diff": ["sol"]}),
+            json.dumps({"version": 1, "plan": ["astra", "carbon"], "architecture": ["sol"], "changes": ["sol"]}),
             encoding="utf-8",
         )
         auto_kept2 = json.loads(run(sys.executable, "-I", "-S", "-B", omni_script, "auto", "--product", "codex", env=login_env).stdout)
         self.assertEqual(auto_kept2["plan"], ["astra", "opus", "carbon"])  # claude logged_in + indeterminate 時は既存 carbon 保持
         self.assertEqual(auto_kept2["architecture"], ["sol", "sonnet"])
-        self.assertEqual(auto_kept2["diff"], ["sol", "opus"])  # diff に無かった agy は含まれない
+        self.assertEqual(auto_kept2["changes"], ["sol", "opus"])  # changes に無かった agy は含まれない
 
     def test_record_root_omitted_model_claude_ultra_and_legacy_status_compat(self):
         # 1. Antigravity record root で --model 省略時: model="root", root_family="gemini", root_model なし
@@ -1614,7 +1614,7 @@ class AntigravityReviews(unittest.TestCase):
         # 2. Claude Code 既定 plan は opus、--fable で fable に切替。record root の --effort ultra は丸めず ultra を記録し、record fable は max へ丸める
         cl_cfg = self.xdg / "agent-skills/reviews/claude-code.json"
         cl_cfg.parent.mkdir(parents=True, exist_ok=True)
-        cl_cfg.write_text(json.dumps({"version": 1, "plan": ["opus"], "architecture": ["sonnet"], "diff": ["opus"]}), encoding="utf-8")
+        cl_cfg.write_text(json.dumps({"version": 1, "plan": ["opus"], "architecture": ["sonnet"], "changes": ["opus"]}), encoding="utf-8")
         cl_default = Path(run(sys.executable, "-I", "-S", "-B", self.runner, "new-run", "--product", "claude-code", "review-plan", "cl-default", cwd=self.project, env=self.env).stdout.strip())
         self.assertEqual(json.loads((cl_default / "run.json").read_text())["reviewers"], ["opus"])
         cl_init = Path(run(sys.executable, "-I", "-S", "-B", self.runner, "new-run", "--product", "claude-code", "review-plan", "cl-init", "--fable", cwd=self.project, env=self.env).stdout.strip())
@@ -1688,7 +1688,7 @@ class AntigravityReviews(unittest.TestCase):
 
     def test_fable_session_override_and_exclusivity_guards(self):
         # 1. opus を含む保存設定に対する --fable は同位置で置換し、設定ファイルは変えない
-        self.configure(plan=["carbon", "opus", "astra"], diff=["neon", "opus", "sol"])
+        self.configure(plan=["carbon", "opus", "astra"], changes=["neon", "opus", "sol"])
         replaced = self.new_run("review-plan", "fable-replace", "--fable")
         self.assertEqual(json.loads((replaced / "run.json").read_text())["reviewers"], ["carbon", "fable", "astra"])
         self.assertEqual(
@@ -1697,7 +1697,7 @@ class AntigravityReviews(unittest.TestCase):
         )
 
         # 2. opus が含まれない保存設定に対する --fable は末尾に fable を追加し、設定ファイルは変えない
-        self.configure(plan=["carbon", "astra"], diff=["neon", "sol"])
+        self.configure(plan=["carbon", "astra"], changes=["neon", "sol"])
         appended = self.new_run("review-plan", "fable-append", "--fable")
         self.assertEqual(json.loads((appended / "run.json").read_text())["reviewers"], ["carbon", "astra", "fable"])
         self.assertEqual(
@@ -1712,7 +1712,7 @@ class AntigravityReviews(unittest.TestCase):
 
         # 4. 旧設定（plan に fable 残存）に対する --fable は再設定案内エラーで止める
         (self.xdg / "agent-skills/reviews/antigravity.json").write_text(
-            json.dumps({"version": 1, "plan": ["carbon", "fable"], "diff": ["neon", "opus"]}), encoding="utf-8"
+            json.dumps({"version": 1, "plan": ["carbon", "fable"], "architecture": ["hydrogen"], "changes": ["neon", "opus"]}), encoding="utf-8"
         )
         legacy_err = run(sys.executable, "-I", "-S", "-B", self.runner, "new-run", "--product", "antigravity",
                          "review-plan", "fable-legacy", "--fable", cwd=self.project, env=self.env, check=False)
@@ -1720,7 +1720,7 @@ class AntigravityReviews(unittest.TestCase):
         self.assertIn("scripts/link-skills.sh", legacy_err.stderr)
 
         # 5. --fable の禁止組み合わせ（非 review-plan・--team 併用・--followup 併用）と opus+fable 同時指定拒否
-        self.configure(plan=["carbon", "opus"], diff=["neon", "opus"])
+        self.configure(plan=["carbon", "opus"], changes=["neon", "opus"])
         for bad_args, expected_msg in (
             (["review-changes", "diff-fable", "--fable"], "--fable は review-plan でのみ指定できます"),
             (["review-architecture", "arch-fable", "--fable"], "--fable は review-plan でのみ指定できます"),

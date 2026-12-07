@@ -252,7 +252,7 @@ class PreflightTests(unittest.TestCase):
                     "version": 1,
                     "plan": ["carbon", "opus", "astra"],
                     "architecture": ["hydrogen", "sonnet", "sol"],
-                    "diff": ["neon", "opus", "sol"],
+                    "changes": ["neon", "opus", "sol"],
                 }))
                 output = self.check(product)
                 lowered = output.lower()
@@ -332,7 +332,7 @@ class PreflightTests(unittest.TestCase):
         config_path = self.home / ".config/agent-skills/reviews/claude-code.json"
         config_path.parent.mkdir(parents=True, exist_ok=True)
         config_path.write_text(
-            json.dumps({"version": 1, "plan": ["carbon"], "architecture": ["hydrogen"], "diff": ["neon"]}),
+            json.dumps({"version": 1, "plan": ["carbon"], "architecture": ["hydrogen"], "changes": ["neon"]}),
             encoding="utf-8",
         )
 
@@ -346,7 +346,7 @@ class PreflightTests(unittest.TestCase):
 
         # architecture のみに sol（Codex CLI 未ログイン）を選んだ場合は review-architecture / refactor-codebase のみ codex-login 不足になる
         config_path.write_text(
-            json.dumps({"version": 1, "plan": ["opus"], "architecture": ["sonnet", "sol"], "diff": ["opus"]}),
+            json.dumps({"version": 1, "plan": ["opus"], "architecture": ["sonnet", "sol"], "changes": ["opus"]}),
             encoding="utf-8",
         )
         arch_sol_output = self.check("claude-code")
@@ -357,9 +357,9 @@ class PreflightTests(unittest.TestCase):
         for name in ("review-architecture", "refactor-codebase"):
             self.assertIn(f"{name}（codex-login）", arch_sol_blocked)
 
-        # diff のみに sol（Codex CLI 未ログイン）を選んだ場合は review-changes / refactor-codebase が codex-login 不足になる
+        # changes のみに sol（Codex CLI 未ログイン）を選んだ場合は review-changes / refactor-codebase が codex-login 不足になる
         config_path.write_text(
-            json.dumps({"version": 1, "plan": ["opus"], "architecture": ["sonnet"], "diff": ["opus", "sol"]}),
+            json.dumps({"version": 1, "plan": ["opus"], "architecture": ["sonnet"], "changes": ["opus", "sol"]}),
             encoding="utf-8",
         )
         sol_output = self.check("claude-code")
