@@ -15,20 +15,8 @@ PYTHON = os.environ.get("PYTHON", "python3")
 
 
 OMNI_STUB = r'''import json, os
-from _real_config import (  # noqa: F401
-    DEFAULTS,
-    EXCLUSIVE_GROUPS,
-    KINDS,
-    OPTIONAL_RUN_REVIEWERS,
-    PRODUCTS,
-    TEAMS,
-    apply_fable_override,
-    candidates,
-    native_reviewer,
-    run_candidates,
-    supports_fable_override,
-    validate_exclusive,
-)
+from _real_config import *  # noqa: F401, F403
+
 def reviewers(product, kind):
     saved = json.loads(os.environ.get("FAKE_REVIEWERS", "{}"))
     if kind in saved:
@@ -41,34 +29,13 @@ PROVIDERS_STUB = r'''from __future__ import annotations
 import json, os
 from pathlib import Path
 
-from _real_providers import (  # noqa: F401
-    EFFORTS,
-    FOLLOWUP_NATIVE_REVIEWER,
-    normalize_effort,
-    plan_reviewer_target,
-    planned_row_fields,
-    reviewer_model,
-)
+import _real_providers
+from _real_providers import *  # noqa: F401, F403
 
 def active_effort():
     return normalize_effort(os.environ.get("FAKE_EFFORT"))
 
-def resolve_requested_effort(product, raw):
-    if raw is not None:
-        if product == "claude-code" and raw.strip().lower() in ("", "auto"):
-            return "high"
-        normalized = normalize_effort(raw)
-        if not normalized:
-            raise ValueError(f"unsupported effort: {raw}")
-        return normalized
-    if product == "codex":
-        return active_effort()
-    return None
-
-def check_prompt_limit(provider, prompt, allow_read=None):
-    if provider == "agy" and len(prompt.encode("utf-8")) > 160_000:
-        return "agy limit exceeded"
-    return None
+_real_providers.active_effort = active_effort
 
 class AgyCatalog:
     def __init__(self, reviewers, batch=None, *, product="antigravity", timeout=120):
