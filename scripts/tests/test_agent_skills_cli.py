@@ -26,8 +26,32 @@ class AgentSkillsCliIntegrationTests(unittest.TestCase):
         self.home.mkdir()
         self.bin_dir = self.base / "bin"
         self.bin_dir.mkdir()
+        self.fake_bin = self.base / "fake-bin"
+        self.fake_bin.mkdir()
+        self._install_cli_stubs()
         self.checkout = self.base / "checkout"
         self._clone_checkout(self.checkout)
+
+    def _install_cli_stubs(self) -> None:
+        stubs = {
+            "agy": (
+                "#!/bin/sh\n"
+                'if [ "$1" = --version ]; then\n'
+                '  printf "agy 1.5.24\\n"\n'
+                'elif [ "$1" = models ]; then\n'
+                '  printf "gemini-4-carbon-high\\ngemini-4-hydrogen-high\\ngemini-4-neon-high\\n"\n'
+                'elif [ "$1" = -p ] && [ "$2" = /skills ]; then\n'
+                '  printf \'{"command":{"data":{"skills":[]}}}\\n\'\n'
+                "else\n"
+                "  exit 2\n"
+                "fi\n"
+            ),
+            "claude": "#!/bin/sh\nexit 1\n",
+            "codex": "#!/bin/sh\nexit 1\n",
+            "gh": "#!/bin/sh\nexit 1\n",
+        }
+        for name, content in stubs.items():
+            write_executable(self.fake_bin / name, content)
 
     def tearDown(self) -> None:
         self.temp.cleanup()
@@ -49,10 +73,14 @@ class AgentSkillsCliIntegrationTests(unittest.TestCase):
         env = {
             "HOME": str(self.home),
             "XDG_CONFIG_HOME": str(self.home / ".config"),
+            "XDG_CACHE_HOME": str(self.home / ".cache"),
             "XDG_DATA_HOME": str(self.home / ".local/share"),
+            "XDG_STATE_HOME": str(self.home / ".local/state"),
+            "CLAUDE_CONFIG_DIR": str(self.home / ".claude"),
+            "CODEX_HOME": str(self.home / ".codex"),
             "AGENT_SKILLS_BIN_DIR": str(self.bin_dir),
             "AGENT_SKILLS_PYTHON": sys.executable,
-            "PATH": str(self.bin_dir) + os.pathsep + os.environ.get("PATH", ""),
+            "PATH": os.pathsep.join((str(self.bin_dir), str(self.fake_bin), os.environ.get("PATH", ""))),
         }
         if extra:
             env.update(extra)
@@ -317,17 +345,27 @@ class AgentSkillsCliIntegrationTests(unittest.TestCase):
         dist_common_backup = self.base / "dist-common.sh.bak"
         shutil.move(str(dist_common), str(dist_common_backup))
         try:
-            diag_res = run_cmd(
-                sys.executable,
-                "-B",
-                self.checkout / "scripts/check_skills.py",
-                "--product",
-                "antigravity",
+            diag_res = subprocess.run(
+                [
+                    sys.executable,
+                    "-B",
+                    str(self.checkout / "scripts/check_skills.py"),
+                    "--product",
+                    "antigravity",
+                ],
                 env=env,
-                check=True,
+                capture_output=True,
+                text=True,
+                errors="replace",
+                timeout=15,
+                check=False,
             )
+            self.assertEqual(diag_res.returncode, 0, diag_res.stderr)
             self.assertIn("dist-common.sh", diag_res.stdout)
             self.assertIn("読み込めません", diag_res.stdout)
+            self.assertIn(f"使用する CLI: `{self.fake_bin / 'agy'}`", diag_res.stdout)
+            self.assertIn("Antigravity の採用状態", diag_res.stdout)
+            self.assertNotIn("読み取れなかったため", diag_res.stdout)
             missing_lib = run_cmd(cli, "version", env=env, check=False)
             self.assertEqual(missing_lib.returncode, 1)
             self.assertIn("dist-common.sh", missing_lib.stderr)
