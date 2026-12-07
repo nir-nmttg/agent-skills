@@ -14,7 +14,7 @@ Claude Code・Codex・Antigravity に、役割分担と品質ゲートを組み�
 flowchart TD
     accTitle: agent-skills 導入後の開発フロー（複数モデル並列レビュー構成）
     accDescr {
-        調査・設計では、広い探索を委任して Root が計画を作成し、review-plan で Fable・Astra・Carbon が同じ入力を並列レビューして Root が突合・判断する。
+        調査・設計では、広い探索を委任して Root が計画を作成し、review-plan で Opus・Astra・Carbon が同じ入力を並列レビューして Root が突合・判断する。
         実装・検証では、条件に合う編集とテストを各製品のサブエージェントへ委任する。
         品質ゲートでは、構造変更があれば review-architecture で Opus・Sol・Neon が並列レビューして Root が突合・判断し、Web UI 変更があれば verify-web-ui を通し、完了報告・コミット前に review-changes で Opus・Sol・Neon が並列レビューして Root が突合・判断する。
         すべて通過したら依頼に応じてコミット・PR を作成し、report-in-japanese で完了報告する。
@@ -26,7 +26,7 @@ flowchart TD
         Explore["広い探索を委任: delegate-exploration（該当時）"]
         Plan["Root が設計・計画を作成"]
         subgraph PlanReview["設計レビュー: review-plan（計画提示・実装前 / 並列実行）"]
-            PR1["Fable（Claude）"]
+            PR1["Opus（Claude）"]
             PR2["Astra（GPT）"]
             PR3["Carbon（Gemini）"]
         end
@@ -92,13 +92,14 @@ flowchart TD
 ```
 
 図の 3 モデル並列レビューはログイン済み CLI が揃った環境の構成例（外部 CLI 未ログイン時は各製品の既定 1 体で完結、修正箇所の再確認は Root 同モデルのサブエージェント 1 体）。\
+設計レビューでユーザーから Fable の指定があったセッションのみ、単発指定で Opus を Fable に置き換えて使える（Opus がない構成では追加、設定ファイルには保存しない）。\
 パッシブスキルは明示的な省略指示や非対話ワーカー実行時には自動発動しない（詳しい条件は [パッシブスキル](#パッシブスキル) を参照）。
 
 | 役割 | Claude Code | Codex | Antigravity |
 | --- | --- | --- | --- |
 | 設計・判断・進行（Root） | セッション選択モデル | セッション選択モデル | セッション選択モデル |
 | 探索・編集・確認の委任 | Haiku（`max`） | Luna（`max`） | カスタムサブエージェント（探索・確認 `flash` / 実装 `pro`） |
-| 設計レビュー（既定） | Fable | Astra | Carbon |
+| 設計レビュー（既定） | Opus | Astra | Carbon |
 | 実装・設計適合レビュー（既定） | Opus | Sol | Neon |
 
 | レビュー方針 | 構成 | 設定・変更 |
@@ -171,7 +172,7 @@ bash scripts/update-skills.sh --claude   # または --codex / --antigravity
 | --- | --- |
 | Astra・Sol・Luna を指定できるサブエージェント | Codex の通常レビュー（設計 Astra・差分 Sol）と探索・実装・確認の委任 |
 | Google AI Ultra の個人アカウントでログイン済みの [`agy`](https://antigravity.google/docs/getting-started)（v1.5.24 で現行動作確認） | Antigravity の Carbon・Neon レビュー |
-| Fable・Opus を利用できる Claude Code | Claude Code の通常レビュー（設計 Fable・差分 Opus） |
+| Opus を利用できる Claude Code（セッション指定時は Fable） | Claude Code の通常レビュー（設計・差分とも Opus、設計のセッション指定時は Fable） |
 | `perl`・Python 3 | Claude Code の Haiku への実装委任（`perl` は macOS 標準同梱） |
 | Git・Python 3.9 以降（macOS は Homebrew 版 `git` 推奨） | 3 製品のレビュー、実装・確認の委任、一括整備 |
 

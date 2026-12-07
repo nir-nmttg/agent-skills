@@ -35,7 +35,13 @@ from git_state import (
     tree_texts,
     write_json_atomic,
 )
-from review_config import candidates, reviewers
+from review_config import (
+    apply_fable_override,
+    reviewers,
+    run_candidates,
+    supports_fable_override,
+    validate_exclusive,
+)
 from review_diff import (
     build_diff_summary_text,
     collect_diff,
@@ -127,7 +133,7 @@ def valid_kind(kind: str) -> str:
 def validate_roster(product: str, kind: str, roster: list[str], *, allow_root: bool = False) -> list[str]:
     if allow_root and roster == [FOLLOWUP_NATIVE_REVIEWER]:
         return [FOLLOWUP_NATIVE_REVIEWER]
-    allowed = candidates(product, kind)
+    allowed = run_candidates(product, kind)
     if (
         not isinstance(roster, list)
         or not roster
@@ -136,6 +142,7 @@ def validate_roster(product: str, kind: str, roster: list[str], *, allow_root: b
         or not set(roster) <= set(allowed)
     ):
         raise ValueError(f"レビュー担当一覧が許可された候補と一致しません（候補: {', '.join(allowed)}）")
+    validate_exclusive(roster)
     return list(roster)
 
 
@@ -190,7 +197,7 @@ def select_followup_roster(
         return [FOLLOWUP_NATIVE_REVIEWER]
     raise ValueError(
         "修正箇所の再レビュー（--followup）の担当は root（Root と同じモデルの読み取り専用サブエージェント）に固定されています。"
-        "全体を見直す場合は --followup を付けず --team で初回と同じ担当全員を指定してください"
+        "全体を見直す場合は --followup を付けず --team で初回と同じ担当全員を指定してください（現セッションで Fable 指定がなければ fable は opus に置換）"
     )
 
 
@@ -391,7 +398,9 @@ def update_status(run: Path, info: dict, team: list[str], digest: str, updates: 
 def new_run(args: argparse.Namespace) -> None:
     product = resolve_product(args.product)
     kind = valid_kind(args.kind)
-    run, _ = _create_run_dir(product, kind, args.slug, args.team, args.followup)
+    run, _ = _create_run_dir(
+        product, kind, args.slug, args.team, args.followup, use_fable=bool(getattr(args, "fable", False))
+    )
     print(run)
 
 
@@ -986,7 +995,9 @@ def record_native(args: argparse.Namespace) -> int:
 def exec_review(args: argparse.Namespace) -> int:
     product = resolve_product(args.product)
     kind = valid_kind(args.kind)
-    setup = _resolve_run_setup(product, kind, args.slug, args.team, args.followup)
+    setup = _resolve_run_setup(
+        product, kind, args.slug, args.team, args.followup, use_fable=bool(getattr(args, "fable", False))
+    )
     roster = setup[3]
 
     is_followup = bool(args.followup)
@@ -1069,6 +1080,7 @@ def build_parser() -> argparse.ArgumentParser:
     create.add_argument("kind", choices=KINDS)
     create.add_argument("slug")
     create.add_argument("--team", action="append", help="今回の担当を明示する（複数回指定可）")
+    create.add_argument("--fable", action="store_true", help="review-plan で保存済み設計担当の opus を fable に置き換える（不在時は fable を追加）")
     create.add_argument("--followup", help="前回の実行フォルダから引き継ぐ")
     create.set_defaults(func=new_run)
 
@@ -1083,6 +1095,7 @@ def build_parser() -> argparse.ArgumentParser:
     one.add_argument("kind", choices=KINDS)
     one.add_argument("slug")
     one.add_argument("--team", action="append", help="今回の担当を明示する（複数回指定可）")
+    one.add_argument("--fable", action="store_true", help="review-plan で保存済み設計担当の opus を fable に置き換える（不在時は fable を追加）")
     one.add_argument("--followup", help="前回の実行フォルダから引き継ぐ")
     one.add_argument("--requirements", help="requirements.md の本文")
     one.add_argument("--requirements-file", help="requirements.md の読み込み元ファイル（- で標準入力）")
@@ -1153,10 +1166,19 @@ def _resolve_run_setup(
     slug: str,
     team: list[str] | None,
     followup: str | None,
+    *,
+    use_fable: bool = False,
 ) -> tuple[Path | None, dict | None, int, list[str]]:
     """slug・followup・担当一覧を検証して (previous, previous_info, followup_depth, roster) を返す。"""
     if not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9_-]{0,59}", slug):
         raise ValueError("slug は英数字で始まる 60 文字以内の英数字・ハイフン・アンダースコアにしてください")
+    if use_fable:
+        if not supports_fable_override(kind):
+            raise ValueError("--fable は review-plan でのみ指定できます")
+        if followup is not None:
+            raise ValueError("--fable と --followup は同時に指定できません")
+        if team:
+            raise ValueError("--fable と --team は同時に指定できません（--team で直接 fable を指定してください）")
     previous: Path | None = None
     previous_info: dict | None = None
     followup_depth = 0
@@ -1166,6 +1188,9 @@ def _resolve_run_setup(
         roster = select_followup_roster(previous, previous_info, team)
     elif team:
         roster = validate_roster(product, kind, list(dict.fromkeys(team)))
+    elif use_fable:
+        base_team = reviewers(product, kind)
+        roster = validate_roster(product, kind, apply_fable_override(base_team))
     else:
         roster = validate_roster(product, kind, reviewers(product, kind))
     return previous, previous_info, followup_depth, roster
@@ -1178,12 +1203,13 @@ def _create_run_dir(
     team: list[str] | None,
     followup: str | None,
     *,
+    use_fable: bool = False,
     loaded_inputs: dict[str, str] | None = None,
     setup: tuple[Path | None, dict | None, int, list[str]] | None = None,
 ) -> tuple[Path, dict]:
     """実行フォルダ・run.json・初期入力ファイルを作成する（new-run / exec 共通）。"""
     previous, previous_info, followup_depth, roster = (
-        setup if setup is not None else _resolve_run_setup(product, kind, slug, team, followup)
+        setup if setup is not None else _resolve_run_setup(product, kind, slug, team, followup, use_fable=use_fable)
     )
     if previous is not None:
         max_depth = MAX_FOLLOWUP_DEPTH[kind]

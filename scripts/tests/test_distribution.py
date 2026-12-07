@@ -154,10 +154,10 @@ class Distribution(unittest.TestCase):
                 for agent in ("fable-reviewer.md", "opus-reviewer.md", "followup-reviewer.md"):
                     self.assertTrue((self.dist / target / "agents" / agent).is_file())
                 plan_skill_md = (package / "SKILL.md").read_text(encoding="utf-8")
-                self.assertIn("未設定時の担当は Fable", plan_skill_md)
-                self.assertNotIn("opus-reviewer", plan_skill_md)
+                self.assertIn("未設定時の担当は Opus", plan_skill_md)
+                self.assertIn("--fable", plan_skill_md)
                 plan_settings = tomllib.loads((self.repo / "targets/claude-code/skills/review-plan/settings.toml").read_text(encoding="utf-8"))
-                self.assertEqual(plan_settings["agents"], ["fable-reviewer.md", "followup-reviewer.md"])
+                self.assertEqual(plan_settings["agents"], ["opus-reviewer.md", "fable-reviewer.md", "followup-reviewer.md"])
             if target == "antigravity":
                 self.assertTrue((self.dist / target / "agents/followup-reviewer.md").is_file())
             self.assertTrue((package / "assets/review-prompt.md").is_file())
@@ -167,7 +167,7 @@ class Distribution(unittest.TestCase):
                           "new-run", "--product", target, "review-plan", "smoke", cwd=self.workspace, env=env)
             folder = Path(created.stdout.strip())
             self.assertEqual(folder.parent, self.repo / f"artifacts/review-plan/{target}")
-            expected_default = {"claude-code": ["fable"], "codex": ["astra"], "antigravity": ["carbon"]}[target]
+            expected_default = {"claude-code": ["opus"], "codex": ["astra"], "antigravity": ["carbon"]}[target]
             self.assertEqual(json.loads((folder / "run.json").read_text(encoding="utf-8"))["reviewers"], expected_default)
             (folder / "requirements.md").write_text("R1: 配布する\n")
             (folder / "design.md").write_text("単体で準備する\n")
@@ -300,6 +300,11 @@ class Distribution(unittest.TestCase):
                 self.assertIn("$" + name, config)
                 self.assertEqual("policy:\n  allow_implicit_invocation: false" in config, manual)
         self.assertEqual(listed, found)
+        cfg_settings = tomllib.loads((self.repo / "targets/claude-code/skills/configure-reviews/settings.toml").read_text(encoding="utf-8"))
+        self.assertEqual(cfg_settings["agents"], ["opus-reviewer.md"])
+        cfg_skill_md = (self.dist / "claude-code/skills/configure-reviews/SKILL.md").read_text(encoding="utf-8")
+        self.assertIn("opus-reviewer", cfg_skill_md)
+        self.assertNotIn("fable-reviewer", cfg_skill_md)
         for agent in (self.dist / "claude-code/agents").glob("*.md"):
             frontmatter = agent.read_text().split("---\n", 2)[1]
             self.assertIn(f"name: {agent.stem}\n", frontmatter)

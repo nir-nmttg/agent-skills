@@ -2,8 +2,10 @@
 
 | 用途 | 未設定時 | 追加できる担当と経路 |
 | --- | --- | --- |
-| 設計 | Carbon（`agy` CLI） | Fable（Claude Code CLI）、Astra（Codex CLI） |
+| 設計 | Carbon（`agy` CLI） | Opus（Claude Code CLI）、Astra（Codex CLI） |
 | 実装・設計適合 | Neon（`agy` CLI） | Opus（Claude Code CLI）、Sol（Codex CLI） |
+
+設計レビューの Fable 指定セッションでは Claude Code CLI 経由の Fable を利用できる（設定ファイルには保存不可）。
 
 全担当に Root の推論レベルを `--effort` で渡し、ティア変換と記録のため `--root-model <Rootのモデル名>` も渡す（未指定時は 4 段階の Gemini 既定扱い）。
 
