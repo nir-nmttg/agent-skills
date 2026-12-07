@@ -16,6 +16,7 @@ import shutil
 import stat
 import subprocess
 import sys
+from tempfile import NamedTemporaryFile
 import time
 import uuid
 
@@ -31,7 +32,6 @@ from git_state import (
     rev as git_rev,
     skills_checkout,
     snapshot,
-    tree_text,
     tree_texts,
     write_json_atomic,
 )
@@ -118,6 +118,30 @@ def read_text_file(path: Path, label: str) -> str:
         return data.decode("utf-8")
     except UnicodeDecodeError as error:
         raise ValueError(f"UTF-8 のテキストではありません: {label}") from error
+
+
+def _write_text_atomic(path: Path, content: str) -> None:
+    """UTF-8 テキストを一時ファイルへ書き出してから os.replace で原子的に置換する。"""
+    path.parent.mkdir(parents=True, exist_ok=True)
+    stream = NamedTemporaryFile(mode="w", encoding="utf-8", newline="", dir=path.parent, delete=False)
+    temporary = Path(stream.name)
+    try:
+        with stream:
+            stream.write(content)
+            stream.flush()
+        os.replace(temporary, path)
+    finally:
+        temporary.unlink(missing_ok=True)
+
+
+def _read_stdin_utf8() -> str:
+    raw_buffer = getattr(sys.stdin, "buffer", None)
+    if raw_buffer is not None:
+        try:
+            return raw_buffer.read().decode("utf-8")
+        except UnicodeDecodeError as error:
+            raise ValueError("UTF-8 のテキストではありません: 標準入力") from error
+    return sys.stdin.read()
 
 
 def valid_product(product: str) -> str:
@@ -385,12 +409,13 @@ def lock_file(path: Path, *, blocking: bool) -> object:
     return lock
 
 
-def update_status(run: Path, info: dict, team: list[str], digest: str, updates: dict[str, dict]) -> dict[str, dict]:
+def update_status(run: Path, info: dict, team: list[str], digest: str, updates: dict[str, dict]) -> tuple[dict[str, dict], dict]:
     with lock_file(run / "status.lock", blocking=True):
         results = load_status_results(run, team, digest)
         results.update(updates)
-        write_json_atomic(run / "status.json", build_report(info, team, digest, results))
-        return results
+        report = build_report(info, team, digest, results)
+        write_json_atomic(run / "status.json", report)
+        return results, report
 
 
 def new_run(args: argparse.Namespace) -> None:
@@ -407,25 +432,48 @@ def include_repo_instructions(repo: Path, tree: str | None, paths: list[str]) ->
     return {f"project-instructions/{relative}": content for relative, content in collected.items()}
 
 
-def load_reference(repo: Path, value: str, tree: str | None) -> tuple[str, str]:
+def _normalize_reference_path(repo_resolved: Path, value: str) -> tuple[str, Path, str]:
     candidate = Path(value)
     if candidate.is_absolute():
         resolved_abs = candidate.resolve(strict=True)
-        if not resolved_abs.is_relative_to(repo):
+        if not resolved_abs.is_relative_to(repo_resolved):
             raise ValueError(f"参照資料が checkout の外にあります: {value}")
-        candidate = resolved_abs.relative_to(repo)
+        candidate = resolved_abs.relative_to(repo_resolved)
     if ".." in candidate.parts or not candidate.parts:
         raise ValueError(f"参照資料は checkout 内のパスを指定してください: {value}")
-    relative = candidate.as_posix()
+    return value, candidate, candidate.as_posix()
+
+
+def load_references(repo: Path, values: list[str] | tuple[str, ...], tree: str | None) -> list[tuple[str, str]]:
+    if not values:
+        return []
+    repo_resolved = repo.resolve()
+    normalized = [_normalize_reference_path(repo_resolved, value) for value in values]
     if tree:
-        content = tree_text(repo, tree, relative, max_bytes=MAX_MATERIAL_FILE_BYTES)
-        if content is None:
-            raise ValueError(f"候補ツリー内の通常のテキストとして読めません: {relative}")
-        return relative, content
-    path = (repo / candidate).resolve(strict=True)
-    if not path.is_relative_to(repo):
-        raise ValueError(f"参照資料が checkout の外にあります: {value}")
-    return relative, read_text_file(path, relative)
+        texts, _ = tree_texts(
+            repo_resolved,
+            tree,
+            [relative for _, _, relative in normalized],
+            max_bytes=MAX_MATERIAL_FILE_BYTES,
+        )
+        loaded: list[tuple[str, str]] = []
+        for _, _, relative in normalized:
+            content = texts.get(relative)
+            if content is None:
+                raise ValueError(f"候補ツリー内の通常のテキストとして読めません: {relative}")
+            loaded.append((relative, content))
+        return loaded
+    loaded = []
+    for raw_value, candidate, relative in normalized:
+        path = (repo_resolved / candidate).resolve(strict=True)
+        if not path.is_relative_to(repo_resolved):
+            raise ValueError(f"参照資料が checkout の外にあります: {raw_value}")
+        loaded.append((relative, read_text_file(path, relative)))
+    return loaded
+
+
+def load_reference(repo: Path, value: str, tree: str | None) -> tuple[str, str]:
+    return load_references(repo, [value], tree)[0]
 
 
 def prepare_diff_review(
@@ -591,8 +639,7 @@ def prepare(args: argparse.Namespace) -> None:
         )
 
     reference_paths = []
-    for value in args.reference:
-        name, content = load_reference(repo, value, candidate_tree)
+    for name, content in load_references(repo, args.reference, candidate_tree):
         reference_paths.append(name)
         materials[f"reference/{name}"] = content
     materials.update(include_repo_instructions(repo, candidate_tree, changed_paths + reference_paths))
@@ -772,27 +819,47 @@ def build_report(info: dict, team: list[str], digest: str, results: dict[str, di
     return report
 
 
-def print_summary(results: dict[str, dict], status_path: Path) -> None:
-    for name, row in results.items():
+def print_summary(report: dict, status_path: Path) -> None:
+    run_dir = status_path.parent.resolve()
+    print(f"状態: {report.get('status', 'incomplete')} (prompt_sha256={report.get('prompt_sha256', '')})")
+    for row in report.get("results", []):
+        name = row.get("reviewer", "")
+        status = row.get("status", "")
+        model = row.get("model")
+        requested_effort = row.get("requested_effort")
+        effective_effort = row.get("effective_effort")
         effort_note = ""
-        if row.get("effective_effort"):
-            if row.get("requested_effort") and row["requested_effort"] != row["effective_effort"]:
-                effort_note = f" ({row.get('model', '')}, effort={row['requested_effort']}→{row['effective_effort']})"
+        if effective_effort:
+            if requested_effort and requested_effort != effective_effort:
+                effort_note = f" ({model or ''}, effort={requested_effort}→{effective_effort})"
             else:
-                effort_note = f" ({row.get('model', '')}, effort={row['effective_effort']})"
+                effort_note = f" ({model or ''}, effort={effective_effort})"
+        elif model or requested_effort:
+            parts = [part for part in (model, f"requested_effort={requested_effort}" if requested_effort else None) if part]
+            effort_note = f" ({', '.join(parts)})"
         metrics_note = _format_metrics_suffix(row)
         reason = f" — {row['reason']}" if row.get("reason") else ""
-        print(f"{name}: {row['status']}{effort_note}{metrics_note}{reason}")
+        print(f"{name}: {status}{effort_note}{metrics_note}{reason}")
+        if row.get("fallback_reason"):
+            print(f"  fallback_reason: {row['fallback_reason']}")
+        if status == "completed":
+            print(f"  answer: {run_dir / name / 'answer.md'}")
     print(f"結果: {status_path}")
 
 
-def run_reviews(args: argparse.Namespace) -> int:
+def run_reviews(args: argparse.Namespace, *, resolved_effort: str | None = None) -> int:
     run, _ = run_path(args.run_dir)
     with lock_file(run / "run.lock", blocking=False):
-        return run_selected(args, run, _load_run_info(run))
+        return run_selected(args, run, _load_run_info(run), resolved_effort=resolved_effort)
 
 
-def run_selected(args: argparse.Namespace, run: Path, info: dict) -> int:
+def run_selected(
+    args: argparse.Namespace,
+    run: Path,
+    info: dict,
+    *,
+    resolved_effort: str | None = None,
+) -> int:
     product = info["product"]
     prompt, digest, materials_dir = load_frozen_prompt(run, info)
     status_path = run / "status.json"
@@ -816,13 +883,14 @@ def run_selected(args: argparse.Namespace, run: Path, info: dict) -> int:
         results = load_status_results(run, team, digest)
         cli_all = [name for name in team if reviewer_model(name, product)[0] != "agent"]
         pending_cli = [name for name in cli_selected if results[name]["status"] not in ("completed", "excluded")]
-        effort = resolve_requested_effort(product, args.effort)
+        effort = resolved_effort if resolved_effort is not None else resolve_requested_effort(product, args.effort)
         if pending_cli and not effort:
             raise ValueError("現在の Root の推論レベルを --effort で指定してください")
         for name in pending_cli:
             if results[name]["status"] == "pending":
                 results[name] = {"reviewer": name, "status": "in_progress", "prompt_sha256": digest}
-        write_json_atomic(status_path, build_report(info, team, digest, results))
+        report = build_report(info, team, digest, results)
+        write_json_atomic(status_path, report)
 
     agy_pending = [name for name in pending_cli if reviewer_model(name, product)[0] == "agy"]
     agy_catalog = AgyCatalog(agy_pending, run, product=product)
@@ -848,9 +916,9 @@ def run_selected(args: argparse.Namespace, run: Path, info: dict) -> int:
             for task in as_completed(tasks):
                 row = task.result()
                 row["prompt_sha256"] = digest
-                results = update_status(run, info, team, digest, {row["reviewer"]: row})
+                results, report = update_status(run, info, team, digest, {row["reviewer"]: row})
 
-    print_summary(results, status_path)
+    print_summary(report, status_path)
     ran_ok = all(results[name]["status"] in ("completed", "excluded") for name in cli_all)
     return 0 if ran_ok else 1
 
@@ -895,8 +963,9 @@ def exclude_reviewer(args: argparse.Namespace) -> int:
             "reason": reason,
             "prompt_sha256": digest,
         }
-        write_json_atomic(status_path, build_report(info, team, digest, results))
-    print_summary(results, status_path)
+        report = build_report(info, team, digest, results)
+        write_json_atomic(status_path, report)
+    print_summary(report, status_path)
     return 0
 
 
@@ -931,12 +1000,19 @@ def accept_raw_answer(args: argparse.Namespace) -> int:
             "prompt_sha256": digest,
         }
         results[reviewer].pop("reason", None)
-        write_json_atomic(status_path, build_report(info, team, digest, results))
-    print_summary(results, status_path)
+        report = build_report(info, team, digest, results)
+        write_json_atomic(status_path, report)
+    print_summary(report, status_path)
     return 0
 
 
 def record_native(args: argparse.Namespace) -> int:
+    answer_source = getattr(args, "answer_file", None)
+    if args.failed and answer_source is not None:
+        raise ValueError("--failed と --answer-file は同時に指定できません")
+    if answer_source is not None and not str(answer_source):
+        raise ValueError("--answer-file にファイルパスまたは - を指定してください")
+
     run, info = run_path(args.run_dir)
     product = info["product"]
     prompt, digest, _ = load_frozen_prompt(run, info)
@@ -958,10 +1034,32 @@ def record_native(args: argparse.Namespace) -> int:
         check_existing_completed_limits(product, results, prompt)
 
         answer_dir = run / reviewer
+        if answer_dir.is_symlink():
+            raise ValueError(f"シンボリックリンクの担当ディレクトリには書き込めません: {reviewer}")
         answer_dir.mkdir(exist_ok=True)
         answer_file = answer_dir / "answer.md"
 
-        prev_started_at = results.get(reviewer, {}).get("started_at")
+        prev_row = results.get(reviewer, {})
+        prev_completed = prev_row.get("status") == "completed"
+        if prev_completed and args.failed:
+            raise ValueError(f"{reviewer} は既に完了済みのため失敗へ変更できません")
+        if prev_completed and answer_source is not None:
+            if answer_source == "-":
+                incoming = _read_stdin_utf8()
+            else:
+                incoming = read_text_file(Path(answer_source), f"--answer-file ({answer_source})")
+            if not incoming.strip():
+                raise ValueError("回答内容が空です")
+            if not (answer_file.exists() or answer_file.is_symlink()):
+                raise ValueError(f"{reviewer} は既に完了済みですが既存の {reviewer}/answer.md を確認できないため上書きできません")
+            existing = read_text_file(answer_file, f"{reviewer}/answer.md")
+            if existing != incoming:
+                raise ValueError(f"{reviewer} は既に完了済みのため、異なる内容で上書きできません")
+            report = build_report(latest_info, team, digest, results)
+            print_summary(report, status_path)
+            return 0
+
+        prev_started_at = prev_row.get("started_at")
         row: dict = {
             **planned_row_fields(reviewer, planned, requested_effort, include_root_model=False),
             "effective_effort": planned.target.effort,
@@ -978,6 +1076,18 @@ def record_native(args: argparse.Namespace) -> int:
         if args.failed:
             row["status"] = "failed"
             row["reason"] = args.reason.strip() or "ネイティブ担当のレビューが完了しませんでした"
+        elif answer_source is not None:
+            if answer_source == "-":
+                incoming = _read_stdin_utf8()
+            else:
+                incoming = read_text_file(Path(answer_source), f"--answer-file ({answer_source})")
+            if not incoming.strip():
+                raise ValueError("回答内容が空です")
+            if answer_file.is_symlink() or (answer_file.exists() and not answer_file.is_file()):
+                raise ValueError(f"通常ファイルではありません: {reviewer}/answer.md")
+            _write_text_atomic(answer_file, incoming)
+            row["output_chars"] = len(incoming)
+            row["status"] = "completed"
         else:
             existing = read_text_file(answer_file, f"{reviewer}/answer.md")
             if not existing.strip():
@@ -986,9 +1096,10 @@ def record_native(args: argparse.Namespace) -> int:
             row["status"] = "completed"
 
         results[reviewer] = row
-        write_json_atomic(status_path, build_report(latest_info, team, digest, results))
+        report = build_report(latest_info, team, digest, results)
+        write_json_atomic(status_path, report)
 
-    print_summary(results, status_path)
+    print_summary(report, status_path)
     return 0 if row["status"] == "completed" else 1
 
 
@@ -1014,11 +1125,12 @@ def exec_review(args: argparse.Namespace) -> int:
     if not args.prepare_only and requested_only and native_targets:
         names = "・".join(native_targets)
         raise ValueError(f"{names} はネイティブ担当のため --only に指定できません（--prepare-only で準備後にネイティブ起動してください）")
+    resolved_effort: str | None = None
     if will_run_cli:
         if args.timeout is not None and args.timeout <= 0:
             raise ValueError("--timeout には 1 以上の整数（秒）を指定してください")
-        effort_check = resolve_requested_effort(product, args.effort)
-        if not effort_check:
+        resolved_effort = resolve_requested_effort(product, args.effort)
+        if not resolved_effort:
             raise ValueError("現在の Root の推論レベルを --effort で指定してください")
 
     run, _ = _create_run_dir(
@@ -1059,7 +1171,7 @@ def exec_review(args: argparse.Namespace) -> int:
 
     args.only = requested_only or None
     try:
-        rc = run_reviews(args)
+        rc = run_reviews(args, resolved_effort=resolved_effort)
     except (OSError, ValueError, KeyError, subprocess.CalledProcessError, json.JSONDecodeError) as error:
         print(f"エラー: {error}", file=sys.stderr)
         print(f"再試行（未完了の担当のみ）: {_retry_hint()}")
@@ -1277,7 +1389,13 @@ def _optional_inline_priority(key: str) -> int:
     return 4
 
 
-def _with_inlined_flags(base_metadata: dict, inlined_keys: set[str], *, inline_mode: bool) -> dict:
+def _with_inlined_flags(
+    base_metadata: dict,
+    inlined_keys: set[str],
+    *,
+    inline_mode: bool,
+    extra_inline_entries: list[tuple[str, str]] | tuple[tuple[str, str], ...] = (),
+) -> dict:
     meta = dict(base_metadata)
     materials_meta = []
     for entry in base_metadata.get("materials", []):
@@ -1286,6 +1404,15 @@ def _with_inlined_flags(base_metadata: dict, inlined_keys: set[str], *, inline_m
     meta["materials"] = materials_meta
     if inline_mode:
         meta["inlined"] = True
+    candidate_files = base_metadata.get("candidate_files", [])
+    if inline_mode and candidate_files:
+        meta["inlined_candidate_files"] = [
+            rel
+            for rel in candidate_files
+            if f"repo/{rel}" in inlined_keys or f"source/{rel}" in inlined_keys
+        ]
+    else:
+        meta["inlined_candidate_files"] = []
     return meta
 
 
@@ -1362,6 +1489,7 @@ def _plan_prompt(
     summary_section = f"\n\n{diff_summary_for_prompt}" if diff_summary_for_prompt else ""
     repo_note = (
         "変更後ファイルおよび周辺の定義・呼び出し元は `materials/repo/`（一覧は `materials/repo-files.txt`、評価時点の読み取り専用スナップショット。既定では生成物・ロックファイルを除く。差分との差異時は差分側を正とする）を参照できます。"
+        "未同梱ファイルは推測で開かず、必ず `materials/repo-files.txt` で実在パスを確認してから必要な行範囲だけ読んでください。"
         "検索ツールが使える場合は検索で対象を絞り、独立した複数ファイルの確認は同一ターンで並列にツール呼び出ししてください。"
         if repo_snapshotted
         else "独立した複数ファイルの確認は同一ターンで並列にツール呼び出ししてください。"
@@ -1379,7 +1507,12 @@ def _plan_prompt(
             selected_keys = {key for key, _ in selected}
             selected_bytes = mandatory_bytes
             inline_nonce, inline_block = _build_inlined_materials_block(selected)
-            candidate_meta = _with_inlined_flags(base_metadata, selected_keys, inline_mode=True)
+            candidate_meta = _with_inlined_flags(
+                base_metadata,
+                selected_keys,
+                inline_mode=True,
+                extra_inline_entries=extra_inline_entries,
+            )
             candidate_prompt = _render_prompt(
                 guidance,
                 repo_note,
@@ -1409,7 +1542,12 @@ def _plan_prompt(
                     trial_keys = selected_keys | {key}
                     trial_bytes = selected_bytes + content_bytes
                     trial_nonce, trial_block = _build_inlined_materials_block(trial)
-                    trial_meta = _with_inlined_flags(base_metadata, trial_keys, inline_mode=True)
+                    trial_meta = _with_inlined_flags(
+                        base_metadata,
+                        trial_keys,
+                        inline_mode=True,
+                        extra_inline_entries=extra_inline_entries,
+                    )
                     trial_prompt = _render_prompt(
                         guidance,
                         repo_note,
@@ -1431,7 +1569,12 @@ def _plan_prompt(
         guidance,
         repo_note,
         summary_section,
-        _with_inlined_flags(base_metadata, set(), inline_mode=False),
+        _with_inlined_flags(
+            base_metadata,
+            set(),
+            inline_mode=False,
+            extra_inline_entries=extra_inline_entries,
+        ),
         repo_snapshotted=repo_snapshotted,
     )
     return prompt, False
@@ -1479,6 +1622,10 @@ def _print_prepare_summary(
 
 def _format_metrics_suffix(row: dict) -> str:
     parts: list[str] = []
+    if row.get("root_family"):
+        parts.append(f"root_family={row['root_family']}")
+    if row.get("effort_tier"):
+        parts.append(f"effort_tier={row['effort_tier']}")
     if isinstance(row.get("elapsed_seconds"), (int, float)):
         parts.append(f"{row['elapsed_seconds']:.1f}s")
     if isinstance(row.get("tool_calls"), int):
@@ -1722,9 +1869,10 @@ def build_parser() -> argparse.ArgumentParser:
     review.add_argument("--timeout", type=int, help="実行タイムアウト秒数（未指定時は内部ティア別の既定値）")
     review.set_defaults(func=run_reviews)
 
-    rec = sub.add_parser("record", help="ネイティブサブエージェントのレビュー結果を記録する")
+    rec = sub.add_parser("record", help="ネイティブサブエージェントのレビュー結果を記録する", allow_abbrev=False)
     rec.add_argument("run_dir")
     rec.add_argument("reviewer")
+    rec.add_argument("--answer-file", help="レビュー回答を記述した UTF-8 ファイルパス（- で標準入力）")
     rec.add_argument("--failed", action="store_true", help="未完了・失敗として記録する")
     rec.add_argument("--reason", default="", help="失敗時の理由")
     rec.add_argument("--effort", help="現在の Root の推論レベルを指定する")

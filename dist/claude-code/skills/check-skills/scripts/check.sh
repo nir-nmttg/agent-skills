@@ -79,24 +79,32 @@ add() {
   [[ $state == ok || -z $fix ]] || fixes+=("- **$item**: $fix")
 }
 
-# 設定済みの担当から外部 CLI 認証が必要なスキルを判定する。
+# 設定済みの担当から外部 CLI 認証が必要なスキルを判定する（python3 バージョン確認も同時に行う）。
 plan_providers=""
 implementation_providers=""
 architecture_providers=""
-if has python3 && [[ -f $script_dir/omni_review.py && -f $script_dir/review_providers.py ]]; then
-  if review_cfg_json=$(python3 -I -S -B "$script_dir/omni_review.py" show --product claude-code 2>/dev/null); then
-    IFS=$'\t' read -r plan_providers architecture_providers implementation_providers < <(
-      python3 -I -S -B -c '
-import json, sys
+py_checked=false
+py_ok=""
+py_ver=""
+if has python3 && [[ -f $script_dir/review_config.py && -f $script_dir/review_providers.py ]]; then
+  py_checked=true
+  IFS='|' read -r py_ok py_ver plan_providers architecture_providers implementation_providers < <(
+    python3 -I -S -B -c '
+import sys
+v = sys.version_info
+ok = "1" if v >= (3, 9) else "0"
+ver = f"Python {v.major}.{v.minor}.{v.micro}"
 sys.path.insert(0, sys.argv[1])
-import review_providers
-cfg = json.loads(sys.argv[2])
-def provs(names):
-    return " ".join(dict.fromkeys(review_providers.reviewer_model(n, "claude-code")[0] for n in names))
-print("\t".join((provs(cfg.get("plan", [])), provs(cfg.get("architecture", [])), provs(cfg.get("changes", [])))))
-' "$script_dir" "$review_cfg_json" 2>/dev/null || true
-    )
-  fi
+try:
+    import review_config, review_providers
+    cfg = review_config.read_config("claude-code")
+    def provs(names):
+        return " ".join(dict.fromkeys(review_providers.reviewer_model(n, "claude-code")[0] for n in names))
+    print("|".join((ok, ver, provs(cfg.get("plan", [])), provs(cfg.get("architecture", [])), provs(cfg.get("changes", [])))))
+except Exception:
+    print(f"{ok}|{ver}|||")
+' "$script_dir" 2>/dev/null
+  ) || true
 fi
 if [[ -z $plan_providers || -z $implementation_providers || -z $architecture_providers ]]; then
   add review-settings ng "クロスレビュー担当の設定" "読み取れません" "review-plan, review-changes, review-architecture, refactor-codebase" \
@@ -163,10 +171,23 @@ fi
 check_cmd perl "delegate-implementation" "\`brew install perl\`（macOS には標準で入っている）" perl perl -e 'print "perl $^V\n"'
 check_cmd gh "list-github-todos" "\`brew install gh\` のあと \`gh auth login\`" gh gh --version
 
-if has python3 && ! python3 -I -S -c 'import sys; sys.exit(0 if sys.version_info >= (3, 9) else 1)' >/dev/null 2>&1; then
-  add python3 ng '`python3`' "3.9 以降が必要です" "レビュー、委任、一括整備、rename-files" "Python 3.9 以降の python3 を PATH に通してください"
+if has python3; then
+  if ! $py_checked; then
+    IFS='|' read -r py_ok py_ver < <(
+      python3 -I -S -c '
+import sys
+v = sys.version_info
+print(f"{1 if v >= (3, 9) else 0}|Python {v.major}.{v.minor}.{v.micro}")
+' 2>/dev/null
+    ) || true
+  fi
+  if [[ $py_ok == 1 ]]; then
+    add python3 ok '`python3`' "${py_ver:-$(command -v python3)}" "レビュー、委任、一括整備、rename-files"
+  else
+    add python3 ng '`python3`' "3.9 以降が必要です" "レビュー、委任、一括整備、rename-files" "Python 3.9 以降の python3 を PATH に通してください"
+  fi
 else
-  check_cmd python3 "レビュー、委任、一括整備、rename-files" "\`brew install python\`" python python3 --version
+  check_cmd python3 "レビュー、委任、一括整備、rename-files" "\`brew install python\`" python
 fi
 
 # インストール方法は Homebrew 前提なので、足りないコマンドがあって Homebrew も無ければ先に入れてもらう

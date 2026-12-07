@@ -9,7 +9,10 @@ import shutil
 import subprocess
 import sys
 import tempfile
+import threading
 import unittest
+from contextlib import redirect_stdout
+import io
 from unittest import mock
 
 from _helpers import REPO_ROOT as ROOT, init_git_repo, load_script_module, write_executable
@@ -549,6 +552,244 @@ class PreflightTests(unittest.TestCase):
             self.assertEqual(mod.resolve_bin_dir(), Path(custom_bin))
         with mock.patch.dict(os.environ, {}, clear=True):
             self.assertIsNone(mod.resolve_bin_dir())
+
+    def _sync_source_preflight_scripts(self, target: str) -> None:
+        dest = self.repo / f"dist/{target}/skills/check-skills/scripts"
+        shutil.copy2(ROOT / "scripts/check_skills.py", dest / "check_skills.py")
+        if target == "claude-code":
+            shutil.copy2(ROOT / "scripts/omni_review.py", dest / "omni_review.py")
+            shutil.copy2(
+                ROOT / "targets/claude-code/skills/check-skills/scripts/check.sh",
+                dest / "check.sh",
+            )
+        subprocess.run(["git", "add", f"dist/{target}/skills/check-skills/scripts"], cwd=self.repo, check=True)
+        if subprocess.run(["git", "diff", "--cached", "--quiet"], cwd=self.repo).returncode != 0:
+            subprocess.run(["git", "commit", "-qm", f"sync source scripts for {target}"], cwd=self.repo, check=True)
+
+    def test_print_review_diagnostics_parallelizes_cli_login_and_preserves_output_order(self) -> None:
+        mod = load_script_module("check_skills_parallel_diag", ROOT / "scripts/check_skills.py")
+        config_dir = self.home / ".config/agent-skills/reviews"
+        config_dir.mkdir(parents=True, exist_ok=True)
+        (config_dir / "antigravity.json").write_text(
+            json.dumps({
+                "version": 1,
+                "plan": ["astra", "opus", "carbon"],
+                "architecture": ["sol", "sonnet", "hydrogen"],
+                "changes": ["sol", "opus", "neon"],
+            }),
+            encoding="utf-8",
+        )
+
+        # 1) agy_models_result 省略時は claude / codex / agy が同時並列で起動される（直列なら Barrier で失敗する）
+        barrier_all = threading.Barrier(3, timeout=3.0)
+        cli_calls: list[str] = []
+        cli_lock = threading.Lock()
+
+        def fake_cli_login(provider: str) -> tuple[str, str]:
+            with cli_lock:
+                cli_calls.append(provider)
+            barrier_all.wait()
+            return ("logged_in" if provider == "claude" else "needs_login"), f"/fake/{provider}"
+
+        def fake_agy_avail(command, reviewers, batch, product, force_refresh=False):
+            barrier_all.wait()
+            return {"gemini-4-carbon-high", "gemini-4-hydrogen-high", "gemini-4-neon-high"}, "", False
+
+        buf = io.StringIO()
+        with mock.patch.dict(os.environ, {"XDG_CONFIG_HOME": str(self.home / ".config")}, clear=False):
+            with (
+                mock.patch.object(mod, "cli_login_state", side_effect=fake_cli_login),
+                mock.patch.object(mod, "get_agy_availability_with_meta", side_effect=fake_agy_avail),
+                mock.patch.object(mod, "resolve_agy", return_value="/fake/agy"),
+                redirect_stdout(buf),
+            ):
+                mod.print_review_diagnostics("antigravity")
+
+        self.assertEqual(set(cli_calls), {"claude", "codex"})
+        lines = [line for line in buf.getvalue().splitlines() if line]
+        self.assertEqual(
+            lines,
+            [
+                "**現在のレビュー担当**",
+                "設計: astra・opus・carbon",
+                "設計適合: sol・sonnet・hydrogen",
+                "実装: sol・opus・neon",
+                "- astra (codex, gpt-6.2-astra): 未ログインまたは確認できません",
+                "- opus (claude, claude-opus-5-5): ログイン済み",
+                "- carbon (agy, gemini-4-carbon): モデル一覧に掲載（対応: high）",
+                "- sol (codex, gpt-6.2-sol): 未ログインまたは確認できません",
+                "- sonnet (claude, claude-sonnet-5-5): ログイン済み",
+                "- hydrogen (agy, gemini-4-hydrogen): モデル一覧に掲載（対応: high）",
+                "- neon (agy, gemini-4-neon): モデル一覧に掲載（対応: high）",
+                "実際の応答は configure-reviews で確認できます。",
+            ],
+        )
+
+        # 2) agy_models_result 指定時は claude / codex のみが並列起動され、出力順は維持される
+        barrier_cli = threading.Barrier(2, timeout=3.0)
+
+        def fake_cli_only(provider: str) -> tuple[str, str]:
+            barrier_cli.wait()
+            return "logged_in", f"/fake/{provider}"
+
+        buf_with_models = io.StringIO()
+        with mock.patch.dict(os.environ, {"XDG_CONFIG_HOME": str(self.home / ".config")}, clear=False):
+            with (
+                mock.patch.object(mod, "cli_login_state", side_effect=fake_cli_only),
+                mock.patch.object(mod, "get_agy_availability_with_meta", side_effect=AssertionError("unexpected agy call")),
+                redirect_stdout(buf_with_models),
+            ):
+                mod.print_review_diagnostics(
+                    "antigravity",
+                    agy_models_result=("ok", b"gemini-4-carbon-low\ngemini-4-hydrogen-medium\ngemini-4-neon-xhigh\n", ""),
+                )
+        reviewer_lines = [line for line in buf_with_models.getvalue().splitlines() if line.startswith("- ")]
+        self.assertEqual(
+            [line.split(" ", 2)[1] for line in reviewer_lines],
+            ["astra", "opus", "carbon", "sol", "sonnet", "hydrogen", "neon"],
+        )
+
+    def test_check_antigravity_parallelizes_models_and_skills_preserving_order_and_version_guard(self) -> None:
+        self._sync_source_preflight_scripts("antigravity")
+        sync_dir = self.base / "agy-sync"
+        sync_dir.mkdir()
+        write_executable(
+            self.fake_bin / "agy",
+            f"#!{sys.executable}\n"
+            "import json, os, pathlib, sys, time\n"
+            "sync = pathlib.Path(os.environ['AGY_SYNC_DIR'])\n"
+            "if sys.argv[1:] == ['models']:\n"
+            "    (sync / 'models.started').write_text('1', encoding='utf-8')\n"
+            "    deadline = time.monotonic() + 3.0\n"
+            "    while not (sync / 'version.started').exists():\n"
+            "        if time.monotonic() >= deadline:\n"
+            "            sys.stderr.write('models did not run concurrently with version\\n')\n"
+            "            raise SystemExit(1)\n"
+            "        time.sleep(0.01)\n"
+            "    count_file = os.environ.get('AGY_MODELS_COUNT_FILE', '')\n"
+            "    if count_file:\n"
+            "        with open(count_file, 'a', encoding='utf-8') as fh:\n"
+            "            fh.write('1\\n')\n"
+            "    print('gemini-4-carbon-low\\ngemini-4-carbon-medium\\ngemini-4-carbon-high\\n'\n"
+            "          'gemini-4-hydrogen-low\\ngemini-4-hydrogen-medium\\ngemini-4-hydrogen-high\\ngemini-4-hydrogen-xhigh\\n'\n"
+            "          'gemini-4-neon-low\\ngemini-4-neon-medium\\ngemini-4-neon-high\\ngemini-4-neon-xhigh')\n"
+            "elif sys.argv[1:] == ['--version']:\n"
+            "    (sync / 'version.started').write_text('1', encoding='utf-8')\n"
+            "    deadline = time.monotonic() + 3.0\n"
+            "    while not (sync / 'models.started').exists():\n"
+            "        if time.monotonic() >= deadline:\n"
+            "            sys.stderr.write('version did not run concurrently with models\\n')\n"
+            "            raise SystemExit(1)\n"
+            "        time.sleep(0.01)\n"
+            "    print(f\"agy {os.environ.get('AGY_VERSION', '1.5.24')}\")\n"
+            "elif sys.argv[1:2] == ['-p']:\n"
+            "    pathlib.Path(os.environ['AGY_ARGS_FILE']).write_text('\\n'.join(sys.argv[1:]) + '\\n', encoding='utf-8')\n"
+            "    print(os.environ['AGY_SKILLS_JSON'])\n"
+            "else:\n"
+            "    raise SystemExit(2)\n",
+        )
+        models_count = self.base / "agy-parallel-count.txt"
+        output = self.check(
+            "antigravity",
+            {"AGY_SYNC_DIR": str(sync_dir), "AGY_MODELS_COUNT_FILE": str(models_count)},
+        )
+        self.assertEqual(len(models_count.read_text(encoding="utf-8").splitlines()), 1)
+        self.assertIn("| plain | ✅ 配布先へリンク済み | ✅ 採用元・呼び出し区分が一致 |", output)
+        self.assertLess(output.index("**Antigravity スキルの基本確認**"), output.index("### Antigravity CLI"))
+        self.assertLess(output.index("### Antigravity CLI"), output.index("**現在のレビュー担当**"))
+        self.assertLess(output.index("**現在のレビュー担当**"), output.index("### 専用 CLI (`agent-skills`)"))
+
+        # 旧版 agy (< 1.5.14) では並列化後も -p /skills が抑止されること
+        sync_old = self.base / "agy-sync-old"
+        sync_old.mkdir()
+        self.agy_args_capture.unlink(missing_ok=True)
+        old_output = self.check(
+            "antigravity",
+            {"AGY_SYNC_DIR": str(sync_old), "AGY_VERSION": "1.5.13"},
+        )
+        self.assertIn("1.5.14 以降", old_output)
+        self.assertIn("gemini-4-carbon-low", old_output)
+        self.assertFalse(self.agy_args_capture.exists())
+
+    def test_claude_check_sh_reduces_python_launches_and_preserves_contracts(self) -> None:
+        self._sync_source_preflight_scripts("claude-code")
+        extra = ("review-plan", "review-changes", "review-architecture", "refactor-codebase", "configure-reviews")
+        skills_base = self._skills_destination("claude-code")
+        manifest = self.repo / "dist/claude-code/files.txt"
+        rows = manifest.read_text(encoding="utf-8").splitlines()
+        for name in extra:
+            self.write(f"dist/claude-code/skills/{name}/SKILL.md", f"# {name}\n")
+            rows.append(f"skills/{name}/SKILL.md")
+            (skills_base / name).symlink_to(self.repo / f"dist/claude-code/skills/{name}")
+        manifest.write_text("\n".join(rows) + "\n", encoding="utf-8")
+        subprocess.run(["git", "add", "-A"], cwd=self.repo, check=True)
+        subprocess.run(["git", "commit", "-qm", "add review skills for check.sh test"], cwd=self.repo, check=True)
+
+        config_path = self.home / ".config/agent-skills/reviews/claude-code.json"
+        config_path.parent.mkdir(parents=True, exist_ok=True)
+        config_path.write_text(
+            json.dumps({"version": 1, "plan": ["opus"], "architecture": ["sonnet", "sol"], "changes": ["opus"]}),
+            encoding="utf-8",
+        )
+
+        py_wrap_bin = self.base / "py-count-bin"
+        py_wrap_bin.mkdir()
+        py_count_file = self.base / "py-launch-count.txt"
+        write_executable(
+            py_wrap_bin / "python3",
+            f"#!/bin/sh\nprintf '1\\n' >> {shlex.quote(str(py_count_file))}\nexec {shlex.quote(sys.executable)} \"$@\"\n",
+        )
+        counted_path = os.pathsep.join([str(py_wrap_bin), str(self.fake_bin), os.environ.get("PATH", "")])
+
+        output = self.check("claude-code", {"PATH": counted_path})
+        self.assertEqual(len(py_count_file.read_text(encoding="utf-8").splitlines()), 2)
+        self.assertIn("| ✅ | `python3` | Python 3.", output)
+        arch_sol_ready = next(line for line in output.splitlines() if line.startswith("- 確認した前提を満たす:"))
+        arch_sol_blocked = next(line for line in output.splitlines() if line.startswith("- 不足あり:"))
+        self.assertIn("review-plan", arch_sol_ready)
+        self.assertIn("review-changes", arch_sol_ready)
+        self.assertIn("review-architecture（codex-login）", arch_sol_blocked)
+        self.assertIn("refactor-codebase（codex-login）", arch_sol_blocked)
+
+        # 設定ファイル破損時も python3 は 2 回起動のままで review-settings 不足を検出する
+        py_count_file.unlink()
+        config_path.write_text("{broken", encoding="utf-8")
+        broken_output = self.check("claude-code", {"PATH": counted_path})
+        self.assertEqual(len(py_count_file.read_text(encoding="utf-8").splitlines()), 2)
+        self.assertIn("| ✅ | `python3` | Python 3.", broken_output)
+        broken_blocked = next(line for line in broken_output.splitlines() if line.startswith("- 不足あり:"))
+        self.assertIn("review-plan（review-settings）", broken_blocked)
+        self.assertIn("review-changes（review-settings）", broken_blocked)
+
+        # Python 3.9 未満相当（チェック失敗）では python3 不足を報告する
+        old_py_bin = self.base / "old-py-bin"
+        old_py_bin.mkdir()
+        old_py_count = self.base / "old-py-count.txt"
+        write_executable(
+            old_py_bin / "python3",
+            f"#!/bin/sh\nprintf '1\\n' >> {shlex.quote(str(old_py_count))}\necho '0|Python 3.8.19|||'\n",
+        )
+        old_path = os.pathsep.join([str(old_py_bin), str(self.fake_bin), os.environ.get("PATH", "")])
+        old_output = self.check("claude-code", {"PATH": old_path})
+        self.assertEqual(len(old_py_count.read_text(encoding="utf-8").splitlines()), 2)
+        self.assertIn("| ❌ | `python3` | 3.9 以降が必要です |", old_output)
+        self.assertIn("review-plan（python3", old_output)
+
+        # review_config.py 欠損時もフォールバックのバージョン確認は 1 回のみ実行される
+        (self.repo / "dist/claude-code/skills/check-skills/scripts/review_config.py").unlink()
+        kept_rows = [
+            row
+            for row in manifest.read_text(encoding="utf-8").splitlines()
+            if row and row != "skills/check-skills/scripts/review_config.py"
+        ]
+        manifest.write_text("\n".join(kept_rows) + "\n", encoding="utf-8")
+        subprocess.run(["git", "add", "-A"], cwd=self.repo, check=True)
+        subprocess.run(["git", "commit", "-qm", "drop review_config.py for fallback check"], cwd=self.repo, check=True)
+        py_count_file.unlink()
+        fallback_output = self.check("claude-code", {"PATH": counted_path})
+        self.assertEqual(len(py_count_file.read_text(encoding="utf-8").splitlines()), 2)
+        self.assertIn("| ✅ | `python3` | Python 3.", fallback_output)
+        self.assertIn("| ❌ | クロスレビュー担当の設定 |", fallback_output)
 
 
 if __name__ == "__main__":

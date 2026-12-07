@@ -309,6 +309,76 @@ class WorktreeTests(unittest.TestCase):
             self.assertIn("worktree を片づけました", recovered.stdout)
             self.assertFalse((run5 / "worktree").exists())
 
+    def test_worktree_diff_stat_and_default_output_compat(self):
+        with TemporaryDirectory(prefix="worktree-diff-stat-") as temp:
+            root = Path(temp)
+            repo = init_git_repo(root / "project")
+            (repo / ".gitignore").write_text("node_modules/\n", encoding="utf-8")
+            (repo / "node_modules").mkdir()
+            (repo / "node_modules/pkg.txt").write_text("dep\n", encoding="utf-8")
+            (repo / "app.py").write_text("x = 1\ny = 2\n", encoding="utf-8")
+            (repo / "old_name.py").write_text("VALUE = 1\n", encoding="utf-8")
+            (repo / "remove_me.py").write_text("DEAD = True\n", encoding="utf-8")
+            run("git", "add", ".gitignore", "app.py", "old_name.py", "remove_me.py", cwd=repo)
+            run("git", "commit", "-qm", "seed", cwd=repo)
+
+            wt = self._setup_worktree_script(root)
+            wt_run = Path(
+                run(
+                    sys.executable, "-I", "-S", "-B", wt, "prepare", "--product", "codex",
+                    "--cd", repo, "--link-deps", cwd=repo,
+                ).stdout.strip()
+            )
+            expected_patch_path = str(wt_run / "diff.patch")
+
+            # 1) 変更なし時は --stat 指定・省略とも 1 行で diff.patch パスのみを出力する
+            empty_default = run(sys.executable, "-I", "-S", "-B", wt, "diff", wt_run, cwd=repo)
+            self.assertEqual(empty_default.stdout.splitlines(), [expected_patch_path])
+            empty_stat = run(sys.executable, "-I", "-S", "-B", wt, "diff", "--stat", wt_run, cwd=repo)
+            self.assertEqual(empty_stat.stdout.splitlines(), [expected_patch_path])
+
+            # 2) 変更あり: 編集・新規・改名・削除を作成
+            (wt_run / "worktree/app.py").write_text("x = 10\ny = 2\nz = 3\n", encoding="utf-8")
+            (wt_run / "worktree/added.py").write_text("NEW = 1\n", encoding="utf-8")
+            (wt_run / "worktree/old_name.py").rename(wt_run / "worktree/new_name.py")
+            (wt_run / "worktree/remove_me.py").unlink()
+
+            # 既定（--stat 省略）は従来どおり 1 行で diff.patch パスのみを出力する
+            default_res = run(sys.executable, "-I", "-S", "-B", wt, "diff", wt_run, cwd=repo)
+            self.assertEqual(default_res.stdout.splitlines(), [expected_patch_path])
+            patch_bytes = (wt_run / "diff.patch").read_bytes()
+
+            # --stat 指定時は 1 行目が diff.patch パスで、続いて git diff --stat 相当のサマリーを出す
+            for stat_args in (("diff", "--stat", wt_run), ("diff", wt_run, "--stat")):
+                with self.subTest(stat_args=stat_args):
+                    stat_res = run(sys.executable, "-I", "-S", "-B", wt, *stat_args, cwd=repo)
+                    lines = stat_res.stdout.splitlines()
+                    self.assertEqual(lines[0], expected_patch_path)
+                    self.assertGreater(len(lines), 2)
+                    summary = "\n".join(lines[1:])
+                    self.assertIn("app.py", summary)
+                    self.assertIn("added.py", summary)
+                    self.assertIn("remove_me.py", summary)
+                    self.assertIn("old_name.py => new_name.py", summary)
+                    self.assertIn("4 files changed", summary)
+                    self.assertNotIn("node_modules", summary)
+                    # diff.patch の中身自体は --stat 指定時でも純粋な unified diff のまま
+                    self.assertEqual((wt_run / "diff.patch").read_bytes(), patch_bytes)
+
+            # diff --stat 後もそのまま apply -> 自動 cleanup が通る
+            apply_res = run(sys.executable, "-I", "-S", "-B", wt, "apply", wt_run, cwd=repo)
+            self.assertIn("worktree を片づけました", apply_res.stdout)
+            self.assertFalse((wt_run / "worktree").exists())
+            self.assertEqual((repo / "app.py").read_text(encoding="utf-8"), "x = 10\ny = 2\nz = 3\n")
+            self.assertEqual((repo / "new_name.py").read_text(encoding="utf-8"), "VALUE = 1\n")
+            self.assertEqual((repo / "added.py").read_text(encoding="utf-8"), "NEW = 1\n")
+            self.assertFalse((repo / "old_name.py").exists())
+            self.assertFalse((repo / "remove_me.py").exists())
+
+            # --stat は diff 専用（apply / cleanup では拒否される）
+            self.assertEqual(run(sys.executable, "-I", "-S", "-B", wt, "apply", "--stat", wt_run, cwd=repo, check=False).returncode, 2)
+            self.assertEqual(run(sys.executable, "-I", "-S", "-B", wt, "cleanup", "--stat", wt_run, cwd=repo, check=False).returncode, 2)
+
 
 if __name__ == "__main__":
     unittest.main()

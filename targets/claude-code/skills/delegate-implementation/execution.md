@@ -18,10 +18,10 @@
 
 2. Agent の `subagent_type: haiku-implementer` を指定し、`model` と `effort` は省いて定義の Haiku 5.5 / {{agent_effort:haiku-implementer}} を使う。worktree を使う場合は実行フォルダの `prompt.md` と `worktree` の絶対パスを渡し、直接編集では対象リポジトリの絶対パス・要件・完了条件・担当ファイル・参考箇所・確認方法を渡す。並行に任せる場合は同じターンで起動する。
 
-3. 完了後に差分を確認して統合する（worktree を使った場合は下記で統合し、`apply` は反映成功後に worktree を自動で片づける。残したい場合のみ `--keep` を付ける。直接編集の場合は共通手順どおり担当パスの追跡済み差分とリポジトリ全体の未追跡・担当外変更の有無を確認する）。
+3. 完了後に差分を確認して統合する（worktree を使った場合は下記で統合し、`worktree.py diff <実行フォルダ> --stat` で変更ファイル・行数サマリーを確認できる。`apply` は反映成功後に worktree を自動で片づけ、残したい場合のみ `--keep` を付ける。直接編集の場合は共通手順どおり担当パスの追跡済み差分とリポジトリ全体の未追跡・担当外変更の有無を確認する）。
 
    ```bash
-   python3 -I -S -B "${CLAUDE_SKILL_DIR}/scripts/worktree.py" diff <実行フォルダ>
+   python3 -I -S -B "${CLAUDE_SKILL_DIR}/scripts/worktree.py" diff <実行フォルダ> [--stat]
    python3 -I -S -B "${CLAUDE_SKILL_DIR}/scripts/worktree.py" apply <実行フォルダ>
    ```
 

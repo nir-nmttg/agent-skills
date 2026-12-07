@@ -1,4 +1,5 @@
 """配布した初期設定・接続確認を、実際の認証やユーザー設定に触れず確かめる。"""
+import io
 import json
 import os
 from pathlib import Path
@@ -6,9 +7,12 @@ import shutil
 import subprocess
 import sys
 from tempfile import TemporaryDirectory
+import threading
 import unittest
+from contextlib import redirect_stdout
+from unittest import mock
 
-from _helpers import REPO_ROOT as ROOT, init_git_repo, write_executable
+from _helpers import REPO_ROOT as ROOT, init_git_repo, load_script_module, write_executable
 
 NAME = "configure-reviews"
 
@@ -807,6 +811,163 @@ class OmniSetup(unittest.TestCase):
             json.loads(local_res.stdout),
             {"version": 1, "plan": ["opus", "astra"], "architecture": ["sonnet", "sol"], "changes": ["opus", "sol"]},
         )
+
+    def test_probe_reviewers_parallelizes_prechecks_and_preserves_order_and_errors(self):
+        mod = load_script_module("omni_review_parallel", ROOT / "scripts/omni_review.py")
+
+        # 1) claude / codex の cli_login_state と agy の get_agy_availability_with_meta が並列起動され、出力順を維持する
+        for product, expected_order, barrier_count in (
+            ("antigravity", ["carbon", "astra", "opus", "hydrogen", "sol", "sonnet", "neon"], 3),
+            ("claude-code", ["opus", "astra", "carbon", "sonnet", "sol", "hydrogen", "neon"], 2),
+        ):
+            with self.subTest(product=product):
+                barrier = threading.Barrier(barrier_count, timeout=3.0)
+                precheck_calls = []
+                lock = threading.Lock()
+
+                def fake_cli_login(provider):
+                    with lock:
+                        precheck_calls.append(provider)
+                    barrier.wait()
+                    return ("logged_in", f"/fake/{provider}")
+
+                def fake_agy_avail(command, reviewers, run_dir, prod, force_refresh=False):
+                    with lock:
+                        precheck_calls.append("agy")
+                    barrier.wait()
+                    return {"gemini-4-carbon-medium", "gemini-4-hydrogen-medium", "gemini-4-neon-medium"}, "", False
+
+                def fake_invoke(name, prompt, effort, run_dir, available, agy_error, prod, root_model=None):
+                    (run_dir / name).mkdir(exist_ok=True)
+                    (run_dir / name / "answer.md").write_text("OMNI_REVIEW_OK\n", encoding="utf-8")
+                    return {
+                        "reviewer": name,
+                        "provider": mod.review_providers.reviewer_model(name, prod)[0],
+                        "model": "mock-model",
+                        "root_family": "claude" if prod == "claude-code" else "gemini",
+                        "effort_tier": "T3" if prod == "claude-code" else "T4",
+                        "requested_effort": effort,
+                        "effective_effort": "high",
+                        "status": "completed",
+                    }
+
+                buf = io.StringIO()
+                with (
+                    mock.patch.object(mod.review_providers, "cli_login_state", side_effect=fake_cli_login),
+                    mock.patch.object(mod.review_providers, "resolve_agy", return_value="/fake/agy"),
+                    mock.patch.object(mod.review_providers, "get_agy_availability_with_meta", side_effect=fake_agy_avail),
+                    mock.patch.object(mod.review_providers, "invoke", side_effect=fake_invoke),
+                    redirect_stdout(buf),
+                ):
+                    mod.probe_reviewers(product, "high")
+
+                expected_prechecks = {"claude", "codex", "agy"} if product == "antigravity" else {"codex", "agy"}
+                self.assertEqual(set(precheck_calls), expected_prechecks)
+                rows = [json.loads(line) for line in buf.getvalue().splitlines()]
+                self.assertEqual([row["reviewer"] for row in rows], expected_order)
+                by_name = {row["reviewer"]: row for row in rows}
+                self.assertEqual(by_name["carbon"]["status"], "completed")
+                self.assertEqual(by_name["astra"]["status"], "completed")
+                if product == "claude-code":
+                    self.assertEqual(by_name["opus"]["status"], "needs_agent")
+                else:
+                    self.assertEqual(by_name["opus"]["status"], "completed")
+
+        # 2) 前提確認で例外が起きた場合は invoke に進まず、出力も出さずに例外を送出する
+        for failing_target in ("cli", "agy"):
+            with self.subTest(failing_target=failing_target):
+                err_buf = io.StringIO()
+                cli_side_effect = (
+                    RuntimeError("cli precheck boom")
+                    if failing_target == "cli"
+                    else lambda provider: ("logged_in", f"/fake/{provider}")
+                )
+                agy_side_effect = (
+                    RuntimeError("agy precheck boom")
+                    if failing_target == "agy"
+                    else lambda *args, **kwargs: (set(), "", False)
+                )
+                with (
+                    mock.patch.object(mod.review_providers, "cli_login_state", side_effect=cli_side_effect),
+                    mock.patch.object(mod.review_providers, "resolve_agy", return_value="/fake/agy"),
+                    mock.patch.object(mod.review_providers, "get_agy_availability_with_meta", side_effect=agy_side_effect),
+                    mock.patch.object(mod.review_providers, "invoke", side_effect=AssertionError("unexpected invoke")),
+                    redirect_stdout(err_buf),
+                ):
+                    with self.assertRaisesRegex(RuntimeError, f"{failing_target} precheck boom"):
+                        mod.probe_reviewers("antigravity", "high")
+                self.assertEqual(err_buf.getvalue(), "")
+
+        # 3) scripts/omni_review.py 本体をサブプロセス実行し、claude / codex / agy の事前確認が並列に動作することを確認する
+        sync_dir = self.root / "probe-sync"
+        sync_dir.mkdir()
+        write_executable(
+            self.bin / "claude",
+            f"#!{sys.executable}\n"
+            "import json, os, pathlib, sys, time\n"
+            "sync = pathlib.Path(os.environ['PROBE_SYNC_DIR'])\n"
+            "if sys.argv[1:3] == ['auth', 'status']:\n"
+            "    (sync / 'claude.started').write_text('1')\n"
+            "    deadline = time.monotonic() + 3.0\n"
+            "    while not ((sync / 'codex.started').exists() and (sync / 'agy.started').exists()):\n"
+            "        if time.monotonic() >= deadline:\n"
+            "            raise SystemExit(2)\n"
+            "        time.sleep(0.01)\n"
+            "    raise SystemExit(0)\n"
+            "model = sys.argv[sys.argv.index('--model') + 1]\n"
+            "print(json.dumps({'subtype': 'success', 'result': 'OMNI_REVIEW_OK', 'modelUsage': {model: {}}}))\n",
+        )
+        write_executable(
+            self.bin / "codex",
+            f"#!{sys.executable}\n"
+            "import json, os, pathlib, sys, time\n"
+            "sync = pathlib.Path(os.environ['PROBE_SYNC_DIR'])\n"
+            "if sys.argv[1:3] == ['login', 'status']:\n"
+            "    (sync / 'codex.started').write_text('1')\n"
+            "    deadline = time.monotonic() + 3.0\n"
+            "    while not ((sync / 'claude.started').exists() and (sync / 'agy.started').exists()):\n"
+            "        if time.monotonic() >= deadline:\n"
+            "            raise SystemExit(2)\n"
+            "        time.sleep(0.01)\n"
+            "    raise SystemExit(1)\n"
+            "raise AssertionError('unlogged-in codex should not run')\n",
+        )
+        write_executable(
+            self.bin / "agy",
+            f"#!{sys.executable}\n"
+            "import json, os, pathlib, sys, time\n"
+            "sync = pathlib.Path(os.environ['PROBE_SYNC_DIR'])\n"
+            "if sys.argv[1:] == ['models']:\n"
+            "    (sync / 'agy.started').write_text('1')\n"
+            "    deadline = time.monotonic() + 3.0\n"
+            "    while not ((sync / 'claude.started').exists() and (sync / 'codex.started').exists()):\n"
+            "        if time.monotonic() >= deadline:\n"
+            "            raise SystemExit(2)\n"
+            "        time.sleep(0.01)\n"
+            "    print('gemini-4-carbon-medium\\ngemini-4-hydrogen-high\\ngemini-4-neon-high')\n"
+            "    raise SystemExit(0)\n"
+            "model = sys.argv[sys.argv.index('--model') + 1]\n"
+            "print(json.dumps({'event': 'init', 'init': {'model': model}}))\n"
+            "print(json.dumps({'event': 'result', 'result': {'status': 'SUCCESS', 'response': 'OMNI_REVIEW_OK'}}))\n",
+        )
+        proc = subprocess.run(
+            [sys.executable, "-I", "-S", "-B", ROOT / "scripts/omni_review.py", "probe", "--product", "antigravity", "--effort", "high"],
+            env={**self.env, "PROBE_SYNC_DIR": str(sync_dir)},
+            cwd=self.work,
+            text=True,
+            capture_output=True,
+        )
+        self.assertEqual(proc.returncode, 0, proc.stderr)
+        cli_rows = [json.loads(line) for line in proc.stdout.splitlines()]
+        self.assertEqual(
+            [row["reviewer"] for row in cli_rows],
+            ["carbon", "astra", "opus", "hydrogen", "sol", "sonnet", "neon"],
+        )
+        by_name = {row["reviewer"]: row for row in cli_rows}
+        self.assertEqual(by_name["carbon"]["status"], "completed")
+        self.assertEqual(by_name["opus"]["status"], "completed")
+        self.assertEqual(by_name["astra"]["status"], "needs_login")
+        self.assertEqual(by_name["sol"]["status"], "needs_login")
 
 
 if __name__ == "__main__":

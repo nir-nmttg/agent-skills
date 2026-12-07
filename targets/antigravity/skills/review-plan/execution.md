@@ -2,9 +2,10 @@
 
 未設定時の担当は Carbon。`/configure-reviews` で設計用担当を保存していればその組み合わせを使う。Fable 指定セッションでは `--fable` を付け、その回だけ担当一覧全体を上書きする場合は `--team`（複数可）を渡す。
 
-対象 checkout 外の一時ファイル（`/tmp` 等）へ要件と制約・設計案を用意し、`exec` で作成・固定・並列実行を 1 コマンドで行える。固定資料を確認してから外部送信したい場合は `--prepare-only` を付けるか、`new-run`・`prepare`・`run` を段階実行する。
+短い要件や設計案は `--requirements '<要件>'`・`--design '<設計案>'` で直接渡して一時ファイル作成を省き、長文や複数入力（片方のみ長文との併用を含む）はサンドボックス内の対象 checkout 外の一時ファイル（`/tmp` 等）へ用意して `--requirements-file <要件ファイル>`・`--design-file <設計ファイル>` を使い、`exec` で作成・固定・並列実行を 1 コマンドで行える。固定資料を確認してから外部送信したい場合は `--prepare-only` を付けるか、`new-run`・`prepare`・`run` を段階実行する。
 
 ```bash
+agent-skills review exec review-plan <slug> --requirements '<要件>' --design '<設計案>' [--fable | --team <担当>] [--cd <dir>] [--reference <参照ファイル>] --effort <Rootの推論レベル> --root-model <Rootのモデル名> [--timeout <秒>] [--prepare-only]
 agent-skills review exec review-plan <slug> --requirements-file <要件ファイル> --design-file <設計ファイル> [--fable | --team <担当>] [--cd <dir>] [--reference <参照ファイル>] --effort <Rootの推論レベル> --root-model <Rootのモデル名> [--timeout <秒>] [--prepare-only]
 ```
 

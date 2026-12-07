@@ -3,6 +3,8 @@
 from __future__ import annotations
 
 import argparse
+from concurrent.futures import ThreadPoolExecutor
+from contextlib import ExitStack
 import json
 import os
 from pathlib import Path
@@ -288,24 +290,45 @@ def print_review_diagnostics(
         "needs_login": "未ログインまたは確認できません",
         "unknown": "ログイン状態を確認できません",
     }
-    checks = {
-        provider: login_map[cli_login_state(provider)[0]]
-        for provider in sorted(providers & {"codex", "claude"})
-    }
+    cli_providers = sorted(providers & {"codex", "claude"})
+    checks: dict[str, str] = {}
     available: set[str] = set()
     agy_error = ""
-    if "agy" in providers:
-        if agy_models_result is not None:
-            state, models_out, models_error = agy_models_result
-            if state == "ok":
-                available = parse_agy_model_list(models_out)
-            else:
-                agy_error = models_error
+    if "agy" in providers and agy_models_result is not None:
+        state, models_out, models_error = agy_models_result
+        if state == "ok":
+            available = parse_agy_model_list(models_out)
         else:
-            with TemporaryDirectory(prefix="preflight-models-") as directory:
-                available, agy_error, _ = get_agy_availability_with_meta(
-                    resolve_agy(), names, Path(directory), product, force_refresh=True
+            agy_error = models_error
+    needs_agy_fetch = "agy" in providers and agy_models_result is None
+
+    if cli_providers or needs_agy_fetch:
+        with ExitStack() as stack:
+            agy_dir: Path | None = None
+            if needs_agy_fetch:
+                agy_dir = Path(stack.enter_context(TemporaryDirectory(prefix="preflight-models-")))
+            workers = len(cli_providers) + (1 if needs_agy_fetch else 0)
+            with ThreadPoolExecutor(max_workers=workers) as pool:
+                cli_futures = {
+                    provider: pool.submit(cli_login_state, provider)
+                    for provider in cli_providers
+                }
+                agy_future = (
+                    pool.submit(
+                        get_agy_availability_with_meta,
+                        resolve_agy(),
+                        names,
+                        agy_dir,
+                        product,
+                        force_refresh=True,
+                    )
+                    if needs_agy_fetch and agy_dir is not None
+                    else None
                 )
+                for provider in cli_providers:
+                    checks[provider] = login_map[cli_futures[provider].result()[0]]
+                if agy_future is not None:
+                    available, agy_error, _ = agy_future.result()
     for name, (provider, model) in routes.items():
         if provider == "agy":
             reachable = agy_reachable_models(name)
@@ -491,11 +514,15 @@ def check_antigravity(repo_root: Path, row: dict[str, str], entries: list[tuple[
     model_list: str | None = None
     agy_models_result: tuple[str, bytes, str] | None = None
     if agy:
-        state, models_out, _, models_error = query_agy_models(agy, timeout=120, force_refresh=True)
+        skills_dir = repo_root / "dist" / row["id"] / "skills"
+        with ThreadPoolExecutor(max_workers=2) as pool:
+            models_future = pool.submit(query_agy_models, agy, timeout=120, force_refresh=True)
+            skills_future = pool.submit(query_antigravity_skills, agy, skills_dir, skill_names)
+            state, models_out, _, models_error = models_future.result()
+            adopted_map, adopted_note = skills_future.result()
         agy_models_result = (state, models_out, models_error)
         if state == "ok":
             model_list = strip_ansi(models_out).strip()
-        adopted_map, adopted_note = query_antigravity_skills(agy, repo_root / "dist" / row["id"] / "skills", skill_names)
 
     if adopted_map is not None:
         print("| スキル | 既定位置のリンク | Antigravity の採用状態 |")

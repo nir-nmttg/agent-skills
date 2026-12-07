@@ -95,17 +95,29 @@ def probe_reviewers(product: str, raw_effort: str | None, root_model: str | None
     prompt = _probe_prompt_text(product)
     routes = {name: review_providers.reviewer_model(name, product) for name in names}
     providers = {provider for provider, _ in routes.values()}
-    login_states = {
-        provider: review_providers.cli_login_state(provider)
-        for provider in sorted(providers & {"claude", "codex"})
-    }
+    cli_providers = sorted(providers & {"claude", "codex"})
     agy_command = review_providers.resolve_agy() if "agy" in providers else None
 
     with TemporaryDirectory(prefix="omni-review-probe-") as directory:
         run = Path(directory)
-        available, agy_error, _ = review_providers.get_agy_availability_with_meta(
-            agy_command, names, run, product, force_refresh=True
-        )
+        with ThreadPoolExecutor(max_workers=len(cli_providers) + 1) as setup_pool:
+            login_futures = {
+                provider: setup_pool.submit(review_providers.cli_login_state, provider)
+                for provider in cli_providers
+            }
+            agy_future = setup_pool.submit(
+                review_providers.get_agy_availability_with_meta,
+                agy_command,
+                names,
+                run,
+                product,
+                force_refresh=True,
+            )
+            login_states = {
+                provider: login_futures[provider].result()
+                for provider in cli_providers
+            }
+            available, agy_error, _ = agy_future.result()
 
         def check(name: str) -> dict:
             planned = review_providers.plan_reviewer_target(name, product, effort, root_model=root_model)
