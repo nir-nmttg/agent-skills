@@ -18,7 +18,7 @@ description: "ログイン済み CLI の自動設定や応答確認をもとに�
     - **実行エラーの担当**（`failed`：理由を添える）
   - ログインは強制せず、エージェントからログインコマンドを自動実行しない。ユーザーがログインして追加したい場合は、ユーザーにログインを完了してもらってから接続確認コマンドまたは `auto` を再実行する。
   - 手動選択で新しく加える担当は応答を確認できた候補から選び、設計用・設計適合用・実装用を各 1 人以上にする。保存済みの担当が一時的に応答しない場合は、維持する選択肢も示す。
-  - 選択が決まったら `save` で 3 区分すべてを保存する（用途ごとに担当が異なるため `--plan`・`--architecture`・`--diff` を併用して指定する。次回の `link-skills.sh` / `update-skills.sh` 実行時にはログイン済み CLI に合わせて上書き更新される旨を添える）。設定を読み込めない場合は、診断に沿って `auto`・`save` による再設定または `reset` を案内する。
+  - 選択が決まったら `save` で 3 区分すべてを保存する（用途ごとに担当が異なるため `--plan`・`--architecture`・`--changes` を併用して指定する。次回の `link-skills.sh` / `update-skills.sh` 実行時にはログイン済み CLI に合わせて上書き更新される旨を添える）。設定を読み込めない場合は、診断に沿って `auto`・`save` による再設定または `reset` を案内する。
 
 ## Codex での実行
 
@@ -28,7 +28,7 @@ description: "ログイン済み CLI の自動設定や応答確認をもとに�
 agent-skills configure-reviews show
 agent-skills configure-reviews auto
 agent-skills configure-reviews probe
-agent-skills configure-reviews save --plan <設計担当名...> --architecture <設計適合担当名...> --diff <実装担当名...>
+agent-skills configure-reviews save --plan <設計担当名...> --architecture <設計適合担当名...> --changes <実装担当名...>
 agent-skills configure-reviews reset
 ```
 

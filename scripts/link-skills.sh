@@ -523,8 +523,8 @@ import json, sys
 cfg = json.loads(sys.argv[1])
 p = "・".join(cfg.get("plan", []))
 a = "・".join(cfg.get("architecture", []))
-d = "・".join(cfg.get("diff", []))
-print(f"plan: {p} / architecture: {a} / diff: {d}" if (p or a or d) else "設定済み")
+c = "・".join(cfg.get("changes", []))
+print(f"plan: {p} / architecture: {a} / changes: {c}" if (p or a or c) else "設定済み")
 ' "$auto_json" 2>/dev/null || echo "設定済み")
     echo "[reviews] $id"
     echo "configured  $summary"

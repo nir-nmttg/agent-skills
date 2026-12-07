@@ -93,7 +93,7 @@ import review_providers
 cfg = json.loads(sys.argv[2])
 def provs(names):
     return " ".join(dict.fromkeys(review_providers.reviewer_model(n, "claude-code")[0] for n in names))
-print("\t".join((provs(cfg.get("plan", [])), provs(cfg.get("architecture", [])), provs(cfg.get("diff", [])))))
+print("\t".join((provs(cfg.get("plan", [])), provs(cfg.get("architecture", [])), provs(cfg.get("changes", [])))))
 ' "$script_dir" "$review_cfg_json" 2>/dev/null || true
     )
   fi
