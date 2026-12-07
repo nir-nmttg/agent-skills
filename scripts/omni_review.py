@@ -177,7 +177,7 @@ def main() -> None:
         command.add_argument("--product", choices=PRODUCTS, help="対象製品（CLI 経由時は省略可）")
         if action == "probe":
             command.add_argument("--effort", help="現在の Root の推論レベル")
-            command.add_argument("--root-model", help="現在の Root モデル名（Antigravity で Gemini 以外が Root のときに指定）")
+            command.add_argument("--root-model", help="現在の Root モデル名（Antigravity で指定。省略時は 4 段階の Gemini 既定扱い）")
         if action == "save":
             command.add_argument("--team", nargs="+", help=argparse.SUPPRESS)
             command.add_argument("--plan", nargs="+", help="設計用の担当を指定する（--diff と併用）")

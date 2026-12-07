@@ -14,17 +14,11 @@ Claude Code・Codex・Antigravity に、役割分担と品質ゲートを組み�
 flowchart TD
     accTitle: agent-skills 導入後の開発フロー（複数モデル並列レビュー構成）
     accDescr {
-        会話全体を通して、report-in-japanese による進捗・質問・報告が随時働く。
         調査・設計では、広い探索を委任して Root が計画を作成し、review-plan で Fable・Astra・Carbon が同じ入力を並列レビューして Root が突合・判断する。
         実装・検証では、条件に合う編集とテストを各製品のサブエージェントへ委任する。
         品質ゲートでは、構造変更があれば review-architecture で Opus・Sol・Neon が並列レビューして Root が突合・判断し、Web UI 変更があれば verify-web-ui を通し、完了報告・コミット前に review-changes で Opus・Sol・Neon が並列レビューして Root が突合・判断する。
         すべて通過したら依頼に応じてコミット・PR を作成し、report-in-japanese で完了報告する。
     }
-
-    subgraph Cross["会話全体を通して随時サポート"]
-        direction LR
-        Report["進捗・質問・報告: report-in-japanese"]
-    end
 
     Start(["依頼を受け取る"])
 
@@ -115,17 +109,17 @@ flowchart TD
 <details>
 <summary>推論レベルとタイムアウトの決まり方</summary>
 
-レビューの推論レベルは、Root の推論レベルを全系統共通で内部ティア（`T1`〜`T6`）へ変換したうえで [scripts/review_providers.py](scripts/review_providers.py) の対応表から各担当ごとに決める（対応表の上限を超える場合は上限へ丸め、Carbon・Neon は `agy models` 欠損時に利用可能な既知モデルがあれば上位優先で代替する）。\
-外部 CLI のタイムアウトは内部ティアごとに一律とする（Gemini Root 列の `—` は Gemini 4 での未提供を表す）。
+レビューの推論レベルは、Root の系統と推論レベルを共通の内部ティア（`T1`〜`T6`）へ変換したうえで [scripts/review_providers.py](scripts/review_providers.py) の対応表から各担当ごとに決める（対応表の上限を超える場合は上限へ丸め、Carbon・Neon は `agy models` 欠損時に利用可能な既知モデルがあれば上位優先で代替する）。\
+外部 CLI のタイムアウトは内部ティアごとに一律とする（Carbon Root / Neon Root 列の `—` はセッションで選択できる推論レベルとして該当ティアへの入力がないことを表し、Neon Root 列は Carbon 以外の Gemini および Antigravity でのモデル未指定時にも適用する）。
 
-| 内部ティア | Codex・Claude Root | Gemini Root | Carbon | Neon | Fable・Opus | Astra・Sol | 外部 CLI タイムアウト |
-| :---: | :---: | :---: | :---: | :---: | :---: | :---: | :---: |
-| `T1` | `low` | `low` | `low` | `low` | `low` | `low` | 5 分 |
-| `T2` | `medium` | `medium` | `medium` | `medium` | `medium` | `medium` | 10 分 |
-| `T3` | `high` | `high` | `medium` | `high` | `high` | `high` | 15 分 |
-| `T4` | `xhigh` | `xhigh` | `high` | `xhigh` | `xhigh` | `xhigh` | 20 分 |
-| `T5` | `max` | — | `high` | `xhigh` | `max` | `max` | 30 分 |
-| `T6` | `ultra` | — | `high` | `xhigh` | `max` | `ultra` | 30 分 |
+| 内部ティア | Codex・Claude Root | Carbon Root / Neon Root | Carbon / Neon Review | Fable・Opus Review | Astra・Sol Review | 外部 CLI タイムアウト |
+| :---: | :---: | :---: | :---: | :---: | :---: | :---: |
+| `T1` | `low` | `low` / `low` | `low` / `low` | `low` | `low` | 5 分 |
+| `T2` | `medium` | — / — | `medium` / `medium` | `medium` | `medium` | 10 分 |
+| `T3` | `high` | `medium` / `medium` | `medium` / `medium` | `high` | `high` | 15 分 |
+| `T4` | `xhigh` | — / `high` | `medium` / `high` | `xhigh` | `xhigh` | 20 分 |
+| `T5` | `max` | `high` / `xhigh` | `high` / `xhigh` | `max` | `max` | 30 分 |
+| `T6` | `ultra` | — / — | `high` / `xhigh` | `max` | `ultra` | 30 分 |
 
 委任サブエージェントおよび再レビュー（`followup-reviewer`）の方針は [targets/agent-policies.toml](targets/agent-policies.toml) を正とする。
 
@@ -198,11 +192,13 @@ bash scripts/update-skills.sh --claude   # または --codex / --antigravity
 <details>
 <summary>リンク先・環境変数・導入オプション</summary>
 
+既定のリンク先は次のとおり。
+
 | 環境 | スキル | サブエージェント | 共通ルール | 専用 CLI |
 | --- | --- | --- | --- | --- |
 | Claude Code | `~/.claude/skills/` | `~/.claude/agents/` | `~/.claude/rules/agent-skills.md` | 不使用（`allowed-tools` を維持） |
-| Codex | `~/.agents/skills/` | `~/.codex/agents/` | `~/.codex/AGENTS.md`（既存ファイルは `--rules` でマーカー区間を更新） | `~/.local/bin/agent-skills` → `<checkout>/scripts/agent-skills` |
-| Antigravity | `~/.gemini/config/skills/` | `~/.gemini/config/agents/` | `~/.gemini/config/rules/agent-skills.md` | `~/.local/bin/agent-skills` → `<checkout>/scripts/agent-skills` |
+| Codex | `~/.agents/skills/` | `~/.codex/agents/` | `~/.codex/AGENTS.md`（既存ファイルは `--rules` でマーカー区間を更新） | `~/.local/bin/agent-skills` → `<リポジトリ>/scripts/agent-skills` |
+| Antigravity | `~/.gemini/config/skills/` | `~/.gemini/config/agents/` | `~/.gemini/config/rules/agent-skills.md` | `~/.local/bin/agent-skills` → `<リポジトリ>/scripts/agent-skills` |
 
 - **環境変数**：`CLAUDE_CONFIG_DIR`（Claude Code 配置先）、`CODEX_HOME`（Codex のエージェント・ルール配置先）、`AGENT_SKILLS_BIN_DIR`（専用 CLI 入口）、`XDG_CONFIG_HOME`（専用 CLI・レビュー設定の配置先）、`XDG_CACHE_HOME`（`agy` モデル一覧キャッシュ配置先）、`XDG_DATA_HOME`（旧ランタイム配置先）、`XDG_STATE_HOME`（`--backup-replace` の退避先）。
 - **導入オプション**：非既定ブランチ・未コミット変更・worktree からの実行は警告付きで続行する。\

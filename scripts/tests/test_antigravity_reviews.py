@@ -341,11 +341,11 @@ class AntigravityReviews(unittest.TestCase):
         self.assertEqual(final_status["results"][0]["effective_effort"], "low")
         self.assertEqual(final_status["results"][1]["model"], "claude-fable-5-2")
         self.assertEqual(final_status["results"][1]["root_family"], "gemini")
-        self.assertEqual(final_status["results"][1]["effort_tier"], "T3")
-        self.assertEqual(final_status["results"][1]["effective_effort"], "high")
+        self.assertEqual(final_status["results"][1]["effort_tier"], "T4")
+        self.assertEqual(final_status["results"][1]["effective_effort"], "xhigh")
         self.assertEqual(final_status["results"][2]["root_family"], "gemini")
-        self.assertEqual(final_status["results"][2]["effort_tier"], "T3")
-        self.assertEqual(final_status["results"][2]["effective_effort"], "high")
+        self.assertEqual(final_status["results"][2]["effort_tier"], "T4")
+        self.assertEqual(final_status["results"][2]["effective_effort"], "xhigh")
         self.assertTrue(all(r["prompt_sha256"] == initial["prompt_sha256"] for r in final_status["results"]))
 
         prompt = (run_dir / "prompt.md").read_text(encoding="utf-8")
@@ -368,14 +368,14 @@ class AntigravityReviews(unittest.TestCase):
         self.assertIn("--tools", by_provider["claude"]["args"])
         self.assertEqual(by_provider["claude"]["args"][by_provider["claude"]["args"].index("--model") + 1], "claude-fable-5-2")
         self.assertEqual(by_provider["claude"]["args"][by_provider["claude"]["args"].index("--tools") + 1], "Read,Grep,Glob")
-        self.assertEqual(by_provider["claude"]["args"][by_provider["claude"]["args"].index("--effort") + 1], "high")
+        self.assertEqual(by_provider["claude"]["args"][by_provider["claude"]["args"].index("--effort") + 1], "xhigh")
         self.assertNotIn("--bare", by_provider["claude"]["args"])
         self.assertIn('{"mcpServers":{}}', by_provider["claude"]["args"])
         self.assertIn("--sandbox", by_provider["codex"]["args"])
         self.assertIn("read-only", by_provider["codex"]["args"])
         self.assertIn("model_context_window=1000000", by_provider["codex"]["args"])
         self.assertIn("model_auto_compact_token_limit=900000", by_provider["codex"]["args"])
-        self.assertTrue(any('model_reasoning_effort="high"' == entry for entry in by_provider["codex"]["args"]))
+        self.assertTrue(any('model_reasoning_effort="xhigh"' == entry for entry in by_provider["codex"]["args"]))
         for provider_name in ("agy", "claude", "codex"):
             self.assertIn("materials/design.md", by_provider[provider_name]["workspace_files"])
             self.assertIn("materials/reference/src/app.py", by_provider[provider_name]["workspace_files"])
@@ -402,13 +402,13 @@ class AntigravityReviews(unittest.TestCase):
         self.assertEqual(neon["status"], "unavailable")
         self.assertEqual(neon["model"], "gemini-4-neon-medium")
         self.assertEqual(neon["root_family"], "gemini")
-        self.assertEqual(neon["effort_tier"], "T2")
+        self.assertEqual(neon["effort_tier"], "T3")
         self.assertIn("gemini-4-neon-medium", neon["reason"])
         self.assertEqual(opus["provider"], "claude")
         self.assertEqual(opus["status"], "completed")
         self.assertEqual(opus["root_family"], "gemini")
-        self.assertEqual(opus["effort_tier"], "T2")
-        self.assertEqual(opus["effective_effort"], "medium")
+        self.assertEqual(opus["effort_tier"], "T3")
+        self.assertEqual(opus["effective_effort"], "high")
         self.assertEqual(sol["status"], "completed")
         self.assertEqual(sol["model"], "gpt-6.2-sol")
         self.assertEqual(info["candidate_tree"], tree)
@@ -438,8 +438,8 @@ class AntigravityReviews(unittest.TestCase):
         self.assertEqual(plan_status["carbon"]["effective_effort"], "high")
         self.assertEqual(plan_status["fable"]["provider"], "claude")
         self.assertEqual(plan_status["fable"]["model"], "claude-fable-5-2")
-        self.assertEqual(plan_status["fable"]["effective_effort"], "xhigh")
-        self.assertEqual(plan_status["astra"]["effective_effort"], "xhigh")
+        self.assertEqual(plan_status["fable"]["effective_effort"], "max")
+        self.assertEqual(plan_status["astra"]["effective_effort"], "max")
 
         self.env["FAKE_AGY_MODELS"] = (
             "gemini-4-neon-low\ngemini-4-neon-medium\ngemini-4-neon-high\ngemini-4-neon-xhigh\n"
@@ -905,10 +905,10 @@ class AntigravityReviews(unittest.TestCase):
             "gemini-4-carbon-low", "gemini-4-carbon-medium", "gemini-4-carbon-high",
             "gemini-4-neon-low", "gemini-4-neon-medium", "gemini-4-neon-high", "gemini-4-neon-xhigh",
         }
-        # 1) 全系統共通の 1 対 1 入力ティアに対する Carbon / Neon 出力
+        # 1) Codex/Claude 1 対 1 入力ティアに対する Carbon / Neon 出力
         carbon_expected = {
             "low": ("T1", "low"), "medium": ("T2", "medium"), "high": ("T3", "medium"),
-            "xhigh": ("T4", "high"), "max": ("T5", "high"), "ultra": ("T6", "high"),
+            "xhigh": ("T4", "medium"), "max": ("T5", "high"), "ultra": ("T6", "high"),
         }
         for req, (exp_tier, exp_effort) in carbon_expected.items():
             planned = providers.plan_reviewer_target("carbon", "codex", req)
@@ -918,8 +918,8 @@ class AntigravityReviews(unittest.TestCase):
             self.assertEqual(applied, providers.EffortTarget(f"gemini-4-carbon-{exp_effort}", exp_effort))
 
         neon_expected = {
-            "low": ("T1", "low"), "medium": ("T2", "medium"), "high": ("T3", "high"),
-            "xhigh": ("T4", "xhigh"), "max": ("T5", "xhigh"), "ultra": ("T6", "xhigh"),
+            "low": ("T1", "low"), "medium": ("T2", "medium"), "high": ("T3", "medium"),
+            "xhigh": ("T4", "high"), "max": ("T5", "xhigh"), "ultra": ("T6", "xhigh"),
         }
         for req, (exp_tier, exp_effort) in neon_expected.items():
             planned = providers.plan_reviewer_target("neon", "codex", req)
@@ -928,13 +928,24 @@ class AntigravityReviews(unittest.TestCase):
             applied = providers.apply_agy_catalog("neon", planned.target, all_agy)
             self.assertEqual(applied, providers.EffortTarget(f"gemini-4-neon-{exp_effort}", exp_effort))
 
-        # 2) Gemini Root 時の high (T3→medium) / xhigh (T4→high) とカタログ中間欠損の挙動
+        # 2) Gemini Root 時の high（Neon: T4→Carbon medium / Carbon: T5→Carbon high）と xhigh（T5→Carbon high）およびカタログ中間欠損の挙動
         planned_high = providers.plan_reviewer_target("carbon", "antigravity", "high")
+        self.assertEqual(planned_high.effort_tier, "T4")
         self.assertEqual(
             providers.apply_agy_catalog("carbon", planned_high.target, all_agy),
             providers.EffortTarget("gemini-4-carbon-medium", "medium"),
         )
+        planned_carbon_high = providers.plan_reviewer_target(
+            "carbon", "antigravity", "high", root_model="Gemini 4 Carbon (High)",
+        )
+        self.assertEqual(planned_carbon_high.root_family, "gemini-carbon")
+        self.assertEqual(planned_carbon_high.effort_tier, "T5")
+        self.assertEqual(
+            providers.apply_agy_catalog("carbon", planned_carbon_high.target, all_agy),
+            providers.EffortTarget("gemini-4-carbon-high", "high"),
+        )
         planned_xhigh = providers.plan_reviewer_target("carbon", "antigravity", "xhigh")
+        self.assertEqual(planned_xhigh.effort_tier, "T5")
         self.assertEqual(
             providers.apply_agy_catalog("carbon", planned_xhigh.target, all_agy),
             providers.EffortTarget("gemini-4-carbon-high", "high"),
@@ -952,6 +963,7 @@ class AntigravityReviews(unittest.TestCase):
         self.assertEqual(providers.resolve_root_family("antigravity", ""), "gemini")
         self.assertEqual(providers.resolve_root_family("antigravity", "root"), "gemini")
         self.assertEqual(providers.resolve_root_family("antigravity", "Gemini 4 Neon (High)"), "gemini")
+        self.assertEqual(providers.resolve_root_family("antigravity", "Gemini 4 Carbon (High)"), "gemini-carbon")
         self.assertEqual(providers.resolve_root_family("antigravity", "claude-opus-5-5"), "claude")
         self.assertEqual(
             providers.resolve_root_family("antigravity", "Orchestrator (Claude Opus 5.5 / Gemini 4 Hydrogen)"),
@@ -991,24 +1003,34 @@ class AntigravityReviews(unittest.TestCase):
                 self.assertEqual(res_carbon["effort_tier"], "T3")
                 self.assertNotIn("gemini_root", res_carbon)
                 self.assertEqual(res_carbon["timeout_seconds"], 900)
-                # Codex(xhigh) → T4 / Carbon(high) なので timeout=1200s
+                # Codex(xhigh) → T4 / Carbon(medium) なので timeout=1200s
                 res_carbon_xhigh = providers.invoke(
                     "carbon", "check", "xhigh", out_dir, all_agy, "", product="codex",
                 )
                 self.assertEqual(res_carbon_xhigh["status"], "completed")
-                self.assertEqual(res_carbon_xhigh["effective_effort"], "high")
+                self.assertEqual(res_carbon_xhigh["effective_effort"], "medium")
                 self.assertEqual(res_carbon_xhigh["effort_tier"], "T4")
                 self.assertEqual(res_carbon_xhigh["timeout_seconds"], 1200)
-                # Antigravity(Gemini Root, high) → T3 / Carbon(medium) なので timeout=900s
+                # Antigravity(Neon Root, high) → T4 / Carbon(medium) なので timeout=1200s
                 res_ag_gemini = providers.invoke(
                     "carbon", "check", "high", out_dir, all_agy, "", product="antigravity",
                     root_model="gemini-4-neon-high",
                 )
                 self.assertEqual(res_ag_gemini["effective_effort"], "medium")
                 self.assertEqual(res_ag_gemini["root_family"], "gemini")
-                self.assertEqual(res_ag_gemini["effort_tier"], "T3")
+                self.assertEqual(res_ag_gemini["effort_tier"], "T4")
                 self.assertEqual(res_ag_gemini["root_model"], "gemini-4-neon-high")
-                self.assertEqual(res_ag_gemini["timeout_seconds"], 900)
+                self.assertEqual(res_ag_gemini["timeout_seconds"], 1200)
+                # Antigravity(Carbon Root, high) → T5 / Carbon(high) なので timeout=1800s
+                res_ag_carbon = providers.invoke(
+                    "carbon", "check", "high", out_dir, all_agy, "", product="antigravity",
+                    root_model="gemini-4-carbon-high",
+                )
+                self.assertEqual(res_ag_carbon["effective_effort"], "high")
+                self.assertEqual(res_ag_carbon["root_family"], "gemini-carbon")
+                self.assertEqual(res_ag_carbon["effort_tier"], "T5")
+                self.assertEqual(res_ag_carbon["root_model"], "gemini-4-carbon-high")
+                self.assertEqual(res_ag_carbon["timeout_seconds"], 1800)
                 # Antigravity(Opus Root, high) → T3 / Carbon(medium) なので timeout=900s
                 res_ag_opus = providers.invoke(
                     "carbon", "check", "high", out_dir, all_agy, "", product="antigravity",
@@ -1018,15 +1040,15 @@ class AntigravityReviews(unittest.TestCase):
                 self.assertEqual(res_ag_opus["root_family"], "claude")
                 self.assertEqual(res_ag_opus["effort_tier"], "T3")
                 self.assertEqual(res_ag_opus["timeout_seconds"], 900)
-                # Antigravity(Gemini Root, medium/high) → 共通 1:1 変換（T2=600s, T3=900s）
+                # Antigravity(Gemini Root, medium/high) → T3=900s / T4=1200s
                 res_gemini_med_opus = providers.invoke("opus", "check", "medium", out_dir, set(), "", product="antigravity")
-                self.assertEqual(res_gemini_med_opus["effective_effort"], "medium")
-                self.assertEqual(res_gemini_med_opus["effort_tier"], "T2")
-                self.assertEqual(res_gemini_med_opus["timeout_seconds"], 600)
+                self.assertEqual(res_gemini_med_opus["effective_effort"], "high")
+                self.assertEqual(res_gemini_med_opus["effort_tier"], "T3")
+                self.assertEqual(res_gemini_med_opus["timeout_seconds"], 900)
                 res_gemini_high_astra = providers.invoke("astra", "check", "high", out_dir, set(), "", product="antigravity")
-                self.assertEqual(res_gemini_high_astra["effective_effort"], "high")
-                self.assertEqual(res_gemini_high_astra["effort_tier"], "T3")
-                self.assertEqual(res_gemini_high_astra["timeout_seconds"], 900)
+                self.assertEqual(res_gemini_high_astra["effective_effort"], "xhigh")
+                self.assertEqual(res_gemini_high_astra["effort_tier"], "T4")
+                self.assertEqual(res_gemini_high_astra["timeout_seconds"], 1200)
                 # Antigravity(Gemini Root, low -> T1=300s / ultra -> T6=1800s)、Codex(low -> T1=300s)、Codex CLI (max -> T5=1800s)、--timeout 上書き
                 res_claude_low = providers.invoke("opus", "check", "low", out_dir, set(), "", product="antigravity")
                 self.assertEqual(res_claude_low["status"], "completed")
@@ -1049,7 +1071,7 @@ class AntigravityReviews(unittest.TestCase):
                 )
                 self.assertEqual(res_override["status"], "completed")
                 self.assertEqual(res_override["timeout_seconds"], 45)
-        self.assertEqual(captured_timeouts, [900, 1200, 900, 900, 600, 900, 300, 300, 1800, 1800, 45])
+        self.assertEqual(captured_timeouts, [900, 1200, 1200, 1800, 900, 900, 1200, 300, 300, 1800, 1800, 45])
 
         # review.py run --timeout の正常値・不正値と --root-model 伝播を CLI 経由で確認
         cli_run = self.new_run("review-plan", "cli-timeout", "--team", "carbon")
@@ -1099,7 +1121,7 @@ class AntigravityReviews(unittest.TestCase):
         self.assertEqual(status["results"][0]["provider"], "agent")
         self.assertEqual(status["results"][0]["model"], "gemini-4-neon-high")
         self.assertEqual(status["results"][0]["root_family"], "gemini")
-        self.assertEqual(status["results"][0]["effort_tier"], "T3")
+        self.assertEqual(status["results"][0]["effort_tier"], "T4")
         self.assertEqual(status["results"][0]["effective_effort"], "high")
         self.assertNotIn("root_model", status["results"][0])
 
@@ -1112,7 +1134,7 @@ class AntigravityReviews(unittest.TestCase):
         timeouts = providers.REVIEW_TIMEOUTS
 
         # 1. 全系統×全入力網羅、全担当×全ティア網羅
-        self.assertEqual(set(input_table.keys()), {"codex", "claude", "gemini"})
+        self.assertEqual(set(input_table.keys()), {"codex", "claude", "gemini", "gemini-carbon"})
         for family, mapping in input_table.items():
             self.assertEqual(set(mapping.keys()), set(efforts), family)
             for effort_name, tier in mapping.items():
@@ -1159,13 +1181,14 @@ class AntigravityReviews(unittest.TestCase):
             ranks = [known.index(output_table[agy_reviewer][tier]) for tier in tiers]
             self.assertEqual(ranks, sorted(ranks), agy_reviewer)
 
-        # 5. 同系統恒等・クランプテスト（Claude・Codex・Neon は担当の下限〜上限範囲内で恒等、Carbon は T1=low・T2/T3=medium・T4〜T6=high）
+        # 5. 同系統恒等・クランプテスト（全系統で同モデル担当の下限〜上限範囲内で恒等、Carbon/Neon の各ティア出力も固定確認）
         for family, reviewer, floor, cap in (
             ("claude", "fable", "low", "max"),
             ("claude", "opus", "low", "max"),
             ("codex", "astra", "low", "ultra"),
             ("codex", "sol", "low", "ultra"),
             ("gemini", "neon", "low", "xhigh"),
+            ("gemini-carbon", "carbon", "low", "high"),
         ):
             floor_idx = efforts.index(floor)
             cap_idx = efforts.index(cap)
@@ -1175,9 +1198,14 @@ class AntigravityReviews(unittest.TestCase):
                 self.assertEqual(output_table[reviewer][tier].effort, expected, (family, reviewer, req))
         for tier, expected in (
             ("T1", "low"), ("T2", "medium"), ("T3", "medium"),
-            ("T4", "high"), ("T5", "high"), ("T6", "high"),
+            ("T4", "medium"), ("T5", "high"), ("T6", "high"),
         ):
             self.assertEqual(output_table["carbon"][tier].effort, expected, ("carbon", tier))
+        for tier, expected in (
+            ("T1", "low"), ("T2", "medium"), ("T3", "medium"),
+            ("T4", "high"), ("T5", "xhigh"), ("T6", "xhigh"),
+        ):
+            self.assertEqual(output_table["neon"][tier].effort, expected, ("neon", tier))
 
         # 6. ネイティブ担当定義照合テスト（dist/ の fable/opus/astra/sol レビュアー定義と全ティア一致）
         claude_native_models = {}
@@ -1223,19 +1251,27 @@ class AntigravityReviews(unittest.TestCase):
         providers = self._load_providers()
 
         # 1. 製品 × Root 系統 × 6 入力 × 担当の全組み合わせ期待値固定
-        standard_matrix = {
-            "low": ("T1", {"carbon": ("gemini-4-carbon-low", "low"), "neon": ("gemini-4-neon-low", "low"), "fable": ("claude-fable-5-2", "low"), "opus": ("claude-opus-5-5", "low"), "astra": ("gpt-6.2-astra", "low"), "sol": ("gpt-6.2-sol", "low")}),
-            "medium": ("T2", {"carbon": ("gemini-4-carbon-medium", "medium"), "neon": ("gemini-4-neon-medium", "medium"), "fable": ("claude-fable-5-2", "medium"), "opus": ("claude-opus-5-5", "medium"), "astra": ("gpt-6.2-astra", "medium"), "sol": ("gpt-6.2-sol", "medium")}),
-            "high": ("T3", {"carbon": ("gemini-4-carbon-medium", "medium"), "neon": ("gemini-4-neon-high", "high"), "fable": ("claude-fable-5-2", "high"), "opus": ("claude-opus-5-5", "high"), "astra": ("gpt-6.2-astra", "high"), "sol": ("gpt-6.2-sol", "high")}),
-            "xhigh": ("T4", {"carbon": ("gemini-4-carbon-high", "high"), "neon": ("gemini-4-neon-xhigh", "xhigh"), "fable": ("claude-fable-5-2", "xhigh"), "opus": ("claude-opus-5-5", "xhigh"), "astra": ("gpt-6.2-astra", "xhigh"), "sol": ("gpt-6.2-sol", "xhigh")}),
-            "max": ("T5", {"carbon": ("gemini-4-carbon-high", "high"), "neon": ("gemini-4-neon-xhigh", "xhigh"), "fable": ("claude-fable-5-2", "max"), "opus": ("claude-opus-5-5", "max"), "astra": ("gpt-6.2-astra", "max"), "sol": ("gpt-6.2-sol", "max")}),
-            "ultra": ("T6", {"carbon": ("gemini-4-carbon-high", "high"), "neon": ("gemini-4-neon-xhigh", "xhigh"), "fable": ("claude-fable-5-2", "max"), "opus": ("claude-opus-5-5", "max"), "astra": ("gpt-6.2-astra", "ultra"), "sol": ("gpt-6.2-sol", "ultra")}),
+        tier_outputs = {
+            "T1": {"carbon": ("gemini-4-carbon-low", "low"), "neon": ("gemini-4-neon-low", "low"), "fable": ("claude-fable-5-2", "low"), "opus": ("claude-opus-5-5", "low"), "astra": ("gpt-6.2-astra", "low"), "sol": ("gpt-6.2-sol", "low")},
+            "T2": {"carbon": ("gemini-4-carbon-medium", "medium"), "neon": ("gemini-4-neon-medium", "medium"), "fable": ("claude-fable-5-2", "medium"), "opus": ("claude-opus-5-5", "medium"), "astra": ("gpt-6.2-astra", "medium"), "sol": ("gpt-6.2-sol", "medium")},
+            "T3": {"carbon": ("gemini-4-carbon-medium", "medium"), "neon": ("gemini-4-neon-medium", "medium"), "fable": ("claude-fable-5-2", "high"), "opus": ("claude-opus-5-5", "high"), "astra": ("gpt-6.2-astra", "high"), "sol": ("gpt-6.2-sol", "high")},
+            "T4": {"carbon": ("gemini-4-carbon-medium", "medium"), "neon": ("gemini-4-neon-high", "high"), "fable": ("claude-fable-5-2", "xhigh"), "opus": ("claude-opus-5-5", "xhigh"), "astra": ("gpt-6.2-astra", "xhigh"), "sol": ("gpt-6.2-sol", "xhigh")},
+            "T5": {"carbon": ("gemini-4-carbon-high", "high"), "neon": ("gemini-4-neon-xhigh", "xhigh"), "fable": ("claude-fable-5-2", "max"), "opus": ("claude-opus-5-5", "max"), "astra": ("gpt-6.2-astra", "max"), "sol": ("gpt-6.2-sol", "max")},
+            "T6": {"carbon": ("gemini-4-carbon-high", "high"), "neon": ("gemini-4-neon-xhigh", "xhigh"), "fable": ("claude-fable-5-2", "max"), "opus": ("claude-opus-5-5", "max"), "astra": ("gpt-6.2-astra", "ultra"), "sol": ("gpt-6.2-sol", "ultra")},
+        }
+        family_tiers = {
+            "codex": {"low": "T1", "medium": "T2", "high": "T3", "xhigh": "T4", "max": "T5", "ultra": "T6"},
+            "claude": {"low": "T1", "medium": "T2", "high": "T3", "xhigh": "T4", "max": "T5", "ultra": "T6"},
+            "gemini": {"low": "T1", "medium": "T3", "high": "T4", "xhigh": "T5", "max": "T5", "ultra": "T6"},
+            "gemini-carbon": {"low": "T1", "medium": "T3", "high": "T5", "xhigh": "T5", "max": "T5", "ultra": "T6"},
         }
         scenarios = (
             ("codex", None, "codex"),
             ("claude-code", None, "claude"),
             ("antigravity", None, "gemini"),
             ("antigravity", "gemini-4-neon-high", "gemini"),
+            ("antigravity", "gemini-4-carbon-high", "gemini-carbon"),
+            ("antigravity", "Gemini 4 Carbon (High)", "gemini-carbon"),
             ("antigravity", "claude-opus-5-5", "claude"),
             ("antigravity", "claude-fable-5-2", "claude"),
             ("antigravity", "gpt-6.2-astra", "codex"),
@@ -1244,7 +1280,8 @@ class AntigravityReviews(unittest.TestCase):
         )
         for product, root_model, expected_family in scenarios:
             for req in providers.EFFORTS:
-                exp_tier, by_reviewer = standard_matrix[req]
+                exp_tier = family_tiers[expected_family][req]
+                by_reviewer = tier_outputs[exp_tier]
                 for reviewer in ("carbon", "neon", "fable", "opus", "astra", "sol"):
                     planned = providers.plan_reviewer_target(reviewer, product, req, root_model=root_model)
                     exp_model, exp_effort = by_reviewer[reviewer]
@@ -1258,9 +1295,12 @@ class AntigravityReviews(unittest.TestCase):
             ("claude-opus-5-5", "claude"), ("claude-fable-5-2", "claude"), ("fable-5-2", "claude"), ("fable", "claude"),
             ("Sonnet-4", "claude"), ("haiku", "claude"),
             ("gpt-6.2-astra", "codex"), ("gpt-6.2-sol", "codex"), ("sol", "codex"), ("luna-mini", "codex"), ("codex", "codex"),
-            ("gemini-4-pro", "gemini"), ("carbon", "gemini"), ("neon", "gemini"), ("orchestrator", "gemini"),
-            ("gemini-console", "gemini"), ("neonatal-model", "codex"),
+            ("gemini-4-carbon-high", "gemini-carbon"), ("Gemini 4 Carbon (Medium)", "gemini-carbon"),
+            ("carbon", "gemini-carbon"), ("Orchestrator (Carbon)", "gemini-carbon"),
+            ("gemini-4-pro", "gemini"), ("neon", "gemini"), ("orchestrator", "gemini"), ("gemini-4-hydrogen-high", "gemini"),
+            ("gemini-console", "gemini"), ("neonatal-model", "codex"), ("hydrocarbon-model", "codex"),
             ("Orchestrator (Claude Opus 5.5 / Gemini 4 Hydrogen)", "claude"),
+            ("Orchestrator (Claude Opus 5.5 / Gemini 4 Carbon)", "claude"),
             ("Orchestrator (GPT-6 / Gemini 4 Neon)", "codex"),
             ("Orchestrator (Sol / Gemini 4 Neon)", "codex"),
             ("some-unknown-model", "codex"),
@@ -1389,7 +1429,7 @@ class AntigravityReviews(unittest.TestCase):
         self.assertEqual(over_limit["status"], "skipped_oversized")
         self.assertEqual(over_limit["model"], "gemini-4-carbon-medium")
         self.assertEqual(over_limit["root_family"], "gemini")
-        self.assertEqual(over_limit["effort_tier"], "T3")
+        self.assertEqual(over_limit["effort_tier"], "T4")
         self.assertNotIn("effective_effort", over_limit)
         self.assertNotIn("root_model", over_limit)
 
@@ -1405,7 +1445,7 @@ class AntigravityReviews(unittest.TestCase):
             self.assertEqual(empty_cat["status"], "unavailable")
             self.assertNotIn("effective_effort", empty_cat)
 
-            # カタログ上限が high 未満（low/medium のみ）のときに invoke() 経由で上限丸めが効きつつタイムアウトは内部ティア基準（T4=1200s）を維持すること
+            # カタログ上限が high 未満（low/medium のみ）のときに invoke() 経由で上限丸めが効きつつタイムアウトは内部ティア基準（T5=1800s）を維持すること
             clamped_cat = providers.invoke(
                 "carbon", "check", "xhigh", out_dir,
                 {"gemini-4-carbon-low", "gemini-4-carbon-medium"}, "",
@@ -1414,10 +1454,10 @@ class AntigravityReviews(unittest.TestCase):
             self.assertEqual(clamped_cat["status"], "completed")
             self.assertEqual(clamped_cat["model"], "gemini-4-carbon-medium")
             self.assertEqual(clamped_cat["root_family"], "gemini")
-            self.assertEqual(clamped_cat["effort_tier"], "T4")
+            self.assertEqual(clamped_cat["effort_tier"], "T5")
             self.assertEqual(clamped_cat["requested_effort"], "xhigh")
             self.assertEqual(clamped_cat["effective_effort"], "medium")
-            self.assertEqual(clamped_cat["timeout_seconds"], 1200)
+            self.assertEqual(clamped_cat["timeout_seconds"], 1800)
 
         # timeout <= 0 の早期失敗でも予定メタデータが揃うこと
         bad_timeout = providers.invoke(
@@ -1428,7 +1468,7 @@ class AntigravityReviews(unittest.TestCase):
         self.assertEqual(bad_timeout["status"], "failed")
         self.assertEqual(bad_timeout["model"], "gemini-4-carbon-medium")
         self.assertEqual(bad_timeout["root_family"], "gemini")
-        self.assertEqual(bad_timeout["effort_tier"], "T3")
+        self.assertEqual(bad_timeout["effort_tier"], "T4")
         self.assertEqual(bad_timeout["requested_effort"], "high")
         self.assertNotIn("effective_effort", bad_timeout)
 
@@ -1506,12 +1546,12 @@ class AntigravityReviews(unittest.TestCase):
         self.assertEqual(login_rows["carbon"]["status"], "needs_login")
         self.assertEqual(login_rows["carbon"]["model"], "gemini-4-carbon-medium")
         self.assertEqual(login_rows["carbon"]["root_family"], "gemini")
-        self.assertEqual(login_rows["carbon"]["effort_tier"], "T3")
+        self.assertEqual(login_rows["carbon"]["effort_tier"], "T4")
         self.assertNotIn("effective_effort", login_rows["carbon"])
         self.assertEqual(login_rows["fable"]["status"], "completed")
-        self.assertEqual(login_rows["fable"]["effective_effort"], "high")
+        self.assertEqual(login_rows["fable"]["effective_effort"], "xhigh")
         self.assertEqual(login_rows["opus"]["status"], "completed")
-        self.assertEqual(login_rows["opus"]["effective_effort"], "high")
+        self.assertEqual(login_rows["opus"]["effective_effort"], "xhigh")
 
         # auto: 表外（carbon xhigh / neon max）のみでは carbon・neon 除外、シグナル終了 indeterminate 時は既存設定を保持
         (login_bin / "agy").write_text(f"#!{sys.executable}\nprint('gemini-4-carbon-xhigh\\ngemini-4-neon-max')\n", encoding="utf-8")
@@ -1545,7 +1585,7 @@ class AntigravityReviews(unittest.TestCase):
         row_ag = json.loads((followup_ag / "status.json").read_text())["results"][0]
         self.assertEqual(row_ag["model"], "root")
         self.assertEqual(row_ag["root_family"], "gemini")
-        self.assertEqual(row_ag["effort_tier"], "T3")
+        self.assertEqual(row_ag["effort_tier"], "T4")
         self.assertEqual(row_ag["requested_effort"], "high")
         self.assertEqual(row_ag["effective_effort"], "high")
         self.assertNotIn("root_model", row_ag)
@@ -1610,12 +1650,12 @@ class AntigravityReviews(unittest.TestCase):
         }), encoding="utf-8")
         res = run(sys.executable, "-I", "-S", "-B", self.runner, "run", legacy_run, "--effort", "high", cwd=self.project, env=self.env)
         self.assertIn("carbon: completed (gemini-4-carbon-high, effort=high)", res.stdout)
-        self.assertIn("fable: completed (claude-fable-5-2, effort=high)", res.stdout)
+        self.assertIn("fable: completed (claude-fable-5-2, effort=high→xhigh)", res.stdout)
         migrated = json.loads((legacy_run / "status.json").read_text())
         self.assertEqual(migrated["status"], "completed")
         self.assertNotIn("effort_tier", migrated["results"][0])
         self.assertEqual(migrated["results"][1]["root_family"], "gemini")
-        self.assertEqual(migrated["results"][1]["effort_tier"], "T3")
+        self.assertEqual(migrated["results"][1]["effort_tier"], "T4")
 
 
 if __name__ == "__main__":
