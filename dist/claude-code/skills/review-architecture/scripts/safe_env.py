@@ -2,9 +2,12 @@
 """PATH 解決・Python/外部 CLI 探索・子プロセス環境の最小浄化を行う共通ヘルパー。"""
 from __future__ import annotations
 
+import ctypes
 import os
 from pathlib import Path
+import shutil
 import subprocess
+import sys
 
 STANDARD_BIN_DIRS = (
     "/opt/homebrew/bin",
@@ -138,3 +141,46 @@ def _python_meets_version(candidate: Path, min_version: tuple[int, int]) -> bool
         return res.returncode == 0
     except (OSError, subprocess.TimeoutExpired):
         return False
+_CLONEFILE_UNINITIALIZED = object()
+_CLONEFILE_FUNC = _CLONEFILE_UNINITIALIZED
+_CLONE_NOFOLLOW = 0x0001
+
+
+def _get_clonefile():
+    global _CLONEFILE_FUNC
+    if _CLONEFILE_FUNC is not _CLONEFILE_UNINITIALIZED:
+        return _CLONEFILE_FUNC
+    if sys.platform != "darwin":
+        _CLONEFILE_FUNC = None
+        return None
+    try:
+        libc = ctypes.CDLL("libc.dylib", use_errno=True)
+        func = libc.clonefile
+        func.argtypes = [ctypes.c_char_p, ctypes.c_char_p, ctypes.c_int]
+        func.restype = ctypes.c_int
+        _CLONEFILE_FUNC = func
+    except (OSError, AttributeError):
+        _CLONEFILE_FUNC = None
+    return _CLONEFILE_FUNC
+
+
+def clone_or_copy(src: Path | str, dst: Path | str, *, use_cow: bool = True) -> bool:
+    """macOS では clonefile(CLONE_NOFOLLOW) で CoW 複製し、未対応・失敗時は shutil.copyfile へフォールバックする。
+
+    戻り値は今回の呼び出しで CoW が成功したか（連続処理で False を受けたら以後の試行を省略できる）。
+    """
+    src_path = Path(src)
+    dst_path = Path(dst)
+    if use_cow:
+        clonefile = _get_clonefile()
+        if clonefile is not None:
+            try:
+                if dst_path.exists() or dst_path.is_symlink():
+                    dst_path.unlink()
+                rc = clonefile(os.fsencode(src_path), os.fsencode(dst_path), _CLONE_NOFOLLOW)
+                if rc == 0:
+                    return True
+            except OSError:
+                pass
+    shutil.copyfile(src_path, dst_path)
+    return False

@@ -102,7 +102,9 @@ def probe_reviewers(product: str, raw_effort: str | None, root_model: str | None
 
     with TemporaryDirectory(prefix="omni-review-probe-") as directory:
         run = Path(directory)
-        available, agy_error = review_providers.get_agy_availability(agy_command, names, run, product)
+        available, agy_error, _ = review_providers.get_agy_availability_with_meta(
+            agy_command, names, run, product, force_refresh=True
+        )
 
         def check(name: str) -> dict:
             planned = review_providers.plan_reviewer_target(name, product, effort, root_model=root_model)

@@ -16,17 +16,20 @@ description: "複数の選択肢や前提判断を含む設計案・実装計画
 
 未設定時の担当は Astra。`$configure-reviews` で設計用担当を保存していればその組み合わせを使う。その回だけ担当を指定する場合は `--team`（複数可）を渡す。
 
+対象 checkout 外の一時ファイル（`/tmp` 等）へ要件と制約・設計案を用意すれば、`exec --prepare-only` で実行フォルダ作成と入力固定を 1 コマンドで行える（段階的に行う場合は `new-run`・`prepare` を使う）。
+
 ```bash
-agent-skills review new-run review-plan <slug> [--team <担当>]
+agent-skills review exec review-plan <slug> --requirements-file <要件ファイル> --design-file <設計ファイル> [--team <担当>] [--cd <dir>] [--reference <参照ファイル>] --prepare-only
 ```
 
-実行フォルダの `requirements.md` に要件と制約、`design.md` に設計案・根拠・未確認の前提を書く。既存の設計やコードと比較する資料は `--reference` で添える。
+段階実行の場合は、`new-run` が出力した実行フォルダの `requirements.md` に要件と制約、`design.md` に設計案・根拠・未確認の前提を書いてから `prepare` を実行する。
 
 ```bash
+agent-skills review new-run review-plan <slug> [--team <担当>]
 agent-skills review prepare <実行フォルダ> [--cd <dir>] [--reference <参照ファイル>]
 ```
 
-`prompt.md` の共有範囲と `run.json` の担当を確認し、[起動・記録と再レビュー](references/review-workflow.md)・[担当と経路](references/reviewers.md) に沿って自社担当（サブエージェント）と外部 CLI 担当を並列起動する。外部 CLI 担当の実行と自社担当の記録には次を使う。
+コマンド出力または `run.json` で共有範囲と担当を確認し、[起動・記録と再レビュー](references/review-workflow.md)・[担当と経路](references/reviewers.md) に沿って自社担当（サブエージェント）と外部 CLI 担当を同じターンで並列起動する（一部担当の失敗時は `exec` を再実行せず同じ `<実行フォルダ>` に `run` を使う）。
 
 ```bash
 agent-skills review run <実行フォルダ> [--only <担当>] [--effort <level>]

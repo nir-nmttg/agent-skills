@@ -122,6 +122,7 @@ class AntigravityReviews(unittest.TestCase):
             "PATH": str(self.fakebin) + os.pathsep + os.environ.get("PATH", ""),
             "HOME": str(self.home),
             "XDG_CONFIG_HOME": str(self.xdg),
+            "XDG_CACHE_HOME": str(self.base / "cache"),
             "CAPTURE_DIR": str(self.capture),
             "FAKE_AGY_MODELS": "",
         }

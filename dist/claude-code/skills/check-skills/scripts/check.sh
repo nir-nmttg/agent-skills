@@ -156,7 +156,6 @@ if has git && dist_is_apple_xcrun_git "$(command -v git)"; then
 else
   check_cmd git "ほぼすべて" "\`brew install git\`（または \`xcode-select --install\`。macOS のサンドボックス環境では Homebrew 版を推奨）" git git --version
 fi
-check_cmd jq "delegate-implementation" "\`brew install jq\`" jq jq --version
 needs_gpt=false
 if has_codex_reviewer "$plan_providers $implementation_providers $architecture_providers"; then
   needs_gpt=true
@@ -289,7 +288,7 @@ skill_needs() {
       has_codex_reviewer "$selected" && needs+=" codex codex-login"
       [[ -n $selected ]] || needs+=" review-settings"
       echo "$needs" ;;
-    delegate-implementation) echo "git python3 jq perl agents-link" ;;
+    delegate-implementation) echo "git python3 perl agents-link" ;;
     delegate-verification) echo "git python3 agents-link" ;;
     delegate-exploration) echo "agents-link" ;;
     refactor-codebase)

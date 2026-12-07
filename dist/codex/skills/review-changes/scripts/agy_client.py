@@ -24,7 +24,7 @@ AGY_STEP_PERMISSION_ERROR_RE = re.compile(
     r"permission check failed|matches user-configured deny rule|user denied permission",
     re.I,
 )
-AGY_MODELS_CACHE_TTL_SECONDS = 600
+AGY_MODELS_CACHE_TTL_SECONDS = 86400
 
 
 def parse_json_lines(data: bytes | str) -> list[dict]:
@@ -84,17 +84,19 @@ def invalidate_agy_models_cache(command: str | None = None) -> None:
         cache_path.unlink(missing_ok=True)
 
 
-def query_agy_models(
+def query_agy_models_with_meta(
     command: str,
     *,
     timeout: int = 120,
     cwd: Path | None = None,
     use_cache: bool = True,
+    force_refresh: bool = False,
     ttl_seconds: int = AGY_MODELS_CACHE_TTL_SECONDS,
-) -> tuple[str, bytes, bytes, str]:
+) -> tuple[str, bytes, bytes, str, bool]:
+    """agy models を照会し (status, stdout, stderr, error, from_cache) を返す。"""
     sig = _agy_command_signature(command)
     cache_path = _agy_models_cache_path()
-    if use_cache and ttl_seconds > 0 and not os.environ.get("FAKE_AGY_MODELS") and cache_path.is_file():
+    if use_cache and not force_refresh and ttl_seconds > 0 and not os.environ.get("FAKE_AGY_MODELS") and cache_path.is_file():
         try:
             cached = json.loads(cache_path.read_text(encoding="utf-8"))
             if (
@@ -103,7 +105,7 @@ def query_agy_models(
                 and time.time() - float(cached.get("timestamp", 0)) <= ttl_seconds
                 and isinstance(cached.get("stdout"), str)
             ):
-                return "ok", cached["stdout"].encode("utf-8"), b"", ""
+                return "ok", cached["stdout"].encode("utf-8"), b"", "", True
         except (OSError, ValueError, json.JSONDecodeError):
             pass
 
@@ -118,12 +120,14 @@ def query_agy_models(
             timeout=timeout if timeout > 0 else None,
         )
     except (OSError, subprocess.TimeoutExpired) as error:
-        return "indeterminate", b"", b"", f"agy models を確認できません: {error}"
+        return "indeterminate", b"", b"", f"agy models を確認できません: {error}", False
     if result.returncode < 0:
-        return "indeterminate", result.stdout, result.stderr, f"agy models がシグナル終了しました (exit={result.returncode})"
+        return "indeterminate", result.stdout, result.stderr, f"agy models がシグナル終了しました (exit={result.returncode})", False
     if result.returncode > 0:
-        return "nonzero", result.stdout, result.stderr, f"agy models が失敗しました (exit={result.returncode})"
-    if use_cache and ttl_seconds > 0:
+        if (use_cache or force_refresh) and not os.environ.get("FAKE_AGY_MODELS"):
+            invalidate_agy_models_cache(command)
+        return "nonzero", result.stdout, result.stderr, f"agy models が失敗しました (exit={result.returncode})", False
+    if (use_cache or force_refresh) and ttl_seconds > 0 and not os.environ.get("FAKE_AGY_MODELS"):
         try:
             cache_path.parent.mkdir(parents=True, exist_ok=True)
             tmp = cache_path.with_name(cache_path.name + ".tmp")
@@ -141,7 +145,27 @@ def query_agy_models(
             tmp.replace(cache_path)
         except OSError:
             pass
-    return "ok", result.stdout, result.stderr, ""
+    return "ok", result.stdout, result.stderr, "", False
+
+
+def query_agy_models(
+    command: str,
+    *,
+    timeout: int = 120,
+    cwd: Path | None = None,
+    use_cache: bool = True,
+    force_refresh: bool = False,
+    ttl_seconds: int = AGY_MODELS_CACHE_TTL_SECONDS,
+) -> tuple[str, bytes, bytes, str]:
+    status, stdout, stderr, error, _ = query_agy_models_with_meta(
+        command,
+        timeout=timeout,
+        cwd=cwd,
+        use_cache=use_cache,
+        force_refresh=force_refresh,
+        ttl_seconds=ttl_seconds,
+    )
+    return status, stdout, stderr, error
 
 
 def _agy_models_cache_path() -> Path:

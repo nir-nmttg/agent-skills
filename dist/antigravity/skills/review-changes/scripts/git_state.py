@@ -112,30 +112,176 @@ def snapshot(repo, *, literal=False, allow_unmerged=False, exclude=()):
         return staged, working
 
 
-def diff(repo, before, after, *paths):
-    return git(repo, "--literal-pathspecs", "diff", "--binary", "--unified=3", "--no-ext-diff", "--no-textconv",
-               "--src-prefix=a/", "--dst-prefix=b/", before, after, "--", *paths)
+def diff(repo, before, after, *paths, no_renames=False, no_quotepath=False):
+    args = []
+    if no_quotepath:
+        args.extend(("-c", "core.quotepath=false"))
+    args.extend(("--literal-pathspecs", "diff", "--no-color", "--binary", "--unified=3", "--no-ext-diff", "--no-textconv"))
+    if no_renames:
+        args.append("--no-renames")
+    args.extend(("--src-prefix=a/", "--dst-prefix=b/", before, after, "--", *paths))
+    return git(repo, *args)
+
+
+def diff_numstat(repo, before, after, *paths, no_renames=False, no_quotepath=False):
+    args = []
+    if no_quotepath:
+        args.extend(("-c", "core.quotepath=false"))
+    args.extend(("--literal-pathspecs", "diff", "--no-color", "--no-ext-diff", "--no-textconv"))
+    if no_renames:
+        args.append("--no-renames")
+    args.extend(("--numstat", "-z", before, after, "--", *paths))
+    raw = git(repo, *args)
+    result = {}
+    for record in raw.split(b"\0"):
+        if not record:
+            continue
+        parts = record.split(b"\t", 2)
+        if len(parts) != 3:
+            continue
+        added = parts[0].decode("ascii", errors="replace")
+        deleted = parts[1].decode("ascii", errors="replace")
+        result[os.fsdecode(parts[2])] = (added, deleted)
+    return result
+
+
+def check_attr_for_tree(repo, tree, attr, paths):
+    """固定ツリー上の .gitattributes を使って指定属性を一括評価する。"""
+    if not paths:
+        return {}
+    filters = disable_filters(repo)
+    with TemporaryDirectory(prefix="agent-skills-attr-") as temp:
+        index = Path(temp) / "index"
+        git(repo, *filters, "read-tree", tree, index=index)
+        stdin_data = b"".join(os.fsencode(p) + b"\0" for p in paths)
+        raw = git(
+            repo,
+            "check-attr",
+            "--cached",
+            "--stdin",
+            "-z",
+            attr,
+            "--",
+            index=index,
+            input=stdin_data,
+        )
+    parts = raw.split(b"\0")
+    result = {}
+    i = 0
+    while i + 2 < len(parts):
+        rel = os.fsdecode(parts[i])
+        val = os.fsdecode(parts[i + 2])
+        result[rel] = val
+        i += 3
+    return result
+
+
+_BATCH_PATH_CHUNK = 200
+_CAT_FILE_BATCH_MAX_BYTES = 64 * 1024 * 1024
+
+
+def _cat_file_batch_blobs(repo, oids):
+    """OID リストを git cat-file --batch 1 プロセスで一括取得する。"""
+    if not oids:
+        return {}
+    stdin_data = "".join(f"{oid}\n" for oid in oids).encode("ascii")
+    raw = git(repo, "cat-file", "--batch", input=stdin_data)
+    blobs = {}
+    pos = 0
+    length = len(raw)
+    for oid in oids:
+        nl = raw.find(b"\n", pos)
+        if nl < 0:
+            break
+        header = raw[pos:nl].decode("ascii", errors="replace")
+        pos = nl + 1
+        tokens = header.split()
+        if len(tokens) == 2 and tokens[1] == "missing":
+            continue
+        if len(tokens) < 3:
+            break
+        try:
+            size = int(tokens[2])
+        except ValueError:
+            break
+        data = raw[pos:pos + size]
+        pos += size
+        if pos < length and raw[pos:pos + 1] == b"\n":
+            pos += 1
+        blobs[oid] = data
+    return blobs
+
+
+def tree_texts(repo, tree, paths, *, max_bytes=512_000):
+    """複数パスを ls-tree と cat-file --batch で一括取得し、(テキスト辞書, 実在パス集合) を返す。"""
+    deduped = list(dict.fromkeys(paths))
+    if not deduped:
+        return {}, set()
+    wanted = set(deduped)
+    existing = set()
+    eligible = []
+    for start in range(0, len(deduped), _BATCH_PATH_CHUNK):
+        chunk = deduped[start:start + _BATCH_PATH_CHUNK]
+        raw = git(repo, "--literal-pathspecs", "ls-tree", "-l", "-z", tree, "--", *chunk)
+        for entry in raw.split(b"\0"):
+            if not entry or b"\t" not in entry:
+                continue
+            meta_raw, path_raw = entry.split(b"\t", 1)
+            rel = os.fsdecode(path_raw)
+            if rel not in wanted:
+                continue
+            existing.add(rel)
+            try:
+                mode, kind, oid_raw, size_raw = meta_raw.split()
+                size = int(size_raw)
+            except ValueError:
+                continue
+            if mode not in (b"100644", b"100755") or kind != b"blob" or size > max_bytes:
+                continue
+            eligible.append((rel, oid_raw.decode("ascii"), size))
+
+    if not eligible:
+        return {}, existing
+
+    # 重複 OID を排除しつつ、バッチごとにデコード・バイナリ除外して生バイトを即破棄する
+    oid_to_rels = {}
+    unique_oid_sizes = {}
+    for rel, oid, size in eligible:
+        oid_to_rels.setdefault(oid, []).append(rel)
+        if oid not in unique_oid_sizes:
+            unique_oid_sizes[oid] = size
+    texts = {}
+
+    def _consume_batch(oids):
+        blobs = _cat_file_batch_blobs(repo, oids)
+        for oid, data in blobs.items():
+            if data is None or len(data) > max_bytes or b"\0" in data:
+                continue
+            try:
+                decoded = data.decode("utf-8")
+            except UnicodeDecodeError:
+                continue
+            for rel in oid_to_rels.get(oid, ()):
+                texts[rel] = decoded
+
+    batch_oids = []
+    batch_bytes = 0
+    for oid, size in unique_oid_sizes.items():
+        if batch_oids and batch_bytes + size > _CAT_FILE_BATCH_MAX_BYTES:
+            _consume_batch(batch_oids)
+            batch_oids = []
+            batch_bytes = 0
+        batch_oids.append(oid)
+        batch_bytes += size
+    if batch_oids:
+        _consume_batch(batch_oids)
+
+    return texts, existing
 
 
 def tree_text(repo, tree, relative, *, max_bytes=512_000):
-    entries = git(repo, "--literal-pathspecs", "ls-tree", "-l", "-z", tree, "--", relative).split(b"\0")
-    exact = [entry for entry in entries if entry and entry.rsplit(b"\t", 1)[-1] == os.fsencode(relative)]
-    if not exact:
-        return None
-    try:
-        mode, kind, oid, size_raw = exact[0].split(b"\t", 1)[0].split()
-        size = int(size_raw)
-    except ValueError:
-        return None
-    if mode not in (b"100644", b"100755") or kind != b"blob" or size > max_bytes:
-        return None
-    data = git(repo, "cat-file", "blob", oid.decode("ascii"))
-    if len(data) > max_bytes or b"\0" in data:
-        return None
-    try:
-        return data.decode("utf-8")
-    except UnicodeDecodeError:
-        return None
+    texts, _ = tree_texts(repo, tree, [relative], max_bytes=max_bytes)
+    return texts.get(relative)
 
 
 def repo_instructions(repo, *, tree=None, paths=(), max_bytes=512_000):
@@ -144,13 +290,12 @@ def repo_instructions(repo, *, tree=None, paths=(), max_bytes=512_000):
     for path in paths:
         for directory in Path(path).parents:
             names.add((directory / "AGENTS.md").as_posix())
+    sorted_names = sorted(names)
+    if tree:
+        texts, _ = tree_texts(repo, tree, sorted_names, max_bytes=max_bytes)
+        return {rel: texts[rel] for rel in sorted_names if rel in texts}
     collected = {}
-    for relative in sorted(names):
-        if tree:
-            content = tree_text(repo, tree, relative, max_bytes=max_bytes)
-            if content is not None:
-                collected[relative] = content
-            continue
+    for relative in sorted_names:
         candidate = repo / relative
         if not candidate.is_file():
             continue

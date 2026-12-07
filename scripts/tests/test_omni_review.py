@@ -23,8 +23,14 @@ class OmniSetup(unittest.TestCase):
         self.bin.mkdir()
         self.work = self.root / "work"
         self.work.mkdir()
-        self.env = {**os.environ, "XDG_CONFIG_HOME": str(self.root / "config"),
-                    "HOME": str(self.home), "PATH": str(self.bin), "CODEX_THREAD_ID": ""}
+        self.env = {
+            **os.environ,
+            "XDG_CONFIG_HOME": str(self.root / "config"),
+            "XDG_CACHE_HOME": str(self.root / "cache"),
+            "HOME": str(self.home),
+            "PATH": str(self.bin),
+            "CODEX_THREAD_ID": "",
+        }
 
     def cli(self, product, script, *args, ok=True):
         entry = ROOT / "dist" / product / "skills" / NAME / "scripts" / script

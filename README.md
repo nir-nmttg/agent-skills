@@ -178,7 +178,7 @@ bash scripts/update-skills.sh --claude   # または --codex / --antigravity
 | Astra・Sol・Luna を指定できるサブエージェント | Codex の通常レビュー（設計 Astra・差分 Sol）と探索・実装・確認の委任 |
 | Google AI Ultra の個人アカウントでログイン済みの [`agy`](https://antigravity.google/docs/getting-started)（v1.5.24 で現行動作確認） | Antigravity の Carbon・Neon レビュー |
 | Fable・Opus を利用できる Claude Code | Claude Code の通常レビュー（設計 Fable・差分 Opus） |
-| `jq`・`perl`・Python 3 | Claude Code の Haiku への実装委任（`perl` は macOS 標準同梱） |
+| `perl`・Python 3 | Claude Code の Haiku への実装委任（`perl` は macOS 標準同梱） |
 | Git・Python 3.9 以降（macOS は Homebrew 版 `git` 推奨） | 3 製品のレビュー、実装・確認の委任、一括整備 |
 
 #### スキル固有の前提
@@ -221,7 +221,7 @@ Antigravity・Codex ではホスト実行スクリプトを専用 CLI `agent-ski
 
 | サブコマンド | 主な副作用・外部起動 | 常時許可の目安 |
 | --- | --- | --- |
-| `agent-skills review` | `artifacts/review-*/` 記録、`run` 時に外部 CLI（`agy`・`codex`・`claude`）を起動 | 推奨 |
+| `agent-skills review` | `artifacts/review-*/` 記録、`run` / `exec` 時に外部 CLI（`agy`・`codex`・`claude`）を起動（`exec --prepare-only` で事前確認可） | 推奨 |
 | `agent-skills configure-reviews` | レビュー設定 JSON の読取・保存・復帰、外部 CLI のログイン・疎通確認 | 推奨 |
 | `agent-skills worktree` | `artifacts/delegate-implementation/` 配下の worktree 操作（Codex 専用） | 推奨 |
 | `agent-skills check-skills` | 読み取り専用の導入・リンク・CLI 診断 | 推奨 |

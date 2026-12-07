@@ -13,15 +13,26 @@ from _helpers import REPO_ROOT as ROOT, run_cmd as run
 
 
 class Distribution(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        cls._template_temp = TemporaryDirectory(prefix="agent-skills-dist-tpl-")
+        cls._template_repo = Path(cls._template_temp.name).resolve() / "skill sources"
+        ignore = shutil.ignore_patterns("__pycache__", "*.pyc")
+        for directory in ("skills", "targets", "scripts", "references", "rules"):
+            shutil.copytree(ROOT / directory, cls._template_repo / directory, ignore=ignore)
+        shutil.copy2(ROOT / ".agent-skills-root", cls._template_repo)
+        run(sys.executable, "-B", cls._template_repo / "scripts/build-skills.py", "--write")
+
+    @classmethod
+    def tearDownClass(cls):
+        cls._template_temp.cleanup()
+
     def setUp(self):
         self.temp = TemporaryDirectory(prefix="agent-skills-test-")
         self.addCleanup(self.temp.cleanup)
         self.workspace = Path(self.temp.name).resolve()
         self.repo = self.workspace / "skill sources"
-        for directory in ("skills", "targets", "scripts", "references", "rules"):
-            shutil.copytree(ROOT / directory, self.repo / directory)
-        shutil.copy2(ROOT / ".agent-skills-root", self.repo)
-        self.build("--write")
+        shutil.copytree(self._template_repo, self.repo, symlinks=True)
         self.dist = self.repo / "dist"
 
     def build(self, *args, check=True):
