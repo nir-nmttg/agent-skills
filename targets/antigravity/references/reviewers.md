@@ -3,10 +3,10 @@
 | 用途 | 未設定時 | 追加できる担当と経路 |
 | --- | --- | --- |
 | 設計 | Carbon（`agy` CLI） | Fable（Claude Code CLI）、Astra（Codex CLI） |
-| 実装・設計適合 | Carbon（`agy` CLI） | Opus（Claude Code CLI）、Astra（Codex CLI） |
+| 実装・設計適合 | Neon（`agy` CLI） | Opus（Claude Code CLI）、Sol（Codex CLI） |
 
 全担当に Root の推論レベルを `--effort` で渡す。Gemini 以外が Root の場合は記録のため `--root-model <Rootのモデル名>` も渡す。
 
-Root の推論レベルを共通の内部ティア（`T1`〜`T6`：`low`→`T1`・`medium`→`T2`・`high`→`T3`・`xhigh`→`T4`・`max`→`T5`・`ultra`→`T6`、Gemini 4 に `max`/`ultra` は未提供）へ変換し、内部対応表（`scripts/review_providers.py`）を通じて各担当のモデルと推論レベルを決める（Carbon は `T1`=`low`・`T2`/`T3`=`medium`・`T4`〜`T6`=`high`、Fable・Opus は `T1`=`low`・`T2`=`medium`・`T3`=`high`・`T4`=`xhigh`・`T5`/`T6`=`max`〔`ultra` は `max` へ丸め〕、Astra は `T1`=`low`・`T2`=`medium`・`T3`=`high`・`T4`=`xhigh`・`T5`=`max`・`T6`=`ultra`）。Carbon は `agy models` の既知モデル順位に対して実在確認し、中間欠損時は品質優先で上位モデルへ丸め、上位もなければ次点へフォールバックする。
+Root の推論レベルを共通の内部ティア（`T1`〜`T6`：`low`→`T1`・`medium`→`T2`・`high`→`T3`・`xhigh`→`T4`・`max`→`T5`・`ultra`→`T6`、Gemini 4 に `max`/`ultra` は未提供）へ変換し、内部対応表（`scripts/review_providers.py`）を通じて各担当のモデルと推論レベルを決める（Carbon は `T1`=`low`・`T2`/`T3`=`medium`・`T4`〜`T6`=`high`、Neon は `T1`=`low`・`T2`=`medium`・`T3`=`high`・`T4`〜`T6`=`xhigh`、Fable・Opus は `T1`=`low`・`T2`=`medium`・`T3`=`high`・`T4`=`xhigh`・`T5`/`T6`=`max`〔`ultra` は `max` へ丸め〕、Astra・Sol は `T1`=`low`・`T2`=`medium`・`T3`=`high`・`T4`=`xhigh`・`T5`=`max`・`T6`=`ultra`）。Carbon・Neon は `agy models` の既知モデル順位に対して実在確認し、中間欠損時は品質優先で上位モデルへ丸め、上位もなければ次点へフォールバックする。
 
 外部 CLI の実行タイムアウトは内部ティアに応じて全担当一律で決まる（`T1` 5 分 / `T2` 10 分 / `T3` 15 分 / `T4` 20 分 / `T5`・`T6` 30 分。延長が必要な場合は `--timeout <秒>` で上書きできる）。要求値・Root 系統（`root_family`）・内部ティア（`effort_tier`）・適用値（`effective_effort`）は `status.json` に記録する。組み合わせの確認・変更は `/configure-reviews` で行う。

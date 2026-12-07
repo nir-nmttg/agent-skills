@@ -20,7 +20,7 @@ allowed-tools: "Bash(python3 -I -S -B *configure-reviews/scripts/omni_review.py*
     - **実行エラーの担当**（`failed`：理由を添える）
   - ログインは強制せず、エージェントからログインコマンドを自動実行しない。ユーザーがログインして追加したい場合は、ユーザーにログインを完了してもらってから接続確認コマンドまたは `auto` を再実行する。
   - 手動選択で新しく加える担当は応答を確認できた候補から選び、設計用・差分用を各 1 人以上にする。保存済みの担当が一時的に応答しない場合は、維持する選択肢も示す。
-  - 選択が決まったら `save` で両方を保存する（設計用と差分用で候補が異なる担当〔Fable・Opus 等〕を含む場合は `--plan` と `--diff` を併用し、`--team` は両フェーズ共通の担当のみ指定する。次回の `link-skills.sh` / `update-skills.sh` 実行時にはログイン済み CLI に合わせて上書き更新される旨を添える）。設定を読み込めない場合は、診断に沿って `auto`・`save` による再設定または `reset` を案内する。
+  - 選択が決まったら `save` で両方を保存する（設計用と差分用で担当が異なるため `--plan` と `--diff` を併用して指定する。次回の `link-skills.sh` / `update-skills.sh` 実行時にはログイン済み CLI に合わせて上書き更新される旨を添える）。設定を読み込めない場合は、診断に沿って `auto`・`save` による再設定または `reset` を案内する。
 
 ## Claude Code での実行
 
@@ -28,7 +28,6 @@ allowed-tools: "Bash(python3 -I -S -B *configure-reviews/scripts/omni_review.py*
 python3 -I -S -B "${CLAUDE_SKILL_DIR}/scripts/omni_review.py" show --product claude-code
 python3 -I -S -B "${CLAUDE_SKILL_DIR}/scripts/omni_review.py" auto --product claude-code
 python3 -I -S -B "${CLAUDE_SKILL_DIR}/scripts/omni_review.py" probe --product claude-code --effort "${CLAUDE_EFFORT:-high}"
-python3 -I -S -B "${CLAUDE_SKILL_DIR}/scripts/omni_review.py" save --product claude-code --team <担当名...>
 python3 -I -S -B "${CLAUDE_SKILL_DIR}/scripts/omni_review.py" save --product claude-code --plan <設計担当名...> --diff <差分担当名...>
 python3 -I -S -B "${CLAUDE_SKILL_DIR}/scripts/omni_review.py" reset --product claude-code
 ```

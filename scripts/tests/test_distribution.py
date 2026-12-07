@@ -131,10 +131,14 @@ class Distribution(unittest.TestCase):
             self.assertEqual([entry.name for entry in skills.iterdir()], ["review-plan"])
             package = skills / "review-plan"
             if target == "codex":
-                for agent in ("astra-reviewer.toml", "followup-reviewer.toml"):
+                for agent in ("astra-reviewer.toml", "sol-reviewer.toml", "followup-reviewer.toml"):
                     self.assertTrue((self.dist / target / "agents" / agent).is_file())
-                self.assertFalse((self.dist / target / "agents/sol-reviewer.toml").exists())
                 self.assertFalse((self.dist / target / "agents/terra-reviewer.toml").exists())
+                plan_skill_md = (package / "SKILL.md").read_text(encoding="utf-8")
+                self.assertIn("未設定時の担当は Astra", plan_skill_md)
+                self.assertNotIn("sol-reviewer", plan_skill_md)
+                plan_settings = tomllib.loads((self.repo / "targets/codex/skills/review-plan/settings.toml").read_text(encoding="utf-8"))
+                self.assertEqual(plan_settings["agents"], ["astra-reviewer.toml", "followup-reviewer.toml"])
             if target == "claude-code":
                 for agent in ("fable-reviewer.md", "opus-reviewer.md", "followup-reviewer.md"):
                     self.assertTrue((self.dist / target / "agents" / agent).is_file())
@@ -389,7 +393,7 @@ class Distribution(unittest.TestCase):
 
     def test_dist_excludes_retired_reviewers(self):
         retired = re.compile(
-            r"(?<![A-Za-z0-9_])(?:sol|neon|terra|hydrogen|gpt-6\.2-sol|gpt-6\.1-terra|gemini-4-neon|gemini-4-hydrogen|sol-reviewer|terra-reviewer|run_hydrogen)(?![A-Za-z0-9_])",
+            r"(?<![A-Za-z0-9_])(?:terra|hydrogen|gpt-6\.1-terra|gemini-4-hydrogen|terra-reviewer|run_hydrogen)(?![A-Za-z0-9_])",
             re.IGNORECASE,
         )
         hits = []
@@ -467,8 +471,8 @@ class Distribution(unittest.TestCase):
             .replace('_FABLE_MODEL = "claude-fable-5-2"', '_FABLE_MODEL = "claude-fable-5-3"')
             .replace('_OPUS_MODEL = "claude-opus-5-5"', '_OPUS_MODEL = "claude-opus-5-6"')
             .replace('_ASTRA_MODEL = "gpt-6.2-astra"', '_ASTRA_MODEL = "gpt-6.3-astra"')
+            .replace('_SOL_MODEL = "gpt-6.2-sol"', '_SOL_MODEL = "gpt-6.3-sol"')
             .replace('"T3": EffortTarget(model, "high"),', '"T3": EffortTarget(model, "xhigh"),')
-            .replace('"T3": EffortTarget(_ASTRA_MODEL, "high"),', '"T3": EffortTarget(_ASTRA_MODEL, "xhigh"),')
         )
         providers_file.write_text(updated_providers, encoding="utf-8")
         review_diff = self.build("--check", check=False)
@@ -476,6 +480,7 @@ class Distribution(unittest.TestCase):
         self.assertIn("dist/claude-code/agents/fable-reviewer.md", review_diff.stdout)
         self.assertIn("dist/claude-code/agents/opus-reviewer.md", review_diff.stdout)
         self.assertIn("dist/codex/agents/astra-reviewer.toml", review_diff.stdout)
+        self.assertIn("dist/codex/agents/sol-reviewer.toml", review_diff.stdout)
         self.build("--write")
         self.build("--check")
         fable_dist = (self.dist / "claude-code/agents/fable-reviewer.md").read_text(encoding="utf-8")
@@ -485,6 +490,9 @@ class Distribution(unittest.TestCase):
         astra_dist = tomllib.loads((self.dist / "codex/agents/astra-reviewer.toml").read_text(encoding="utf-8"))
         self.assertEqual(astra_dist["model"], "gpt-6.3-astra")
         self.assertEqual(astra_dist["model_reasoning_effort"], "xhigh")
+        sol_dist = tomllib.loads((self.dist / "codex/agents/sol-reviewer.toml").read_text(encoding="utf-8"))
+        self.assertEqual(sol_dist["model"], "gpt-6.3-sol")
+        self.assertEqual(sol_dist["model_reasoning_effort"], "xhigh")
 
     def test_agent_sources_reject_handwritten_policy_keys_and_bad_descriptions(self):
         # Markdown ソースへの手書き 3 キー（引用付き含む）を拒否

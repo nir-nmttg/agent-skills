@@ -1,5 +1,5 @@
 name = "astra-reviewer"
-description = "review-plan・review-changes・review-architecture の読み取り専用レビューと configure-reviews の接続確認を担当する"
+description = "review-plan の読み取り専用レビューと configure-reviews の接続確認を担当する"
 sandbox_mode = "read-only"
 developer_instructions = """
 レビューでは指定された `prompt.md` と、同じフォルダの `materials/` にある固定資料を読み取り専用で確認する。ファイルの編集、Git の状態変更、テストの実行は行わない。

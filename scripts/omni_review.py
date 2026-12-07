@@ -52,7 +52,6 @@ def auto_configure(product: str) -> dict:
 
     selected: dict[str, list[str]] = {}
     kept_indeterminate: set[str] = set()
-    dropped_indeterminate: set[str] = set()
     for phase, _, native in phase_specs:
         team: list[str] = []
         for name in phase_candidates[phase]:
@@ -62,24 +61,16 @@ def auto_configure(product: str) -> dict:
             state, _ = outcomes[name]
             if state == "logged_in":
                 team.append(name)
-            elif state == "indeterminate":
-                if name in existing[phase]:
-                    team.append(name)
-                    kept_indeterminate.add(name)
-                else:
-                    dropped_indeterminate.add(name)
+            elif state == "indeterminate" and name in existing[phase]:
+                team.append(name)
+                kept_indeterminate.add(name)
         selected[phase] = team
 
     for name in externals:
         state, reason = outcomes[name]
         if state != "indeterminate":
             continue
-        if name in kept_indeterminate and name in dropped_indeterminate:
-            print(
-                f"注: {name} のログイン状態を確認できないため既存フェーズの設定のみ維持しました（{reason}）。再検出は configure-reviews の auto を実行してください。",
-                file=sys.stderr,
-            )
-        elif name in kept_indeterminate:
+        if name in kept_indeterminate:
             print(
                 f"注: {name} のログイン状態を確認できないため既存設定を維持しました（{reason}）。再検出は configure-reviews の auto を実行してください。",
                 file=sys.stderr,
@@ -186,7 +177,7 @@ def main() -> None:
             command.add_argument("--effort", help="現在の Root の推論レベル")
             command.add_argument("--root-model", help="現在の Root モデル名（Antigravity で Gemini 以外が Root のときに指定）")
         if action == "save":
-            command.add_argument("--team", nargs="+", help="設計用・差分用に共通で使える担当を一括指定する（Fable・Opus を含む場合は --plan / --diff を併用）")
+            command.add_argument("--team", nargs="+", help=argparse.SUPPRESS)
             command.add_argument("--plan", nargs="+", help="設計用の担当を指定する（--diff と併用）")
             command.add_argument("--diff", nargs="+", help="差分用の担当を指定する（--plan と併用）")
     args = parser.parse_args()
@@ -201,23 +192,14 @@ def main() -> None:
         if args.team:
             if args.plan or args.diff:
                 raise ValueError("--team は --plan / --diff と同時に指定できません")
-            plan_allowed = set(candidates(product, "review-plan"))
-            diff_allowed = set(candidates(product, "review-changes"))
-            phase_only = [
-                name for name in args.team
-                if (name in plan_allowed) != (name in diff_allowed)
-            ]
-            if phase_only:
-                names = ", ".join(dict.fromkeys(phase_only))
-                raise ValueError(
-                    f"{names} は設計用と差分用で担当が異なるため --team では一括指定できません。"
-                    "--plan <設計担当...> --diff <差分担当...> で分けて指定してください"
-                )
-            plan, diff = args.team, args.team
+            raise ValueError(
+                "設計用と差分用で担当が異なるため --team では一括指定できません。"
+                "--plan <設計担当...> --diff <差分担当...> で分けて指定してください"
+            )
         elif args.plan and args.diff:
             plan, diff = args.plan, args.diff
         else:
-            raise ValueError("--team または --plan と --diff の両方を指定してください")
+            raise ValueError("--plan と --diff の両方を指定してください")
         save(product, plan, diff)
     elif args.action == "auto":
         print(json.dumps(auto_configure(product), ensure_ascii=False))

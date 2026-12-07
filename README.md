@@ -17,7 +17,7 @@ flowchart TD
         会話全体を通して、report-in-japanese による進捗・質問・報告が随時働く。
         調査・設計では、広い探索を委任して Root が計画を作成し、review-plan で Fable・Astra・Carbon が同じ入力を並列レビューして Root が突合・判断する。
         実装・検証では、条件に合う編集とテストを各製品のサブエージェントへ委任する。
-        品質ゲートでは、構造変更があれば review-architecture で Opus・Astra・Carbon が並列レビューして Root が突合・判断し、Web UI 変更があれば verify-web-ui を通し、完了報告・コミット前に review-changes で Opus・Astra・Carbon が並列レビューして Root が突合・判断する。
+        品質ゲートでは、構造変更があれば review-architecture で Opus・Sol・Neon が並列レビューして Root が突合・判断し、Web UI 変更があれば verify-web-ui を通し、完了報告・コミット前に review-changes で Opus・Sol・Neon が並列レビューして Root が突合・判断する。
         すべて通過したら依頼に応じてコミット・PR を作成し、report-in-japanese で完了報告する。
     }
 
@@ -56,15 +56,15 @@ flowchart TD
     subgraph Phase3["③ 品質ゲート（該当するものをすべて実行）"]
         subgraph ArchReview["設計適合レビュー: review-architecture（構造変更 / 並列実行）"]
             AR1["Opus（Claude）"]
-            AR2["Astra（GPT）"]
-            AR3["Carbon（Gemini）"]
+            AR2["Sol（GPT）"]
+            AR3["Neon（Gemini）"]
         end
         ArchJudge{"Root が指摘を突合・判断"}
         GateUI{"画面確認: verify-web-ui（Web UI 変更）"}
         subgraph DiffReview["差分レビュー: review-changes（意味が変わる差分 / 並列実行）"]
             DR1["Opus（Claude）"]
-            DR2["Astra（GPT）"]
-            DR3["Carbon（Gemini）"]
+            DR2["Sol（GPT）"]
+            DR3["Neon（Gemini）"]
         end
         DiffJudge{"Root が指摘を突合・判断"}
         AR1 --> ArchJudge
@@ -105,27 +105,27 @@ flowchart TD
 | 設計・判断・進行（Root） | セッション選択モデル | セッション選択モデル | セッション選択モデル |
 | 探索・編集・確認の委任 | Haiku（`max`） | Luna（`max`） | カスタムサブエージェント（探索・確認 `flash` / 実装 `pro`） |
 | 設計レビュー（既定） | Fable | Astra | Carbon |
-| 実装・設計適合レビュー（既定） | Opus | Astra | Carbon |
+| 実装・設計適合レビュー（既定） | Opus | Sol | Neon |
 
 | レビュー方針 | 構成 | 設定・変更 |
 | --- | --- | --- |
 | **複数モデル並列（自動・推奨）** | ログイン済み外部 CLI（Claude・Codex・`agy`）を並列起動して同じ入力を独立レビュー | 導入・更新時に `${XDG_CONFIG_HOME:-~/.config}/agent-skills/reviews/<製品>.json` へ自動保存。手動調整・再検出・単体復帰は `configure-reviews` |
-| **自製品完結** | 各製品の既定モデル 1 体のみで完結（Claude Code は設計 Fable・差分 Opus） | 外部 CLI 未ログイン時の既定。単体へ戻す場合は `configure-reviews` の `reset` |
+| **自製品完結** | 上の表のとおり設計用・差分用それぞれの既定 1 体のみで完結 | 外部 CLI 未ログイン時の既定。単体へ戻す場合は `configure-reviews` の `reset` |
 
 <details>
 <summary>推論レベルとタイムアウトの決まり方</summary>
 
-レビューの推論レベルは、Root の推論レベルを全系統共通で内部ティア（`T1`〜`T6`）へ変換したうえで [scripts/review_providers.py](scripts/review_providers.py) の対応表から各担当ごとに決める（対応表の上限を超える場合は上限へ丸め、Carbon は `agy models` 欠損時に利用可能な既知モデルがあれば上位優先で代替する）。\
+レビューの推論レベルは、Root の推論レベルを全系統共通で内部ティア（`T1`〜`T6`）へ変換したうえで [scripts/review_providers.py](scripts/review_providers.py) の対応表から各担当ごとに決める（対応表の上限を超える場合は上限へ丸め、Carbon・Neon は `agy models` 欠損時に利用可能な既知モデルがあれば上位優先で代替する）。\
 外部 CLI のタイムアウトは内部ティアごとに一律とする（Gemini Root 列の `—` は Gemini 4 での未提供を表す）。
 
-| 内部ティア | Codex・Claude Root | Gemini Root | Carbon | Fable・Opus | Astra | 外部 CLI タイムアウト |
-| :---: | :---: | :---: | :---: | :---: | :---: | :---: |
-| `T1` | `low` | `low` | `low` | `low` | `low` | 5 分 |
-| `T2` | `medium` | `medium` | `medium` | `medium` | `medium` | 10 分 |
-| `T3` | `high` | `high` | `medium` | `high` | `high` | 15 分 |
-| `T4` | `xhigh` | `xhigh` | `high` | `xhigh` | `xhigh` | 20 分 |
-| `T5` | `max` | — | `high` | `max` | `max` | 30 分 |
-| `T6` | `ultra` | — | `high` | `max` | `ultra` | 30 分 |
+| 内部ティア | Codex・Claude Root | Gemini Root | Carbon | Neon | Fable・Opus | Astra・Sol | 外部 CLI タイムアウト |
+| :---: | :---: | :---: | :---: | :---: | :---: | :---: | :---: |
+| `T1` | `low` | `low` | `low` | `low` | `low` | `low` | 5 分 |
+| `T2` | `medium` | `medium` | `medium` | `medium` | `medium` | `medium` | 10 分 |
+| `T3` | `high` | `high` | `medium` | `high` | `high` | `high` | 15 分 |
+| `T4` | `xhigh` | `xhigh` | `high` | `xhigh` | `xhigh` | `xhigh` | 20 分 |
+| `T5` | `max` | — | `high` | `xhigh` | `max` | `max` | 30 分 |
+| `T6` | `ultra` | — | `high` | `xhigh` | `max` | `ultra` | 30 分 |
 
 委任サブエージェントおよび再レビュー（`followup-reviewer`）の方針は [targets/agent-policies.toml](targets/agent-policies.toml) を正とする。
 
@@ -175,8 +175,8 @@ bash scripts/update-skills.sh --claude   # または --codex / --antigravity
 
 | 前提 | 使う場面 |
 | --- | --- |
-| Astra・Luna を指定できるサブエージェント | Codex の通常レビューと探索・実装・確認の委任 |
-| Google AI Ultra の個人アカウントでログイン済みの [`agy`](https://antigravity.google/docs/getting-started)（v1.5.24 で現行動作確認） | Antigravity の Carbon レビュー |
+| Astra・Sol・Luna を指定できるサブエージェント | Codex の通常レビュー（設計 Astra・差分 Sol）と探索・実装・確認の委任 |
+| Google AI Ultra の個人アカウントでログイン済みの [`agy`](https://antigravity.google/docs/getting-started)（v1.5.24 で現行動作確認） | Antigravity の Carbon・Neon レビュー |
 | Fable・Opus を利用できる Claude Code | Claude Code の通常レビュー（設計 Fable・差分 Opus） |
 | `jq`・`perl`・Python 3 | Claude Code の Haiku への実装委任（`perl` は macOS 標準同梱） |
 | Git・Python 3.9 以降（macOS は Homebrew 版 `git` 推奨） | 3 製品のレビュー、実装・確認の委任、一括整備 |

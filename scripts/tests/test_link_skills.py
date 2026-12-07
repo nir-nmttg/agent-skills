@@ -779,7 +779,7 @@ class ProductLinkTests(unittest.TestCase):
         (fake_bin / "claude").chmod(0o755)
         (fake_bin / "codex").write_text("#!/bin/sh\n[ \"$1\" = login ] && [ \"$2\" = status ]\n", encoding="utf-8")
         (fake_bin / "codex").chmod(0o755)
-        (fake_bin / "agy").write_text("#!/bin/sh\nif [ \"$1\" = models ]; then echo gemini-4-carbon-high; exit 0; fi\nexit 1\n", encoding="utf-8")
+        (fake_bin / "agy").write_text("#!/bin/sh\nif [ \"$1\" = models ]; then printf 'gemini-4-carbon-high\\ngemini-4-neon-high\\n'; exit 0; fi\nexit 1\n", encoding="utf-8")
         (fake_bin / "agy").chmod(0o755)
         path_override = {
             "PATH": str(fake_bin) + os.pathsep + os.environ.get("PATH", ""),
@@ -790,21 +790,21 @@ class ProductLinkTests(unittest.TestCase):
         res_claude = self.run_linker("--claude", overrides=path_override)
         self.assertEqual(res_claude.returncode, 0, res_claude.stderr)
         self.assertIn("[reviews] claude-code", res_claude.stdout)
-        self.assertIn("configured  plan: fable・astra・carbon / diff: opus・astra・carbon", res_claude.stdout)
+        self.assertIn("configured  plan: fable・astra・carbon / diff: opus・sol・neon", res_claude.stdout)
         claude_cfg = self.home / ".config/agent-skills/reviews/claude-code.json"
         self.assertEqual(json.loads(claude_cfg.read_text(encoding="utf-8")),
-                         {"version": 1, "plan": ["fable", "astra", "carbon"], "diff": ["opus", "astra", "carbon"]})
+                         {"version": 1, "plan": ["fable", "astra", "carbon"], "diff": ["opus", "sol", "neon"]})
 
-        # 2) 廃止担当入りの旧設定も再リンク時に上書き復旧される
+        # 2) 廃止担当・旧差分担当入りの旧設定も再リンク時に上書き復旧される
         codex_cfg = self.home / ".config/agent-skills/reviews/codex.json"
         codex_cfg.parent.mkdir(parents=True, exist_ok=True)
-        codex_cfg.write_text(json.dumps({"version": 1, "plan": ["astra", "opus"], "diff": ["terra"]}), encoding="utf-8")
+        codex_cfg.write_text(json.dumps({"version": 1, "plan": ["astra", "opus"], "diff": ["astra", "carbon"]}), encoding="utf-8")
         (fake_bin / "agy").write_text("#!/bin/sh\nif [ \"$1\" = models ]; then echo other-model; exit 0; fi\nexit 1\n", encoding="utf-8")
         (fake_bin / "agy").chmod(0o755)
         res_codex = self.run_linker("--codex", overrides=path_override)
         self.assertEqual(res_codex.returncode, 0, res_codex.stderr)
         self.assertEqual(json.loads(codex_cfg.read_text(encoding="utf-8")),
-                         {"version": 1, "plan": ["astra", "fable"], "diff": ["astra", "opus"]})
+                         {"version": 1, "plan": ["astra", "fable"], "diff": ["sol", "opus"]})
 
         # 3) 自動設定が失敗しても警告のみでリンク導入自体は成功する
         providers = self.root / "scripts/review_providers.py"

@@ -24,9 +24,9 @@ def reviewers(product, kind):
     saved = json.loads(os.environ.get("FAKE_REVIEWERS", "{}"))
     if kind in saved:
         return saved[kind]
-    return ["astra"]
+    return ["astra"] if kind == "review-plan" else ["sol"]
 def candidates(product, kind):
-    return ["astra", "fable", "carbon"] if kind == "review-plan" else ["astra", "opus", "carbon"]
+    return ["astra", "fable", "carbon"] if kind == "review-plan" else ["sol", "opus", "neon"]
 '''
 
 
@@ -151,124 +151,124 @@ class CodexReviewRunnerTests(unittest.TestCase):
         return run(PYTHON, "-I", "-S", "-B", self.runner, "record", run_dir, reviewer, *extra,
                    cwd=self.repo, env=env or self.env, check=check, input_text=input_text)
 
-    def test_saved_defaults_are_astra_for_plan_and_diff(self):
+    def test_saved_defaults_are_astra_for_plan_and_sol_for_diff(self):
         plan_dir = self.new_run("review-plan", "default-plan")
         self.assertEqual(plan_dir.parent, self.skills / "artifacts/review-plan/codex")
         self.assertEqual(json.loads((plan_dir / "run.json").read_text(encoding="utf-8"))["reviewers"], ["astra"])
 
         diff_dir = self.prepare_diff("default-diff")
         self.assertEqual(diff_dir.parent, self.skills / "artifacts/review-changes/codex")
-        self.assertEqual(json.loads((diff_dir / "run.json").read_text(encoding="utf-8"))["reviewers"], ["astra"])
+        self.assertEqual(json.loads((diff_dir / "run.json").read_text(encoding="utf-8"))["reviewers"], ["sol"])
 
     def test_native_reviewers_are_rejected_by_run_and_recorded_via_record(self):
-        run_dir = self.prepare_diff("native-only", new_args=("--team", "astra"))
+        run_dir = self.prepare_diff("native-only", new_args=("--team", "sol"))
         rejected = self.review(run_dir, check=False)
         self.assertEqual(rejected.returncode, 2)
         self.assertIn("サブエージェント", rejected.stderr)
 
-        rejected_only = self.review(run_dir, "--only", "astra", check=False)
+        rejected_only = self.review(run_dir, "--only", "sol", check=False)
         self.assertEqual(rejected_only.returncode, 2)
         self.assertIn("record", rejected_only.stderr)
 
-        missing_answer = self.record(run_dir, "astra", check=False)
+        missing_answer = self.record(run_dir, "sol", check=False)
         self.assertEqual(missing_answer.returncode, 2)
 
         # 失敗記録と answer.md 読み込みをサポートし、廃止オプション（--stdin / --answer / prepare --team）を拒否する
-        self.record(run_dir, "astra", "--failed", "--reason", "応答なし", check=False)
+        self.record(run_dir, "sol", "--failed", "--reason", "応答なし", check=False)
         failed = json.loads((run_dir / "status.json").read_text(encoding="utf-8"))
         self.assertEqual(failed["status"], "incomplete")
 
-        (run_dir / "astra").mkdir(exist_ok=True)
-        (run_dir / "astra/answer.md").write_text("native astra review\n", encoding="utf-8")
-        self.record(run_dir, "astra")
+        (run_dir / "sol").mkdir(exist_ok=True)
+        (run_dir / "sol/answer.md").write_text("native sol review\n", encoding="utf-8")
+        self.record(run_dir, "sol")
         status = json.loads((run_dir / "status.json").read_text(encoding="utf-8"))
         self.assertEqual(status["status"], "completed")
         by_name = {row["reviewer"]: row for row in status["results"]}
-        self.assertEqual(by_name["astra"]["provider"], "agent")
-        self.assertEqual(by_name["astra"]["model"], "gpt-6.2-astra")
-        self.assertEqual(by_name["astra"]["root_family"], "codex")
-        self.assertEqual(by_name["astra"]["effort_tier"], "T3")
-        self.assertEqual(by_name["astra"]["effective_effort"], "high")
-        self.assertNotIn("root_model", by_name["astra"])
-        self.assertNotIn("effort", by_name["astra"])
+        self.assertEqual(by_name["sol"]["provider"], "agent")
+        self.assertEqual(by_name["sol"]["model"], "gpt-6.2-sol")
+        self.assertEqual(by_name["sol"]["root_family"], "codex")
+        self.assertEqual(by_name["sol"]["effort_tier"], "T3")
+        self.assertEqual(by_name["sol"]["effective_effort"], "high")
+        self.assertNotIn("root_model", by_name["sol"])
+        self.assertNotIn("effort", by_name["sol"])
 
-        self.record(run_dir, "astra", "--effort", "ultra")
-        ultra_astra = {row["reviewer"]: row for row in json.loads((run_dir / "status.json").read_text(encoding="utf-8"))["results"]}["astra"]
-        self.assertEqual(ultra_astra["effort_tier"], "T6")
-        self.assertEqual(ultra_astra["effective_effort"], "ultra")
+        self.record(run_dir, "sol", "--effort", "ultra")
+        ultra_sol = {row["reviewer"]: row for row in json.loads((run_dir / "status.json").read_text(encoding="utf-8"))["results"]}["sol"]
+        self.assertEqual(ultra_sol["effort_tier"], "T6")
+        self.assertEqual(ultra_sol["effective_effort"], "ultra")
 
-        self.assertEqual(self.record(run_dir, "astra", "--stdin", input_text="x\n", check=False).returncode, 2)
-        self.assertEqual(self.record(run_dir, "astra", "--answer", str(run_dir / "astra/answer.md"), check=False).returncode, 2)
+        self.assertEqual(self.record(run_dir, "sol", "--stdin", input_text="x\n", check=False).returncode, 2)
+        self.assertEqual(self.record(run_dir, "sol", "--answer", str(run_dir / "sol/answer.md"), check=False).returncode, 2)
 
         # prepare --team は廃止されており拒否される
-        fixed_run = self.new_run("review-changes", "fixed-prepare", "--team", "astra")
+        fixed_run = self.new_run("review-changes", "fixed-prepare", "--team", "sol")
         (fixed_run / "requirements.md").write_text("R1: 固定担当\n", encoding="utf-8")
         override = run(PYTHON, "-I", "-S", "-B", self.runner, "prepare", fixed_run, "--cd", self.repo,
                        "--uncommitted", "--team", "opus", cwd=self.repo, env=self.env, check=False)
         self.assertEqual(override.returncode, 2)
 
     def test_mixed_team_merges_external_cli_run_and_native_agent_record(self):
-        self.env["FAKE_REVIEWERS"] = json.dumps({"review-changes": ["astra", "opus", "carbon"]})
+        self.env["FAKE_REVIEWERS"] = json.dumps({"review-changes": ["sol", "opus", "neon"]})
         run_dir = self.prepare_diff("mixed")
-        self.assertEqual(json.loads((run_dir / "run.json").read_text(encoding="utf-8"))["reviewers"], ["astra", "opus", "carbon"])
+        self.assertEqual(json.loads((run_dir / "run.json").read_text(encoding="utf-8"))["reviewers"], ["sol", "opus", "neon"])
 
         # 保存設定が変わっても準備済みチームは固定される。外部担当のみ run で実行する。
-        self.env["FAKE_REVIEWERS"] = json.dumps({"review-changes": ["astra"]})
-        failing = dict(self.env, FAKE_FAIL_REVIEWERS="carbon")
+        self.env["FAKE_REVIEWERS"] = json.dumps({"review-changes": ["sol"]})
+        failing = dict(self.env, FAKE_FAIL_REVIEWERS="neon")
         result = self.review(run_dir, env=failing, check=False)
         self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
         mid = {r["reviewer"]: r["status"] for r in json.loads((run_dir / "status.json").read_text(encoding="utf-8"))["results"]}
-        self.assertEqual(mid, {"astra": "pending", "opus": "completed", "carbon": "failed"})
+        self.assertEqual(mid, {"sol": "pending", "opus": "completed", "neon": "failed"})
 
         # 自社担当の record と失敗した外部担当の再実行が同じ status.json に統合される
-        (run_dir / "astra").mkdir(exist_ok=True)
-        (run_dir / "astra/answer.md").write_text("native astra review\n", encoding="utf-8")
-        self.record(run_dir, "astra")
-        self.review(run_dir, "--only", "carbon")
+        (run_dir / "sol").mkdir(exist_ok=True)
+        (run_dir / "sol/answer.md").write_text("native sol review\n", encoding="utf-8")
+        self.record(run_dir, "sol")
+        self.review(run_dir, "--only", "neon")
         final = json.loads((run_dir / "status.json").read_text(encoding="utf-8"))
         self.assertEqual(final["status"], "completed")
         self.assertEqual({r["reviewer"]: r["status"] for r in final["results"]},
-                         {"astra": "completed", "opus": "completed", "carbon": "completed"})
+                         {"sol": "completed", "opus": "completed", "neon": "completed"})
         prompt = (run_dir / "prompt.md").read_text(encoding="utf-8")
         self.assertEqual(len(list((run_dir / "opus").glob("invoke-*.json"))), 1)
-        self.assertEqual(len(list((run_dir / "carbon").glob("invoke-*.json"))), 2)
-        self.assertEqual(json.loads((run_dir / "carbon/invoke-1.json").read_text(encoding="utf-8"))["prompt"], prompt)
+        self.assertEqual(len(list((run_dir / "neon").glob("invoke-*.json"))), 2)
+        self.assertEqual(json.loads((run_dir / "neon/invoke-1.json").read_text(encoding="utf-8"))["prompt"], prompt)
 
     def test_explicit_workflow_team_is_not_shrunk_by_only_or_record(self):
-        run_dir = self.prepare_diff("fixed", new_args=("--team", "astra", "--team", "opus"))
+        run_dir = self.prepare_diff("fixed", new_args=("--team", "sol", "--team", "opus"))
         record = json.loads((run_dir / "run.json").read_text(encoding="utf-8"))
-        self.assertEqual(record["reviewers"], ["astra", "opus"])
+        self.assertEqual(record["reviewers"], ["sol", "opus"])
 
-        (run_dir / "astra").mkdir(exist_ok=True)
-        (run_dir / "astra/answer.md").write_text("astra workflow review\n", encoding="utf-8")
-        self.record(run_dir, "astra")
+        (run_dir / "sol").mkdir(exist_ok=True)
+        (run_dir / "sol/answer.md").write_text("sol workflow review\n", encoding="utf-8")
+        self.record(run_dir, "sol")
         mid = json.loads((run_dir / "status.json").read_text(encoding="utf-8"))
         self.assertEqual(mid["status"], "incomplete")
-        self.assertEqual(mid["reviewers"], ["astra", "opus"])
+        self.assertEqual(mid["reviewers"], ["sol", "opus"])
 
         rejected_external_record = self.record(run_dir, "opus", check=False)
         self.assertEqual(rejected_external_record.returncode, 2)
         self.assertIn("外部 CLI 担当", rejected_external_record.stderr)
 
-        rejected_cli = self.review(run_dir, "--only", "carbon", check=False)
+        rejected_cli = self.review(run_dir, "--only", "neon", check=False)
         self.assertEqual(rejected_cli.returncode, 2)
         self.assertIn("固定済み一覧", rejected_cli.stderr)
 
         after_reject = json.loads((run_dir / "status.json").read_text(encoding="utf-8"))
-        self.assertEqual(after_reject["reviewers"], ["astra", "opus"])
+        self.assertEqual(after_reject["reviewers"], ["sol", "opus"])
         self.assertEqual({r["reviewer"]: r["status"] for r in after_reject["results"]},
-                         {"astra": "completed", "opus": "pending"})
+                         {"sol": "completed", "opus": "pending"})
 
         self.review(run_dir, "--only", "opus")
         done = json.loads((run_dir / "status.json").read_text(encoding="utf-8"))
         self.assertEqual(done["status"], "completed")
-        self.assertEqual(done["reviewers"], ["astra", "opus"])
+        self.assertEqual(done["reviewers"], ["sol", "opus"])
 
-        # 外部担当のみの固定チームに対し、固定一覧外の自社担当 astra を record しても拒否される
-        ext_only = self.prepare_diff("fixed-external", new_args=("--team", "opus", "--team", "carbon"))
-        (ext_only / "astra").mkdir(exist_ok=True)
-        (ext_only / "astra/answer.md").write_text("outside\n", encoding="utf-8")
-        rejected_native_outside = self.record(ext_only, "astra", check=False)
+        # 外部担当のみの固定チームに対し、固定一覧外の自社担当 sol を record しても拒否される
+        ext_only = self.prepare_diff("fixed-external", new_args=("--team", "opus", "--team", "neon"))
+        (ext_only / "sol").mkdir(exist_ok=True)
+        (ext_only / "sol/answer.md").write_text("outside\n", encoding="utf-8")
+        rejected_native_outside = self.record(ext_only, "sol", check=False)
         self.assertEqual(rejected_native_outside.returncode, 2)
         self.assertIn("固定済み一覧", rejected_native_outside.stderr)
         self.assertFalse((ext_only / "status.json").exists())
@@ -338,42 +338,42 @@ class CodexReviewRunnerTests(unittest.TestCase):
         self.assertEqual(omitted_root["effort_tier"], "T3")
         self.assertEqual(omitted_root["effective_effort"], "high")
         self.assertNotIn("root_model", omitted_root)
-        (first / "astra").mkdir(exist_ok=True)
-        (first / "astra/answer.md").write_text("bad\n", encoding="utf-8")
-        rejected_model = self.record(first, "astra", "--model", "gpt-6.2-astra", check=False)
+        (first / "sol").mkdir(exist_ok=True)
+        (first / "sol/answer.md").write_text("bad\n", encoding="utf-8")
+        rejected_model = self.record(first, "sol", "--model", "gpt-6.2-sol", check=False)
         self.assertEqual(rejected_model.returncode, 2)
         self.assertIn("--model", rejected_model.stderr)
 
     def test_non_codex_reviewers_also_require_root_effort_and_persist_results(self):
-        self.env["FAKE_REVIEWERS"] = json.dumps({"review-changes": ["opus", "carbon"]})
+        self.env["FAKE_REVIEWERS"] = json.dumps({"review-changes": ["opus", "neon"]})
         run_dir = self.prepare_diff("external-effort")
         without_effort = dict(self.env, FAKE_EFFORT="")
         rejected = self.review(run_dir, env=without_effort, check=False)
         self.assertEqual(rejected.returncode, 2)
         self.assertIn("--effort", rejected.stderr)
 
-        completed = self.review(run_dir, "--effort", "Extra", env=without_effort)
-        self.assertIn("effort=xhigh→high", completed.stdout)
-        for name in ("opus", "carbon"):
+        completed = self.review(run_dir, "--effort", "max", env=without_effort)
+        self.assertIn("effort=max→xhigh", completed.stdout)
+        for name in ("opus", "neon"):
             capture = json.loads((run_dir / name / "invoke-0.json").read_text(encoding="utf-8"))
-            self.assertEqual(capture["effort"], "xhigh")
+            self.assertEqual(capture["effort"], "max")
         recorded = json.loads((run_dir / "status.json").read_text(encoding="utf-8"))
         by_name = {row["reviewer"]: row for row in recorded["results"]}
-        self.assertEqual(by_name["carbon"]["effective_effort"], "high")
-        self.assertEqual(by_name["opus"]["effective_effort"], "xhigh")
+        self.assertEqual(by_name["neon"]["effective_effort"], "xhigh")
+        self.assertEqual(by_name["opus"]["effective_effort"], "max")
 
     def test_record_rejects_tampered_materials_and_oversized_completed_legacy_run(self):
         # 1. record 開始前にも materials/ 改ざんを検知する
-        run_dir = self.prepare_diff("record-tamper", new_args=("--team", "astra"))
+        run_dir = self.prepare_diff("record-tamper", new_args=("--team", "sol"))
         (run_dir / "materials/diff.patch").write_text("tampered\n", encoding="utf-8")
-        (run_dir / "astra").mkdir(exist_ok=True)
-        (run_dir / "astra/answer.md").write_text("astra review\n", encoding="utf-8")
-        tampered = self.record(run_dir, "astra", check=False)
+        (run_dir / "sol").mkdir(exist_ok=True)
+        (run_dir / "sol/answer.md").write_text("sol review\n", encoding="utf-8")
+        tampered = self.record(run_dir, "sol", check=False)
         self.assertEqual(tampered.returncode, 2)
         self.assertIn("準備済みの資材が変更されています", tampered.stderr)
 
-        # 2. 更新前の超過 completed (carbon) を含む旧 run に record で完了昇格させない
-        legacy = self.new_run("review-changes", "legacy-oversize", "--team", "astra", "--team", "carbon")
+        # 2. 更新前の超過 completed (neon) を含む旧 run に record で完了昇格させない
+        legacy = self.new_run("review-changes", "legacy-oversize", "--team", "sol", "--team", "neon")
         big_prompt = "x" * 170_000 + "\n"
         digest = hashlib.sha256(big_prompt.encode("utf-8")).hexdigest()
         (legacy / "prompt.md").write_text(big_prompt, encoding="utf-8")
@@ -383,23 +383,23 @@ class CodexReviewRunnerTests(unittest.TestCase):
         (legacy / "status.json").write_text(json.dumps({
             "product": "codex",
             "kind": "review-changes",
-            "reviewers": ["astra", "carbon"],
+            "reviewers": ["sol", "neon"],
             "prompt_sha256": digest,
             "status": "incomplete",
             "results": [
-                {"reviewer": "astra", "status": "pending"},
-                {"reviewer": "carbon", "provider": "agy", "model": "gemini-4-carbon-high", "status": "completed", "prompt_sha256": digest},
+                {"reviewer": "sol", "status": "pending"},
+                {"reviewer": "neon", "provider": "agy", "model": "gemini-4-neon-high", "status": "completed", "prompt_sha256": digest},
             ],
         }), encoding="utf-8")
-        (legacy / "astra").mkdir(exist_ok=True)
-        (legacy / "astra/answer.md").write_text("astra review\n", encoding="utf-8")
-        blocked = self.record(legacy, "astra", check=False)
+        (legacy / "sol").mkdir(exist_ok=True)
+        (legacy / "sol/answer.md").write_text("sol review\n", encoding="utf-8")
+        blocked = self.record(legacy, "sol", check=False)
         self.assertEqual(blocked.returncode, 2)
         self.assertIn("現在の上限を超えています", blocked.stderr)
         self.assertEqual(json.loads((legacy / "status.json").read_text(encoding="utf-8"))["status"], "incomplete")
 
         # 3. 正常サイズの旧版 completed 行（effort_tier / root_family 欠損）を読み込みスキップして完了できる
-        legacy_ok = self.new_run("review-changes", "legacy-ok", "--team", "astra", "--team", "carbon")
+        legacy_ok = self.new_run("review-changes", "legacy-ok", "--team", "sol", "--team", "neon")
         small_prompt = "x" * 100 + "\n"
         small_digest = hashlib.sha256(small_prompt.encode("utf-8")).hexdigest()
         (legacy_ok / "prompt.md").write_text(small_prompt, encoding="utf-8")
@@ -409,17 +409,17 @@ class CodexReviewRunnerTests(unittest.TestCase):
         (legacy_ok / "status.json").write_text(json.dumps({
             "product": "codex",
             "kind": "review-changes",
-            "reviewers": ["astra", "carbon"],
+            "reviewers": ["sol", "neon"],
             "prompt_sha256": small_digest,
             "status": "incomplete",
             "results": [
-                {"reviewer": "astra", "status": "pending"},
-                {"reviewer": "carbon", "provider": "agy", "model": "gemini-4-carbon-medium", "requested_effort": "high", "effective_effort": "medium", "status": "completed", "prompt_sha256": small_digest},
+                {"reviewer": "sol", "status": "pending"},
+                {"reviewer": "neon", "provider": "agy", "model": "gemini-4-neon-high", "requested_effort": "high", "effective_effort": "high", "status": "completed", "prompt_sha256": small_digest},
             ],
         }), encoding="utf-8")
-        (legacy_ok / "astra").mkdir(exist_ok=True)
-        (legacy_ok / "astra/answer.md").write_text("astra review\n", encoding="utf-8")
-        self.record(legacy_ok, "astra")
+        (legacy_ok / "sol").mkdir(exist_ok=True)
+        (legacy_ok / "sol/answer.md").write_text("sol review\n", encoding="utf-8")
+        self.record(legacy_ok, "sol")
         migrated = json.loads((legacy_ok / "status.json").read_text(encoding="utf-8"))
         self.assertEqual(migrated["status"], "completed")
         self.assertNotIn("effort_tier", migrated["results"][1])

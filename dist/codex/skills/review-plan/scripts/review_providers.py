@@ -68,19 +68,28 @@ ReviewerSpec = make_dataclass(
 )
 
 
+_CARBON_MODEL = "gemini-4-carbon"
+_NEON_MODEL = "gemini-4-neon"
+_FABLE_MODEL = "claude-fable-5-2"
+_OPUS_MODEL = "claude-opus-5-5"
+_ASTRA_MODEL = "gpt-6.2-astra"
+_SOL_MODEL = "gpt-6.2-sol"
+
+
+def _agy_effort_variants(base_model: str) -> tuple[EffortTarget, ...]:
+    return tuple(EffortTarget(f"{base_model}-{effort}", effort) for effort in EFFORTS)
+
+
 AGY_KNOWN_MODELS: dict[str, tuple[EffortTarget, ...]] = {
-    "carbon": (
-        EffortTarget("gemini-4-carbon-low", "low"),
-        EffortTarget("gemini-4-carbon-medium", "medium"),
-        EffortTarget("gemini-4-carbon-high", "high"),
-        EffortTarget("gemini-4-carbon-xhigh", "xhigh"),
-        EffortTarget("gemini-4-carbon-max", "max"),
-        EffortTarget("gemini-4-carbon-ultra", "ultra"),
-    ),
+    "carbon": _agy_effort_variants(_CARBON_MODEL),
+    "neon": _agy_effort_variants(_NEON_MODEL),
 }
 
 _CARBON_BY_EFFORT: dict[str, EffortTarget] = {
     item.effort: item for item in AGY_KNOWN_MODELS["carbon"]
+}
+_NEON_BY_EFFORT: dict[str, EffortTarget] = {
+    item.effort: item for item in AGY_KNOWN_MODELS["neon"]
 }
 
 _STANDARD_INPUT_TIERS: dict[str, str] = {
@@ -98,10 +107,6 @@ INPUT_EFFORT_TIERS: dict[str, dict[str, str]] = {
     "gemini": _STANDARD_INPUT_TIERS,
 }
 
-_FABLE_MODEL = "claude-fable-5-2"
-_OPUS_MODEL = "claude-opus-5-5"
-_ASTRA_MODEL = "gpt-6.2-astra"
-
 
 def _claude_effort_targets(model: str) -> dict[str, EffortTarget]:
     return {
@@ -114,6 +119,17 @@ def _claude_effort_targets(model: str) -> dict[str, EffortTarget]:
     }
 
 
+def _codex_effort_targets(model: str) -> dict[str, EffortTarget]:
+    return {
+        "T1": EffortTarget(model, "low"),
+        "T2": EffortTarget(model, "medium"),
+        "T3": EffortTarget(model, "high"),
+        "T4": EffortTarget(model, "xhigh"),
+        "T5": EffortTarget(model, "max"),
+        "T6": EffortTarget(model, "ultra"),
+    }
+
+
 REVIEWER_EFFORT_TABLE: dict[str, dict[str, EffortTarget]] = {
     "carbon": {
         "T1": _CARBON_BY_EFFORT["low"],
@@ -123,23 +139,27 @@ REVIEWER_EFFORT_TABLE: dict[str, dict[str, EffortTarget]] = {
         "T5": _CARBON_BY_EFFORT["high"],
         "T6": _CARBON_BY_EFFORT["high"],
     },
+    "neon": {
+        "T1": _NEON_BY_EFFORT["low"],
+        "T2": _NEON_BY_EFFORT["medium"],
+        "T3": _NEON_BY_EFFORT["high"],
+        "T4": _NEON_BY_EFFORT["xhigh"],
+        "T5": _NEON_BY_EFFORT["xhigh"],
+        "T6": _NEON_BY_EFFORT["xhigh"],
+    },
     "fable": _claude_effort_targets(_FABLE_MODEL),
     "opus": _claude_effort_targets(_OPUS_MODEL),
-    "astra": {
-        "T1": EffortTarget(_ASTRA_MODEL, "low"),
-        "T2": EffortTarget(_ASTRA_MODEL, "medium"),
-        "T3": EffortTarget(_ASTRA_MODEL, "high"),
-        "T4": EffortTarget(_ASTRA_MODEL, "xhigh"),
-        "T5": EffortTarget(_ASTRA_MODEL, "max"),
-        "T6": EffortTarget(_ASTRA_MODEL, "ultra"),
-    },
+    "astra": _codex_effort_targets(_ASTRA_MODEL),
+    "sol": _codex_effort_targets(_SOL_MODEL),
 }
 
 REVIEWER_SPECS: dict[str, ReviewerSpec] = {
-    "carbon": ReviewerSpec(base_model="gemini-4-carbon", external_provider="agy"),
+    "carbon": ReviewerSpec(base_model=_CARBON_MODEL, external_provider="agy"),
+    "neon": ReviewerSpec(base_model=_NEON_MODEL, external_provider="agy"),
     "fable": ReviewerSpec(base_model=_FABLE_MODEL, external_provider="claude", native_product="claude-code"),
     "opus": ReviewerSpec(base_model=_OPUS_MODEL, external_provider="claude", native_product="claude-code"),
     "astra": ReviewerSpec(base_model=_ASTRA_MODEL, external_provider="codex", native_product="codex"),
+    "sol": ReviewerSpec(base_model=_SOL_MODEL, external_provider="codex", native_product="codex"),
     FOLLOWUP_NATIVE_REVIEWER: ReviewerSpec(base_model=FOLLOWUP_NATIVE_REVIEWER, external_provider="agent"),
 }
 REVIEW_TIMEOUTS: dict[str, int] = {
@@ -243,9 +263,13 @@ def resolve_root_family(product: str, root_model: str | None = None) -> str:
         return "gemini"
     if any(token in cleaned for token in ("claude", "opus", "sonnet", "haiku", "fable")):
         return "claude"
-    if any(token in cleaned for token in ("gpt", "astra", "luna", "codex")):
+    if any(token in cleaned for token in ("gpt", "astra", "luna", "codex")) or re.search(
+        r"(?:^|[^a-z0-9])sol(?:[^a-z0-9]|$)", cleaned
+    ):
         return "codex"
-    if any(token in cleaned for token in ("gemini", "carbon", "orchestrator")):
+    if any(token in cleaned for token in ("gemini", "carbon", "orchestrator")) or re.search(
+        r"(?:^|[^a-z0-9])neon(?:[^a-z0-9]|$)", cleaned
+    ):
         return "gemini"
     return "codex"
 
