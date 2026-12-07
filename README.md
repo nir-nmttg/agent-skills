@@ -55,22 +55,22 @@ flowchart TD
         end
         ArchJudge{"Root が指摘を突合・判断"}
         GateUI{"画面確認: verify-web-ui（Web UI 変更）"}
-        subgraph DiffReview["差分レビュー: review-changes（意味が変わる差分 / 並列実行）"]
-            DR1["Opus（Claude）"]
-            DR2["Sol（GPT）"]
-            DR3["Neon（Gemini）"]
+        subgraph ChangesReview["実装レビュー: review-changes（意味が変わる差分 / 並列実行）"]
+            CR1["Opus（Claude）"]
+            CR2["Sol（GPT）"]
+            CR3["Neon（Gemini）"]
         end
-        DiffJudge{"Root が指摘を突合・判断"}
+        ChangesJudge{"Root が指摘を突合・判断"}
         AR1 --> ArchJudge
         AR2 --> ArchJudge
         AR3 --> ArchJudge
         ArchJudge -- "OK" --> GateUI
-        GateUI -- "OK / 該当なし" --> DR1
-        GateUI -- "OK / 該当なし" --> DR2
-        GateUI -- "OK / 該当なし" --> DR3
-        DR1 --> DiffJudge
-        DR2 --> DiffJudge
-        DR3 --> DiffJudge
+        GateUI -- "OK / 該当なし" --> CR1
+        GateUI -- "OK / 該当なし" --> CR2
+        GateUI -- "OK / 該当なし" --> CR3
+        CR1 --> ChangesJudge
+        CR2 --> ChangesJudge
+        CR3 --> ChangesJudge
     end
 
     Commit["コミット / PR（依頼時）"]
@@ -85,9 +85,9 @@ flowchart TD
     Verify --> AR3
     ArchJudge -- "修正" --> Impl
     GateUI -- "修正" --> Impl
-    GateUI -- "差分レビュー不要" --> Commit
-    DiffJudge -- "修正" --> Impl
-    DiffJudge -- "OK" --> Commit
+    GateUI -- "実装レビュー不要" --> Commit
+    ChangesJudge -- "修正" --> Impl
+    ChangesJudge -- "OK" --> Commit
     Commit --> Done
 ```
 

@@ -1,6 +1,6 @@
 +++
 name = "refactor-codebase"
-description = "設計整合から文書同期までの6工程を、変更前後の確認と差分レビューを挟んで進める。"
+description = "設計整合から文書同期までの6工程を、変更前後の確認と実装レビューを挟んで進める。"
 invocation = "manual"
 references = ["refactoring.md", "pr-merge.md"]
 requires = ["align-architecture", "simplify-code", "restructure-code", "refine-tests", "reorder-declarations", "sync-docs", "report-in-japanese", "review-plan", "review-architecture", "review-changes", "delegate-verification"]

@@ -158,6 +158,17 @@ def _codex_effort_targets(model: str) -> dict[str, EffortTarget]:
     }
 
 
+def _gemini_4_effort_targets(by_effort: dict[str, EffortTarget]) -> dict[str, EffortTarget]:
+    return {
+        "T1": by_effort["low"],
+        "T2": by_effort["medium"],
+        "T3": by_effort["medium"],
+        "T4": by_effort["high"],
+        "T5": by_effort["xhigh"],
+        "T6": by_effort["xhigh"],
+    }
+
+
 REVIEWER_EFFORT_TABLE: dict[str, dict[str, EffortTarget]] = {
     "carbon": {
         "T1": _CARBON_BY_EFFORT["low"],
@@ -167,22 +178,8 @@ REVIEWER_EFFORT_TABLE: dict[str, dict[str, EffortTarget]] = {
         "T5": _CARBON_BY_EFFORT["high"],
         "T6": _CARBON_BY_EFFORT["high"],
     },
-    "neon": {
-        "T1": _NEON_BY_EFFORT["low"],
-        "T2": _NEON_BY_EFFORT["medium"],
-        "T3": _NEON_BY_EFFORT["medium"],
-        "T4": _NEON_BY_EFFORT["high"],
-        "T5": _NEON_BY_EFFORT["xhigh"],
-        "T6": _NEON_BY_EFFORT["xhigh"],
-    },
-    "hydrogen": {
-        "T1": _HYDROGEN_BY_EFFORT["low"],
-        "T2": _HYDROGEN_BY_EFFORT["medium"],
-        "T3": _HYDROGEN_BY_EFFORT["medium"],
-        "T4": _HYDROGEN_BY_EFFORT["high"],
-        "T5": _HYDROGEN_BY_EFFORT["xhigh"],
-        "T6": _HYDROGEN_BY_EFFORT["xhigh"],
-    },
+    "neon": _gemini_4_effort_targets(_NEON_BY_EFFORT),
+    "hydrogen": _gemini_4_effort_targets(_HYDROGEN_BY_EFFORT),
     "fable": _claude_effort_targets(_FABLE_MODEL),
     "opus": _claude_effort_targets(_OPUS_MODEL),
     "sonnet": _claude_effort_targets(_SONNET_MODEL),
@@ -845,11 +842,10 @@ def probe_login_states(names: list[str], product: str = "antigravity") -> dict[s
                 command = resolve_cli("agy")
                 if not command:
                     return {name: ("not_logged_in", "not_installed") for name in group}
-                status, stdout, _, error = _query_agy_models(command, timeout=20, use_cache=True, force_refresh=True)
+                status, stdout, _, error = _query_agy_models(command, timeout=20, force_refresh=True)
                 if status == "indeterminate":
                     return {name: ("indeterminate", error) for name in group}
                 if status == "nonzero":
-                    invalidate_agy_models_cache(command)
                     return {name: ("not_logged_in", "needs_login") for name in group}
                 found = parse_agy_model_list(stdout)
                 result = {}
@@ -1092,7 +1088,7 @@ def _retry_agy_on_model_error(
 ) -> tuple[bool, str, EffortTarget]:
     """モデル関連の失敗時にキャッシュを破棄して agy models を再照会し、別モデルが得られた場合のみ 1 回再実行する。"""
     invalidate_agy_models_cache(command)
-    state, out, _, _ = _query_agy_models(command, cwd=run, use_cache=True, force_refresh=True)
+    state, out, _, _ = _query_agy_models(command, cwd=run, force_refresh=True)
     if state != "ok":
         return False, previous_reason, current_target
     fresh_avail = parse_agy_model_list(out)

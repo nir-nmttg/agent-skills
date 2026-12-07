@@ -203,6 +203,15 @@ class AgentSkillsCliIntegrationTests(unittest.TestCase):
         self.assertEqual(direct_no_prod.returncode, 1)
         self.assertIn("AGENT_SKILLS_PRODUCT", direct_no_prod.stderr)
 
+        # フル checkout 相当（skills/ のみ存在・dist/ 未展開）で scripts/omni_review.py が skills/ 配下の probe.md を読める
+        dist_backup = self.base / "dist-backup"
+        shutil.move(str(self.checkout / "dist"), str(dist_backup))
+        try:
+            omni_src = load_script_module("omni_source_probe", self.checkout / "scripts/omni_review.py")
+            self.assertIn("OMNI_REVIEW_OK", omni_src._probe_prompt_text("antigravity"))
+        finally:
+            shutil.move(str(dist_backup), str(self.checkout / "dist"))
+
         # sparse checkout 相当（skills/ 未展開）でも scripts/omni_review.py が dist/<product> の probe.md を読める
         shutil.rmtree(self.checkout / "skills")
         omni_mod = load_script_module("omni_sparse_probe", self.checkout / "scripts/omni_review.py")

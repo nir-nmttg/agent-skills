@@ -169,21 +169,28 @@ def prepare(directory, product, *, link_deps=False, include_instructions=False, 
     print(run)
 
 
-def apply_patch(repo, patch, run=None):
-    apply_options = _apply_options(repo)
+def _check_patch_state(repo, apply_options, patch):
     try:
         git(repo, *apply_options, "--check", "-", input=patch)
-    except subprocess.CalledProcessError:
+        return "applicable", None
+    except subprocess.CalledProcessError as error:
         try:
             git(repo, *apply_options, "--reverse", "--check", "-", input=patch)
+            return "already_applied", error
         except subprocess.CalledProcessError:
-            pass
-        else:
-            run_arg = f" {shlex.quote(str(run))}" if run is not None else ""
-            raise ValueError(
-                f"パッチはすでに反映済みの可能性があります。保存済み差分と本体を照合し、反映済みを確認できたら `{cmd_label()} cleanup --discard{run_arg}` で worktree を片づけてください"
-            )
-        raise
+            return "conflict", error
+
+
+def apply_patch(repo, patch, run=None):
+    apply_options = _apply_options(repo)
+    state, error = _check_patch_state(repo, apply_options, patch)
+    if state == "already_applied":
+        run_arg = f" {shlex.quote(str(run))}" if run is not None else ""
+        raise ValueError(
+            f"パッチはすでに反映済みの可能性があります。保存済み差分と本体を照合し、反映済みを確認できたら `{cmd_label()} cleanup --discard{run_arg}` で worktree を片づけてください"
+        )
+    if state != "applicable":
+        raise error
     # 適用開始マーカーを書いてから書き込む（中断時の二重適用を防ぐ）
     if run is not None:
         (run / "applying").write_text("in_progress\n", encoding="utf-8")
@@ -276,18 +283,8 @@ def inspect(run, command, *, discard=False, cleanup=False):
             quoted_run = shlex.quote(str(run))
             apply_options = _apply_options(repo)
             # 順方向チェックが通るなら未反映なので安全に再適用。順方向が失敗し逆方向のみ通る場合だけ反映済みと確定する。
-            can_forward_apply = False
-            already_applied = False
-            try:
-                git(repo, *apply_options, "--check", "-", input=patch)
-                can_forward_apply = True
-            except subprocess.CalledProcessError:
-                try:
-                    git(repo, *apply_options, "--reverse", "--check", "-", input=patch)
-                    already_applied = True
-                except subprocess.CalledProcessError:
-                    pass
-            if already_applied:
+            patch_state, _ = _check_patch_state(repo, apply_options, patch)
+            if patch_state == "already_applied":
                 _write_applied_patch(run, applied, patch)
                 applying.unlink(missing_ok=True)
                 legacy_pending.unlink(missing_ok=True)
@@ -295,7 +292,7 @@ def inspect(run, command, *, discard=False, cleanup=False):
                 if cleanup:
                     cleanup_worktree(repo, worktree, state, applied, require_exact_patch=True)
                 return
-            if not can_forward_apply:
+            if patch_state != "applicable":
                 raise ValueError(
                     "前回の反映が途中で中断され、部分的に反映された状態です（両側を保持して停止しました）。"
                     f"保存済み差分（diff.patch）と本体を照合し、解消後に `{cmd_label()} cleanup --discard {quoted_run}` で片づけてください"

@@ -542,7 +542,7 @@ def codex_rule_status(source: Path, dest: Path) -> str:
     if helper.is_file() and not helper.is_symlink():
         res = subprocess.run(
             [sys.executable, "-B", "--", str(helper), "--status", str(source), str(dest)],
-            env={**os.environ, "PYTHONSAFEPATH": "1"},
+            env=clean_child_env({"PYTHONSAFEPATH": "1"}),
             capture_output=True,
             text=True,
             errors="replace",

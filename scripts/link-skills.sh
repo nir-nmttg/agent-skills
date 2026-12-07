@@ -167,6 +167,11 @@ is_self_managed_entry_link() {
   [[ $current_target == */scripts/agent-skills || $current_target == */current/bin/agent-skills ]]
 }
 
+is_self_managed_dist_link() {
+  local current=$1 id=$2 kind=$3 name=$4
+  [[ $current == "$root/dist/$id/$kind/$name" || $current == */dist/$id/$kind/$name ]]
+}
+
 # マーカールール事前検証
 check_marker_rules() {
   local id=$1 alias=$2 rules_env=${9:--} rules_default=${10:--} rules_subdir=${11:--} rules_mode=${12:--}
@@ -192,7 +197,7 @@ check_marker_rules() {
     if [[ -L $dest ]]; then
       local cur
       cur=$(readlink "$dest") || return 1
-      [[ $cur != */dist/$id/rules/agent-skills.md ]] || return 0
+      ! is_self_managed_dist_link "$cur" "$id" rules agent-skills.md || return 0
     fi
     if [[ -r $dest ]] && ! grep -qF '<!-- agent-skills:' "$dest" 2>/dev/null; then
       return 0
@@ -288,11 +293,6 @@ os.replace(tmp, cfg_path)
   printf '%-8s %s\n' "$entry_action" "agent-skills"
 fi
 
-is_self_managed_dist_link() {
-  local current=$1 id=$2 kind=$3 name=$4
-  [[ $current == "$root/dist/$id/$kind/$name" || $current == */dist/$id/$kind/$name ]]
-}
-
 link_one() {
   local id=$1 kind=$2 name=$3 directory=$4 source="$root/dist/$1/$2/$3" dest="$4/$3" current
   if [[ -L $dest || -e $dest ]]; then
@@ -344,7 +344,7 @@ install_marker_rule() {
   if [[ -L $dest ]]; then
     current=$(readlink "$dest") || return 1
     if [[ $current == "$source" ]]; then echo "linked  $dest"; return 0; fi
-    if [[ $current == */dist/$id/rules/$name ]]; then
+    if is_self_managed_dist_link "$current" "$id" rules "$name"; then
       ln -sfn "$source" "$dest" || return 1
       echo "relinked  $dest"
       return 0
@@ -438,7 +438,7 @@ unlink_product() {
     local needs_marker_remove=false
     if [[ -L $rules_dest ]]; then
       current=$(readlink "$rules_dest" 2>/dev/null || true)
-      if [[ $current == */dist/$id/rules/agent-skills.md ]]; then
+      if is_self_managed_dist_link "$current" "$id" rules agent-skills.md; then
         rm -f "$rules_dest" || return 1
         unlink_lines+=("unlinked  $rules_dest")
       elif [[ -e $rules_dest ]]; then

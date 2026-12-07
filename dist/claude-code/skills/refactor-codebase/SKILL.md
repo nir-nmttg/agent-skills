@@ -1,6 +1,6 @@
 ---
 name: refactor-codebase
-description: "設計整合から文書同期までの6工程を、変更前後の確認と差分レビューを挟んで進める。"
+description: "設計整合から文書同期までの6工程を、変更前後の確認と実装レビューを挟んで進める。"
 disable-model-invocation: true
 argument-hint: "[--steps <工程番号>] [対象のパス・範囲・上限]"
 allowed-tools: "Bash(git status*), Bash(git diff*), Read, Grep, Glob"
