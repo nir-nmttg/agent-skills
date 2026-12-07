@@ -13,6 +13,7 @@ from pathlib import Path
 import re
 import shlex
 import shutil
+import stat
 import subprocess
 import sys
 import time
@@ -38,6 +39,10 @@ from review_config import candidates, reviewers
 from review_diff import (
     build_diff_summary_text,
     collect_diff,
+    find_generated_paths,
+    has_gitattributes_diff,
+    matches_path_selection,
+    selected_paths,
     verify_candidate_tree,
     verify_source_head,
 )
@@ -64,8 +69,7 @@ MAX_REPO_SNAPSHOT_FILES = 1500
 MAX_REPO_SNAPSHOT_BYTES = 50 * 1024 * 1024
 PROMPT_SUMMARY_MAX_ENTRIES = 80
 PROMPT_EXCLUDED_MAX_ENTRIES = 20
-MAX_PER_FILE_PATCHES = 100
-INLINE_MAX_BYTES = 64_000
+INLINE_MAX_BYTES = 120_000
 INLINE_NATIVE_MAX_PROMPT_BYTES = 42_000
 INLINE_NATIVE_MAX_PROMPT_LINES = 760
 INLINE_NATIVE_MAX_LINE_CHARS = 1800
@@ -197,18 +201,31 @@ def safe_material_rel(key: str) -> Path:
     return rel
 
 
-def verify_materials(run: Path, expected: dict[str, str]) -> Path:
+def _verify_no_symlink_components(base_dir: Path, rel_path: Path) -> Path:
+    current = base_dir
+    for part in rel_path.parts:
+        current = current / part
+        if current.is_symlink():
+            raise ValueError("materials/repo/ にシンボリックリンクが混入しています。new-run から作り直してください")
+    return current
+
+
+def verify_materials(
+    run: Path,
+    expected: dict[str, str],
+    repo_candidate_expected: dict[str, str] | None = None,
+) -> Path:
     materials_dir = run / "materials"
     if materials_dir.is_symlink() or not materials_dir.is_dir():
         raise ValueError("固定済みの materials/ が見つかりません。new-run から作り直してください")
     actual: dict[str, str] = {}
     for root, dirs, files in os.walk(materials_dir, followlinks=False):
         root_path = Path(root)
-        if root_path == materials_dir and "repo" in dirs:
-            dirs.remove("repo")
         for dirname in dirs:
             if (root_path / dirname).is_symlink():
                 raise ValueError("materials/ にシンボリックリンクが混入しています。new-run から作り直してください")
+        if root_path == materials_dir and "repo" in dirs:
+            dirs.remove("repo")
         for filename in files:
             path = root_path / filename
             if path.is_symlink() or not path.is_file():
@@ -217,6 +234,17 @@ def verify_materials(run: Path, expected: dict[str, str]) -> Path:
             actual[rel] = hashlib.sha256(path.read_bytes()).hexdigest()
     if actual != expected:
         raise ValueError("準備済みの資材が変更されています。new-run から作り直してください")
+    if repo_candidate_expected:
+        repo_dir = materials_dir / "repo"
+        if repo_dir.is_symlink() or not repo_dir.is_dir():
+            raise ValueError("固定済みの materials/repo/ が見つかりません。new-run から作り直してください")
+        for rel, expected_digest in repo_candidate_expected.items():
+            rel_path = safe_material_rel(rel)
+            target = _verify_no_symlink_components(repo_dir, rel_path)
+            if not target.is_file():
+                raise ValueError("準備済みの資材が変更されています。new-run から作り直してください")
+            if hashlib.sha256(target.read_bytes()).hexdigest() != expected_digest:
+                raise ValueError("準備済みの資材が変更されています。new-run から作り直してください")
     return materials_dir
 
 
@@ -233,22 +261,66 @@ def load_frozen_prompt(run: Path, info: dict) -> tuple[str, str, Path | None]:
         isinstance(k, str) and isinstance(v, str) for k, v in expected_materials.items()
     ):
         raise ValueError("run.json の資材ハッシュ一覧が不正です")
-    return prompt, digest, verify_materials(run, expected_materials)
+    repo_candidate_expected = info.get("repo_candidate_materials")
+    if repo_candidate_expected is not None and (
+        not isinstance(repo_candidate_expected, dict)
+        or not all(isinstance(k, str) and isinstance(v, str) for k, v in repo_candidate_expected.items())
+    ):
+        raise ValueError("run.json の変更後コードハッシュ一覧が不正です")
+    return prompt, digest, verify_materials(run, expected_materials, repo_candidate_expected)
 
 
-def write_materials(run: Path, encoded_materials: dict[str, bytes]) -> Path:
+def _format_repo_file_line(rel: str) -> str:
+    return json.dumps(rel, ensure_ascii=False) if ("\n" in rel or "\r" in rel) else rel
+
+
+def write_materials(
+    run: Path,
+    encoded_materials: dict[str, bytes],
+    *,
+    repo_plan: dict | None = None,
+) -> Path:
     tmp_dir = run / "materials.tmp"
+    old_dir = run / "materials.old"
     final_dir = run / "materials"
     shutil.rmtree(tmp_dir, ignore_errors=True)
+    shutil.rmtree(old_dir, ignore_errors=True)
     tmp_dir.mkdir(parents=True, exist_ok=True)
     try:
         for key, data in encoded_materials.items():
             dest = tmp_dir / safe_material_rel(key)
             dest.parent.mkdir(parents=True, exist_ok=True)
             dest.write_bytes(data)
+        if repo_plan is not None:
+            tmp_repo = tmp_dir / "repo"
+            tmp_repo.mkdir(parents=True, exist_ok=True)
+            use_cow = sys.platform == "darwin"
+            for src, rel, expected_size, expected_mtime_ns in repo_plan["surrounding"]:
+                try:
+                    lstat = src.lstat()
+                except OSError as error:
+                    raise ValueError(f"スナップショット準備中に対象ファイルを読めなくなりました: {rel}") from error
+                if not stat.S_ISREG(lstat.st_mode) or lstat.st_size != expected_size or lstat.st_mtime_ns != expected_mtime_ns:
+                    raise ValueError(f"スナップショット準備中に対象ファイルが変更されました: {rel}")
+                dst = tmp_repo / safe_material_rel(rel)
+                dst.parent.mkdir(parents=True, exist_ok=True)
+                use_cow = clone_or_copy(src, dst, use_cow=use_cow)
+            for rel, data in repo_plan["candidates"]:
+                dst = tmp_repo / safe_material_rel(rel)
+                dst.parent.mkdir(parents=True, exist_ok=True)
+                dst.write_bytes(data)
+        moved_old = False
         if final_dir.exists():
-            shutil.rmtree(final_dir)
-        tmp_dir.replace(final_dir)
+            final_dir.replace(old_dir)
+            moved_old = True
+        try:
+            tmp_dir.replace(final_dir)
+        except BaseException:
+            if moved_old and old_dir.exists() and not final_dir.exists():
+                old_dir.replace(final_dir)
+            raise
+        if moved_old:
+            shutil.rmtree(old_dir, ignore_errors=True)
     except BaseException:
         shutil.rmtree(tmp_dir, ignore_errors=True)
         raise
@@ -356,8 +428,8 @@ def prepare_diff_review(
     *,
     is_followup: bool,
     previous_info: dict | None,
-) -> tuple[Path, str, list[str], str, dict, list[str], dict[str, tuple[str, str]], dict[str, dict]]:
-    """差分レビュー用の差分と変更後ソースを収集して materials に追加する。"""
+) -> tuple[Path, str, list[str], str, dict, dict[str, str], list[str], dict[str, tuple[str, str]], dict[str, dict]]:
+    """差分レビュー用の差分と変更後ソースを収集して返す。"""
     prev_diff = previous_info.get("diff") if isinstance(previous_info, dict) else None
     collected = collect_diff(
         source,
@@ -382,11 +454,12 @@ def prepare_diff_review(
     candidate_tree = collected.metadata["candidate_tree"]
 
     texts, existing = tree_texts(repo, candidate_tree, collected.changed_paths, max_bytes=MAX_MATERIAL_FILE_BYTES)
+    candidate_texts: dict[str, str] = {}
     omitted: list[str] = []
     for relative in collected.changed_paths:
         content = texts.get(relative)
         if content is not None:
-            materials[f"source/{relative}"] = content
+            candidate_texts[relative] = content
         elif relative in existing:
             omitted.append(relative)
     return (
@@ -395,6 +468,7 @@ def prepare_diff_review(
         collected.changed_paths,
         collected.scope,
         collected.metadata,
+        candidate_texts,
         omitted,
         collected.numstat,
         collected.split_info,
@@ -460,6 +534,7 @@ def prepare_plan_review(
                 "source_head": source_head,
                 "target_commit": None,
                 "candidate_tree": candidate_tree,
+                "has_gitattributes_diff": has_gitattributes_diff(repo, actual_head, candidate_tree),
             }
     elif args.candidate_tree or args.source_head:
         raise ValueError("--candidate-tree と --source-head は Git checkout でのみ使えます")
@@ -495,6 +570,7 @@ def prepare(args: argparse.Namespace) -> None:
             raise ValueError("fixes.md に対応した指摘と修正内容を書いてください")
         materials["fixes.md"] = fixes
 
+    candidate_texts: dict[str, str] = {}
     omitted_sources: list[str] = []
     numstat: dict[str, tuple[str, str]] = {}
     split_info: dict[str, dict] = {}
@@ -503,7 +579,7 @@ def prepare(args: argparse.Namespace) -> None:
             source, args, materials, is_followup=is_followup, previous_path=previous_path
         )
     else:
-        repo, candidate_tree, changed_paths, scope, diff_metadata, omitted_sources, numstat, split_info = prepare_diff_review(
+        repo, candidate_tree, changed_paths, scope, diff_metadata, candidate_texts, omitted_sources, numstat, split_info = prepare_diff_review(
             source, args, materials, is_followup=is_followup, previous_info=previous_info
         )
 
@@ -537,14 +613,32 @@ def prepare(args: argparse.Namespace) -> None:
             if full_summary:
                 materials["diff-summary.md"] = full_summary + "\n"
 
-    encoded_materials, material_hashes, material_entries, regular_inline_entries, raw_inline_bytes = _encode_materials(materials)
-
     # 過去コミット指定（--commit）時は作業ツリーとの時点乖離を避けるため repo スナップショットを省く
-    # 先にスナップショット成否を確定させてから最終プロンプトとインライン可否を判定する
-    write_materials(run, encoded_materials)
-    repo_snapshotted = False
+    repo_plan = None
     if not getattr(args, "commit", None):
-        repo_snapshotted = _snapshot_repo_into_materials(repo, run / "materials" / "repo")
+        repo_plan = _plan_repo_snapshot(
+            repo,
+            candidate_tree,
+            changed_paths,
+            candidate_texts,
+            selected_path_args=selected_paths(list(args.path or ())),
+            include_generated=bool(getattr(args, "include_generated", False)),
+            has_gitattributes_diff=bool(diff_metadata.get("has_gitattributes_diff", False)),
+        )
+    repo_snapshotted = repo_plan is not None
+    repo_candidate_materials: dict[str, str] = {}
+    if repo_plan is not None:
+        materials["repo-files.txt"] = repo_plan["listing_text"]
+        repo_candidate_materials = repo_plan["candidate_hashes"]
+    elif kind != "review-plan":
+        for relative, content in candidate_texts.items():
+            materials[f"source/{relative}"] = content
+
+    encoded_materials, material_hashes, material_entries, regular_inline_entries, raw_inline_bytes = _encode_materials(
+        materials,
+        inline_exclude=frozenset({"repo-files.txt"}),
+    )
+    write_materials(run, encoded_materials, repo_plan=repo_plan)
 
     base_metadata: dict = {
         "kind": kind,
@@ -558,7 +652,7 @@ def prepare(args: argparse.Namespace) -> None:
     if excluded_generated:
         base_metadata["excluded_generated_count"] = len(excluded_generated)
 
-    prompt, inline_mode, patch_files = _plan_prompt_and_patches(
+    prompt, inline_mode = _plan_prompt(
         product=product,
         kind=kind,
         roster=info["reviewers"],
@@ -567,18 +661,9 @@ def prepare(args: argparse.Namespace) -> None:
         repo_snapshotted=repo_snapshotted,
         diff_summary_for_prompt=diff_summary_for_prompt,
         base_metadata=base_metadata,
-        existing_material_keys=list(encoded_materials.keys()),
         regular_inline_entries=regular_inline_entries,
         raw_inline_bytes=raw_inline_bytes,
-        split_info=split_info,
     )
-    for pkey, ptext in patch_files.items():
-        pdata = ptext.encode("utf-8")
-        dest = run / "materials" / safe_material_rel(pkey)
-        dest.parent.mkdir(parents=True, exist_ok=True)
-        dest.write_bytes(pdata)
-        material_hashes[pkey] = hashlib.sha256(pdata).hexdigest()
-    patches_count = len(patch_files)
 
     _warn_prompt_limits(product, info["reviewers"], prompt)
 
@@ -609,8 +694,12 @@ def prepare(args: argparse.Namespace) -> None:
         diff_bytes=diff_bytes,
         excluded_generated_count=len(excluded_generated),
         inline_mode=inline_mode,
-        patches_count=patches_count,
     )
+    info.pop("patches_count", None)
+    if repo_candidate_materials:
+        info["repo_candidate_materials"] = repo_candidate_materials
+    else:
+        info.pop("repo_candidate_materials", None)
     write_json_atomic(run / "run.json", info)
     _print_prepare_summary(
         run=run,
@@ -1167,6 +1256,8 @@ def _reset_if_forced(run: Path, args: argparse.Namespace) -> None:
 
 def _encode_materials(
     materials: dict[str, str],
+    *,
+    inline_exclude: frozenset[str] = frozenset(),
 ) -> tuple[dict[str, bytes], dict[str, str], list[dict], list[tuple[str, str]], int]:
     encoded_materials: dict[str, bytes] = {}
     material_hashes: dict[str, str] = {}
@@ -1180,20 +1271,10 @@ def _encode_materials(
         encoded_materials[key] = data
         material_hashes[key] = digest
         material_entries.append({"path": f"materials/{key}", "bytes": len(data), "sha256": digest})
-        regular_inline_entries.append((key, content))
-        raw_inline_bytes += len(data)
+        if key not in inline_exclude:
+            regular_inline_entries.append((key, content))
+            raw_inline_bytes += len(data)
     return encoded_materials, material_hashes, material_entries, regular_inline_entries, raw_inline_bytes
-
-
-def _has_material_path_collision(keys: list[str]) -> bool:
-    """ファイルパスと別のファイルパスの親ディレクトリが衝突しないか確認する。"""
-    key_set = set(keys)
-    for key in keys:
-        for parent in Path(key).parents:
-            parent_str = parent.as_posix()
-            if parent_str != "." and parent_str in key_set:
-                return True
-    return False
 
 
 def _build_inlined_materials_block(entries: list[tuple[str, str]]) -> tuple[str, str]:
@@ -1251,13 +1332,18 @@ def _render_prompt(
     summary_section: str,
     meta_block: dict,
     *,
+    repo_snapshotted: bool = False,
     inline_nonce: str | None = None,
     inline_block: str = "",
 ) -> str:
     if inline_nonce:
+        if repo_snapshotted:
+            follow_ref = "変更後ファイル全体や周辺コードの確認が必要な場合のみ `materials/repo/`（一覧は `materials/repo-files.txt`）を確認してください。"
+        else:
+            follow_ref = "未同梱資料の確認が必要な場合のみ `materials/` を確認してください。"
         inline_note = (
             f"主要なレビュー資料は末尾の `<inlined-materials-{inline_nonce}>` に同梱済みです。"
-            "同梱済みの資料はツールで読み直さず、周辺確認が必要な場合のみ `materials/repo/` 等を検索して読んでください。"
+            f"同梱済みの資料はツールで読み直さず、{follow_ref}"
             f"`prompt.md` をファイル読み取りツールで開いた担当は、末尾の `</inlined-materials-{inline_nonce}>` まで読み切り、途中で切り詰められた場合は続きまたは `materials/` を直接参照してください。"
         )
     else:
@@ -1282,7 +1368,7 @@ def _render_prompt(
     return body
 
 
-def _plan_prompt_and_patches(
+def _plan_prompt(
     *,
     product: str,
     kind: str,
@@ -1292,19 +1378,17 @@ def _plan_prompt_and_patches(
     repo_snapshotted: bool,
     diff_summary_for_prompt: str,
     base_metadata: dict,
-    existing_material_keys: list[str],
     regular_inline_entries: list[tuple[str, str]],
     raw_inline_bytes: int,
-    split_info: dict[str, dict],
-) -> tuple[str, bool, dict[str, str]]:
-    """インライン同梱可否とファイル別パッチ内容を副作用なしで決定し (prompt, inline_mode, patch_files) を返す。"""
+) -> tuple[str, bool]:
+    """インライン同梱可否を副作用なしで決定し (prompt, inline_mode) を返す。"""
     guidance = prompt_template(kind, followup=is_followup, product=product)
     summary_section = f"\n\n{diff_summary_for_prompt}" if diff_summary_for_prompt else ""
     repo_note = (
-        "周辺の定義・呼び出し元は `materials/repo/`（評価時点の読み取り専用スナップショット。差分・変更後ソースとの差異時は差分側を正とする）を参照できます。"
-        "`materials/repo/` を確認する際は `read_file` で総当たりせず、検索ツール（`grep_search` / `Grep` / `rg`）で対象箇所を絞ってから必要な行範囲のみ読んでください。"
+        "変更後ファイルおよび周辺の定義・呼び出し元は `materials/repo/`（一覧は `materials/repo-files.txt`、評価時点の読み取り専用スナップショット。既定では生成物・ロックファイルを除く。差分との差異時は差分側を正とする）を参照できます。"
+        "検索ツールが使える場合は検索で対象を絞り、独立した複数ファイルの確認は同一ターンで並列にツール呼び出ししてください。"
         if repo_snapshotted
-        else ""
+        else "独立した複数ファイルの確認は同一ターンで並列にツール呼び出ししてください。"
     )
 
     if not no_inline and regular_inline_entries and raw_inline_bytes <= INLINE_MAX_BYTES:
@@ -1315,27 +1399,21 @@ def _plan_prompt_and_patches(
             repo_note,
             summary_section,
             candidate_meta,
+            repo_snapshotted=repo_snapshotted,
             inline_nonce=inline_nonce,
             inline_block=inline_block,
         )
         if _can_inline_prompt(product, roster, raw_inline_bytes, candidate_prompt):
-            return candidate_prompt, True, {}
+            return candidate_prompt, True
 
-    # 非インラインの大規模差分（2〜100件・衝突なし）ではファイル別パッチを併設
-    patch_files: dict[str, str] = {}
-    prompt_meta = dict(base_metadata)
-    if kind != "review-plan" and 2 <= len(split_info) <= MAX_PER_FILE_PATCHES:
-        patch_items = {f"patches/{rel}.patch": sinfo["text"] for rel, sinfo in split_info.items() if sinfo.get("text")}
-        all_keys = [*existing_material_keys, *patch_items.keys()]
-        if patch_items and not _has_material_path_collision(all_keys):
-            for pkey in patch_items:
-                safe_material_rel(pkey)
-            patch_files = patch_items
-            prompt_meta["patches_dir"] = "materials/patches"
-            prompt_meta["patches_count"] = len(patch_files)
-
-    prompt = _render_prompt(guidance, repo_note, summary_section, prompt_meta)
-    return prompt, False, patch_files
+    prompt = _render_prompt(
+        guidance,
+        repo_note,
+        summary_section,
+        dict(base_metadata),
+        repo_snapshotted=repo_snapshotted,
+    )
+    return prompt, False
 
 
 def _warn_prompt_limits(product: str, roster: list[str], prompt: str) -> None:
@@ -1481,44 +1559,92 @@ def _raw_attempt_num(path: Path) -> int:
     return int(match.group(1)) if match else 0
 
 
-def _snapshot_repo_into_materials(repo: Path, dest_repo: Path) -> bool:
-    """対象リポジトリの Git 追跡ファイルを materials/repo/ へ CoW 複製する。"""
+def _plan_repo_snapshot(
+    repo: Path,
+    candidate_tree: str | None,
+    changed_paths: list[str],
+    candidate_texts: dict[str, str],
+    *,
+    selected_path_args: list[str],
+    include_generated: bool,
+    has_gitattributes_diff: bool,
+) -> dict | None:
+    """対象リポジトリの追跡ファイルと変更後テキストから materials/repo/ 複製計画を組み立てる。"""
     if not (repo / ".git").exists():
-        return False
+        return None
     try:
         raw = run_git(repo, "ls-files", "-z")
     except (OSError, subprocess.CalledProcessError):
-        return False
+        return None
     rels = [os.fsdecode(item) for item in raw.split(b"\0") if item]
     if not rels or len(rels) > MAX_REPO_SNAPSHOT_FILES:
-        return False
+        return None
+    changed_set = set(changed_paths)
+    auto_excluded: set[str] = set()
+    if not include_generated:
+        candidates_for_excl = [
+            rel for rel in rels
+            if rel not in changed_set and not (selected_path_args and matches_path_selection(rel, selected_path_args))
+        ]
+        if candidates_for_excl:
+            auto_excluded = set(
+                find_generated_paths(
+                    repo,
+                    candidate_tree,
+                    candidates_for_excl,
+                    has_gitattributes_diff=has_gitattributes_diff,
+                )
+            )
     repo_resolved = repo.resolve()
-    files: list[tuple[Path, str]] = []
+    surrounding: list[tuple[Path, str, int, int]] = []
+    candidates: list[tuple[str, bytes]] = []
+    total_files = 0
     total_bytes = 0
     for rel in rels:
-        src = repo / rel
-        if src.is_symlink() or not src.is_file():
+        if rel in changed_set or rel in auto_excluded:
             continue
         try:
-            st = src.stat()
+            rel.encode("utf-8")
+        except UnicodeEncodeError:
+            continue
+        safe_material_rel(rel)
+        src = repo / rel
+        try:
+            lstat = src.lstat()
+            if not stat.S_ISREG(lstat.st_mode):
+                continue
             resolved = src.resolve(strict=True)
         except OSError:
             continue
-        if not resolved.is_relative_to(repo_resolved):
+        if not resolved.is_relative_to(repo_resolved) or resolved.relative_to(repo_resolved).as_posix() != rel:
             continue
-        total_bytes += st.st_size
-        if total_bytes > MAX_REPO_SNAPSHOT_BYTES:
-            return False
-        files.append((src, rel))
-    if not files:
-        return False
-    dest_repo.mkdir(parents=True, exist_ok=True)
-    use_cow = sys.platform == "darwin"
-    for src, rel in files:
-        dst = dest_repo / rel
-        dst.parent.mkdir(parents=True, exist_ok=True)
-        use_cow = clone_or_copy(src, dst, use_cow=use_cow)
-    return True
+        total_files += 1
+        total_bytes += lstat.st_size
+        if total_files > MAX_REPO_SNAPSHOT_FILES or total_bytes > MAX_REPO_SNAPSHOT_BYTES:
+            return None
+        surrounding.append((src, rel, lstat.st_size, lstat.st_mtime_ns))
+    for rel in changed_paths:
+        content = candidate_texts.get(rel)
+        if content is None:
+            continue
+        safe_material_rel(rel)
+        data = content.encode("utf-8")
+        total_files += 1
+        total_bytes += len(data)
+        if total_files > MAX_REPO_SNAPSHOT_FILES or total_bytes > MAX_REPO_SNAPSHOT_BYTES:
+            return None
+        candidates.append((rel, data))
+    if total_files == 0:
+        return None
+    stored_rels = sorted([rel for _, rel, _, _ in surrounding] + [rel for rel, _ in candidates])
+    listing_text = "\n".join(_format_repo_file_line(rel) for rel in stored_rels) + "\n"
+    candidate_hashes = {rel: hashlib.sha256(data).hexdigest() for rel, data in candidates}
+    return {
+        "surrounding": surrounding,
+        "candidates": candidates,
+        "listing_text": listing_text,
+        "candidate_hashes": candidate_hashes,
+    }
 
 
 if __name__ == "__main__":

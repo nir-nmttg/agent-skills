@@ -166,6 +166,7 @@ def collect_diff(
             all_for_attr.extend(_diff_name_only(top, verified_source_head, staged_tree, []))
         else:
             all_for_attr.extend(raw_staged_paths)
+    has_attr_diff = _contains_gitattributes(all_for_attr)
 
     included_patch_paths, included_staged_paths, explicit_excluded, auto_excluded = _select_review_paths(
         top,
@@ -175,7 +176,7 @@ def collect_diff(
         selected,
         excludes,
         include_generated,
-        all_for_attr,
+        has_gitattributes_diff=has_attr_diff,
         staged_counts_as_effective=(not followup_from_prev or staged_changed_from_prev),
     )
 
@@ -235,16 +236,15 @@ def collect_diff(
                 git_diff(top, effective_base, resolved_candidate_tree, rel, no_renames=True, no_quotepath=True), [rel]
             )
             if single.strip():
-                text = single.decode("utf-8", errors="replace")
                 split_info[rel] = {
-                    "text": text,
-                    "bytes": len(text.encode("utf-8")),
+                    "bytes": len(single),
                     "start_line": None,
                     "end_line": None,
                 }
 
     metadata["source"] = str(top)
     metadata["excluded_generated"] = excluded_generated
+    metadata["has_gitattributes_diff"] = has_attr_diff
     return CollectedDiff(
         patch=patch,
         staged_patch=staged_patch,
@@ -319,12 +319,47 @@ def _diff_name_only(repo: Path, before: str, after: str, paths: list[str]) -> li
     return [os.fsdecode(p) for p in raw.split(b"\0") if p]
 
 
-def _matches_path_selection(relative: str, selected: list[str]) -> bool:
+def _contains_gitattributes(paths: list[str]) -> bool:
+    return any(Path(p).name == ".gitattributes" for p in paths)
+
+
+def has_gitattributes_diff(repo: Path, before: str, after: str) -> bool:
+    """2 つのツリー・コミット間に全階層の .gitattributes の変更が含まれるか返す。"""
+    return _contains_gitattributes(_diff_name_only(repo, before, after, []))
+
+
+def matches_path_selection(relative: str, selected: list[str]) -> bool:
     for raw in selected:
         norm = raw.rstrip("/")
         if relative == norm or relative.startswith(norm + "/"):
             return True
     return False
+
+
+def find_generated_paths(
+    top: Path,
+    tree_for_attr: str | None,
+    paths: list[str],
+    *,
+    has_gitattributes_diff: bool = False,
+) -> dict[str, str]:
+    """ロックファイル名（常時）と linguist-generated 属性（.gitattributes 未変更かつ tree あり時）で生成物を判定する。"""
+    if not paths:
+        return {}
+    reasons: dict[str, str] = {}
+    for p in paths:
+        if Path(p).name in GENERATED_LOCKFILES:
+            reasons[p] = "lockfile"
+    attr_targets = [p for p in paths if p not in reasons]
+    if attr_targets and tree_for_attr is not None and not has_gitattributes_diff:
+        try:
+            attrs = check_attr_for_tree(top, tree_for_attr, "linguist-generated", attr_targets)
+            for p, val in attrs.items():
+                if val in ("set", "true"):
+                    reasons[p] = "linguist-generated"
+        except subprocess.CalledProcessError:
+            pass
+    return reasons
 
 
 def _matches_exclude_pattern(relative: str, patterns: list[str]) -> bool:
@@ -491,15 +526,12 @@ def _split_unified_diff(patch_text: str, expected_paths: list[str]) -> dict[str,
         end_idx = boundaries[i + 1][0] if i + 1 < len(boundaries) else len(lines)
         if rel is None or rel not in expected_set:
             continue
-        block = "".join(lines[start_idx:end_idx])
-        block_bytes = len(block.encode("utf-8"))
+        block_bytes = len("".join(lines[start_idx:end_idx]).encode("utf-8"))
         if rel in result:
-            result[rel]["text"] += block
             result[rel]["bytes"] += block_bytes
             result[rel]["end_line"] = end_idx
         else:
             result[rel] = {
-                "text": block,
                 "bytes": block_bytes,
                 "start_line": start_idx + 1,
                 "end_line": end_idx,
@@ -515,8 +547,8 @@ def _select_review_paths(
     selected_path_args: list[str],
     exclude_patterns: list[str],
     include_generated: bool,
-    all_changed_for_attr_check: list[str],
     *,
+    has_gitattributes_diff: bool = False,
     staged_counts_as_effective: bool = True,
 ) -> tuple[list[str], list[str], dict[str, str], dict[str, str]]:
     """明示除外と自動生成物除外を適用し (残patch_paths, 残staged_paths, 明示除外理由, 自動除外理由) を返す。"""
@@ -541,28 +573,17 @@ def _select_review_paths(
     # 2. 自動生成物除外の候補判定（明示 --path 配下は除外しない）
     all_rem = list(dict.fromkeys([*rem_patch, *rem_staged]))
     auto_candidates = [
-        p for p in all_rem if not (selected_path_args and _matches_path_selection(p, selected_path_args))
+        p for p in all_rem if not (selected_path_args and matches_path_selection(p, selected_path_args))
     ]
     if not auto_candidates:
         return rem_patch, rem_staged, explicit_excluded, {}
 
-    auto_reasons: dict[str, str] = {}
-    for p in auto_candidates:
-        if Path(p).name in GENERATED_LOCKFILES:
-            auto_reasons[p] = "lockfile"
-
-    # 全階層の .gitattributes 自体に変更がない場合のみ linguist-generated 属性を評価
-    attr_targets = [p for p in auto_candidates if p not in auto_reasons]
-    has_gitattributes_diff = any(Path(p).name == ".gitattributes" for p in all_changed_for_attr_check)
-    if attr_targets and not has_gitattributes_diff:
-        try:
-            attrs = check_attr_for_tree(top, tree_for_attr, "linguist-generated", attr_targets)
-            for p, val in attrs.items():
-                if val in ("set", "true"):
-                    auto_reasons[p] = "linguist-generated"
-        except subprocess.CalledProcessError:
-            pass
-
+    auto_reasons = find_generated_paths(
+        top,
+        tree_for_attr,
+        auto_candidates,
+        has_gitattributes_diff=has_gitattributes_diff,
+    )
     if not auto_reasons:
         return rem_patch, rem_staged, explicit_excluded, {}
 

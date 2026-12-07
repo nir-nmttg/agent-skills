@@ -624,12 +624,10 @@ class ProductLinkTests(unittest.TestCase):
         self.assertEqual(self.run_linker("--claude").returncode, 0)
         self.assertEqual(codex_agents.read_text(encoding="utf-8"), fenced_orig)
 
-        # 区間外バイト（末尾の既存空行・CRLF 含む）を一切改変せず、再同期しても空行が増えないこと
-        for original_bytes, expected_after_remove in (
-            (b"# CRLF\r\n\r\nline\r\n", b"# CRLF\r\n\r\nline\r\n\r\n"),
-            (b"# Keep blank\n\n", b"# Keep blank\n\n"),
-            (b"single line\n", b"single line\n\n"),
-            (b"", b""),
+        # E2E では CRLF の 2 往復冪等性と「空になっても AGENTS.md を削除しない」挙動を link-skills.sh 経由で検証する
+        for original_bytes, expected_after_remove, verify_second_round in (
+            (b"# CRLF\r\n\r\nline\r\n", b"# CRLF\r\n\r\nline\r\n\r\n", True),
+            (b"", b"", False),
         ):
             codex_agents.write_bytes(original_bytes)
             self.assertEqual(self.run_linker("--codex", "--rules").returncode, 0)
@@ -639,10 +637,10 @@ class ProductLinkTests(unittest.TestCase):
             self.assertEqual(self.run_linker("--claude").returncode, 0)
             self.assertTrue(codex_agents.is_file(), "空になっても AGENTS.md は削除しない")
             self.assertEqual(codex_agents.read_bytes(), expected_after_remove)
-            # 再度 --codex --rules → --claude を往復しても空行が増えないこと
-            self.assertEqual(self.run_linker("--codex", "--rules").returncode, 0)
-            self.assertEqual(self.run_linker("--claude").returncode, 0)
-            self.assertEqual(codex_agents.read_bytes(), expected_after_remove)
+            if verify_second_round:
+                self.assertEqual(self.run_linker("--codex", "--rules").returncode, 0)
+                self.assertEqual(self.run_linker("--claude").returncode, 0)
+                self.assertEqual(codex_agents.read_bytes(), expected_after_remove)
 
         # マーカー区間の後ろにも個人記述がある場合は、マーカー区間だけ除去し後ろを壊さない
         codex_agents.write_text("# 先頭\n\n<!-- agent-skills:start -->\n# ルール v2\n<!-- agent-skills:end -->\n# 末尾メモ\n", encoding="utf-8")
@@ -769,6 +767,27 @@ class ProductLinkTests(unittest.TestCase):
         # source 不在時は非ゼロ
         res_bad_src = run_status(s=self.base / "no-such-source.md")
         self.assertNotEqual(res_bad_src.returncode, 0)
+
+        # 全 4 パターン（CRLF・末尾空行・単一行・空ファイル）のバイト完全保持と 2 往復冪等性を直接検証する
+        dest.unlink()
+        for original_bytes, expected_after_remove in (
+            (b"# CRLF\r\n\r\nline\r\n", b"# CRLF\r\n\r\nline\r\n\r\n"),
+            (b"# Keep blank\n\n", b"# Keep blank\n\n"),
+            (b"single line\n", b"single line\n\n"),
+            (b"", b""),
+        ):
+            dest.write_bytes(original_bytes)
+            subprocess.run([sys.executable, "-I", "-S", "-B", str(script), str(src), str(dest)], check=True)
+            merged_bytes = dest.read_bytes()
+            if b"\r\n" in original_bytes:
+                self.assertTrue(merged_bytes.startswith(b"# CRLF\r\n\r\nline\r\n\r\n<!-- agent-skills:start -->\r\n"))
+            subprocess.run([sys.executable, "-I", "-S", "-B", str(script), "--remove", str(dest)], check=True)
+            self.assertTrue(dest.is_file(), "空になっても AGENTS.md は削除しない")
+            self.assertEqual(dest.read_bytes(), expected_after_remove)
+            # 2 往復目でも空行が増えず同一バイト列を保つこと
+            subprocess.run([sys.executable, "-I", "-S", "-B", str(script), str(src), str(dest)], check=True)
+            subprocess.run([sys.executable, "-I", "-S", "-B", str(script), "--remove", str(dest)], check=True)
+            self.assertEqual(dest.read_bytes(), expected_after_remove)
 
     def test_link_skills_auto_configures_reviews_from_logged_in_clis_and_survives_failures(self) -> None:
         for name in ("review_config.py", "omni_review.py", "review_providers.py", "agy_client.py"):
