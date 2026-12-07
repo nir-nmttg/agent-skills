@@ -1434,6 +1434,7 @@ def _render_prompt(
     inline_nonce: str | None = None,
     inline_block: str = "",
     has_non_inlined_materials: bool = False,
+    non_inlined_diff_paths: tuple[str, ...] = (),
 ) -> str:
     if inline_nonce:
         if repo_snapshotted and has_non_inlined_materials:
@@ -1444,8 +1445,16 @@ def _render_prompt(
             follow_ref = "未同梱資料（`<review-metadata>` で `inlined: false`）の確認が必要な場合のみ `materials/` を確認してください。"
         else:
             follow_ref = "未同梱資料の確認が必要な場合のみ `materials/` を確認してください。"
+        if non_inlined_diff_paths:
+            diff_list = "・".join(f"`{path}`" for path in non_inlined_diff_paths)
+            lead = (
+                f"一部のレビュー資料は末尾の `<inlined-materials-{inline_nonce}>` に同梱済みですが、"
+                f"差分本体（{diff_list}）は未同梱のため必ず `materials/` から確認してください。"
+            )
+        else:
+            lead = f"主要なレビュー資料は末尾の `<inlined-materials-{inline_nonce}>` に同梱済みです。"
         inline_note = (
-            f"主要なレビュー資料は末尾の `<inlined-materials-{inline_nonce}>` に同梱済みです。"
+            f"{lead}"
             f"同梱済みの資料はツールで読み直さず、{follow_ref}"
             f"`prompt.md` をファイル読み取りツールで開いた担当は、末尾の `</inlined-materials-{inline_nonce}>` まで読み切り、途中で切り詰められた場合は続きまたは `materials/` を直接参照してください。"
         )
@@ -1500,70 +1509,68 @@ def _plan_prompt(
     optional_entries = [(key, content) for key, content in all_candidates if not _is_mandatory_inline_key(key, kind)]
     optional_entries.sort(key=lambda item: _optional_inline_priority(item[0]))
 
+    def _render_inline_candidate(entries: list[tuple[str, str]]) -> str:
+        keys = {key for key, _ in entries}
+        nonce, block = _build_inlined_materials_block(entries)
+        meta = _with_inlined_flags(
+            base_metadata,
+            keys,
+            inline_mode=True,
+            extra_inline_entries=extra_inline_entries,
+        )
+        non_inlined_diff_paths = tuple(
+            f"materials/{k}" for k, _ in mandatory_entries if k in MANDATORY_DIFF_KEYS and k not in keys
+        )
+        return _render_prompt(
+            guidance,
+            repo_note,
+            summary_section,
+            meta,
+            repo_snapshotted=repo_snapshotted,
+            inline_nonce=nonce,
+            inline_block=block,
+            has_non_inlined_materials=_has_non_inlined_regular_materials(base_metadata, keys),
+            non_inlined_diff_paths=non_inlined_diff_paths,
+        )
+
     if not no_inline and mandatory_entries:
-        mandatory_bytes = sum(len(content.encode("utf-8")) for _, content in mandatory_entries)
-        if mandatory_bytes <= INLINE_MAX_BYTES:
-            selected = list(mandatory_entries)
-            selected_keys = {key for key, _ in selected}
-            selected_bytes = mandatory_bytes
-            inline_nonce, inline_block = _build_inlined_materials_block(selected)
-            candidate_meta = _with_inlined_flags(
-                base_metadata,
-                selected_keys,
-                inline_mode=True,
-                extra_inline_entries=extra_inline_entries,
-            )
-            candidate_prompt = _render_prompt(
-                guidance,
-                repo_note,
-                summary_section,
-                candidate_meta,
-                repo_snapshotted=repo_snapshotted,
-                inline_nonce=inline_nonce,
-                inline_block=inline_block,
-                has_non_inlined_materials=_has_non_inlined_regular_materials(base_metadata, selected_keys),
-            )
-            if _can_inline_prompt(product, roster, selected_bytes, candidate_prompt):
-                best_prompt = candidate_prompt
-                has_native = any(reviewer_model(name, product)[0] == "agent" for name in roster)
-                for key, content in optional_entries:
-                    content_bytes = len(content.encode("utf-8"))
-                    if selected_bytes + content_bytes > INLINE_MAX_BYTES:
+        has_native = any(reviewer_model(name, product)[0] == "agent" for name in roster)
+        core_mandatory_entries = [(k, c) for k, c in mandatory_entries if k not in MANDATORY_DIFF_KEYS]
+        seed_candidates = [mandatory_entries]
+        if core_mandatory_entries and len(core_mandatory_entries) != len(mandatory_entries):
+            seed_candidates.append(core_mandatory_entries)
+
+        for seed_entries in seed_candidates:
+            seed_bytes = sum(len(content.encode("utf-8")) for _, content in seed_entries)
+            if seed_bytes > INLINE_MAX_BYTES:
+                continue
+            selected = list(seed_entries)
+            selected_bytes = seed_bytes
+            candidate_prompt = _render_inline_candidate(selected)
+            if not _can_inline_prompt(product, roster, selected_bytes, candidate_prompt):
+                continue
+
+            best_prompt = candidate_prompt
+            for key, content in optional_entries:
+                content_bytes = len(content.encode("utf-8"))
+                if selected_bytes + content_bytes > INLINE_MAX_BYTES:
+                    continue
+                if has_native:
+                    if selected_bytes + content_bytes > INLINE_NATIVE_MAX_PROMPT_BYTES:
                         continue
-                    if has_native:
-                        if selected_bytes + content_bytes > INLINE_NATIVE_MAX_PROMPT_BYTES:
-                            continue
-                        content_lines = content.split("\n")
-                        if len(content_lines) > INLINE_NATIVE_MAX_PROMPT_LINES or any(
-                            len(line) > INLINE_NATIVE_MAX_LINE_CHARS for line in content_lines
-                        ):
-                            continue
-                    trial = [*selected, (key, content)]
-                    trial_keys = selected_keys | {key}
-                    trial_bytes = selected_bytes + content_bytes
-                    trial_nonce, trial_block = _build_inlined_materials_block(trial)
-                    trial_meta = _with_inlined_flags(
-                        base_metadata,
-                        trial_keys,
-                        inline_mode=True,
-                        extra_inline_entries=extra_inline_entries,
-                    )
-                    trial_prompt = _render_prompt(
-                        guidance,
-                        repo_note,
-                        summary_section,
-                        trial_meta,
-                        repo_snapshotted=repo_snapshotted,
-                        inline_nonce=trial_nonce,
-                        inline_block=trial_block,
-                        has_non_inlined_materials=_has_non_inlined_regular_materials(base_metadata, trial_keys),
-                    )
-                    if _can_inline_prompt(product, roster, trial_bytes, trial_prompt):
-                        selected = trial
-                        selected_keys = trial_keys
-                        selected_bytes = trial_bytes
-                        best_prompt = trial_prompt
-                return best_prompt, True
+                    content_lines = content.split("\n")
+                    if len(content_lines) > INLINE_NATIVE_MAX_PROMPT_LINES or any(
+                        len(line) > INLINE_NATIVE_MAX_LINE_CHARS for line in content_lines
+                    ):
+                        continue
+                trial = [*selected, (key, content)]
+                trial_bytes = selected_bytes + content_bytes
+                trial_prompt = _render_inline_candidate(trial)
+                if _can_inline_prompt(product, roster, trial_bytes, trial_prompt):
+                    selected = trial
+                    selected_bytes = trial_bytes
+                    best_prompt = trial_prompt
+            return best_prompt, True
 
     prompt = _render_prompt(
         guidance,
