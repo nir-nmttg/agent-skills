@@ -16,7 +16,7 @@ class WorktreeTests(unittest.TestCase):
         skills = root / "agent-skills"
         (skills / "scripts").mkdir(parents=True)
         (skills / ".agent-skills-root").write_text("test\n", encoding="utf-8")
-        for name in ("git_state.py", "worktree.py"):
+        for name in ("safe_env.py", "git_state.py", "worktree.py"):
             shutil.copy2(ROOT / "scripts" / name, skills / "scripts" / name)
         return skills / "scripts/worktree.py"
 

@@ -341,7 +341,6 @@ class AgentSkillsCliIntegrationTests(unittest.TestCase):
         self.assertIn("new-run", safe_exec.stdout)
 
         # 5. dist-common.sh 欠損時は check_skills.py が要確認を報告し、ランチャーもエラー終了する
-        check_mod = load_script_module("check_skills_diag", self.checkout / "scripts/check_skills.py")
         dist_common_backup = self.base / "dist-common.sh.bak"
         shutil.move(str(dist_common), str(dist_common_backup))
         try:
@@ -371,7 +370,6 @@ class AgentSkillsCliIntegrationTests(unittest.TestCase):
             self.assertIn("dist-common.sh", missing_lib.stderr)
         finally:
             shutil.move(str(dist_common_backup), str(dist_common))
-        self.assertTrue(hasattr(check_mod, "print_runtime_diagnostics"))
 
 
 if __name__ == "__main__":

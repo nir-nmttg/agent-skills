@@ -30,7 +30,7 @@ link_alias=$DIST_ALIAS
 link_dir=$(dist_destination "$DIST_SKILLS_ENV" "$DIST_SKILLS_DEFAULT" "$DIST_SKILLS_SUBDIR") || {
   echo "エラー: Claude Code のスキル導入先を解決できません。" >&2; exit 1;
 }
-claude_agents_dir=$(dist_destination "$DIST_AGENTS_ENV" "$DIST_AGENTS_DEFAULT" "$DIST_AGENTS_SUBDIR") || {
+agents_dir=$(dist_destination "$DIST_AGENTS_ENV" "$DIST_AGENTS_DEFAULT" "$DIST_AGENTS_SUBDIR") || {
   echo "エラー: Claude Code の agent 導入先を解決できません。" >&2; exit 1;
 }
 rules_dir=""
@@ -207,7 +207,6 @@ fi
 
 # --- サブエージェントのリンク（agent_users のスキルに必須） ---------
 
-agents_dir="$claude_agents_dir"
 agent_users="delegate-exploration, delegate-implementation, delegate-verification, review-plan, review-architecture, review-changes, refactor-codebase"
 occupied_links=()
 can_link=false

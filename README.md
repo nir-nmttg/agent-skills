@@ -182,7 +182,7 @@ bash scripts/update-skills.sh --claude   # または --codex / --antigravity
 | 前提 | 使う場面 |
 | --- | --- |
 | 追加担当の CLI・認証（Claude Code CLI / Codex CLI / `agy`） | 複数モデル並列レビューの接続確認と実行 |
-| Python 3.11 以降 | 原稿からの配布物生成・照合 |
+| Python 3.11 以降 | 原稿からの配布物生成・照合、description チェック、テスト実行 |
 | Python 3.9 以降 | `rename-files`、`--rules` 同期、専用 CLI（`agent-skills`）の配置・実行・診断 |
 | `gh` のログイン | `list-github-todos`、`suggest-next-step` の PR 確認、CI ログ確認 |
 | 操作可能なブラウザ（Antigravity CLI は Chrome） | `verify-web-ui` |
@@ -236,7 +236,7 @@ Antigravity・Codex ではホスト実行スクリプトを専用 CLI `agent-ski
 # 1. リンク先が対象 checkout（または旧ランタイム）を指すときだけ解除し、cli.json と旧 current を削除する
 checkout_root=$(pwd -P)
 bin_dir="${AGENT_SKILLS_BIN_DIR:-$HOME/.local/bin}"
-cfg_dir="${XDG_CONFIG_HOME:-$HOME/.config}"
+case "${XDG_CONFIG_HOME:-}" in /*) cfg_dir="$XDG_CONFIG_HOME" ;; *) cfg_dir="$HOME/.config" ;; esac
 data_dir="${XDG_DATA_HOME:-$HOME/.local/share}"
 cli="${bin_dir%/}/agent-skills"
 rt="${data_dir%/}/agent-skills/runtime"
@@ -388,7 +388,8 @@ git diff --check
 <summary>配布先を追加する</summary>
 
 [Claude Code](targets/claude-code/target.toml) や [Codex](targets/codex/target.toml) と同じ形式で `targets/<製品>/target.toml` と `targets/<製品>/skills/<名前>/execution.md` を追加する。\
-サブエージェントを使う場合は `targets/<製品>/agents/` に定義本体を置き、`targets/agent-policies.toml` に方針（`fixed` / `inherit` / `root_mapped`）を登録する。
+サブエージェントを使う場合は `targets/<製品>/agents/` に定義本体を置き、`targets/agent-policies.toml` に方針（`fixed` / `inherit` / `root_mapped`）を登録する。\
+ただし現行の `scripts/build-skills.py` は `claude-code`・`codex`・`antigravity` の 3 形式（`root_mapped` は `claude-code`・`codex` のみ）に対応しているため、新しい製品形式を追加する場合は `scripts/safe_env.py`・`scripts/review_config.py`・`scripts/build-skills.py` の定義と描画・検証処理も合わせて拡張する。
 
 </details>
 

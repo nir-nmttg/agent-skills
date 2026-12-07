@@ -13,7 +13,7 @@ import time
 HERE = Path(__file__).resolve().parent
 if str(HERE) not in sys.path:
     sys.path.insert(0, str(HERE))
-from safe_env import clean_child_env, xdg_dir
+from safe_env import clean_child_env, write_json_atomic, xdg_dir
 
 ANSI_ESCAPE_RE = re.compile(rb"\x1b\[[0-9;]*m")
 AGY_STDERR_DENIAL_RE = re.compile(
@@ -129,20 +129,15 @@ def query_agy_models_with_meta(
         return "nonzero", result.stdout, result.stderr, f"agy models が失敗しました (exit={result.returncode})", False
     if (use_cache or force_refresh) and ttl_seconds > 0 and not os.environ.get("FAKE_AGY_MODELS"):
         try:
-            cache_path.parent.mkdir(parents=True, exist_ok=True)
-            tmp = cache_path.with_name(cache_path.name + ".tmp")
-            tmp.write_text(
-                json.dumps(
-                    {
-                        "signature": sig,
-                        "timestamp": time.time(),
-                        "stdout": result.stdout.decode("utf-8", errors="replace"),
-                    },
-                    ensure_ascii=False,
-                ) + "\n",
-                encoding="utf-8",
+            write_json_atomic(
+                cache_path,
+                {
+                    "signature": sig,
+                    "timestamp": time.time(),
+                    "stdout": result.stdout.decode("utf-8", errors="replace"),
+                },
+                indent=None,
             )
-            tmp.replace(cache_path)
         except OSError:
             pass
     return "ok", result.stdout, result.stderr, "", False

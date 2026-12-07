@@ -27,6 +27,8 @@ from git_state import (
     write_json_atomic,
 )
 
+from safe_env import CLI_PRODUCTS
+
 DEFAULT_LINK_DIRS = ("node_modules", ".venv", "venv", "vendor", ".bundle", "Pods")
 IGNORED_CACHE_NAMES = frozenset({
     "__pycache__",
@@ -46,7 +48,7 @@ class UnappliedWorktreeChangesError(ValueError):
 
 
 def cmd_label():
-    return "agent-skills worktree" if os.environ.get("AGENT_SKILLS_PRODUCT") else "worktree.py"
+    return "agent-skills worktree" if os.environ.get("AGENT_SKILLS_PRODUCT") in CLI_PRODUCTS else "worktree.py"
 
 
 def runs_root(product):
@@ -259,9 +261,8 @@ def inspect(run, command, *, discard=False, cleanup=False):
     _, final_tree = snapshot(worktree, literal=True, exclude=linked)
     patch = diff(worktree, base_tree, final_tree)
     applying = run / "applying"
-    legacy_pending = run / "pending.json"
     if command == "diff":
-        if applying.exists() or legacy_pending.exists():
+        if applying.exists():
             quoted_run = shlex.quote(str(run))
             raise ValueError(
                 "中断した反映が残っています。保存済み差分（diff.patch）と本体を照合し、"
@@ -279,7 +280,7 @@ def inspect(run, command, *, discard=False, cleanup=False):
         branch = git(repo, "rev-parse", "--symbolic-full-name", "HEAD").decode().strip()
         if branch != state["branch"] or rev(repo, "HEAD") != state["head"]:
             raise ValueError("反映先のブランチまたは HEAD が変わりました。差分を確認してください")
-        if applying.exists() or legacy_pending.exists():
+        if applying.exists():
             quoted_run = shlex.quote(str(run))
             apply_options = _apply_options(repo)
             # 順方向チェックが通るなら未反映なので安全に再適用。順方向が失敗し逆方向のみ通る場合だけ反映済みと確定する。
@@ -287,7 +288,6 @@ def inspect(run, command, *, discard=False, cleanup=False):
             if patch_state == "already_applied":
                 _write_applied_patch(run, applied, patch)
                 applying.unlink(missing_ok=True)
-                legacy_pending.unlink(missing_ok=True)
                 print(applied)
                 if cleanup:
                     cleanup_worktree(repo, worktree, state, applied, require_exact_patch=True)
@@ -298,7 +298,6 @@ def inspect(run, command, *, discard=False, cleanup=False):
                     f"保存済み差分（diff.patch）と本体を照合し、解消後に `{cmd_label()} cleanup --discard {quoted_run}` で片づけてください"
                 )
             applying.unlink(missing_ok=True)
-            legacy_pending.unlink(missing_ok=True)
         apply_patch(repo, patch, run=run)
         _write_applied_patch(run, applied, patch)
         applying.unlink(missing_ok=True)

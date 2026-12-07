@@ -1,56 +1,36 @@
 """レビューと委任で使う Git の作業ツリーの記録と共通ヘルパー。"""
 from __future__ import annotations
 
-import json
 import os
 from pathlib import Path
 import shutil
 import subprocess
+import sys
 from tempfile import TemporaryDirectory
 
-PRODUCTS = ("claude-code", "codex", "antigravity")
+HERE = Path(__file__).resolve().parent
+if str(HERE) not in sys.path:
+    sys.path.insert(0, str(HERE))
+from safe_env import (
+    PRODUCTS,
+    clean_child_env,
+    resolve_product,
+    resolve_skills_root,
+    write_json_atomic,
+)
+
 INSTRUCTION_FILES = ("AGENTS.md", "CLAUDE.md", ".claude/CLAUDE.md", "GEMINI.md")
 _BATCH_PATH_CHUNK = 200
 _CAT_FILE_BATCH_MAX_BYTES = 64 * 1024 * 1024
 
 
-def resolve_product(explicit=None):
-    product = explicit or os.environ.get("AGENT_SKILLS_PRODUCT") or ""
-    if product not in PRODUCTS:
-        if not product:
-            raise ValueError(f"製品を --product で指定してください（候補: {', '.join(PRODUCTS)}）")
-        raise ValueError(f"未対応の製品です: {product}")
-    return product
-
-
-def resolve_skills_root(start=None) -> Path:
-    """起点パスから親へ 1 パス探索し、メイン checkout のルートを返す。"""
-    origin = Path(start).resolve() if start is not None else Path(__file__).resolve()
-    candidates = [origin, *origin.parents] if origin.is_dir() else list(origin.parents)
-    for parent in candidates:
-        marker = parent / ".agent-skills-root"
-        if marker.is_file() and not marker.is_symlink():
-            return parent
-    raise ValueError("スキル集のルートが見つかりません。メイン checkout からリンクしてください")
-
-
 def skills_checkout() -> Path:
-    return resolve_skills_root()
-
-
-def write_json_atomic(path, data):
-    path = Path(path)
-    tmp = path.with_name(path.name + ".tmp")
-    tmp.write_text(json.dumps(data, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
-    tmp.replace(path)
+    return resolve_skills_root(HERE)
 
 
 def git(directory, *args, index=None, input=None):
-    env = dict(os.environ)
-    for name in ("GIT_DIR", "GIT_WORK_TREE", "GIT_INDEX_FILE", "GIT_COMMON_DIR", "GIT_PREFIX", "AGENT_SKILLS_PRODUCT"):
-        env.pop(name, None)
-    if index is not None:
-        env["GIT_INDEX_FILE"] = str(index)
+    extra = {"GIT_INDEX_FILE": str(index)} if index is not None else None
+    env = clean_child_env(extra, strip_git=True)
     return subprocess.run(
         ["git", "-C", str(directory), "-c", "core.fsmonitor=false", "-c", "core.hooksPath=/dev/null", *map(str, args)],
         env=env, input=input, stdout=subprocess.PIPE, stderr=subprocess.PIPE, check=True,

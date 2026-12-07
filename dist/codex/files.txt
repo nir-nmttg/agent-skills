@@ -30,6 +30,7 @@ skills/delegate-implementation/SKILL.md
 skills/delegate-implementation/agents/openai.yaml
 skills/delegate-implementation/references/recovery.md
 skills/delegate-implementation/scripts/git_state.py
+skills/delegate-implementation/scripts/safe_env.py
 skills/delegate-implementation/scripts/worktree.py
 skills/delegate-verification/SKILL.md
 skills/delegate-verification/agents/openai.yaml

@@ -229,7 +229,7 @@ def collect_diff(
     # パッチをファイル単位に分割し、不一致ファイルだけ literal-pathspecs で補完する
     patch_text = patch.decode("utf-8", errors="replace") if patch.strip() else ""
     split_info = _split_unified_diff(patch_text, included_patch_paths) if patch_text else {}
-    if patch_text and effective_base:
+    if patch_text:
         missing_split = [p for p in included_patch_paths if p not in split_info]
         for rel in missing_split:
             single = _filter_patch_bytes_by_paths(
@@ -301,28 +301,6 @@ def build_diff_summary_text(
     return "\n".join(lines)
 
 
-def _git_text(repo: Path, *args: str) -> str:
-    return run_git(repo, *args).decode("utf-8", errors="strict").strip()
-
-
-def _merge_base_scope(repo: Path, target_ref: str, source_head: str) -> tuple[str, str]:
-    target_commit = git_rev(repo, f"{target_ref}^{{commit}}")
-    base = _git_text(repo, "merge-base", target_commit, source_head)
-    return base, f"比較先との分岐以降の変更（{base[:12]} から）"
-
-
-def _diff_name_only(repo: Path, before: str, after: str, paths: list[str]) -> list[str]:
-    raw = run_git(
-        repo, "--literal-pathspecs", "diff", "--no-renames", "--name-only", "-z",
-        before, after, "--", *paths,
-    )
-    return [os.fsdecode(p) for p in raw.split(b"\0") if p]
-
-
-def _contains_gitattributes(paths: list[str]) -> bool:
-    return any(Path(p).name == ".gitattributes" for p in paths)
-
-
 def has_gitattributes_diff(repo: Path, before: str, after: str) -> bool:
     """2 つのツリー・コミット間に全階層の .gitattributes の変更が含まれるか返す。"""
     return _contains_gitattributes(_diff_name_only(repo, before, after, []))
@@ -360,6 +338,28 @@ def find_generated_paths(
         except subprocess.CalledProcessError:
             pass
     return reasons
+
+
+def _git_text(repo: Path, *args: str) -> str:
+    return run_git(repo, *args).decode("utf-8", errors="strict").strip()
+
+
+def _merge_base_scope(repo: Path, target_ref: str, source_head: str) -> tuple[str, str]:
+    target_commit = git_rev(repo, f"{target_ref}^{{commit}}")
+    base = _git_text(repo, "merge-base", target_commit, source_head)
+    return base, f"比較先との分岐以降の変更（{base[:12]} から）"
+
+
+def _diff_name_only(repo: Path, before: str, after: str, paths: list[str]) -> list[str]:
+    raw = run_git(
+        repo, "--literal-pathspecs", "diff", "--no-renames", "--name-only", "-z",
+        before, after, "--", *paths,
+    )
+    return [os.fsdecode(p) for p in raw.split(b"\0") if p]
+
+
+def _contains_gitattributes(paths: list[str]) -> bool:
+    return any(Path(p).name == ".gitattributes" for p in paths)
 
 
 def _matches_exclude_pattern(relative: str, patterns: list[str]) -> bool:

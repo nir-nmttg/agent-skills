@@ -14,7 +14,7 @@ import tempfile
 import unittest
 from unittest import mock
 
-from _helpers import REPO_ROOT as SOURCE_ROOT, copy_review_scripts, load_script_module, run_cmd as run
+from _helpers import REPO_ROOT as SOURCE_ROOT, copy_review_scripts, init_git_repo, load_script_module, run_cmd as run, write_executable
 
 AGY_STUB = r'''#!/usr/bin/env python3
 import json, os, pathlib, sys
@@ -94,11 +94,7 @@ class AntigravityReviews(unittest.TestCase):
         for kind in ("review-plan", "review-changes", "review-architecture"):
             shutil.copytree(SOURCE_ROOT / "skills" / kind / "assets", self.skills / "skills" / kind / "assets")
         self.runner = runner_dir / "review.py"
-        self.project = self.base / "sample project"
-        self.project.mkdir()
-        self.git("init", "-q")
-        self.git("config", "user.name", "Review Test")
-        self.git("config", "user.email", "review-test@example.invalid")
+        self.project = init_git_repo(self.base / "sample project", initial_commit=False)
         (self.project / "README.md").write_text("設計と実装の前提\n", encoding="utf-8")
         (self.project / "src").mkdir()
         (self.project / "src/app.py").write_text("value = 1\n", encoding="utf-8")
@@ -142,9 +138,7 @@ class AntigravityReviews(unittest.TestCase):
         return run("git", "-C", self.project, *args)
 
     def write_cli(self, name, content):
-        path = self.fakebin / name
-        path.write_text(content, encoding="utf-8")
-        path.chmod(0o755)
+        write_executable(self.fakebin / name, content)
 
     def new_run(self, kind, slug, *extra):
         result = run(sys.executable, "-I", "-S", "-B", self.runner, "new-run", "--product", "antigravity", kind, slug,

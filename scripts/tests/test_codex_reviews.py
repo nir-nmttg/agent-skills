@@ -6,12 +6,13 @@ import json
 import os
 from pathlib import Path
 import shutil
+import sys
 import tempfile
 import unittest
 
-from _helpers import REPO_ROOT as ROOT, copy_review_scripts, run_cmd as run
+from _helpers import REPO_ROOT as ROOT, copy_review_scripts, init_git_repo, run_cmd as run
 
-PYTHON = os.environ.get("PYTHON", "python3")
+PYTHON = os.environ.get("PYTHON", sys.executable)
 
 
 OMNI_STUB = r'''import json, os
@@ -85,13 +86,9 @@ class CodexReviewRunnerTests(unittest.TestCase):
             shutil.copytree(ROOT / "skills" / kind / "assets", self.skills / "skills" / kind / "assets")
         self.runner = self.script_dir / "review.py"
 
-        self.repo = self.base / "project"
-        self.repo.mkdir()
+        self.repo = init_git_repo(self.base / "project", initial_commit=False)
         (self.repo / "src").mkdir()
         (self.repo / "src/sample.py").write_text("value = 1\n", encoding="utf-8")
-        run("git", "init", "-q", cwd=self.repo)
-        run("git", "config", "user.name", "Codex Review Tests", cwd=self.repo)
-        run("git", "config", "user.email", "codex-review-tests@example.invalid", cwd=self.repo)
         run("git", "add", "-A", cwd=self.repo)
         run("git", "commit", "-qm", "fixture", cwd=self.repo)
         (self.repo / "src/sample.py").write_text("value = 2\n", encoding="utf-8")
