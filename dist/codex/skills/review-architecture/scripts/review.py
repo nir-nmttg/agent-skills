@@ -1006,7 +1006,7 @@ def build_parser() -> argparse.ArgumentParser:
     _add_prepare_args(one)
     one.add_argument("--only", action="append", help="固定済み一覧から実行する外部 CLI 担当を絞る（複数回指定可）")
     one.add_argument("--effort", help="現在の Root の推論レベルを指定する")
-    one.add_argument("--root-model", help="現在の Root モデル名（Antigravity で Gemini 以外が Root のときに指定）")
+    one.add_argument("--root-model", help="現在の Root モデル名（Antigravity で指定。省略時は 4 段階の Gemini 既定扱い）")
     one.add_argument("--timeout", type=int, help="実行タイムアウト秒数（未指定時は内部ティア別の既定値）")
     one.add_argument("--prepare-only", action="store_true", help="実行フォルダ作成と入力固定までで終了する")
     one.set_defaults(func=exec_review)
@@ -1015,7 +1015,7 @@ def build_parser() -> argparse.ArgumentParser:
     review.add_argument("run_dir")
     review.add_argument("--only", action="append", help="固定済み一覧から実行する担当を絞る（複数回指定可）")
     review.add_argument("--effort", help="現在の Root の推論レベルを指定する")
-    review.add_argument("--root-model", help="現在の Root モデル名（Antigravity で Gemini 以外が Root のときに指定）")
+    review.add_argument("--root-model", help="現在の Root モデル名（Antigravity で指定。省略時は 4 段階の Gemini 既定扱い）")
     review.add_argument("--timeout", type=int, help="実行タイムアウト秒数（未指定時は内部ティア別の既定値）")
     review.set_defaults(func=run_reviews)
 

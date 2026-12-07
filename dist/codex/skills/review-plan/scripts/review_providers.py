@@ -104,10 +104,29 @@ _STANDARD_INPUT_TIERS: dict[str, str] = {
     "ultra": "T6",
 }
 
+_GEMINI_INPUT_TIERS: dict[str, str] = {
+    "low": "T1",
+    "medium": "T3",
+    "high": "T4",
+    "xhigh": "T5",
+    "max": "T5",
+    "ultra": "T6",
+}
+
+_GEMINI_CARBON_INPUT_TIERS: dict[str, str] = {
+    "low": "T1",
+    "medium": "T3",
+    "high": "T5",
+    "xhigh": "T5",
+    "max": "T5",
+    "ultra": "T6",
+}
+
 INPUT_EFFORT_TIERS: dict[str, dict[str, str]] = {
     "codex": _STANDARD_INPUT_TIERS,
     "claude": _STANDARD_INPUT_TIERS,
-    "gemini": _STANDARD_INPUT_TIERS,
+    "gemini": _GEMINI_INPUT_TIERS,
+    "gemini-carbon": _GEMINI_CARBON_INPUT_TIERS,
 }
 
 
@@ -138,15 +157,15 @@ REVIEWER_EFFORT_TABLE: dict[str, dict[str, EffortTarget]] = {
         "T1": _CARBON_BY_EFFORT["low"],
         "T2": _CARBON_BY_EFFORT["medium"],
         "T3": _CARBON_BY_EFFORT["medium"],
-        "T4": _CARBON_BY_EFFORT["high"],
+        "T4": _CARBON_BY_EFFORT["medium"],
         "T5": _CARBON_BY_EFFORT["high"],
         "T6": _CARBON_BY_EFFORT["high"],
     },
     "neon": {
         "T1": _NEON_BY_EFFORT["low"],
         "T2": _NEON_BY_EFFORT["medium"],
-        "T3": _NEON_BY_EFFORT["high"],
-        "T4": _NEON_BY_EFFORT["xhigh"],
+        "T3": _NEON_BY_EFFORT["medium"],
+        "T4": _NEON_BY_EFFORT["high"],
         "T5": _NEON_BY_EFFORT["xhigh"],
         "T6": _NEON_BY_EFFORT["xhigh"],
     },
@@ -270,7 +289,9 @@ def resolve_root_family(product: str, root_model: str | None = None) -> str:
         r"(?:^|[^a-z0-9])sol(?:[^a-z0-9]|$)", cleaned
     ):
         return "codex"
-    if any(token in cleaned for token in ("gemini", "carbon", "orchestrator")) or re.search(
+    if re.search(r"(?:^|[^a-z0-9])carbon(?:[^a-z0-9]|$)", cleaned):
+        return "gemini-carbon"
+    if any(token in cleaned for token in ("gemini", "orchestrator")) or re.search(
         r"(?:^|[^a-z0-9])neon(?:[^a-z0-9]|$)", cleaned
     ):
         return "gemini"
