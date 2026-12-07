@@ -74,6 +74,6 @@ Claude Code・Codex・Antigravity 向けの汎用スキルを管理する。特�
   - 各表は各製品で共通とし、同名のスキルを 1 行にまとめ、エージェントの列から対応する SKILL.md にリンクする。
   - 表には、できること（1 文）と、パッシブスキルだけ短い使う場面を書く。スキルは名前だけを書き（`/` や `$` を付けるとパスや変数に見えるため、呼び出し方は表の前の文で示す）、使い方の例は載せず、細かい条件・オプションは SKILL.md に任せる。新しい前提は「導入と更新」の「使う機能ごとの前提を確認する」にある 2 つの表（「自動のレビュー・委任で使う前提」と「スキル固有の前提」）のどちらかに足す。
 - README.md の表の外の文章は「。」ごとに改行し、表示でも改行されるよう、段落の途中の行末に `\` を付ける（リストの続きの行は字下げを揃える）。
-- 全体を展開した checkout で Python 3.11 以降の `python3 scripts/build-skills.py --write` を実行し、生成物も含めて `--check`、`scripts/check-descriptions.sh`、`python3 -B -m unittest discover -s scripts/tests -v`、`git diff --check` を実行する。スクリプトを変えた場合は構文と変更した動作も確認する。
+- 全体を展開した checkout で Python 3.11 以降の `python3 scripts/build-skills.py --write` を実行し、生成物も含めて `--check`、`scripts/check-descriptions.sh`、`python3 -B scripts/run-tests.py`（`python3 -B -m unittest discover -s scripts/tests -v` 互換）、`git diff --check` を実行する。スクリプトを変えた場合は構文と変更した動作も確認する。
 - 追加・改名・削除後のリンク更新は `scripts/link-skills.sh --claude`・`--codex`・`--antigravity` で対象 1 製品のリンクだけを更新し、非選択製品の自管理リンク・Codex マーカー区間・不要になった自管理 CLI を自動解除する。サブエージェントの定義も対象製品のディレクトリ（`~/.claude/agents/` 等）にリンクする（`CLAUDE_CONFIG_DIR` / `CODEX_HOME` があればその配下）。Antigravity・Codex の導入では `${XDG_CONFIG_HOME:-~/.config}/agent-skills/cli.json` に導入製品を記録し、`${AGENT_SKILLS_BIN_DIR:-~/.local/bin}/agent-skills` から checkout の `scripts/agent-skills` へ直接リンクする（スクリプト修正は再リンク不要で即反映される）。
 - リンクコマンドは、別の場所の同名ファイル・管理外リンクを無言上書きしない動作を維持する（退避して置換したい場合は `--backup-replace` を指定する）。非既定ブランチ・dirty 状態・worktree・別 checkout からの実行は警告付きで続行する。

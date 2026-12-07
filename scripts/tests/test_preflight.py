@@ -155,6 +155,10 @@ class PreflightTests(unittest.TestCase):
         env.update({
             "HOME": str(self.home),
             "XDG_CONFIG_HOME": str(self.home / ".config"),
+            "XDG_CACHE_HOME": str(self.home / ".cache"),
+            "XDG_DATA_HOME": str(self.home / ".local" / "share"),
+            "XDG_STATE_HOME": str(self.home / ".local" / "state"),
+            "AGENT_SKILLS_BIN_DIR": str(self.home / ".local" / "bin"),
             "CLAUDE_CONFIG_DIR": str(self.claude_config),
             "CODEX_HOME": str(self.codex_home),
             "AGY_SKILLS_JSON": json.dumps({

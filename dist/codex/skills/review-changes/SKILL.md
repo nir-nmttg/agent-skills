@@ -17,17 +17,20 @@ description: "動作・テスト・指示・文書の意味を変える Git 差�
 
 未設定時の担当は Sol。`$configure-reviews` で差分用担当を保存していればその組み合わせを使う。その回だけ担当を指定する場合は `--team`（複数可）を渡す。
 
+対象 checkout 外の一時ファイル（`/tmp` 等）へ依頼・受け入れ条件・既存契約を用意すれば、`exec --prepare-only` で実行フォルダ作成と入力固定を 1 コマンドで行える（段階的に行う場合は `new-run`・`prepare` を使う）。
+
+```bash
+agent-skills review exec review-changes <slug> --requirements-file <要件ファイル> [--team <担当>] [--cd <dir>] [--base <ref> | --commit <sha> | --uncommitted] [--path <相対パス>] [--exclude-path <除外パターン>] [--include-generated] [--reference <参照ファイル>] --prepare-only
+```
+
+段階実行の場合は、`new-run` が出力した実行フォルダの `requirements.md` に依頼・受け入れ条件・既存契約を書いてから `prepare` を実行する。
+
 ```bash
 agent-skills review new-run review-changes <slug> [--team <担当>]
+agent-skills review prepare <実行フォルダ> [--cd <dir>] [--base <ref> | --commit <sha> | --uncommitted] [--path <相対パス>] [--exclude-path <除外パターン>] [--include-generated] [--reference <参照ファイル>]
 ```
 
-実行フォルダの `requirements.md` に依頼、受け入れ条件、既存契約を書く。比較に使う既存ファイルは `--reference` で添える。
-
-```bash
-agent-skills review prepare <実行フォルダ> [--cd <dir>] [--base <ref> | --commit <sha> | --uncommitted] [--path <相対パス>] [--reference <参照ファイル>]
-```
-
-`prompt.md` の共有範囲と `run.json` の担当を確認し、[起動・記録と再レビュー](references/review-workflow.md)・[担当と経路](references/reviewers.md) に沿って自社担当（サブエージェント）と外部 CLI 担当を並列起動する。外部 CLI 担当の実行と自社担当の記録には次を使う。
+コマンド出力または `run.json` で共有範囲と担当を確認し、[起動・記録と再レビュー](references/review-workflow.md)・[担当と経路](references/reviewers.md) に沿って自社担当（サブエージェント）と外部 CLI 担当を同じターンで並列起動する（一部担当の失敗時は `exec` を再実行せず同じ `<実行フォルダ>` に `run` を使う）。
 
 ```bash
 agent-skills review run <実行フォルダ> [--only <担当>] [--effort <level>]

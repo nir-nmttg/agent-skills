@@ -17,7 +17,14 @@ if str(HERE) not in sys.path:
     sys.path.insert(0, str(HERE))
 from agy_client import query_agy_models, strip_ansi
 from review_config import PRODUCTS, read_config
-from review_providers import agy_known_targets, agy_reachable_models, cli_login_state, get_agy_availability, resolve_agy, reviewer_model
+from review_providers import (
+    agy_known_targets,
+    agy_reachable_models,
+    cli_login_state,
+    get_agy_availability_with_meta,
+    resolve_agy,
+    reviewer_model,
+)
 from safe_env import clean_child_env, cli_config_path
 
 SAFE_ID_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]*$")
@@ -292,7 +299,9 @@ def print_review_diagnostics(product: str) -> None:
     agy_error = ""
     if "agy" in providers:
         with TemporaryDirectory(prefix="preflight-models-") as directory:
-            available, agy_error = get_agy_availability(resolve_agy(), names, Path(directory), product)
+            available, agy_error, _ = get_agy_availability_with_meta(
+                resolve_agy(), names, Path(directory), product, force_refresh=True
+            )
     for name, (provider, model) in routes.items():
         if provider == "agy":
             reachable = agy_reachable_models(name)
@@ -473,7 +482,7 @@ def check_antigravity(repo_root: Path, row: dict[str, str], entries: list[tuple[
     adopted_note = ""
     model_list: str | None = None
     if agy:
-        state, models_out, _, _ = query_agy_models(agy, timeout=30)
+        state, models_out, _, _ = query_agy_models(agy, timeout=30, force_refresh=True)
         if state == "ok":
             model_list = strip_ansi(models_out).strip()
         adopted_map, adopted_note = query_antigravity_skills(agy, repo_root / "dist" / row["id"] / "skills", skill_names)
