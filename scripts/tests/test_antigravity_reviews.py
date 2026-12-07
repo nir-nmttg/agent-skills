@@ -14,7 +14,7 @@ import tempfile
 import unittest
 from unittest import mock
 
-from _helpers import REPO_ROOT as SOURCE_ROOT, load_script_module, run_cmd as run
+from _helpers import REPO_ROOT as SOURCE_ROOT, copy_review_scripts, load_script_module, run_cmd as run
 
 AGY_STUB = r'''#!/usr/bin/env python3
 import json, os, pathlib, sys
@@ -90,9 +90,7 @@ class AntigravityReviews(unittest.TestCase):
         self.skills.mkdir()
         (self.skills / ".agent-skills-root").write_text("test\n", encoding="utf-8")
         runner_dir = self.skills / "scripts"
-        runner_dir.mkdir(parents=True)
-        for name in ("review.py", "git_state.py", "safe_env.py", "agy_client.py", "review_config.py", "omni_review.py", "review_providers.py"):
-            shutil.copy2(SOURCE_ROOT / "scripts" / name, runner_dir / name)
+        copy_review_scripts(runner_dir, extra=("omni_review.py",))
         for kind in ("review-plan", "review-changes", "review-architecture"):
             shutil.copytree(SOURCE_ROOT / "skills" / kind / "assets", self.skills / "skills" / kind / "assets")
         self.runner = runner_dir / "review.py"

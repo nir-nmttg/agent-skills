@@ -2,14 +2,13 @@ import json
 import os
 from pathlib import Path
 import shutil
-import stat
-import subprocess
 import sys
 from tempfile import TemporaryDirectory
-import time
 import unittest
+from unittest.mock import patch
 
-ROOT = Path(__file__).resolve().parents[2]
+from _helpers import REPO_ROOT as ROOT, copy_review_scripts, init_git_repo, run_cmd, write_executable
+
 sys.path.insert(0, str(ROOT / "scripts"))
 
 import agy_client
@@ -74,18 +73,6 @@ print(json.dumps({
 '''
 
 
-def _run(*args, cwd=None, env=None, input_text=None):
-    return subprocess.run(
-        [str(a) for a in args],
-        cwd=cwd,
-        env=env,
-        input=input_text,
-        text=True,
-        capture_output=True,
-        check=False,
-    )
-
-
 class WorkflowSpeedTests(unittest.TestCase):
     def setUp(self):
         temp = TemporaryDirectory(prefix="workflow-speed-test-")
@@ -93,19 +80,14 @@ class WorkflowSpeedTests(unittest.TestCase):
         self.base = Path(temp.name).resolve()
         self.skills_root = self.base / "skills-root"
         scripts_dir = self.skills_root / "scripts"
-        scripts_dir.mkdir(parents=True)
+        self.skills_root.mkdir(parents=True)
         (self.skills_root / ".agent-skills-root").write_text("", encoding="utf-8")
-        for name in ("git_state.py", "safe_env.py", "agy_client.py", "review_config.py", "review_providers.py", "review.py"):
-            shutil.copyfile(ROOT / "scripts" / name, scripts_dir / name)
+        copy_review_scripts(scripts_dir)
         for kind in ("review-plan", "review-changes", "review-architecture"):
             shutil.copytree(ROOT / "skills" / kind / "assets", self.skills_root / "skills" / kind / "assets")
         self.review_script = scripts_dir / "review.py"
 
-        self.project = self.base / "project"
-        self.project.mkdir()
-        self.git("init", "-q")
-        self.git("config", "user.name", "Tester")
-        self.git("config", "user.email", "tester@example.invalid")
+        self.project = init_git_repo(self.base / "project", initial_commit=False)
         (self.project / ".gitattributes").write_text("dist/** linguist-generated=true\n", encoding="utf-8")
         (self.project / "src").mkdir()
         (self.project / "src/app.py").write_text("x = 1\n", encoding="utf-8")
@@ -117,9 +99,9 @@ class WorkflowSpeedTests(unittest.TestCase):
 
         self.fakebin = self.base / "bin"
         self.fakebin.mkdir()
-        self._write_cli("agy", AGY_STUB)
-        self._write_cli("codex", CODEX_STUB)
-        self._write_cli("claude", CLAUDE_STUB)
+        write_executable(self.fakebin / "agy", AGY_STUB)
+        write_executable(self.fakebin / "codex", CODEX_STUB)
+        write_executable(self.fakebin / "claude", CLAUDE_STUB)
 
         self.home = self.base / "home"
         self.home.mkdir()
@@ -133,20 +115,21 @@ class WorkflowSpeedTests(unittest.TestCase):
         }
 
     def git(self, *args):
-        res = _run("git", "-C", self.project, *args)
-        self.assertEqual(res.returncode, 0, res.stderr)
-        return res
-
-    def _write_cli(self, name, content):
-        p = self.fakebin / name
-        p.write_text(content, encoding="utf-8")
-        p.chmod(stat.S_IRWXU)
+        return run_cmd("git", "-C", self.project, *args, check=True)
 
     def review(self, *args, env_extra=None, input_text=None):
         env = dict(self.env)
         if env_extra:
             env.update(env_extra)
-        return _run(sys.executable, "-I", "-S", "-B", self.review_script, *args, cwd=self.project, env=env, input_text=input_text)
+        return run_cmd(
+            sys.executable, "-I", "-S", "-B", self.review_script, *args,
+            cwd=self.project, env=env, input_text=input_text, check=False,
+        )
+
+    def _extract_run_dir(self, res) -> Path:
+        lines = [line.split(": ", 1)[1] for line in res.stdout.splitlines() if line.startswith("実行フォルダ: ")]
+        self.assertTrue(lines, f"実行フォルダ行が見つかりません:\nSTDOUT:\n{res.stdout}\nSTDERR:\n{res.stderr}")
+        return Path(lines[0])
 
     def test_generated_and_lockfile_auto_exclusion_and_edge_cases(self):
         # 通常変更 + dist/* (linguist-generated) + package-lock.json
@@ -162,7 +145,7 @@ class WorkflowSpeedTests(unittest.TestCase):
             "--requirements-file", str(req_file), "--uncommitted", "--prepare-only",
         )
         self.assertEqual(res.returncode, 0, res.stderr)
-        run_dir = Path([l.split(": ", 1)[1] for l in res.stdout.splitlines() if l.startswith("実行フォルダ: ")][0])
+        run_dir = self._extract_run_dir(res)
         info = json.loads((run_dir / "run.json").read_text(encoding="utf-8"))
         self.assertEqual(info["candidate_files"], ["src/app.py"])
         self.assertEqual(info["excluded_generated_count"], 2)
@@ -177,7 +160,7 @@ class WorkflowSpeedTests(unittest.TestCase):
             "--requirements-file", str(req_file), "--uncommitted", "--path", "dist", "--prepare-only",
         )
         self.assertEqual(res_path.returncode, 0, res_path.stderr)
-        rd_path = Path([l.split(": ", 1)[1] for l in res_path.stdout.splitlines() if l.startswith("実行フォルダ: ")][0])
+        rd_path = self._extract_run_dir(res_path)
         info_p = json.loads((rd_path / "run.json").read_text(encoding="utf-8"))
         self.assertEqual(info_p["candidate_files"], ["dist/out.txt"])
         self.assertNotIn("src/app.py", (rd_path / "materials/diff.patch").read_text(encoding="utf-8"))
@@ -188,7 +171,7 @@ class WorkflowSpeedTests(unittest.TestCase):
             "--requirements-file", str(req_file), "--uncommitted", "--include-generated", "--prepare-only",
         )
         self.assertEqual(res_inc.returncode, 0, res_inc.stderr)
-        rd_inc = Path([l.split(": ", 1)[1] for l in res_inc.stdout.splitlines() if l.startswith("実行フォルダ: ")][0])
+        rd_inc = self._extract_run_dir(res_inc)
         info_inc = json.loads((rd_inc / "run.json").read_text(encoding="utf-8"))
         self.assertEqual(set(info_inc["candidate_files"]), {"src/app.py", "dist/out.txt", "package-lock.json"})
 
@@ -199,7 +182,7 @@ class WorkflowSpeedTests(unittest.TestCase):
             "--requirements-file", str(req_file), "--uncommitted", "--prepare-only",
         )
         self.assertEqual(res_attr.returncode, 0, res_attr.stderr)
-        rd_attr = Path([l.split(": ", 1)[1] for l in res_attr.stdout.splitlines() if l.startswith("実行フォルダ: ")][0])
+        rd_attr = self._extract_run_dir(res_attr)
         info_attr = json.loads((rd_attr / "run.json").read_text(encoding="utf-8"))
         self.assertIn("dist/out.txt", info_attr["candidate_files"])
         self.assertIn("src/app.py", info_attr["candidate_files"])
@@ -215,7 +198,7 @@ class WorkflowSpeedTests(unittest.TestCase):
             "--requirements-file", str(req_file), "--uncommitted", "--prepare-only",
         )
         self.assertEqual(res.returncode, 0, res.stderr)
-        rd = Path([l.split(": ", 1)[1] for l in res.stdout.splitlines() if l.startswith("実行フォルダ: ")][0])
+        rd = self._extract_run_dir(res)
         info = json.loads((rd / "run.json").read_text(encoding="utf-8"))
         self.assertEqual(info["candidate_files"], ["dist/out.txt"])
 
@@ -227,7 +210,7 @@ class WorkflowSpeedTests(unittest.TestCase):
             "--requirements-file", str(req_file), "--uncommitted", "--prepare-only",
         )
         self.assertEqual(res2.returncode, 0, res2.stderr)
-        rd2 = Path([l.split(": ", 1)[1] for l in res2.stdout.splitlines() if l.startswith("実行フォルダ: ")][0])
+        rd2 = self._extract_run_dir(res2)
         self.assertFalse((rd2 / "materials/staged-diff.patch").exists())
         self.assertEqual(json.loads((rd2 / "run.json").read_text(encoding="utf-8"))["candidate_files"], ["src/app.py"])
 
@@ -246,7 +229,7 @@ class WorkflowSpeedTests(unittest.TestCase):
             "--requirements-file", str(req_file), "--uncommitted", "--exclude-path", "item/generated.txt", "--prepare-only",
         )
         self.assertEqual(res_f2d.returncode, 0, res_f2d.stderr)
-        rd_f2d = Path([l.split(": ", 1)[1] for l in res_f2d.stdout.splitlines() if l.startswith("実行フォルダ: ")][0])
+        rd_f2d = self._extract_run_dir(res_f2d)
         self.assertEqual(json.loads((rd_f2d / "run.json").read_text(encoding="utf-8"))["candidate_files"], ["item"])
         self.assertNotIn("item/generated.txt", (rd_f2d / "materials/diff.patch").read_text(encoding="utf-8"))
 
@@ -261,7 +244,7 @@ class WorkflowSpeedTests(unittest.TestCase):
             "--requirements-file", str(req_file), "--uncommitted", "--prepare-only",
         )
         self.assertEqual(res.returncode, 0, res.stderr)
-        rd = Path([l.split(": ", 1)[1] for l in res.stdout.splitlines() if l.startswith("実行フォルダ: ")][0])
+        rd = self._extract_run_dir(res)
         info = json.loads((rd / "run.json").read_text(encoding="utf-8"))
         self.assertTrue(info["inline_mode"])
         prompt_text = (rd / "prompt.md").read_text(encoding="utf-8")
@@ -275,7 +258,7 @@ class WorkflowSpeedTests(unittest.TestCase):
             "--requirements-file", str(req_file), "--uncommitted", "--no-inline", "--prepare-only",
         )
         self.assertEqual(res_no.returncode, 0, res_no.stderr)
-        rd_no = Path([l.split(": ", 1)[1] for l in res_no.stdout.splitlines() if l.startswith("実行フォルダ: ")][0])
+        rd_no = self._extract_run_dir(res_no)
         info_no = json.loads((rd_no / "run.json").read_text(encoding="utf-8"))
         self.assertFalse(info_no["inline_mode"])
         self.assertEqual(info_no["patches_count"], 2)
@@ -290,7 +273,7 @@ class WorkflowSpeedTests(unittest.TestCase):
             "--requirements-file", str(req_file), "--uncommitted", "--prepare-only",
         )
         self.assertEqual(res_nat.returncode, 0, res_nat.stderr)
-        rd_nat = Path([l.split(": ", 1)[1] for l in res_nat.stdout.splitlines() if l.startswith("実行フォルダ: ")][0])
+        rd_nat = self._extract_run_dir(res_nat)
         info_nat = json.loads((rd_nat / "run.json").read_text(encoding="utf-8"))
         self.assertFalse(info_nat["inline_mode"])
 
@@ -347,7 +330,7 @@ class WorkflowSpeedTests(unittest.TestCase):
             float(agy_done_ts.read_text(encoding="utf-8")),
         )
 
-        run_dir = Path([l.split(": ", 1)[1] for l in res.stdout.splitlines() if l.startswith("実行フォルダ: ")][0])
+        run_dir = self._extract_run_dir(res)
         status = json.loads((run_dir / "status.json").read_text(encoding="utf-8"))
         self.assertEqual(status["status"], "completed")
         self.assertIn("prepare_seconds", status)
@@ -370,53 +353,55 @@ class WorkflowSpeedTests(unittest.TestCase):
 
     def test_agy_cache_ttl_and_force_refresh_on_missing_intended_model(self):
         self.assertEqual(agy_client.AGY_MODELS_CACHE_TTL_SECONDS, 86400)
-        # キャッシュに neon-high が欠けた状態を作り、high 要求（neon intended=high）で 1 回だけ force_refresh されることを確認
+        # 公開 API 経由で neon-high 欠損キャッシュを作成し、2 回目の通常照会が from_cache=True で欠損を返すことを確認
         (self.project / "src/app.py").write_text("x = 77\n", encoding="utf-8")
         req_file = self.base / "req.md"
         req_file.write_text("# 要件\nR1: cache refresh\n", encoding="utf-8")
         cache_file = self.base / "cache/agent-skills/agy-models.json"
-        cache_file.parent.mkdir(parents=True, exist_ok=True)
-        sig = agy_client._agy_command_signature(str(self.fakebin / "agy"))
-        cache_file.write_text(json.dumps({
-            "signature": sig,
-            "timestamp": time.time(),
-            "stdout": "gemini-4-neon-low\ngemini-4-neon-xhigh\n",
-        }), encoding="utf-8")
-        count_file = self.base / "agy-models-count.txt"
+        agy_bin = str(self.fakebin / "agy")
+        base_agy_env = {
+            "XDG_CACHE_HOME": str(self.base / "cache"),
+            "FAKE_AGY_MODELS": "",
+            "FAKE_AGY_MODELS_DELAY": "0",
+            "FAKE_AGY_MODELS_DONE_FILE": "",
+            "FAKE_AGY_MODELS_COUNT_FILE": "",
+            "FAKE_AGY_MODELS_EXIT_NONZERO": "",
+        }
+        stale_env = {**base_agy_env, "FAKE_AGY_MODELS_OUT": "gemini-4-neon-low\ngemini-4-neon-xhigh"}
+        with patch.dict(os.environ, stale_env):
+            st1, out1, _, _, from_cache1 = agy_client.query_agy_models_with_meta(agy_bin, cwd=self.base)
+            self.assertEqual(st1, "ok")
+            self.assertFalse(from_cache1)
+            self.assertNotIn("gemini-4-neon-high", agy_client.parse_agy_model_list(out1))
+            st2, out2, _, _, from_cache2 = agy_client.query_agy_models_with_meta(agy_bin, cwd=self.base)
+            self.assertEqual(st2, "ok")
+            self.assertTrue(from_cache2)
+            self.assertNotIn("gemini-4-neon-high", agy_client.parse_agy_model_list(out2))
 
+        count_file = self.base / "agy-models-count.txt"
         res = self.review(
             "exec", "--product", "antigravity", "review-changes", "cache-refresh",
             "--team", "neon", "--requirements-file", str(req_file), "--uncommitted", "--effort", "high",
-            env_extra={"FAKE_AGY_MODELS_COUNT_FILE": str(count_file)},
+            env_extra={**base_agy_env, "FAKE_AGY_MODELS_COUNT_FILE": str(count_file)},
         )
         self.assertEqual(res.returncode, 0, res.stderr + res.stdout)
-        # 不在キャッシュに対し 1 回だけ再照会され、本来の gemini-4-neon-high で完了＋キャッシュも書き戻される
+        # 不在キャッシュに対し追加照会が 1 回だけ行われ、本来の gemini-4-neon-high で完了＋キャッシュも書き戻される
         self.assertEqual(int(count_file.read_text(encoding="utf-8")), 1)
-        run_dir = Path([l.split(": ", 1)[1] for l in res.stdout.splitlines() if l.startswith("実行フォルダ: ")][0])
+        run_dir = self._extract_run_dir(res)
         status = json.loads((run_dir / "status.json").read_text(encoding="utf-8"))
         self.assertEqual(status["results"][0]["model"], "gemini-4-neon-high")
-        refreshed = json.loads(cache_file.read_text(encoding="utf-8"))
-        self.assertIn("gemini-4-neon-high", refreshed["stdout"])
+        with patch.dict(os.environ, base_agy_env):
+            st3, out3, _, _, from_cache3 = agy_client.query_agy_models_with_meta(agy_bin, cwd=self.base)
+            self.assertEqual(st3, "ok")
+            self.assertTrue(from_cache3)
+            self.assertIn("gemini-4-neon-high", agy_client.parse_agy_model_list(out3))
 
         # force_refresh 時に nonzero 終了した場合は古い 24h キャッシュを即破棄する
-        old_xdg = os.environ.get("XDG_CACHE_HOME")
-        old_fake = os.environ.get("FAKE_AGY_MODELS")
-        old_nz = os.environ.get("FAKE_AGY_MODELS_EXIT_NONZERO")
-        try:
-            os.environ["XDG_CACHE_HOME"] = str(self.base / "cache")
-            os.environ["FAKE_AGY_MODELS"] = ""
-            os.environ["FAKE_AGY_MODELS_EXIT_NONZERO"] = "1"
-            status_nz, _, _, _, _ = agy_client.query_agy_models_with_meta(
-                str(self.fakebin / "agy"), force_refresh=True
-            )
+        nz_env = {**base_agy_env, "FAKE_AGY_MODELS_EXIT_NONZERO": "1"}
+        with patch.dict(os.environ, nz_env):
+            status_nz, _, _, _, _ = agy_client.query_agy_models_with_meta(agy_bin, cwd=self.base, force_refresh=True)
             self.assertEqual(status_nz, "nonzero")
             self.assertFalse(cache_file.exists())
-        finally:
-            for k, v in (("XDG_CACHE_HOME", old_xdg), ("FAKE_AGY_MODELS", old_fake), ("FAKE_AGY_MODELS_EXIT_NONZERO", old_nz)):
-                if v is None:
-                    os.environ.pop(k, None)
-                else:
-                    os.environ[k] = v
 
     def test_tree_texts_batch_and_clone_or_copy(self):
         # literal-pathspecs ([id]), binary, deleted の識別
@@ -443,11 +428,11 @@ class WorkflowSpeedTests(unittest.TestCase):
         self.assertEqual((self.base / "dst2.txt").read_text(encoding="utf-8"), "hello cow\n")
 
     def test_run_tests_runner_nonzero_on_missing_or_outside_module(self):
-        res = _run(sys.executable, "-B", ROOT / "scripts/run-tests.py", "nonexistent_test_module")
+        res = run_cmd(sys.executable, "-B", ROOT / "scripts/run-tests.py", "nonexistent_test_module", check=False)
         self.assertNotEqual(res.returncode, 0)
         outside = self.base / "test_rename_files.py"
         outside.write_text("# dummy\n", encoding="utf-8")
-        res_out = _run(sys.executable, "-B", ROOT / "scripts/run-tests.py", str(outside))
+        res_out = run_cmd(sys.executable, "-B", ROOT / "scripts/run-tests.py", str(outside), check=False)
         self.assertNotEqual(res_out.returncode, 0)
 
 

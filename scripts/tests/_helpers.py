@@ -3,10 +3,20 @@ from __future__ import annotations
 
 import importlib.util
 from pathlib import Path
+import shutil
 import subprocess
 from types import ModuleType
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
+REVIEW_SCRIPT_FILES = (
+    "git_state.py",
+    "safe_env.py",
+    "agy_client.py",
+    "review_config.py",
+    "review_providers.py",
+    "review_diff.py",
+    "review.py",
+)
 
 
 def run_cmd(
@@ -82,3 +92,17 @@ def write_executable(path: Path, content: str) -> Path:
     path.write_text(content, encoding="utf-8")
     path.chmod(0o755)
     return path
+
+
+def copy_review_scripts(
+    dest_dir: Path,
+    *,
+    exclude: tuple[str, ...] = (),
+    extra: tuple[str, ...] = (),
+) -> None:
+    dest_dir.mkdir(parents=True, exist_ok=True)
+    excluded = set(exclude)
+    for name in (*REVIEW_SCRIPT_FILES, *extra):
+        if name in excluded:
+            continue
+        shutil.copy2(REPO_ROOT / "scripts" / name, dest_dir / name)

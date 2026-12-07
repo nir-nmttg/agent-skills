@@ -71,6 +71,7 @@ skills/review-architecture/scripts/agy_client.py
 skills/review-architecture/scripts/git_state.py
 skills/review-architecture/scripts/review.py
 skills/review-architecture/scripts/review_config.py
+skills/review-architecture/scripts/review_diff.py
 skills/review-architecture/scripts/review_providers.py
 skills/review-architecture/scripts/safe_env.py
 skills/review-changes/SKILL.md
@@ -85,6 +86,7 @@ skills/review-changes/scripts/agy_client.py
 skills/review-changes/scripts/git_state.py
 skills/review-changes/scripts/review.py
 skills/review-changes/scripts/review_config.py
+skills/review-changes/scripts/review_diff.py
 skills/review-changes/scripts/review_providers.py
 skills/review-changes/scripts/safe_env.py
 skills/review-plan/SKILL.md
@@ -99,6 +101,7 @@ skills/review-plan/scripts/agy_client.py
 skills/review-plan/scripts/git_state.py
 skills/review-plan/scripts/review.py
 skills/review-plan/scripts/review_config.py
+skills/review-plan/scripts/review_diff.py
 skills/review-plan/scripts/review_providers.py
 skills/review-plan/scripts/safe_env.py
 skills/simplify-code/SKILL.md
