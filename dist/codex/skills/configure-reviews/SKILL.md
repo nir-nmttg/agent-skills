@@ -18,7 +18,7 @@ description: "ログイン済み CLI の自動設定や応答確認をもとに�
     - **実行エラーの担当**（`failed`：理由を添える）
   - ログインは強制せず、エージェントからログインコマンドを自動実行しない。ユーザーがログインして追加したい場合は、ユーザーにログインを完了してもらってから接続確認コマンドまたは `auto` を再実行する。
   - 手動選択で新しく加える担当は応答を確認できた候補から選び、設計用・差分用を各 1 人以上にする。保存済みの担当が一時的に応答しない場合は、維持する選択肢も示す。
-  - 選択が決まったら `save` で両方を保存する（設計用と差分用で候補が異なる担当〔Fable・Opus 等〕を含む場合は `--plan` と `--diff` を併用し、`--team` は両フェーズ共通の担当のみ指定する。次回の `link-skills.sh` / `update-skills.sh` 実行時にはログイン済み CLI に合わせて上書き更新される旨を添える）。設定を読み込めない場合は、診断に沿って `auto`・`save` による再設定または `reset` を案内する。
+  - 選択が決まったら `save` で両方を保存する（設計用と差分用で担当が異なるため `--plan` と `--diff` を併用して指定する。次回の `link-skills.sh` / `update-skills.sh` 実行時にはログイン済み CLI に合わせて上書き更新される旨を添える）。設定を読み込めない場合は、診断に沿って `auto`・`save` による再設定または `reset` を案内する。
 
 ## Codex での実行
 
@@ -28,13 +28,12 @@ description: "ログイン済み CLI の自動設定や応答確認をもとに�
 agent-skills configure-reviews show
 agent-skills configure-reviews auto
 agent-skills configure-reviews probe
-agent-skills configure-reviews save --team <担当名...>
 agent-skills configure-reviews save --plan <設計担当名...> --diff <差分担当名...>
 agent-skills configure-reviews reset
 ```
 
 接続確認の推論レベルは Root から自動取得する。別途現在の値が分かる場合は `--effort <level>` を指定できる。
 
-`needs_agent` の担当は Codex のサブエージェントで確認する。`astra-reviewer` を指定し、`reasoning_effort` は Root に合わせる。入力はこのスキルの `assets/probe.md` の絶対パスだけとし、そのファイルだけを読んで回答するよう伝える。`OMNI_REVIEW_OK` と応答した担当を利用可能とする。
+`needs_agent` の担当は Codex のサブエージェントで確認する。対象担当に応じて `astra-reviewer` または `sol-reviewer` を指定し、`reasoning_effort` は Root に合わせる。入力はこのスキルの `assets/probe.md` の絶対パスだけとし、そのファイルだけを読んで回答するよう伝える。`OMNI_REVIEW_OK` と応答した担当を利用可能とする。
 
 以下はネットワーク・認証・ホーム配下の設定・Git 一時領域へのアクセスが必要なため、サンドボックス外（ホスト）で実行する: `agent-skills configure-reviews`

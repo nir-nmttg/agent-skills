@@ -10,8 +10,8 @@ from tempfile import NamedTemporaryFile
 PRODUCTS = ("claude-code", "codex", "antigravity")
 KINDS = {"review-plan": "plan", "review-changes": "diff", "review-architecture": "diff"}
 PHASE_KINDS = (("plan", "review-plan"), ("diff", "review-changes"))
-DEFAULTS = {"claude-code": ("fable", "opus"), "codex": ("astra", "astra"), "antigravity": ("carbon", "carbon")}
-TEAMS = {"plan": ("astra", "fable", "carbon"), "diff": ("astra", "opus", "carbon")}
+DEFAULTS = {"claude-code": ("fable", "opus"), "codex": ("astra", "sol"), "antigravity": ("carbon", "neon")}
+TEAMS = {"plan": ("astra", "fable", "carbon"), "diff": ("sol", "opus", "neon")}
 
 
 def resolve_product(explicit: str | None) -> str:

@@ -80,22 +80,26 @@ add() {
 }
 
 # 設定済みの担当から外部 CLI 認証が必要なスキルを判定する。
-plan_reviewers=""
-implementation_reviewers=""
-architecture_reviewers=""
-if has python3 && [[ -f $script_dir/omni_review.py ]]; then
+plan_providers=""
+implementation_providers=""
+architecture_providers=""
+if has python3 && [[ -f $script_dir/omni_review.py && -f $script_dir/review_providers.py ]]; then
   if review_cfg_json=$(python3 -I -S -B "$script_dir/omni_review.py" show --product claude-code 2>/dev/null); then
-    IFS=$'\t' read -r plan_reviewers implementation_reviewers < <(
+    IFS=$'\t' read -r plan_providers implementation_providers < <(
       python3 -I -S -B -c '
 import json, sys
-cfg = json.loads(sys.argv[1])
-print(" ".join(cfg.get("plan", [])) + "\t" + " ".join(cfg.get("diff", [])))
-' "$review_cfg_json" 2>/dev/null || true
+sys.path.insert(0, sys.argv[1])
+import review_providers
+cfg = json.loads(sys.argv[2])
+def provs(names):
+    return " ".join(dict.fromkeys(review_providers.reviewer_model(n, "claude-code")[0] for n in names))
+print(provs(cfg.get("plan", [])) + "\t" + provs(cfg.get("diff", [])))
+' "$script_dir" "$review_cfg_json" 2>/dev/null || true
     )
-    architecture_reviewers=$implementation_reviewers
+    architecture_providers=$implementation_providers
   fi
 fi
-if [[ -z $plan_reviewers || -z $implementation_reviewers || -z $architecture_reviewers ]]; then
+if [[ -z $plan_providers || -z $implementation_providers || -z $architecture_providers ]]; then
   add review-settings ng "クロスレビュー担当の設定" "読み取れません" "review-plan, review-changes, review-architecture" \
     "\`/configure-reviews\` で再設定する（初期化する場合のみ \`python3 -I -S -B \"$script_dir/omni_review.py\" reset --product claude-code\` を実行する）"
 fi
@@ -121,26 +125,26 @@ check_cmd() {
 
 # Claude のクロスレビュー担当は check_skills.py が設定と選択中の経路を診断する。
 
-codex_users="設定で GPT（Astra）を選んだレビュー"
+codex_users="設定で GPT（Astra・Sol）を選んだレビュー"
 
 has_codex_reviewer() {
   case " $1 " in
-    *" astra "*) return 0 ;;
+    *" codex "*) return 0 ;;
     *) return 1 ;;
   esac
 }
 has_agy_reviewer() {
   case " $1 " in
-    *" carbon "*) return 0 ;;
+    *" agy "*) return 0 ;;
     *) return 1 ;;
   esac
 }
-selected_reviewers_for() {
+selected_providers_for() {
   case $1 in
-    review-plan) echo "$plan_reviewers" ;;
-    review-changes) echo "$implementation_reviewers" ;;
-    review-architecture) echo "$architecture_reviewers" ;;
-    refactor-codebase) echo "$plan_reviewers $implementation_reviewers" ;;
+    review-plan) echo "$plan_providers" ;;
+    review-changes) echo "$implementation_providers" ;;
+    review-architecture) echo "$architecture_providers" ;;
+    refactor-codebase) echo "$plan_providers $implementation_providers" ;;
     *) echo "" ;;
   esac
 }
@@ -154,7 +158,7 @@ else
 fi
 check_cmd jq "delegate-implementation" "\`brew install jq\`" jq jq --version
 needs_gpt=false
-if has_codex_reviewer "$plan_reviewers $implementation_reviewers $architecture_reviewers"; then
+if has_codex_reviewer "$plan_providers $implementation_providers $architecture_providers"; then
   needs_gpt=true
   check_cmd codex "$codex_users" "\`brew install --cask codex\` のあと \`codex login\`" cask:codex codex --version
 fi
@@ -277,7 +281,7 @@ fi
 skill_needs() {
   case $1 in
     review-plan | review-changes | review-architecture)
-      selected=$(selected_reviewers_for "$1")
+      selected=$(selected_providers_for "$1")
       case $1 in
         review-plan) needs="python3 agents-link" ;;
         *) needs="python3 git agents-link" ;;
@@ -290,8 +294,8 @@ skill_needs() {
     delegate-exploration) echo "agents-link" ;;
     refactor-codebase)
       needs="git python3 agents-link"
-      has_codex_reviewer "$(selected_reviewers_for refactor-codebase)" && needs+=" codex codex-login"
-      [[ -n $plan_reviewers && -n $implementation_reviewers ]] || needs+=" review-settings"
+      has_codex_reviewer "$(selected_providers_for refactor-codebase)" && needs+=" codex codex-login"
+      [[ -n $plan_providers && -n $implementation_providers ]] || needs+=" review-settings"
       echo "$needs" ;;
     list-github-todos) echo "gh gh-login" ;;
     rename-files) echo "python3" ;;
@@ -323,7 +327,7 @@ for skill in "$skills_dir"/*/; do
   done
   if ((${#lack[@]} > 0)); then
     blocked+=("${name}（${lack[*]}）")
-  elif has_agy_reviewer "$(selected_reviewers_for "$name")"; then
+  elif has_agy_reviewer "$(selected_providers_for "$name")"; then
     conditional+=("${name}（上の担当別モデル診断を参照）")
   else
     ready+=("$name")

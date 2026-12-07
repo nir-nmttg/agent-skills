@@ -1,4 +1,4 @@
 short_description = "[--team <担当>] [--base <ref> | --commit <sha> | --uncommitted] 既存設計への適合を確認する"
 default_prompt = "$review-architecture を使って、この差分が既存の設計に沿うか確認してください。"
 target_references = ["review-workflow.md", "reviewers.md"]
-agents = ["astra-reviewer.toml", "followup-reviewer.toml"]
+agents = ["sol-reviewer.toml", "followup-reviewer.toml"]
