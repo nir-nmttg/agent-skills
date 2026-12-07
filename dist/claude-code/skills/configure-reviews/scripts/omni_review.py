@@ -24,6 +24,7 @@ from review_config import (
     save,
 )
 import review_providers
+from safe_env import resolve_skills_root
 
 
 def auto_configure(product: str) -> dict:
@@ -242,11 +243,12 @@ def _existing_phases(product: str) -> dict[str, set[str]]:
 
 
 def _probe_prompt_text(product: str = "") -> str:
-    root = HERE.parent
-    candidates_paths = [
-        root / "assets" / "probe.md",
-        root / "skills" / "configure-reviews" / "assets" / "probe.md",
-    ]
+    candidates_paths = [HERE.parent / "assets" / "probe.md"]
+    try:
+        root = resolve_skills_root(HERE)
+    except ValueError:
+        root = HERE.parent
+    candidates_paths.append(root / "skills" / "configure-reviews" / "assets" / "probe.md")
     if product:
         candidates_paths.append(root / "dist" / product / "skills" / "configure-reviews" / "assets" / "probe.md")
     for prod in PRODUCTS:

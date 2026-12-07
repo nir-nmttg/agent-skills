@@ -242,7 +242,7 @@ dist_is_cli_target() {
 }
 
 dist_cli_config_path() {
-  if [[ -n ${XDG_CONFIG_HOME:-} ]]; then
+  if [[ ${XDG_CONFIG_HOME:-} == /* ]]; then
     printf '%s/agent-skills/cli.json' "${XDG_CONFIG_HOME%/}"
   elif [[ -n ${HOME:-} ]]; then
     printf '%s/.config/agent-skills/cli.json' "${HOME%/}"

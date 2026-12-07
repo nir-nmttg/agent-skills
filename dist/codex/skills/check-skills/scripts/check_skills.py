@@ -25,20 +25,12 @@ from review_providers import (
     resolve_agy,
     reviewer_model,
 )
-from safe_env import clean_child_env, cli_config_path
+from safe_env import clean_child_env, cli_config_path, resolve_skills_root
 
 SAFE_ID_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]*$")
 TARGET_ENV_RE = re.compile(r"^[A-Z][A-Z0-9_]*_(HOME|CONFIG_DIR)$")
 TARGET_PATH_RE = re.compile(r"^\.?[a-z][a-z0-9-]*(/\.?[a-z][a-z0-9-]*)*$")
 TARGET_RULES_SUBDIR_RE = re.compile(r"^\.?[A-Za-z0-9][A-Za-z0-9_.-]*(/\.?[A-Za-z0-9][A-Za-z0-9_.-]*)*$")
-
-
-def resolve_repo_root() -> Path:
-    for parent in (HERE, *HERE.parents):
-        marker = parent / ".agent-skills-root"
-        if marker.is_file() and not marker.is_symlink():
-            return parent
-    raise ValueError("スキル集のルートが見つかりません。メイン checkout からリンクしてください")
 
 
 def detect_product_from_path() -> str | None:
@@ -652,7 +644,7 @@ def main(argv: list[str]) -> int:
         return 0
 
     try:
-        repo_root = resolve_repo_root()
+        repo_root = resolve_skills_root(HERE)
     except ValueError as error:
         print(f"エラー: {error}", file=sys.stderr)
         return 1

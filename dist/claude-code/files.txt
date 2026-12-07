@@ -33,6 +33,7 @@ skills/delegate-implementation/scripts/git_state.py
 skills/delegate-implementation/scripts/guard.sh
 skills/delegate-implementation/scripts/locked.sh
 skills/delegate-implementation/scripts/repo-root.sh
+skills/delegate-implementation/scripts/safe_env.py
 skills/delegate-implementation/scripts/worktree.py
 skills/delegate-verification/SKILL.md
 skills/delegate-verification/references/checks.md

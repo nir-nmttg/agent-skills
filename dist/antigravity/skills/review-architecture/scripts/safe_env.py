@@ -3,11 +3,16 @@
 from __future__ import annotations
 
 import ctypes
+import json
 import os
 from pathlib import Path
 import shutil
 import subprocess
 import sys
+from tempfile import NamedTemporaryFile
+
+PRODUCTS = ("claude-code", "codex", "antigravity")
+CLI_PRODUCTS = ("codex", "antigravity")
 
 STANDARD_BIN_DIRS = (
     "/opt/homebrew/bin",
@@ -39,10 +44,56 @@ _CLONEFILE_FUNC = _CLONEFILE_UNINITIALIZED
 _CLONE_NOFOLLOW = 0x0001
 
 
+def resolve_product(explicit: str | None = None) -> str:
+    product = explicit or os.environ.get("AGENT_SKILLS_PRODUCT") or ""
+    if product not in PRODUCTS:
+        if not product:
+            raise ValueError(f"製品を --product で指定してください（候補: {', '.join(PRODUCTS)}）")
+        raise ValueError(f"未対応の製品です: {product}")
+    return product
+
+
+def resolve_skills_root(start: Path | str | None = None) -> Path:
+    """起点パスから親へ 1 パス探索し、メイン checkout のルートを返す。"""
+    origin = Path(start).resolve() if start is not None else Path(__file__).resolve()
+    candidates = [origin, *origin.parents] if origin.is_dir() else list(origin.parents)
+    for parent in candidates:
+        marker = parent / ".agent-skills-root"
+        if marker.is_file() and not marker.is_symlink():
+            return parent
+    raise ValueError("スキル集のルートが見つかりません。メイン checkout からリンクしてください")
+
+
+def write_json_atomic(
+    path: Path | str,
+    data: object,
+    *,
+    fsync: bool = False,
+    indent: int | None = 2,
+) -> None:
+    """JSON を一時ファイルへ書き出してから os.replace で原子的に置換する。"""
+    target = Path(path)
+    target.parent.mkdir(parents=True, exist_ok=True)
+    stream = NamedTemporaryFile(mode="w", encoding="utf-8", dir=target.parent, delete=False)
+    temporary = Path(stream.name)
+    try:
+        with stream:
+            json.dump(data, stream, ensure_ascii=False, indent=indent)
+            stream.write("\n")
+            if fsync:
+                stream.flush()
+                os.fsync(stream.fileno())
+        os.replace(temporary, target)
+    finally:
+        temporary.unlink(missing_ok=True)
+
+
 def xdg_dir(env_name: str, default_rel: str) -> Path:
-    configured = os.environ.get(env_name, "").strip()
+    configured = os.environ.get(env_name, "")
     if configured:
-        return Path(configured)
+        candidate = Path(configured)
+        if candidate.is_absolute():
+            return candidate
     return Path.home() / default_rel
 
 

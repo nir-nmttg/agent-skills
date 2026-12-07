@@ -63,7 +63,7 @@ from review_providers import (
     resolve_requested_effort,
     reviewer_model,
 )
-from safe_env import clone_or_copy
+from safe_env import CLI_PRODUCTS, clone_or_copy
 
 KINDS = tuple(REVIEW_CONFIG_KINDS)
 MAX_FOLLOWUP_DEPTH = {
@@ -701,7 +701,6 @@ def prepare(args: argparse.Namespace) -> None:
         excluded_generated_count=len(excluded_generated),
         inline_mode=inline_mode,
     )
-    info.pop("patches_count", None)
     if repo_candidate_materials:
         info["repo_candidate_materials"] = repo_candidate_materials
     else:
@@ -1444,7 +1443,7 @@ def _load_exec_inputs(args: argparse.Namespace, kind: str, *, is_followup: bool)
 
 
 def _cli_label() -> str:
-    return "agent-skills review" if os.environ.get("AGENT_SKILLS_PRODUCT") else "review.py"
+    return "agent-skills review" if os.environ.get("AGENT_SKILLS_PRODUCT") in CLI_PRODUCTS else "review.py"
 
 
 def _add_prepare_args(parser: argparse.ArgumentParser) -> None:

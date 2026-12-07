@@ -29,7 +29,7 @@ dist_init_git "$root" false || exit 1
 if $DIST_TRACKED && dist_is_worktree "$root"; then
   echo "警告: git worktree からリンクします（worktree を削除するとリンク切れになります）。" >&2
 fi
-for file in .agent-skills-root dist/targets.tsv scripts/dist-common.sh scripts/update-skills.sh; do
+for file in .agent-skills-root dist/targets.tsv scripts/update-skills.sh; do
   if [[ ! -f $root/$file || ! -r $root/$file ]]; then
     echo "導入に必要なファイルがありません: $file" >&2
     exit 1
@@ -47,16 +47,6 @@ cli_targets_raw=
 if cli_targets_raw=$(dist_cli_targets "$root" 2>/dev/null); then
   cli_targets_available=true
 fi
-
-CACHED_PYTHON=
-find_python() {
-  if [[ -n $CACHED_PYTHON ]]; then
-    printf '%s' "$CACHED_PYTHON"
-    return 0
-  fi
-  CACHED_PYTHON=$(dist_find_python "(3, 11)" "(3, 9)") || return 1
-  printf '%s' "$CACHED_PYTHON"
-}
 
 resolve_physical_path() {
   local target=$1 suffix=""
@@ -91,7 +81,7 @@ cleanup_link_state() { rm -f "$plan"; }
 trap cleanup_link_state EXIT
 
 selected_product() {
-  local id=$1 alias=$2
+  local alias=$2
   [[ $selection == "$alias" ]]
 }
 is_cli_target() {
@@ -156,7 +146,7 @@ rules_script="$root/scripts/configure-rules.py"
 py_bin=
 ensure_python() {
   if [[ -n $py_bin ]]; then return 0; fi
-  py_bin=$(find_python) || { echo 'エラー: Python 3.9 以降が必要です。' >&2; return 1; }
+  py_bin=$(dist_find_python "(3, 11)" "(3, 9)") || { echo 'エラー: Python 3.9 以降が必要です。' >&2; return 1; }
 }
 
 is_self_managed_entry_link() {
@@ -189,7 +179,7 @@ check_marker_rules() {
         [[ $cur != "$root/dist/$id/rules/agent-skills.md" ]] || return 0
       fi
       ensure_python || return 1
-      PYTHONSAFEPATH=1 "$py_bin" -B "$rules_script" --check "$src" "$dest" || return 1
+      PYTHONSAFEPATH=1 "$py_bin" -B -- "$rules_script" --check "$src" "$dest" || return 1
     fi
   else
     dest=$(dist_destination "$rules_env" "$rules_default" "$rules_subdir" 2>/dev/null || true)
@@ -203,7 +193,7 @@ check_marker_rules() {
       return 0
     fi
     ensure_python || return 1
-    PYTHONSAFEPATH=1 "$py_bin" -B "$rules_script" --check-remove "$dest" || return 1
+    PYTHONSAFEPATH=1 "$py_bin" -B -- "$rules_script" --check-remove "$dest" || return 1
   fi
 }
 dist_targets "$registry" check_marker_rules || exit 1
@@ -351,14 +341,14 @@ install_marker_rule() {
     fi
     if $sync_rules; then
       ensure_python || return 1
-      PYTHONSAFEPATH=1 "$py_bin" -B "$rules_script" "$source" "$dest" || return 1
+      PYTHONSAFEPATH=1 "$py_bin" -B -- "$rules_script" "$source" "$dest" || return 1
     else
       echo "skip $dest: 別の場所へのリンクを保持します（追記するには --rules を付けて実行してください）。" >&2
     fi
   elif [[ -e $dest ]]; then
     if $sync_rules; then
       ensure_python || return 1
-      PYTHONSAFEPATH=1 "$py_bin" -B "$rules_script" "$source" "$dest" || return 1
+      PYTHONSAFEPATH=1 "$py_bin" -B -- "$rules_script" "$source" "$dest" || return 1
     else
       echo "skip $dest: 既存のルールファイルを保持します（追記するには --rules を付けて実行してください）。" >&2
     fi
@@ -449,7 +439,7 @@ unlink_product() {
     fi
     if $needs_marker_remove && grep -qF '<!-- agent-skills:' "$rules_dest" 2>/dev/null; then
       ensure_python || return 1
-      remove_out=$(PYTHONSAFEPATH=1 "$py_bin" -B "$rules_script" --remove "$rules_dest") || return 1
+      remove_out=$(PYTHONSAFEPATH=1 "$py_bin" -B -- "$rules_script" --remove "$rules_dest") || return 1
       if [[ $remove_out == removed\ * ]]; then
         unlink_lines+=("unlinked  ${rules_dest}（マーカー区間を除去しました）")
       fi
@@ -506,19 +496,21 @@ fi
 # ログイン済み CLI に合わせたレビュー担当の自動設定（失敗してもリンク導入は維持する）
 configure_reviews_auto() {
   local id=$1 omni_script="$root/scripts/omni_review.py"
-  local py_reviews auto_json summary
+  local auto_json summary
   case $id in
     claude-code | codex | antigravity) ;;
     *) return 0 ;;
   esac
   [[ -f $omni_script ]] || return 0
-  py_reviews=$(find_python 2>/dev/null || true)
-  if [[ -z $py_reviews ]]; then
+  if [[ -z $py_bin ]]; then
+    py_bin=$(dist_find_python "(3, 11)" "(3, 9)" 2>/dev/null || true)
+  fi
+  if [[ -z $py_bin ]]; then
     echo "警告: Python 3.9 以降が見つからないためレビュー担当の自動設定を飛ばしました（${id}）。" >&2
     return 0
   fi
-  if auto_json=$(PYTHONSAFEPATH=1 "$py_reviews" -B -- "$omni_script" auto --product "$id"); then
-    summary=$(PYTHONSAFEPATH=1 "$py_reviews" -B -c '
+  if auto_json=$(PYTHONSAFEPATH=1 "$py_bin" -B -- "$omni_script" auto --product "$id"); then
+    summary=$(PYTHONSAFEPATH=1 "$py_bin" -B -c '
 import json, sys
 cfg = json.loads(sys.argv[1])
 p = "・".join(cfg.get("plan", []))

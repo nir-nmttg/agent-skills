@@ -77,20 +77,24 @@ CLI_FORBIDDEN_SYNTAX_RE = re.compile(
 )
 
 
-def load_dispatch_subcommands():
-    """scripts/agent-skills-dispatch.py の SUBCOMMANDS 定義を AST から安全に読み取る。"""
-    dispatch_file = ROOT / "scripts/agent-skills-dispatch.py"
-    if not dispatch_file.is_file():
-        raise ValueError(f"ディスパッチャが見つかりません: {dispatch_file}")
-    tree = ast.parse(dispatch_file.read_text(encoding="utf-8"), filename=str(dispatch_file))
+def load_python_constant(path: Path, name: str, expected_type: type):
+    """指定 Python ファイルのトップレベル定数を AST から安全に読み取る。"""
+    if not path.is_file():
+        raise ValueError(f"参照ファイルが見つかりません: {path}")
+    tree = ast.parse(path.read_text(encoding="utf-8"), filename=str(path))
     for node in tree.body:
         if isinstance(node, ast.Assign):
             for target in node.targets:
-                if isinstance(target, ast.Name) and target.id == "SUBCOMMANDS":
+                if isinstance(target, ast.Name) and target.id == name:
                     value = ast.literal_eval(node.value)
-                    if isinstance(value, dict):
+                    if isinstance(value, expected_type):
                         return value
-    raise ValueError(f"{dispatch_file}: SUBCOMMANDS 定義が見つかりません")
+    raise ValueError(f"{path}: {name} 定義が見つかりません")
+
+
+def load_dispatch_subcommands():
+    """scripts/agent-skills-dispatch.py の SUBCOMMANDS 定義を AST から安全に読み取る。"""
+    return load_python_constant(ROOT / "scripts/agent-skills-dispatch.py", "SUBCOMMANDS", dict)
 
 
 def commands_list(value, label):
@@ -1242,6 +1246,12 @@ def main():
         catalog = "\n".join(registry_row(t) for t in targets.values()) + "\n"
         (stage / "targets.tsv").write_text(catalog, encoding="utf-8")
         cli_ids = [t["id"] for t in targets.values() if t.get("cli_host_commands")]
+        cli_products = load_python_constant(ROOT / "scripts/safe_env.py", "CLI_PRODUCTS", tuple)
+        if set(cli_products) != set(cli_ids):
+            raise ValueError(
+                f"scripts/safe_env.py の CLI_PRODUCTS（{sorted(cli_products)}）が "
+                f"cli_host_commands=true の製品一覧（{sorted(cli_ids)}）と一致しません"
+            )
         (stage / "cli-targets.txt").write_text(
             ("\n".join(cli_ids) + "\n") if cli_ids else "",
             encoding="utf-8",

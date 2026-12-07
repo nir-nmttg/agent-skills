@@ -3,11 +3,14 @@
 from __future__ import annotations
 
 import json
-import os
 from pathlib import Path
-from tempfile import NamedTemporaryFile
+import sys
 
-PRODUCTS = ("claude-code", "codex", "antigravity")
+HERE = Path(__file__).resolve().parent
+if str(HERE) not in sys.path:
+    sys.path.insert(0, str(HERE))
+from safe_env import PRODUCTS, resolve_product, write_json_atomic, xdg_dir
+
 KINDS = {"review-plan": "plan", "review-architecture": "architecture", "review-changes": "changes"}
 PHASE_KINDS = tuple((phase, kind) for kind, phase in KINDS.items())
 DEFAULTS = {
@@ -22,15 +25,6 @@ TEAMS = {
 }
 OPTIONAL_RUN_REVIEWERS = {"plan": ("fable",), "architecture": (), "changes": ()}
 EXCLUSIVE_GROUPS = (("opus", "fable"),)
-
-
-def resolve_product(explicit: str | None) -> str:
-    product = explicit or os.environ.get("AGENT_SKILLS_PRODUCT") or ""
-    if product not in PRODUCTS:
-        if not product:
-            raise ValueError(f"製品を --product で指定してください（候補: {', '.join(PRODUCTS)}）")
-        raise ValueError("未対応の製品です")
-    return product
 
 
 def native_reviewer(product: str, phase: str) -> str:
@@ -89,9 +83,7 @@ def apply_fable_override(roster: list[str]) -> list[str]:
 def config_path(product: str) -> Path:
     if product not in PRODUCTS:
         raise ValueError("未対応の製品です")
-    configured = Path(os.environ.get("XDG_CONFIG_HOME", ""))
-    root = configured if configured.is_absolute() else Path.home() / ".config"
-    return root / "agent-skills" / "reviews" / (product + ".json")
+    return xdg_dir("XDG_CONFIG_HOME", ".config") / "agent-skills" / "reviews" / (product + ".json")
 
 
 def validate(product: str, config: object) -> dict:
@@ -126,19 +118,7 @@ def reviewers(product: str, kind: str) -> list[str]:
 
 def save(product: str, plan: list[str], architecture: list[str], changes: list[str]) -> None:
     config = validate(product, {"version": 1, "plan": plan, "architecture": architecture, "changes": changes})
-    path = config_path(product)
-    path.parent.mkdir(parents=True, exist_ok=True)
-    stream = NamedTemporaryFile(mode="w", encoding="utf-8", dir=path.parent, delete=False)
-    temporary = Path(stream.name)
-    try:
-        with stream:
-            json.dump(config, stream, ensure_ascii=False, indent=2)
-            stream.write("\n")
-            stream.flush()
-            os.fsync(stream.fileno())
-        os.replace(temporary, path)
-    finally:
-        temporary.unlink(missing_ok=True)
+    write_json_atomic(config_path(product), config, fsync=True)
 
 
 def reset(product: str) -> bool:
