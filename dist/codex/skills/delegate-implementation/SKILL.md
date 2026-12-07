@@ -1,6 +1,6 @@
 ---
 name: delegate-implementation
-description: "要件と確認方法が決まったコード・文書の編集を GPT-6 Luna（max）に任せる。独立した実装を Git worktree で進め、メインが差分を確認して反映する。"
+description: "要件と確認方法が決まったコード・文書の編集を GPT-6 Luna（max）に任せる。独立した変更は Git worktree ごとに並行して進め、メインが差分を確認して反映する。"
 ---
 
 # 実装を委任する

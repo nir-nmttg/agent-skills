@@ -347,6 +347,10 @@ def print_runtime_diagnostics(product: str, repo_root: Path, alias: str) -> None
         try:
             if entry_link.resolve(strict=True) != expected_launcher:
                 issues.append(f"`{entry_link}` が別の場所を指しています（{os.readlink(entry_link)}）")
+            else:
+                dist_common = expected_launcher.parent / "dist-common.sh"
+                if not dist_common.is_file() or not os.access(dist_common, os.R_OK):
+                    issues.append(f"`{dist_common}` を読み込めません")
         except OSError:
             issues.append(f"`{entry_link}` がリンク切れです（`scripts/link-skills.sh --{alias}` を実行してください）")
     else:
@@ -502,6 +506,19 @@ def check_antigravity(repo_root: Path, row: dict[str, str], entries: list[tuple[
             src = repo_root / "dist" / row["id"] / "skills" / name
             lstat = link_status(skills_link / name, src, linked_label="✅ 配布先へリンク済み")
             print(f"| {name} | {lstat} |")
+
+    agent_names = [name for kind, name in entries if kind == "agents"]
+    if agent_names:
+        agents_link = resolve_destination(row["agents_env"], row["agents_default"], row["agents_subdir"])
+        if agents_link is None:
+            print("Antigravity のエージェント導入先を解決できません。", file=sys.stderr)
+            return 1
+        print(f"\nglobal agents: `{agents_link}`\n")
+        print("| サブエージェント | 既定位置のリンク |")
+        print("| --- | --- |")
+        for name in agent_names:
+            src = repo_root / "dist" / row["id"] / "agents" / name
+            print(f"| {name} | {link_status(agents_link / name, src, linked_label='✅ 配布先へリンク済み')} |")
 
     rule_names = [name for kind, name in entries if kind == "rules"]
     if row["rules_mode"] == "link" and rule_names:

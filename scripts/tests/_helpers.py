@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import importlib.util
+import os
 from pathlib import Path
 import shutil
 import subprocess
@@ -61,12 +62,14 @@ def init_git_repo(
     initial_commit: bool = True,
 ) -> Path:
     repo.mkdir(parents=True, exist_ok=True)
+    git_env = dict(os.environ if env is None else env)
+    git_env.pop("GIT_CONFIG", None)
     init_args: list[str] = ["git", "init", "-q"]
     if branch:
         init_args.extend(["-b", branch])
-    run_cmd(*init_args, cwd=repo, env=env, check=True)
-    run_cmd("git", "config", "user.name", "test", cwd=repo, env=env, check=True)
-    run_cmd("git", "config", "user.email", "test@example.invalid", cwd=repo, env=env, check=True)
+    run_cmd(*init_args, cwd=repo, env=git_env, check=True)
+    run_cmd("git", "config", "--local", "user.name", "test", cwd=repo, env=git_env, check=True)
+    run_cmd("git", "config", "--local", "user.email", "test@example.invalid", cwd=repo, env=git_env, check=True)
     if initial_commit:
         run_cmd(
             "git",
@@ -82,7 +85,7 @@ def init_git_repo(
             "-m",
             "initial",
             cwd=repo,
-            env=env,
+            env=git_env,
             check=True,
         )
     return repo

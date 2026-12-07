@@ -11,7 +11,7 @@ import sys
 import tempfile
 import unittest
 
-from _helpers import REPO_ROOT, load_script_module, run_cmd as _run_cmd, write_executable
+from _helpers import REPO_ROOT, init_git_repo, load_script_module, run_cmd as _run_cmd, write_executable
 
 
 def run_cmd(*args: str | Path, env: dict[str, str], cwd: Path | None = None, check: bool = False) -> subprocess.CompletedProcess[str]:
@@ -41,9 +41,7 @@ class AgentSkillsCliIntegrationTests(unittest.TestCase):
             elif src.is_file():
                 shutil.copy2(src, dst / rel)
         env = self._base_env()
-        run_cmd("git", "init", "-q", "-b", "main", cwd=dst, env=env, check=True)
-        run_cmd("git", "config", "user.name", "Test", cwd=dst, env=env, check=True)
-        run_cmd("git", "config", "user.email", "test@example.com", cwd=dst, env=env, check=True)
+        init_git_repo(dst, branch="main", env=env, initial_commit=False)
         run_cmd("git", "add", "-A", cwd=dst, env=env, check=True)
         run_cmd("git", "commit", "-qm", "init", cwd=dst, env=env, check=True)
 
@@ -95,12 +93,7 @@ class AgentSkillsCliIntegrationTests(unittest.TestCase):
         self.assertIn(f"commit: {expected_head}", ver_res.stdout)
 
         # 親環境の GIT_DIR が別リポジトリを指していても checkout 自身の commit を返す
-        other_repo = self.base / "other-repo"
-        other_repo.mkdir()
-        run_cmd("git", "init", "-q", "-b", "main", cwd=other_repo, env=env, check=True)
-        run_cmd("git", "config", "user.name", "Test", cwd=other_repo, env=env, check=True)
-        run_cmd("git", "config", "user.email", "test@example.com", cwd=other_repo, env=env, check=True)
-        run_cmd("git", "commit", "-qm", "other", "--allow-empty", cwd=other_repo, env=env, check=True)
+        other_repo = init_git_repo(self.base / "other-repo", branch="main", env=env)
         polluted_env = {**env, "GIT_DIR": str(other_repo / ".git")}
         ver_polluted = run_cmd(cli, "version", env=polluted_env, check=True)
         self.assertIn(f"commit: {expected_head}", ver_polluted.stdout)
@@ -116,8 +109,7 @@ class AgentSkillsCliIntegrationTests(unittest.TestCase):
 
         # checkout 正本スクリプトの編集が再リンクなしで即反映される
         todo_script = self.checkout / "skills/list-github-todos/scripts/github-todo.sh"
-        todo_script.write_text("#!/usr/bin/env bash\necho DIRECT_EDIT_REFLECTED\n", encoding="utf-8")
-        todo_script.chmod(0o755)
+        write_executable(todo_script, "#!/usr/bin/env bash\necho DIRECT_EDIT_REFLECTED\n")
         direct_res = run_cmd(cli, "list-github-todos", env=env, check=True)
         self.assertIn("DIRECT_EDIT_REFLECTED", direct_res.stdout)
 
@@ -155,8 +147,7 @@ class AgentSkillsCliIntegrationTests(unittest.TestCase):
         # 他者バイナリ衝突時は既定で停止し、--backup-replace で退避して置換できる
         cli = self.bin_dir / "agent-skills"
         cli.unlink()
-        cli.write_text("#!/bin/sh\necho foreign\n", encoding="utf-8")
-        cli.chmod(0o755)
+        write_executable(cli, "#!/bin/sh\necho foreign\n")
         blocked = self._link("--antigravity", env=env)
         self.assertNotEqual(blocked.returncode, 0)
         self.assertIn("--backup-replace", blocked.stderr)
@@ -217,6 +208,132 @@ class AgentSkillsCliIntegrationTests(unittest.TestCase):
         omni_mod = load_script_module("omni_sparse_probe", self.checkout / "scripts/omni_review.py")
         probe_text = omni_mod._probe_prompt_text("antigravity")
         self.assertIn("OMNI_REVIEW_OK", probe_text)
+
+    def test_dist_find_python_and_cli_launcher_guards(self) -> None:
+        rel_dir = self.base / "rel-py"
+        rel_dir.mkdir()
+        fake_py39 = write_executable(
+            rel_dir / "python",
+            '#!/bin/sh\ncase "$*" in\n  *"(3, 9)"*) printf "OK\\n" ;;\n  *) printf "NG\\n" ;;\nesac\n',
+        )
+        fake_py311 = write_executable(
+            self.bin_dir / "python3",
+            '#!/bin/sh\ncase "$*" in\n  *"(3, 11)"*|*"(3, 9)"*) printf "OK\\n" ;;\n  *) printf "NG\\n" ;;\nesac\n',
+        )
+        non_python = write_executable(rel_dir / "always-zero", "#!/bin/sh\nexit 0\n")
+        dist_common = self.checkout / "scripts/dist-common.sh"
+
+        # 1. 上位版 (3, 11) が PATH にある場合は 3.9 の AGENT_SKILLS_PYTHON より上位版が優先される（update-skills で昇格可能）
+        env_with_311 = self._base_env({"AGENT_SKILLS_PYTHON": str(fake_py39)})
+        upgraded = run_cmd(
+            "bash",
+            "-c",
+            'source "$1" && dist_find_python "(3, 11)" "(3, 9)"',
+            "_",
+            dist_common,
+            env=env_with_311,
+            check=True,
+        )
+        self.assertEqual(upgraded.stdout.strip(), str(fake_py311))
+
+        # 2. 相対パスで venv symlink の AGENT_SKILLS_PYTHON を渡しても symlink 名を保った絶対パスに正規化される
+        real_py311 = write_executable(
+            self.base / "real-py311-bin",
+            '#!/bin/sh\ncase "$*" in\n  *"(3, 11)"*|*"(3, 9)"*) printf "OK\\n" ;;\n  *) printf "NG\\n" ;;\nesac\n',
+        )
+        rel_py311 = rel_dir / "py311-link"
+        rel_py311.symlink_to(real_py311)
+        env_rel = self._base_env({"AGENT_SKILLS_PYTHON": "./rel-py/py311-link"})
+        normalized = run_cmd(
+            "bash",
+            "-c",
+            'source "$1" && dist_find_python "(3, 11)" "(3, 9)"',
+            "_",
+            dist_common,
+            cwd=self.base,
+            env=env_rel,
+            check=True,
+        )
+        self.assertEqual(normalized.stdout.strip(), str(rel_py311))
+
+        # 3. 終了コード 0 を返す非 Python コマンド (/bin/true 相当) や存在しないパスは無視してフォールバックする
+        for bad_val in (str(non_python), str(self.base / "no-such-python")):
+            fb = run_cmd(
+                "bash",
+                "-c",
+                'source "$1" && dist_find_python "(3, 11)" "(3, 9)"',
+                "_",
+                dist_common,
+                env=self._base_env({"AGENT_SKILLS_PYTHON": bad_val}),
+                check=True,
+            )
+            self.assertEqual(fb.stdout.strip(), str(fake_py311))
+
+        # safe_env.resolve_python も同様に相対 symlink 正規化・上位版優先・非 Python 除外・相対 PATH 除外を満たす
+        safe_env_mod = load_script_module("safe_env_mod", self.checkout / "scripts/safe_env.py")
+        old_cwd = Path.cwd()
+        old_environ = os.environ.copy()
+        try:
+            os.chdir(self.base)
+            os.environ.clear()
+            os.environ.update({"PATH": f".{os.pathsep}{self.bin_dir}", "HOME": str(self.home), "AGENT_SKILLS_PYTHON": "./rel-py/py311-link"})
+            self.assertEqual(safe_env_mod.resolve_python((3, 11)), str(rel_py311))
+            os.environ["AGENT_SKILLS_PYTHON"] = str(fake_py39)
+            self.assertEqual(safe_env_mod.resolve_python((3, 11)), str(fake_py311))
+            os.environ["AGENT_SKILLS_PYTHON"] = str(non_python)
+            self.assertEqual(safe_env_mod.resolve_python((3, 11)), str(fake_py311))
+            write_executable(self.base / "rel-only-tool", "#!/bin/sh\nexit 0\n")
+            self.assertIsNone(safe_env_mod.resolve_cli("rel-only-tool"))
+        finally:
+            os.chdir(old_cwd)
+            os.environ.clear()
+            os.environ.update(old_environ)
+
+        # 4. cli.json に相対 python_bin が入っていた場合でも os.execv 経路で別ディレクトリの相対バイナリを実行せず再解決する
+        fake_py311.unlink()
+        env = self._base_env()
+        self._link("--antigravity", env=env, check=True)
+        cli = self.bin_dir / "agent-skills"
+        cfg_path = self.home / ".config/agent-skills/cli.json"
+        poison_cwd = self.base / "poison-project"
+        (poison_cwd / ".venv/bin").mkdir(parents=True)
+        poison_marker = self.base / "poison-ran"
+        write_executable(
+            poison_cwd / ".venv/bin/python",
+            f'#!/bin/sh\ntouch "{poison_marker}"\nexit 99\n',
+        )
+        cfg = json.loads(cfg_path.read_text(encoding="utf-8"))
+        cfg["python_bin"] = ".venv/bin/python"
+        cfg_path.write_text(json.dumps(cfg), encoding="utf-8")
+        safe_ver = run_cmd(cli, "version", cwd=poison_cwd, env=env, check=True)
+        self.assertNotIn("python: .venv/bin/python", safe_ver.stdout)
+        self.assertIn(f"python: {sys.executable}", safe_ver.stdout)
+        safe_exec = run_cmd(cli, "review", "--help", cwd=poison_cwd, env=env, check=True)
+        self.assertFalse(poison_marker.exists())
+        self.assertIn("new-run", safe_exec.stdout)
+
+        # 5. dist-common.sh 欠損時は check_skills.py が要確認を報告し、ランチャーもエラー終了する
+        check_mod = load_script_module("check_skills_diag", self.checkout / "scripts/check_skills.py")
+        dist_common_backup = self.base / "dist-common.sh.bak"
+        shutil.move(str(dist_common), str(dist_common_backup))
+        try:
+            diag_res = run_cmd(
+                sys.executable,
+                "-B",
+                self.checkout / "scripts/check_skills.py",
+                "--product",
+                "antigravity",
+                env=env,
+                check=True,
+            )
+            self.assertIn("dist-common.sh", diag_res.stdout)
+            self.assertIn("読み込めません", diag_res.stdout)
+            missing_lib = run_cmd(cli, "version", env=env, check=False)
+            self.assertEqual(missing_lib.returncode, 1)
+            self.assertIn("dist-common.sh", missing_lib.stderr)
+        finally:
+            shutil.move(str(dist_common_backup), str(dist_common))
+        self.assertTrue(hasattr(check_mod, "print_runtime_diagnostics"))
 
 
 if __name__ == "__main__":

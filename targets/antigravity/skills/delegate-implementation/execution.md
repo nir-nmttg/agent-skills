@@ -19,7 +19,7 @@
    git --no-optional-locks -C <隔離worktree> --literal-pathspecs diff --binary --no-ext-diff --no-textconv --src-prefix=a/ --dst-prefix=b/ HEAD
    ```
 
-3. `Workspace: "branch"` の場合のみ、採用する変更だけを親リポジトリのトップレベルへ統合する（親の担当外パスに未コミット変更がある場合も含め、担当パスだけを明示して反映する）。未追跡の新規ファイルがある場合のみ先に `git --no-optional-locks -C <隔離worktree> add -N -- <新規ファイル...>` を行い、確認したのと同じ `HEAD` 基準の差分を固有の一時パッチ経由で検査・適用して後始末する。途中失敗・競合時は隔離 worktree を残したまま [委任が止まったとき・差分を反映できないとき](references/recovery.md) の判断基準に従い（`<worktree コマンド> diff` は上記の `git -C <隔離worktree>` 確認に読み替える）、差し戻すか破棄するかを決める。
+3. `Workspace: "branch"` の場合のみ、採用する変更だけを親リポジトリのトップレベルへ統合する（親の担当外パスに未コミット変更がある場合も含め、担当パスだけを明示して反映する）。未追跡の新規ファイルがある場合のみ先に `git --no-optional-locks -C <隔離worktree> add -N -- <新規ファイル...>` を行い、確認したのと同じ `HEAD` 基準の差分を固有の一時パッチ経由で検査・適用して後始末する。途中失敗・競合時は隔離 worktree を残したまま [委任が止まったとき・差分を反映できないとき](references/recovery.md) の判断基準に従い（`<worktree コマンド> diff` と保存済み `diff.patch` は上記の `git -C <隔離worktree>` による担当パス差分確認、`apply` は下記の一時パッチ検査・適用、`cleanup` / `cleanup --discard` は下の `manage_subagents` による終了に読み替える）、差し戻すか破棄するかを決める。
 
    ```bash
    patch=$(mktemp "${TMPDIR:-/tmp}/delegate-impl.XXXXXX") && trap 'rm -f "$patch"' EXIT &&

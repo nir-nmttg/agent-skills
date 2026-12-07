@@ -336,12 +336,18 @@ dist_is_worktree() {
 
 # 指定バージョン以上の Python を探索する（例: dist_find_python "(3, 11)" "(3, 9)"）。
 dist_find_python() {
-  local min_ver cand env_py=""
+  (( $# > 0 )) || return 1
+  local min_ver cand env_py="" env_dir=""
   if [[ -n ${AGENT_SKILLS_PYTHON:-} ]]; then
-    if [[ $AGENT_SKILLS_PYTHON == */* ]]; then
+    if [[ $AGENT_SKILLS_PYTHON == /* ]]; then
       env_py=$AGENT_SKILLS_PYTHON
+    elif [[ $AGENT_SKILLS_PYTHON == */* ]]; then
+      if env_dir=$(cd -P "$(dirname "$AGENT_SKILLS_PYTHON")" 2>/dev/null && pwd); then
+        env_py="${env_dir%/}/$(basename "$AGENT_SKILLS_PYTHON")"
+      fi
     else
       env_py=$(command -v -- "$AGENT_SKILLS_PYTHON" 2>/dev/null || true)
+      [[ $env_py == /* ]] || env_py=""
     fi
   fi
   for min_ver in "$@"; do
@@ -351,8 +357,8 @@ dist_find_python() {
       /opt/homebrew/bin/python3 /opt/homebrew/bin/python3.14 /opt/homebrew/bin/python3.13 /opt/homebrew/bin/python3.12 /opt/homebrew/bin/python3.11 \
       /usr/local/bin/python3 /usr/local/bin/python3.14 /usr/local/bin/python3.13 /usr/local/bin/python3.12 /usr/local/bin/python3.11 \
       /usr/bin/python3; do
-      [[ -n $cand && -x $cand ]] || continue
-      if "$cand" -B -c "import sys; sys.exit(0 if sys.version_info >= ${min_ver} else 1)" </dev/null >/dev/null 2>&1; then
+      [[ -n $cand && $cand == /* && -x $cand ]] || continue
+      if [[ $("$cand" -B -c "import sys; print('OK' if sys.version_info >= ${min_ver} else 'NG')" </dev/null 2>/dev/null || true) == OK ]]; then
         printf '%s' "$cand"
         return 0
       fi
