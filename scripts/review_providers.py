@@ -635,93 +635,6 @@ def invoke_codex(
     return True, ""
 
 
-def _int_or_none(value: object) -> int | None:
-    return value if isinstance(value, int) and not isinstance(value, bool) and value >= 0 else None
-
-
-def _collect_attempt_metrics(provider: str, model: str, folder: Path, *, success: bool) -> dict:
-    """今回の試行ログ・確定回答から防御的にメトリクスを抽出する（欠損・形式変化時はスキップ）。"""
-    metrics: dict = {}
-    try:
-        if success:
-            answer_file = folder / "answer.md"
-            if answer_file.is_file():
-                metrics["output_chars"] = len(answer_file.read_text(encoding="utf-8", errors="replace"))
-        if provider == "agy":
-            log_file = folder / "stdout.jsonl"
-            if log_file.is_file():
-                events = parse_json_lines(log_file.read_bytes())
-                tool_steps: set = set()
-                fallback_tools = 0
-                for event in events:
-                    if event.get("event") != "step_update":
-                        continue
-                    step = event.get("step_update")
-                    if isinstance(step, dict) and step.get("step_type") == "tool":
-                        idx = step.get("step_index")
-                        if idx is not None:
-                            tool_steps.add(idx)
-                        else:
-                            fallback_tools += 1
-                metrics["tool_calls"] = len(tool_steps) if tool_steps else fallback_tools
-                final = next((event.get("result") for event in reversed(events) if event.get("event") == "result"), None)
-                usage = final.get("usage") if isinstance(final, dict) else None
-                if isinstance(usage, dict):
-                    for key in ("input_tokens", "output_tokens", "cache_read_tokens", "thinking_tokens"):
-                        val = _int_or_none(usage.get(key))
-                        if val is not None:
-                            metrics[key] = val
-        elif provider == "claude":
-            log_file = folder / "stdout.json"
-            if log_file.is_file():
-                final = json.loads(log_file.read_text(encoding="utf-8", errors="replace"))
-                if isinstance(final, dict):
-                    turns = _int_or_none(final.get("num_turns"))
-                    if turns is not None:
-                        metrics["turns"] = turns
-                    model_usage = final.get("modelUsage")
-                    usage = model_usage.get(model) if isinstance(model_usage, dict) else None
-                    if isinstance(usage, dict):
-                        mapping = (
-                            ("inputTokens", "input_tokens"),
-                            ("outputTokens", "output_tokens"),
-                            ("cacheReadInputTokens", "cache_read_tokens"),
-                            ("thinkingTokens", "thinking_tokens"),
-                        )
-                        for src_key, dst_key in mapping:
-                            val = _int_or_none(usage.get(src_key))
-                            if val is not None:
-                                metrics[dst_key] = val
-        elif provider == "codex":
-            log_file = folder / "stdout.jsonl"
-            if log_file.is_file():
-                events = parse_json_lines(log_file.read_bytes())
-                cmd_count = 0
-                for event in events:
-                    if event.get("type") != "item.completed":
-                        continue
-                    item = event.get("item")
-                    if isinstance(item, dict) and item.get("type") == "command_execution":
-                        cmd_count += 1
-                metrics["tool_calls"] = cmd_count
-                completed = next((event for event in reversed(events) if event.get("type") == "turn.completed"), None)
-                usage = completed.get("usage") if isinstance(completed, dict) else None
-                if isinstance(usage, dict):
-                    mapping = (
-                        ("input_tokens", "input_tokens"),
-                        ("output_tokens", "output_tokens"),
-                        ("cached_input_tokens", "cache_read_tokens"),
-                        ("reasoning_output_tokens", "thinking_tokens"),
-                    )
-                    for src_key, dst_key in mapping:
-                        val = _int_or_none(usage.get(src_key))
-                        if val is not None:
-                            metrics[dst_key] = val
-    except Exception:
-        pass
-    return metrics
-
-
 def invoke(
     name,
     prompt,
@@ -812,30 +725,27 @@ def invoke(
                 allow_read=materials_dir is not None, timeout=effective_timeout,
             )
         else:
+            agy_materials = workspace / "materials" if materials_dir is not None else None
             success, reason = invoke_agy(
                 command, final_target.model, prompt, workspace, folder,
-                materials_dir=workspace / "materials" if materials_dir is not None else None,
+                materials_dir=agy_materials,
                 timeout=effective_timeout,
             )
-            # キャッシュ由来のモデル不在失敗時はキャッシュを破棄して 1 回だけ再取得・再試行する
             if not success and ("モデル" in reason or "model" in reason.lower()):
-                invalidate_agy_models_cache(command)
-                state, out, _, _ = _query_agy_models(command, cwd=run, use_cache=True, force_refresh=True)
-                if state == "ok":
-                    fresh_avail = parse_agy_model_list(out)
-                    retry_target = apply_agy_catalog(name, intended, fresh_avail)
-                    if retry_target is not None and retry_target.model != final_target.model:
-                        final_target = retry_target
-                        result["model"] = final_target.model
-                        result["effective_effort"] = final_target.effort
-                        result["fallback_reason"] = f"キャッシュ再取得により {final_target.model} へ切替"
-                        for stale in ("answer.md", "stdout.jsonl"):
-                            (folder / stale).unlink(missing_ok=True)
-                        success, reason = invoke_agy(
-                            command, final_target.model, prompt, workspace, folder,
-                            materials_dir=workspace / "materials" if materials_dir is not None else None,
-                            timeout=effective_timeout,
-                        )
+                success, reason, final_target = _retry_agy_on_model_error(
+                    command=command,
+                    reviewer=name,
+                    intended=intended,
+                    current_target=final_target,
+                    prompt=prompt,
+                    run=run,
+                    workspace=workspace,
+                    folder=folder,
+                    agy_materials=agy_materials,
+                    timeout=effective_timeout,
+                    result=result,
+                    previous_reason=reason,
+                )
     result["elapsed_seconds"] = round(time.monotonic() - started, 1)
     result.update(_collect_attempt_metrics(provider, final_target.model, folder, success=success))
     result["status"] = "completed" if success else "failed"
@@ -1016,24 +926,156 @@ class AgyCatalog:
             return set(self._available), self._error
 
 
-def get_agy_availability(
-    command: str | None,
-    reviewers: list[str],
-    batch: Path | None = None,
-    product: str = "antigravity",
-    timeout: int = 120,
-) -> tuple[set[str], str]:
-    available, error, _ = get_agy_availability_with_meta(
-        command, reviewers, batch=batch, product=product, timeout=timeout
-    )
-    return available, error
-
-
 def _require_effort(value: str) -> str:
     normalized = normalize_effort(value)
     if not normalized:
         raise ValueError(f"推論レベル '{value}' には対応していません（{' / '.join(EFFORTS)}）")
     return normalized
+
+
+def _int_or_none(value: object) -> int | None:
+    return value if isinstance(value, int) and not isinstance(value, bool) and value >= 0 else None
+
+
+def _extract_usage_metrics(usage: object, mapping: tuple[tuple[str, str], ...]) -> dict:
+    if not isinstance(usage, dict):
+        return {}
+    extracted: dict = {}
+    for src_key, dst_key in mapping:
+        val = _int_or_none(usage.get(src_key))
+        if val is not None:
+            extracted[dst_key] = val
+    return extracted
+
+
+def _collect_attempt_metrics(provider: str, model: str, folder: Path, *, success: bool) -> dict:
+    """今回の試行ログ・確定回答から防御的にメトリクスを抽出する（欠損・形式変化時はスキップ）。"""
+    metrics: dict = {}
+    try:
+        if success:
+            answer_file = folder / "answer.md"
+            if answer_file.is_file():
+                metrics["output_chars"] = len(answer_file.read_text(encoding="utf-8", errors="replace"))
+        if provider == "agy":
+            log_file = folder / "stdout.jsonl"
+            if log_file.is_file():
+                events = parse_json_lines(log_file.read_bytes())
+                tool_steps: set = set()
+                fallback_tools = 0
+                for event in events:
+                    if event.get("event") != "step_update":
+                        continue
+                    step = event.get("step_update")
+                    if isinstance(step, dict) and step.get("step_type") == "tool":
+                        idx = step.get("step_index")
+                        if idx is not None:
+                            tool_steps.add(idx)
+                        else:
+                            fallback_tools += 1
+                metrics["tool_calls"] = len(tool_steps) if tool_steps else fallback_tools
+                final = next((event.get("result") for event in reversed(events) if event.get("event") == "result"), None)
+                usage = final.get("usage") if isinstance(final, dict) else None
+                metrics.update(
+                    _extract_usage_metrics(
+                        usage,
+                        (
+                            ("input_tokens", "input_tokens"),
+                            ("output_tokens", "output_tokens"),
+                            ("cache_read_tokens", "cache_read_tokens"),
+                            ("thinking_tokens", "thinking_tokens"),
+                        ),
+                    )
+                )
+        elif provider == "claude":
+            log_file = folder / "stdout.json"
+            if log_file.is_file():
+                final = json.loads(log_file.read_text(encoding="utf-8", errors="replace"))
+                if isinstance(final, dict):
+                    turns = _int_or_none(final.get("num_turns"))
+                    if turns is not None:
+                        metrics["turns"] = turns
+                    model_usage = final.get("modelUsage")
+                    usage = model_usage.get(model) if isinstance(model_usage, dict) else None
+                    metrics.update(
+                        _extract_usage_metrics(
+                            usage,
+                            (
+                                ("inputTokens", "input_tokens"),
+                                ("outputTokens", "output_tokens"),
+                                ("cacheReadInputTokens", "cache_read_tokens"),
+                                ("thinkingTokens", "thinking_tokens"),
+                            ),
+                        )
+                    )
+        elif provider == "codex":
+            log_file = folder / "stdout.jsonl"
+            if log_file.is_file():
+                events = parse_json_lines(log_file.read_bytes())
+                cmd_count = 0
+                for event in events:
+                    if event.get("type") != "item.completed":
+                        continue
+                    item = event.get("item")
+                    if isinstance(item, dict) and item.get("type") == "command_execution":
+                        cmd_count += 1
+                metrics["tool_calls"] = cmd_count
+                completed = next((event for event in reversed(events) if event.get("type") == "turn.completed"), None)
+                usage = completed.get("usage") if isinstance(completed, dict) else None
+                metrics.update(
+                    _extract_usage_metrics(
+                        usage,
+                        (
+                            ("input_tokens", "input_tokens"),
+                            ("output_tokens", "output_tokens"),
+                            ("cached_input_tokens", "cache_read_tokens"),
+                            ("reasoning_output_tokens", "thinking_tokens"),
+                        ),
+                    )
+                )
+    except Exception:
+        pass
+    return metrics
+
+
+def _retry_agy_on_model_error(
+    *,
+    command: str,
+    reviewer: str,
+    intended: EffortTarget,
+    current_target: EffortTarget,
+    prompt: str,
+    run: Path,
+    workspace: Path,
+    folder: Path,
+    agy_materials: Path | None,
+    timeout: int,
+    result: dict,
+    previous_reason: str,
+) -> tuple[bool, str, EffortTarget]:
+    """モデル関連の失敗時にキャッシュを破棄して agy models を再照会し、別モデルが得られた場合のみ 1 回再実行する。"""
+    invalidate_agy_models_cache(command)
+    state, out, _, _ = _query_agy_models(command, cwd=run, use_cache=True, force_refresh=True)
+    if state != "ok":
+        return False, previous_reason, current_target
+    fresh_avail = parse_agy_model_list(out)
+    retry_target = apply_agy_catalog(reviewer, intended, fresh_avail)
+    if retry_target is None or retry_target.model == current_target.model:
+        return False, previous_reason, current_target
+    result["model"] = retry_target.model
+    result["effective_effort"] = retry_target.effort
+    result["fallback_reason"] = f"キャッシュ再取得により {retry_target.model} へ切替"
+    for stale in ("answer.md", "stdout.jsonl"):
+        (folder / stale).unlink(missing_ok=True)
+    success, reason = invoke_agy(
+        command,
+        retry_target.model,
+        prompt,
+        workspace,
+        folder,
+        materials_dir=agy_materials,
+        timeout=timeout,
+    )
+    return success, reason, retry_target
 
 
 def _save_raw_answer(attempt_dir: Path, text: str) -> Path | None:

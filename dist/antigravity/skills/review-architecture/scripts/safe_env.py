@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""PATH 解決・Python/外部 CLI 探索・子プロセス環境の最小浄化を行う共通ヘルパー。"""
+"""PATH 解決・Python/外部 CLI 探索・子プロセス環境の最小浄化・ファイル複製を行う共通ヘルパー。"""
 from __future__ import annotations
 
 import ctypes
@@ -33,6 +33,10 @@ GIT_ENV_VARS = (
     "GIT_COMMON_DIR",
     "GIT_PREFIX",
 )
+
+_CLONEFILE_UNINITIALIZED = object()
+_CLONEFILE_FUNC = _CLONEFILE_UNINITIALIZED
+_CLONE_NOFOLLOW = 0x0001
 
 
 def xdg_dir(env_name: str, default_rel: str) -> Path:
@@ -99,6 +103,28 @@ def resolve_python(min_version: tuple[int, int] = (3, 11)) -> str | None:
     return None
 
 
+def clone_or_copy(src: Path | str, dst: Path | str, *, use_cow: bool = True) -> bool:
+    """macOS では clonefile(CLONE_NOFOLLOW) で CoW 複製し、未対応・失敗時は shutil.copyfile へフォールバックする。
+
+    戻り値は今回の呼び出しで CoW が成功したか（連続処理で False を受けたら以後の試行を省略できる）。
+    """
+    src_path = Path(src)
+    dst_path = Path(dst)
+    if use_cow:
+        clonefile = _get_clonefile()
+        if clonefile is not None:
+            try:
+                if dst_path.exists() or dst_path.is_symlink():
+                    dst_path.unlink()
+                rc = clonefile(os.fsencode(src_path), os.fsencode(dst_path), _CLONE_NOFOLLOW)
+                if rc == 0:
+                    return True
+            except OSError:
+                pass
+    shutil.copyfile(src_path, dst_path)
+    return False
+
+
 def _dedup_dirs(raw_entries: list[str]) -> list[Path]:
     dirs: list[Path] = []
     seen: set[str] = set()
@@ -141,9 +167,6 @@ def _python_meets_version(candidate: Path, min_version: tuple[int, int]) -> bool
         return res.returncode == 0
     except (OSError, subprocess.TimeoutExpired):
         return False
-_CLONEFILE_UNINITIALIZED = object()
-_CLONEFILE_FUNC = _CLONEFILE_UNINITIALIZED
-_CLONE_NOFOLLOW = 0x0001
 
 
 def _get_clonefile():
@@ -162,25 +185,3 @@ def _get_clonefile():
     except (OSError, AttributeError):
         _CLONEFILE_FUNC = None
     return _CLONEFILE_FUNC
-
-
-def clone_or_copy(src: Path | str, dst: Path | str, *, use_cow: bool = True) -> bool:
-    """macOS では clonefile(CLONE_NOFOLLOW) で CoW 複製し、未対応・失敗時は shutil.copyfile へフォールバックする。
-
-    戻り値は今回の呼び出しで CoW が成功したか（連続処理で False を受けたら以後の試行を省略できる）。
-    """
-    src_path = Path(src)
-    dst_path = Path(dst)
-    if use_cow:
-        clonefile = _get_clonefile()
-        if clonefile is not None:
-            try:
-                if dst_path.exists() or dst_path.is_symlink():
-                    dst_path.unlink()
-                rc = clonefile(os.fsencode(src_path), os.fsencode(dst_path), _CLONE_NOFOLLOW)
-                if rc == 0:
-                    return True
-            except OSError:
-                pass
-    shutil.copyfile(src_path, dst_path)
-    return False

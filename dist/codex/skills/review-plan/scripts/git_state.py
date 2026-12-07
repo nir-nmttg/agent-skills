@@ -10,6 +10,8 @@ from tempfile import TemporaryDirectory
 
 PRODUCTS = ("claude-code", "codex", "antigravity")
 INSTRUCTION_FILES = ("AGENTS.md", "CLAUDE.md", ".claude/CLAUDE.md", "GEMINI.md")
+_BATCH_PATH_CHUNK = 200
+_CAT_FILE_BATCH_MAX_BYTES = 64 * 1024 * 1024
 
 
 def resolve_product(explicit=None):
@@ -176,42 +178,6 @@ def check_attr_for_tree(repo, tree, attr, paths):
     return result
 
 
-_BATCH_PATH_CHUNK = 200
-_CAT_FILE_BATCH_MAX_BYTES = 64 * 1024 * 1024
-
-
-def _cat_file_batch_blobs(repo, oids):
-    """OID リストを git cat-file --batch 1 プロセスで一括取得する。"""
-    if not oids:
-        return {}
-    stdin_data = "".join(f"{oid}\n" for oid in oids).encode("ascii")
-    raw = git(repo, "cat-file", "--batch", input=stdin_data)
-    blobs = {}
-    pos = 0
-    length = len(raw)
-    for oid in oids:
-        nl = raw.find(b"\n", pos)
-        if nl < 0:
-            break
-        header = raw[pos:nl].decode("ascii", errors="replace")
-        pos = nl + 1
-        tokens = header.split()
-        if len(tokens) == 2 and tokens[1] == "missing":
-            continue
-        if len(tokens) < 3:
-            break
-        try:
-            size = int(tokens[2])
-        except ValueError:
-            break
-        data = raw[pos:pos + size]
-        pos += size
-        if pos < length and raw[pos:pos + 1] == b"\n":
-            pos += 1
-        blobs[oid] = data
-    return blobs
-
-
 def tree_texts(repo, tree, paths, *, max_bytes=512_000):
     """複数パスを ls-tree と cat-file --batch で一括取得し、(テキスト辞書, 実在パス集合) を返す。"""
     deduped = list(dict.fromkeys(paths))
@@ -315,3 +281,35 @@ def repo_instructions(repo, *, tree=None, paths=(), max_bytes=512_000):
         if text.strip():
             collected[relative] = text
     return collected
+
+
+def _cat_file_batch_blobs(repo, oids):
+    """OID リストを git cat-file --batch 1 プロセスで一括取得する。"""
+    if not oids:
+        return {}
+    stdin_data = "".join(f"{oid}\n" for oid in oids).encode("ascii")
+    raw = git(repo, "cat-file", "--batch", input=stdin_data)
+    blobs = {}
+    pos = 0
+    length = len(raw)
+    for oid in oids:
+        nl = raw.find(b"\n", pos)
+        if nl < 0:
+            break
+        header = raw[pos:nl].decode("ascii", errors="replace")
+        pos = nl + 1
+        tokens = header.split()
+        if len(tokens) == 2 and tokens[1] == "missing":
+            continue
+        if len(tokens) < 3:
+            break
+        try:
+            size = int(tokens[2])
+        except ValueError:
+            break
+        data = raw[pos:pos + size]
+        pos += size
+        if pos < length and raw[pos:pos + 1] == b"\n":
+            pos += 1
+        blobs[oid] = data
+    return blobs

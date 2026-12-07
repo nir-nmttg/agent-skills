@@ -382,7 +382,7 @@ flowchart LR
 python3 scripts/build-skills.py --write
 python3 scripts/build-skills.py --check
 scripts/check-descriptions.sh
-python3 -B -m unittest discover -s scripts/tests -v
+python3 -B scripts/run-tests.py
 git diff --check
 ```
 

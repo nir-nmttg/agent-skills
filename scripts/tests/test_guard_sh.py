@@ -2,12 +2,11 @@ import json
 import os
 from pathlib import Path
 import shutil
-import stat
-import subprocess
 from tempfile import TemporaryDirectory
 import unittest
 
-ROOT = Path(__file__).resolve().parents[2]
+from _helpers import REPO_ROOT as ROOT, run_cmd, write_executable
+
 GUARD_SRC = ROOT / "targets/claude-code/skills/delegate-implementation/scripts/guard.sh"
 REPO_ROOT_SRC = ROOT / "scripts/repo-root.sh"
 
@@ -35,13 +34,12 @@ class GuardShTests(unittest.TestCase):
         if env_overrides:
             env.update(env_overrides)
         stdin_text = payload if isinstance(payload, str) else json.dumps(payload, ensure_ascii=False)
-        return subprocess.run(
-            ["bash", str(self.guard)],
-            input=stdin_text,
-            text=True,
-            capture_output=True,
-            env=env,
+        return run_cmd(
+            "bash",
+            self.guard,
             cwd=self.work_repo,
+            env=env,
+            input_text=stdin_text,
             check=False,
         )
 
@@ -215,9 +213,7 @@ class GuardShTests(unittest.TestCase):
         for exit_code in (1, 127):
             fake_bin = self.base / f"fakebin-{exit_code}"
             fake_bin.mkdir()
-            fake_py = fake_bin / "python3"
-            fake_py.write_text(f"#!/bin/sh\nexit {exit_code}\n", encoding="utf-8")
-            fake_py.chmod(stat.S_IRWXU)
+            write_executable(fake_bin / "python3", f"#!/bin/sh\nexit {exit_code}\n")
             res = self.run_guard(
                 {"tool_name": "Edit", "cwd": str(self.work_repo), "tool_input": {"file_path": str(self.work_repo / "app.py")}},
                 env_overrides={"PATH": str(fake_bin) + os.pathsep + os.environ.get("PATH", "")},

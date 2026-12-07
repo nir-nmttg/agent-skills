@@ -9,7 +9,7 @@ import shutil
 import tempfile
 import unittest
 
-from _helpers import REPO_ROOT as ROOT, run_cmd as _run_cmd
+from _helpers import REPO_ROOT as ROOT, copy_review_scripts, run_cmd as _run_cmd
 
 PYTHON = os.environ.get("PYTHON", "python3")
 
@@ -58,17 +58,19 @@ def resolve_requested_effort(product, raw):
         return active_effort()
     return None
 
-def resolve_agy():
-    return None
-
 def check_prompt_limit(provider, prompt, allow_read=None):
     if provider == "agy" and len(prompt.encode("utf-8")) > 160_000:
         return "agy limit exceeded"
     return None
 
-def get_agy_availability(command, reviewers, run, product="antigravity"):
-    (Path(run) / "availability.json").write_text(json.dumps({"command": command, "reviewers": reviewers, "product": product}), encoding="utf-8")
-    return set(), ""
+class AgyCatalog:
+    def __init__(self, reviewers, batch=None, *, product="antigravity", timeout=120):
+        self._reviewers = list(reviewers)
+        self._batch = batch
+        self._product = product
+
+    def available_for(self, name, effort=None, *, root_model=None):
+        return set(), ""
 
 def invoke(name, prompt, effort, run, available, catalog_error, product="antigravity", materials_dir=None, root_model=None, timeout=None):
     folder = Path(run) / name
@@ -100,11 +102,7 @@ class CodexReviewRunnerTests(unittest.TestCase):
         self.skills.mkdir()
         (self.skills / ".agent-skills-root").write_text("agent-skills distribution root\n", encoding="utf-8")
         self.script_dir = self.skills / "scripts"
-        self.script_dir.mkdir(parents=True)
-        shutil.copy2(ROOT / "scripts/review.py", self.script_dir / "review.py")
-        shutil.copy2(ROOT / "scripts/git_state.py", self.script_dir / "git_state.py")
-        shutil.copy2(ROOT / "scripts/agy_client.py", self.script_dir / "agy_client.py")
-        shutil.copy2(ROOT / "scripts/safe_env.py", self.script_dir / "safe_env.py")
+        copy_review_scripts(self.script_dir, exclude=("review_config.py", "review_providers.py"))
         shutil.copy2(ROOT / "scripts/review_providers.py", self.script_dir / "_real_providers.py")
         (self.script_dir / "review_config.py").write_text(OMNI_STUB, encoding="utf-8")
         (self.script_dir / "review_providers.py").write_text(PROVIDERS_STUB, encoding="utf-8")

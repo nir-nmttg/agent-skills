@@ -3,7 +3,7 @@ name = "review-architecture"
 description = "配置・責務・依存・共通化など構造上の判断を含む変更で、テスト後・実装レビュー前に必ず起動し、既存設計との整合を独立確認する。"
 invocation = "auto"
 references = ["review-judgment.md", "review-followup.md"]
-shared_scripts = ["git_state.py", "safe_env.py", "agy_client.py", "review_config.py", "review_providers.py", "review.py"]
+shared_scripts = ["git_state.py", "safe_env.py", "agy_client.py", "review_config.py", "review_providers.py", "review_diff.py", "review.py"]
 host_commands = ["scripts/review.py"]
 +++
 

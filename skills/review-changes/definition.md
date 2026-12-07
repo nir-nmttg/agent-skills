@@ -3,7 +3,7 @@ name = "review-changes"
 description = "動作・テスト・指示・文書の意味を変える Git 差分があるとき、完了報告・コミット・PR の前に必ず起動し、独立レビューで不具合や回帰を確かめる。"
 invocation = "auto"
 references = ["review-judgment.md", "review-followup.md"]
-shared_scripts = ["git_state.py", "safe_env.py", "agy_client.py", "review_config.py", "review_providers.py", "review.py"]
+shared_scripts = ["git_state.py", "safe_env.py", "agy_client.py", "review_config.py", "review_providers.py", "review_diff.py", "review.py"]
 host_commands = ["scripts/review.py"]
 +++
 
