@@ -17,6 +17,7 @@ from review_config import (
     PRODUCTS,
     candidates,
     config_path,
+    is_legacy_two_phase,
     native_reviewer,
     read_config,
     reset,
@@ -81,7 +82,7 @@ def auto_configure(product: str) -> dict:
                 file=sys.stderr,
             )
 
-    save(product, selected["plan"], selected["diff"])
+    save(product, selected["plan"], selected["architecture"], selected["diff"])
     return read_config(product)
 
 
@@ -90,7 +91,7 @@ def probe_reviewers(product: str, raw_effort: str | None, root_model: str | None
     if not effort:
         raise ValueError("現在の Root の推論レベルを --effort で指定してください")
     phases = {phase: candidates(product, kind) for phase, kind in PHASE_KINDS}
-    names = list(dict.fromkeys(phases["plan"] + phases["diff"]))
+    names = list(dict.fromkeys(name for phase, _ in PHASE_KINDS for name in phases[phase]))
     prompt = _probe_prompt_text(product)
     routes = {name: review_providers.reviewer_model(name, product) for name in names}
     providers = {provider for provider, _ in routes.values()}
@@ -180,8 +181,9 @@ def main() -> None:
             command.add_argument("--root-model", help="現在の Root モデル名（Antigravity で指定。省略時は 4 段階の Gemini 既定扱い）")
         if action == "save":
             command.add_argument("--team", nargs="+", help=argparse.SUPPRESS)
-            command.add_argument("--plan", nargs="+", help="設計用の担当を指定する（--diff と併用）")
-            command.add_argument("--diff", nargs="+", help="差分用の担当を指定する（--plan と併用）")
+            command.add_argument("--plan", nargs="+", help="設計用の担当を指定する（--architecture・--diff と併用）")
+            command.add_argument("--architecture", nargs="+", help="設計適合用の担当を指定する（--plan・--diff と併用）")
+            command.add_argument("--diff", nargs="+", help="実装用の担当を指定する（--plan・--architecture と併用）")
     args = parser.parse_args()
     product = resolve_product(args.product)
 
@@ -192,17 +194,17 @@ def main() -> None:
         reset(product)
     elif args.action == "save":
         if args.team:
-            if args.plan or args.diff:
-                raise ValueError("--team は --plan / --diff と同時に指定できません")
+            if args.plan or args.architecture or args.diff:
+                raise ValueError("--team は --plan / --architecture / --diff と同時に指定できません")
             raise ValueError(
-                "設計用と差分用で担当が異なるため --team では一括指定できません。"
-                "--plan <設計担当...> --diff <差分担当...> で分けて指定してください"
+                "設計用・設計適合用・実装用で担当が異なるため --team では一括指定できません。"
+                "--plan <設計担当...> --architecture <設計適合担当...> --diff <実装担当...> で分けて指定してください"
             )
-        elif args.plan and args.diff:
-            plan, diff = args.plan, args.diff
+        elif args.plan and args.architecture and args.diff:
+            plan, architecture, diff = args.plan, args.architecture, args.diff
         else:
-            raise ValueError("--plan と --diff の両方を指定してください")
-        save(product, plan, diff)
+            raise ValueError("--plan・--architecture・--diff のすべてを指定してください")
+        save(product, plan, architecture, diff)
     elif args.action == "auto":
         print(json.dumps(auto_configure(product), ensure_ascii=False))
         return
@@ -210,19 +212,21 @@ def main() -> None:
 
 
 def _existing_phases(product: str) -> dict[str, set[str]]:
+    empty = {phase: set() for phase, _ in PHASE_KINDS}
     path = config_path(product)
     if not path.is_file():
-        return {"plan": set(), "diff": set()}
+        return empty
     try:
         raw = json.loads(path.read_text(encoding="utf-8"))
     except (OSError, ValueError):
-        return {"plan": set(), "diff": set()}
+        return empty
     if not isinstance(raw, dict) or type(raw.get("version")) is not int or raw["version"] != 1:
-        return {"plan": set(), "diff": set()}
+        return empty
+    legacy_two_phase = is_legacy_two_phase(raw)
     result: dict[str, set[str]] = {}
     for phase, kind in PHASE_KINDS:
         allowed = candidates(product, kind)
-        team = raw.get(phase)
+        team = raw.get("diff") if (phase == "architecture" and legacy_two_phase) else raw.get(phase)
         if not isinstance(team, list):
             result[phase] = set()
             continue

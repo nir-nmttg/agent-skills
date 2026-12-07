@@ -521,8 +521,10 @@ configure_reviews_auto() {
     summary=$(PYTHONSAFEPATH=1 "$py_reviews" -B -c '
 import json, sys
 cfg = json.loads(sys.argv[1])
-p, d = "・".join(cfg.get("plan", [])), "・".join(cfg.get("diff", []))
-print(p if p and p == d else (f"plan: {p} / diff: {d}" if (p or d) else "設定済み"))
+p = "・".join(cfg.get("plan", []))
+a = "・".join(cfg.get("architecture", []))
+d = "・".join(cfg.get("diff", []))
+print(f"plan: {p} / architecture: {a} / diff: {d}" if (p or a or d) else "設定済み")
 ' "$auto_json" 2>/dev/null || echo "設定済み")
     echo "[reviews] $id"
     echo "configured  $summary"

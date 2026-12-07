@@ -125,11 +125,18 @@ class AntigravityReviews(unittest.TestCase):
             "FAKE_AGY_MODELS": "",
         }
 
-    def configure(self, plan=None, diff=None):
+    def configure(self, plan=None, architecture=None, diff=None):
         path = self.xdg / "agent-skills/reviews/antigravity.json"
         path.parent.mkdir(parents=True, exist_ok=True)
-        path.write_text(json.dumps({"version": 1, "plan": plan or ["carbon"],
-                                    "diff": diff or ["neon"]}), encoding="utf-8")
+        path.write_text(
+            json.dumps({
+                "version": 1,
+                "plan": plan or ["carbon"],
+                "architecture": architecture or ["hydrogen"],
+                "diff": diff or ["neon"],
+            }),
+            encoding="utf-8",
+        )
 
     def git(self, *args):
         return run("git", "-C", self.project, *args)
@@ -702,7 +709,7 @@ class AntigravityReviews(unittest.TestCase):
         ok, reason = run_case(
             "wrong-model",
             [
-                {"event": "init", "init": {"model": "gemini-4-hydrogen-high"}},
+                {"event": "init", "init": {"model": "gemini-4-unknown-high"}},
                 {"event": "result", "result": {"status": "SUCCESS", "response": "ok"}},
             ],
             stderr_text="model stderr",
@@ -1145,7 +1152,7 @@ class AntigravityReviews(unittest.TestCase):
             self.assertEqual(set(mapping.keys()), set(efforts), family)
             for effort_name, tier in mapping.items():
                 self.assertIn(tier, tiers, (family, effort_name))
-        self.assertEqual(set(output_table.keys()), {"carbon", "neon", "fable", "opus", "astra", "sol"})
+        self.assertEqual(set(output_table.keys()), {"carbon", "neon", "hydrogen", "fable", "opus", "sonnet", "astra", "sol"})
         for reviewer, mapping in output_table.items():
             self.assertEqual(set(mapping.keys()), set(tiers), reviewer)
 
@@ -1178,8 +1185,8 @@ class AntigravityReviews(unittest.TestCase):
                     self.assertGreaterEqual(eff_idx, prev_effort_idx, (reviewer, tier))
                     prev_effort_idx = eff_idx
 
-        # 4. Carbon・Neon の出力セルはすべて AGY_KNOWN_MODELS に含まれ、既知モデル順位と整合
-        for agy_reviewer in ("carbon", "neon"):
+        # 4. Carbon・Neon・Hydrogen の出力セルはすべて AGY_KNOWN_MODELS に含まれ、既知モデル順位と整合
+        for agy_reviewer in ("carbon", "neon", "hydrogen"):
             known = providers.AGY_KNOWN_MODELS[agy_reviewer]
             self.assertEqual(len({item.model for item in known}), len(known), agy_reviewer)
             known_effort_indices = [efforts.index(item.effort) for item in known]
@@ -1187,13 +1194,15 @@ class AntigravityReviews(unittest.TestCase):
             ranks = [known.index(output_table[agy_reviewer][tier]) for tier in tiers]
             self.assertEqual(ranks, sorted(ranks), agy_reviewer)
 
-        # 5. 同系統恒等・クランプテスト（全系統で同モデル担当の下限〜上限範囲内で恒等、Carbon/Neon の各ティア出力も固定確認）
+        # 5. 同系統恒等・クランプテスト（全系統で同モデル担当の下限〜上限範囲内で恒等、Carbon/Neon/Hydrogen の各ティア出力も固定確認）
         for family, reviewer, floor, cap in (
             ("claude", "fable", "low", "max"),
             ("claude", "opus", "low", "max"),
+            ("claude", "sonnet", "low", "max"),
             ("codex", "astra", "low", "ultra"),
             ("codex", "sol", "low", "ultra"),
             ("gemini", "neon", "low", "xhigh"),
+            ("gemini", "hydrogen", "low", "xhigh"),
             ("gemini-carbon", "carbon", "low", "high"),
         ):
             floor_idx = efforts.index(floor)
@@ -1207,15 +1216,16 @@ class AntigravityReviews(unittest.TestCase):
             ("T4", "medium"), ("T5", "high"), ("T6", "high"),
         ):
             self.assertEqual(output_table["carbon"][tier].effort, expected, ("carbon", tier))
-        for tier, expected in (
-            ("T1", "low"), ("T2", "medium"), ("T3", "medium"),
-            ("T4", "high"), ("T5", "xhigh"), ("T6", "xhigh"),
-        ):
-            self.assertEqual(output_table["neon"][tier].effort, expected, ("neon", tier))
+        for reviewer in ("neon", "hydrogen"):
+            for tier, expected in (
+                ("T1", "low"), ("T2", "medium"), ("T3", "medium"),
+                ("T4", "high"), ("T5", "xhigh"), ("T6", "xhigh"),
+            ):
+                self.assertEqual(output_table[reviewer][tier].effort, expected, (reviewer, tier))
 
-        # 6. ネイティブ担当定義照合テスト（dist/ の fable/opus/astra/sol レビュアー定義と全ティア一致）
+        # 6. ネイティブ担当定義照合テスト（dist/ の fable/opus/sonnet/astra/sol レビュアー定義と全ティア一致）
         claude_native_models = {}
-        for reviewer in ("fable", "opus"):
+        for reviewer in ("fable", "opus", "sonnet"):
             agent_text = (SOURCE_ROOT / f"dist/claude-code/agents/{reviewer}-reviewer.md").read_text(encoding="utf-8")
             agent_fm = agent_text.split("---\n", 2)[1]
             model_match = re.search(r"(?m)^model:\s*(\S+)\s*$", agent_fm)
@@ -1242,14 +1252,15 @@ class AntigravityReviews(unittest.TestCase):
             self.assertEqual(codex_effort.group(1), "high")
             codex_native_models[reviewer] = codex_match.group(1)
 
-        # 7. REVIEWER_SPECS のキー集合・固定 base_model・Carbon/Neon プレフィックスの整合
+        # 7. REVIEWER_SPECS のキー集合・固定 base_model・Carbon/Neon/Hydrogen プレフィックスの整合
         specs = providers.REVIEWER_SPECS
         self.assertEqual(set(specs), set(output_table) | {providers.FOLLOWUP_NATIVE_REVIEWER})
         self.assertEqual(specs["fable"].base_model, claude_native_models["fable"])
         self.assertEqual(specs["opus"].base_model, claude_native_models["opus"])
+        self.assertEqual(specs["sonnet"].base_model, claude_native_models["sonnet"])
         self.assertEqual(specs["astra"].base_model, codex_native_models["astra"])
         self.assertEqual(specs["sol"].base_model, codex_native_models["sol"])
-        for agy_reviewer in ("carbon", "neon"):
+        for agy_reviewer in ("carbon", "neon", "hydrogen"):
             for item in providers.AGY_KNOWN_MODELS[agy_reviewer]:
                 self.assertTrue(item.model.startswith(specs[agy_reviewer].base_model + "-"), item.model)
 
@@ -1258,12 +1269,12 @@ class AntigravityReviews(unittest.TestCase):
 
         # 1. 製品 × Root 系統 × 6 入力 × 担当の全組み合わせ期待値固定
         tier_outputs = {
-            "T1": {"carbon": ("gemini-4-carbon-low", "low"), "neon": ("gemini-4-neon-low", "low"), "fable": ("claude-fable-5-2", "low"), "opus": ("claude-opus-5-5", "low"), "astra": ("gpt-6.2-astra", "low"), "sol": ("gpt-6.2-sol", "low")},
-            "T2": {"carbon": ("gemini-4-carbon-medium", "medium"), "neon": ("gemini-4-neon-medium", "medium"), "fable": ("claude-fable-5-2", "medium"), "opus": ("claude-opus-5-5", "medium"), "astra": ("gpt-6.2-astra", "medium"), "sol": ("gpt-6.2-sol", "medium")},
-            "T3": {"carbon": ("gemini-4-carbon-medium", "medium"), "neon": ("gemini-4-neon-medium", "medium"), "fable": ("claude-fable-5-2", "high"), "opus": ("claude-opus-5-5", "high"), "astra": ("gpt-6.2-astra", "high"), "sol": ("gpt-6.2-sol", "high")},
-            "T4": {"carbon": ("gemini-4-carbon-medium", "medium"), "neon": ("gemini-4-neon-high", "high"), "fable": ("claude-fable-5-2", "xhigh"), "opus": ("claude-opus-5-5", "xhigh"), "astra": ("gpt-6.2-astra", "xhigh"), "sol": ("gpt-6.2-sol", "xhigh")},
-            "T5": {"carbon": ("gemini-4-carbon-high", "high"), "neon": ("gemini-4-neon-xhigh", "xhigh"), "fable": ("claude-fable-5-2", "max"), "opus": ("claude-opus-5-5", "max"), "astra": ("gpt-6.2-astra", "max"), "sol": ("gpt-6.2-sol", "max")},
-            "T6": {"carbon": ("gemini-4-carbon-high", "high"), "neon": ("gemini-4-neon-xhigh", "xhigh"), "fable": ("claude-fable-5-2", "max"), "opus": ("claude-opus-5-5", "max"), "astra": ("gpt-6.2-astra", "ultra"), "sol": ("gpt-6.2-sol", "ultra")},
+            "T1": {"carbon": ("gemini-4-carbon-low", "low"), "neon": ("gemini-4-neon-low", "low"), "hydrogen": ("gemini-4-hydrogen-low", "low"), "fable": ("claude-fable-5-2", "low"), "opus": ("claude-opus-5-5", "low"), "sonnet": ("claude-sonnet-5-5", "low"), "astra": ("gpt-6.2-astra", "low"), "sol": ("gpt-6.2-sol", "low")},
+            "T2": {"carbon": ("gemini-4-carbon-medium", "medium"), "neon": ("gemini-4-neon-medium", "medium"), "hydrogen": ("gemini-4-hydrogen-medium", "medium"), "fable": ("claude-fable-5-2", "medium"), "opus": ("claude-opus-5-5", "medium"), "sonnet": ("claude-sonnet-5-5", "medium"), "astra": ("gpt-6.2-astra", "medium"), "sol": ("gpt-6.2-sol", "medium")},
+            "T3": {"carbon": ("gemini-4-carbon-medium", "medium"), "neon": ("gemini-4-neon-medium", "medium"), "hydrogen": ("gemini-4-hydrogen-medium", "medium"), "fable": ("claude-fable-5-2", "high"), "opus": ("claude-opus-5-5", "high"), "sonnet": ("claude-sonnet-5-5", "high"), "astra": ("gpt-6.2-astra", "high"), "sol": ("gpt-6.2-sol", "high")},
+            "T4": {"carbon": ("gemini-4-carbon-medium", "medium"), "neon": ("gemini-4-neon-high", "high"), "hydrogen": ("gemini-4-hydrogen-high", "high"), "fable": ("claude-fable-5-2", "xhigh"), "opus": ("claude-opus-5-5", "xhigh"), "sonnet": ("claude-sonnet-5-5", "xhigh"), "astra": ("gpt-6.2-astra", "xhigh"), "sol": ("gpt-6.2-sol", "xhigh")},
+            "T5": {"carbon": ("gemini-4-carbon-high", "high"), "neon": ("gemini-4-neon-xhigh", "xhigh"), "hydrogen": ("gemini-4-hydrogen-xhigh", "xhigh"), "fable": ("claude-fable-5-2", "max"), "opus": ("claude-opus-5-5", "max"), "sonnet": ("claude-sonnet-5-5", "max"), "astra": ("gpt-6.2-astra", "max"), "sol": ("gpt-6.2-sol", "max")},
+            "T6": {"carbon": ("gemini-4-carbon-high", "high"), "neon": ("gemini-4-neon-xhigh", "xhigh"), "hydrogen": ("gemini-4-hydrogen-xhigh", "xhigh"), "fable": ("claude-fable-5-2", "max"), "opus": ("claude-opus-5-5", "max"), "sonnet": ("claude-sonnet-5-5", "max"), "astra": ("gpt-6.2-astra", "ultra"), "sol": ("gpt-6.2-sol", "ultra")},
         }
         family_tiers = {
             "codex": {"low": "T1", "medium": "T2", "high": "T3", "xhigh": "T4", "max": "T5", "ultra": "T6"},
@@ -1276,9 +1287,11 @@ class AntigravityReviews(unittest.TestCase):
             ("claude-code", None, "claude"),
             ("antigravity", None, "gemini"),
             ("antigravity", "gemini-4-neon-high", "gemini"),
+            ("antigravity", "gemini-4-hydrogen-high", "gemini"),
             ("antigravity", "gemini-4-carbon-high", "gemini-carbon"),
             ("antigravity", "Gemini 4 Carbon (High)", "gemini-carbon"),
             ("antigravity", "claude-opus-5-5", "claude"),
+            ("antigravity", "claude-sonnet-5-5", "claude"),
             ("antigravity", "claude-fable-5-2", "claude"),
             ("antigravity", "gpt-6.2-astra", "codex"),
             ("antigravity", "gpt-6.2-sol", "codex"),
@@ -1288,7 +1301,7 @@ class AntigravityReviews(unittest.TestCase):
             for req in providers.EFFORTS:
                 exp_tier = family_tiers[expected_family][req]
                 by_reviewer = tier_outputs[exp_tier]
-                for reviewer in ("carbon", "neon", "fable", "opus", "astra", "sol"):
+                for reviewer in ("carbon", "neon", "hydrogen", "fable", "opus", "sonnet", "astra", "sol"):
                     planned = providers.plan_reviewer_target(reviewer, product, req, root_model=root_model)
                     exp_model, exp_effort = by_reviewer[reviewer]
                     self.assertEqual(planned.root_family, expected_family)
@@ -1298,13 +1311,13 @@ class AntigravityReviews(unittest.TestCase):
         # 2. resolve_root_family 全経路（優先順位・単語境界・未知文字列）
         for model_name, expected in (
             (None, "gemini"), ("", "gemini"), ("  ", "gemini"), ("root", "gemini"), (" ROOT ", "gemini"),
-            ("claude-opus-5-5", "claude"), ("claude-fable-5-2", "claude"), ("fable-5-2", "claude"), ("fable", "claude"),
+            ("claude-opus-5-5", "claude"), ("claude-sonnet-5-5", "claude"), ("claude-fable-5-2", "claude"), ("fable-5-2", "claude"), ("fable", "claude"),
             ("Sonnet-4", "claude"), ("haiku", "claude"),
             ("gpt-6.2-astra", "codex"), ("gpt-6.2-sol", "codex"), ("sol", "codex"), ("luna-mini", "codex"), ("codex", "codex"),
             ("gemini-4-carbon-high", "gemini-carbon"), ("Gemini 4 Carbon (Medium)", "gemini-carbon"),
             ("carbon", "gemini-carbon"), ("Orchestrator (Carbon)", "gemini-carbon"),
-            ("gemini-4-pro", "gemini"), ("neon", "gemini"), ("orchestrator", "gemini"), ("gemini-4-hydrogen-high", "gemini"),
-            ("gemini-console", "gemini"), ("neonatal-model", "codex"), ("hydrocarbon-model", "codex"),
+            ("gemini-4-pro", "gemini"), ("neon", "gemini"), ("hydrogen", "gemini"), ("orchestrator", "gemini"), ("gemini-4-hydrogen-high", "gemini"),
+            ("gemini-console", "gemini"), ("neonatal-model", "codex"), ("hydrocarbon-model", "codex"), ("dehydrogenase-model", "codex"),
             ("Orchestrator (Claude Opus 5.5 / Gemini 4 Hydrogen)", "claude"),
             ("Orchestrator (Claude Opus 5.5 / Gemini 4 Carbon)", "claude"),
             ("Orchestrator (GPT-6 / Gemini 4 Neon)", "codex"),
@@ -1555,23 +1568,29 @@ class AntigravityReviews(unittest.TestCase):
         self.assertEqual(login_rows["opus"]["phases"], ["plan", "diff"])
         self.assertEqual(login_rows["opus"]["effective_effort"], "xhigh")
 
-        # auto: 表外（carbon xhigh / neon max）のみでは carbon・neon 除外、シグナル終了 indeterminate 時は既存設定を保持
-        (login_bin / "agy").write_text(f"#!{sys.executable}\nprint('gemini-4-carbon-xhigh\\ngemini-4-neon-max')\n", encoding="utf-8")
+        # auto: 表外（carbon xhigh / hydrogen max / neon max）のみでは carbon・hydrogen・neon 除外、シグナル終了 indeterminate 時は既存設定を保持
+        (login_bin / "agy").write_text(f"#!{sys.executable}\nprint('gemini-4-carbon-xhigh\\ngemini-4-hydrogen-max\\ngemini-4-neon-max')\n", encoding="utf-8")
         (login_bin / "agy").chmod(0o755)
         auto_excluded = json.loads(run(sys.executable, "-I", "-S", "-B", omni_script, "auto", "--product", "antigravity", env=login_env).stdout)
         self.assertEqual(auto_excluded["plan"], ["carbon", "opus"])  # antigravity native=carbon + logged_in opus
+        self.assertEqual(auto_excluded["architecture"], ["hydrogen", "sonnet"])
         self.assertEqual(auto_excluded["diff"], ["neon", "opus"])
         auto_codex = json.loads(run(sys.executable, "-I", "-S", "-B", omni_script, "auto", "--product", "codex", env=login_env).stdout)
         self.assertEqual(auto_codex["plan"], ["astra", "opus"])  # carbon は表外 xhigh のみのため model_unavailable で除外
+        self.assertEqual(auto_codex["architecture"], ["sol", "sonnet"])  # hydrogen は表外 max のみのため model_unavailable で除外
         self.assertEqual(auto_codex["diff"], ["sol", "opus"])  # neon は表外 max のみのため model_unavailable で除外
-        self.configure(plan=["carbon", "opus"], diff=["neon", "opus"])
+        self.configure(plan=["carbon", "opus"], architecture=["hydrogen", "sonnet"], diff=["neon", "opus"])
         (login_bin / "agy").write_text(f"#!{sys.executable}\nimport os, signal\nos.kill(os.getpid(), signal.SIGTERM)\n", encoding="utf-8")
         (login_bin / "agy").chmod(0o755)
         auto_kept = json.loads(run(sys.executable, "-I", "-S", "-B", omni_script, "auto", "--product", "codex", env=login_env).stdout)
         self.assertEqual(auto_kept["plan"], ["astra", "opus"])  # codex 用 config は未設定だったので除外
-        (self.xdg / "agent-skills/reviews/codex.json").write_text(json.dumps({"version": 1, "plan": ["astra", "carbon"], "diff": ["sol"]}), encoding="utf-8")
+        (self.xdg / "agent-skills/reviews/codex.json").write_text(
+            json.dumps({"version": 1, "plan": ["astra", "carbon"], "architecture": ["sol"], "diff": ["sol"]}),
+            encoding="utf-8",
+        )
         auto_kept2 = json.loads(run(sys.executable, "-I", "-S", "-B", omni_script, "auto", "--product", "codex", env=login_env).stdout)
         self.assertEqual(auto_kept2["plan"], ["astra", "opus", "carbon"])  # claude logged_in + indeterminate 時は既存 carbon 保持
+        self.assertEqual(auto_kept2["architecture"], ["sol", "sonnet"])
         self.assertEqual(auto_kept2["diff"], ["sol", "opus"])  # diff に無かった agy は含まれない
 
     def test_record_root_omitted_model_claude_ultra_and_legacy_status_compat(self):
@@ -1595,7 +1614,7 @@ class AntigravityReviews(unittest.TestCase):
         # 2. Claude Code 既定 plan は opus、--fable で fable に切替。record root の --effort ultra は丸めず ultra を記録し、record fable は max へ丸める
         cl_cfg = self.xdg / "agent-skills/reviews/claude-code.json"
         cl_cfg.parent.mkdir(parents=True, exist_ok=True)
-        cl_cfg.write_text(json.dumps({"version": 1, "plan": ["opus"], "diff": ["opus"]}), encoding="utf-8")
+        cl_cfg.write_text(json.dumps({"version": 1, "plan": ["opus"], "architecture": ["sonnet"], "diff": ["opus"]}), encoding="utf-8")
         cl_default = Path(run(sys.executable, "-I", "-S", "-B", self.runner, "new-run", "--product", "claude-code", "review-plan", "cl-default", cwd=self.project, env=self.env).stdout.strip())
         self.assertEqual(json.loads((cl_default / "run.json").read_text())["reviewers"], ["opus"])
         cl_init = Path(run(sys.executable, "-I", "-S", "-B", self.runner, "new-run", "--product", "claude-code", "review-plan", "cl-init", "--fable", cwd=self.project, env=self.env).stdout.strip())
@@ -1710,7 +1729,9 @@ class AntigravityReviews(unittest.TestCase):
             (["review-plan", "fable-empty-follow", "--fable", "--followup", ""], "--fable と --followup は同時に指定できません"),
             (["review-plan", "exclusive-pair", "--team", "carbon", "--team", "opus", "--team", "fable"], "opus と fable は同時に指定できません"),
             (["review-changes", "diff-team-fable", "--team", "neon", "--team", "fable"], "許可された候補と一致しません"),
-            (["review-architecture", "arch-team-fable", "--team", "neon", "--team", "fable"], "許可された候補と一致しません"),
+            (["review-architecture", "arch-team-fable", "--team", "hydrogen", "--team", "fable"], "許可された候補と一致しません"),
+            (["review-architecture", "arch-team-neon", "--team", "neon"], "許可された候補と一致しません"),
+            (["review-architecture", "arch-team-opus", "--team", "opus"], "許可された候補と一致しません"),
         ):
             res = run(sys.executable, "-I", "-S", "-B", self.runner, "new-run", "--product", "antigravity",
                       *bad_args, cwd=self.project, env=self.env, check=False)

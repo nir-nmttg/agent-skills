@@ -1,6 +1,6 @@
 ---
 name: opus-reviewer
-description: review-plan・review-changes・review-architecture の読み取り専用レビューと configure-reviews の接続確認を担当する
+description: review-plan・review-changes の読み取り専用レビューと configure-reviews の接続確認を担当する
 tools: Read, Grep, Glob
 omitClaudeMd: true
 background: true

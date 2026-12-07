@@ -301,9 +301,10 @@ class Distribution(unittest.TestCase):
                 self.assertEqual("policy:\n  allow_implicit_invocation: false" in config, manual)
         self.assertEqual(listed, found)
         cfg_settings = tomllib.loads((self.repo / "targets/claude-code/skills/configure-reviews/settings.toml").read_text(encoding="utf-8"))
-        self.assertEqual(cfg_settings["agents"], ["opus-reviewer.md"])
+        self.assertEqual(cfg_settings["agents"], ["opus-reviewer.md", "sonnet-reviewer.md"])
         cfg_skill_md = (self.dist / "claude-code/skills/configure-reviews/SKILL.md").read_text(encoding="utf-8")
         self.assertIn("opus-reviewer", cfg_skill_md)
+        self.assertIn("sonnet-reviewer", cfg_skill_md)
         self.assertNotIn("fable-reviewer", cfg_skill_md)
         for agent in (self.dist / "claude-code/agents").glob("*.md"):
             frontmatter = agent.read_text().split("---\n", 2)[1]
@@ -409,7 +410,7 @@ class Distribution(unittest.TestCase):
 
     def test_dist_excludes_retired_reviewers(self):
         retired = re.compile(
-            r"(?<![A-Za-z0-9_])(?:terra|hydrogen|gpt-6\.1-terra|gemini-4-hydrogen|terra-reviewer|run_hydrogen)(?![A-Za-z0-9_])",
+            r"(?<![A-Za-z0-9_])(?:terra|gpt-6\.1-terra|terra-reviewer|run_hydrogen)(?![A-Za-z0-9_])",
             re.IGNORECASE,
         )
         hits = []
@@ -486,6 +487,7 @@ class Distribution(unittest.TestCase):
             orig_providers
             .replace('_FABLE_MODEL = "claude-fable-5-2"', '_FABLE_MODEL = "claude-fable-5-3"')
             .replace('_OPUS_MODEL = "claude-opus-5-5"', '_OPUS_MODEL = "claude-opus-5-6"')
+            .replace('_SONNET_MODEL = "claude-sonnet-5-5"', '_SONNET_MODEL = "claude-sonnet-5-6"')
             .replace('_ASTRA_MODEL = "gpt-6.2-astra"', '_ASTRA_MODEL = "gpt-6.3-astra"')
             .replace('_SOL_MODEL = "gpt-6.2-sol"', '_SOL_MODEL = "gpt-6.3-sol"')
             .replace('"T3": EffortTarget(model, "high"),', '"T3": EffortTarget(model, "xhigh"),')
@@ -495,6 +497,7 @@ class Distribution(unittest.TestCase):
         self.assertNotEqual(review_diff.returncode, 0)
         self.assertIn("dist/claude-code/agents/fable-reviewer.md", review_diff.stdout)
         self.assertIn("dist/claude-code/agents/opus-reviewer.md", review_diff.stdout)
+        self.assertIn("dist/claude-code/agents/sonnet-reviewer.md", review_diff.stdout)
         self.assertIn("dist/codex/agents/astra-reviewer.toml", review_diff.stdout)
         self.assertIn("dist/codex/agents/sol-reviewer.toml", review_diff.stdout)
         self.build("--write")
@@ -503,6 +506,8 @@ class Distribution(unittest.TestCase):
         self.assertIn("model: claude-fable-5-3\neffort: xhigh\n", fable_dist)
         opus_dist = (self.dist / "claude-code/agents/opus-reviewer.md").read_text(encoding="utf-8")
         self.assertIn("model: claude-opus-5-6\neffort: xhigh\n", opus_dist)
+        sonnet_dist = (self.dist / "claude-code/agents/sonnet-reviewer.md").read_text(encoding="utf-8")
+        self.assertIn("model: claude-sonnet-5-6\neffort: xhigh\n", sonnet_dist)
         astra_dist = tomllib.loads((self.dist / "codex/agents/astra-reviewer.toml").read_text(encoding="utf-8"))
         self.assertEqual(astra_dist["model"], "gpt-6.3-astra")
         self.assertEqual(astra_dist["model_reasoning_effort"], "xhigh")

@@ -21,6 +21,9 @@ antigravity = { agent = "followup-reviewer", mode = "inherit" }
 [roles.native-review]
 claude-code = { agent = "opus-reviewer", mode = "root_mapped", reviewer = "opus", default_tier = "T3" }
 
+[roles.native-architecture-review]
+claude-code = { agent = "sonnet-reviewer", mode = "root_mapped", reviewer = "sonnet", default_tier = "T3" }
+
 [roles.native-plan-review]
 codex       = { agent = "astra-reviewer", mode = "root_mapped", reviewer = "astra", default_tier = "T3" }
 

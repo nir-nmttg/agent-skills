@@ -85,7 +85,7 @@ implementation_providers=""
 architecture_providers=""
 if has python3 && [[ -f $script_dir/omni_review.py && -f $script_dir/review_providers.py ]]; then
   if review_cfg_json=$(python3 -I -S -B "$script_dir/omni_review.py" show --product claude-code 2>/dev/null); then
-    IFS=$'\t' read -r plan_providers implementation_providers < <(
+    IFS=$'\t' read -r plan_providers architecture_providers implementation_providers < <(
       python3 -I -S -B -c '
 import json, sys
 sys.path.insert(0, sys.argv[1])
@@ -93,14 +93,13 @@ import review_providers
 cfg = json.loads(sys.argv[2])
 def provs(names):
     return " ".join(dict.fromkeys(review_providers.reviewer_model(n, "claude-code")[0] for n in names))
-print(provs(cfg.get("plan", [])) + "\t" + provs(cfg.get("diff", [])))
+print("\t".join((provs(cfg.get("plan", [])), provs(cfg.get("architecture", [])), provs(cfg.get("diff", [])))))
 ' "$script_dir" "$review_cfg_json" 2>/dev/null || true
     )
-    architecture_providers=$implementation_providers
   fi
 fi
 if [[ -z $plan_providers || -z $implementation_providers || -z $architecture_providers ]]; then
-  add review-settings ng "クロスレビュー担当の設定" "読み取れません" "review-plan, review-changes, review-architecture" \
+  add review-settings ng "クロスレビュー担当の設定" "読み取れません" "review-plan, review-changes, review-architecture, refactor-codebase" \
     "\`/configure-reviews\` で再設定する（初期化する場合のみ \`python3 -I -S -B \"$script_dir/omni_review.py\" reset --product claude-code\` を実行する）"
 fi
 
@@ -144,7 +143,7 @@ selected_providers_for() {
     review-plan) echo "$plan_providers" ;;
     review-changes) echo "$implementation_providers" ;;
     review-architecture) echo "$architecture_providers" ;;
-    refactor-codebase) echo "$plan_providers $implementation_providers" ;;
+    refactor-codebase) echo "$plan_providers $architecture_providers $implementation_providers" ;;
     *) echo "" ;;
   esac
 }
@@ -294,7 +293,7 @@ skill_needs() {
     refactor-codebase)
       needs="git python3 agents-link"
       has_codex_reviewer "$(selected_providers_for refactor-codebase)" && needs+=" codex codex-login"
-      [[ -n $plan_providers && -n $implementation_providers ]] || needs+=" review-settings"
+      [[ -n $plan_providers && -n $architecture_providers && -n $implementation_providers ]] || needs+=" review-settings"
       echo "$needs" ;;
     list-github-todos) echo "gh gh-login" ;;
     rename-files) echo "python3" ;;

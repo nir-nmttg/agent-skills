@@ -16,7 +16,7 @@ flowchart TD
     accDescr {
         調査・設計では、広い探索を委任して Root が計画を作成し、review-plan で Opus・Astra・Carbon が同じ入力を並列レビューして Root が突合・判断する。
         実装・検証では、条件に合う編集とテストを各製品のサブエージェントへ委任する。
-        品質ゲートでは、構造変更があれば review-architecture で Opus・Sol・Neon が並列レビューして Root が突合・判断し、Web UI 変更があれば verify-web-ui を通し、完了報告・コミット前に review-changes で Opus・Sol・Neon が並列レビューして Root が突合・判断する。
+        品質ゲートでは、構造変更があれば review-architecture で Sonnet・Sol・Hydrogen が並列レビューして Root が突合・判断し、Web UI 変更があれば verify-web-ui を通し、完了報告・コミット前に review-changes で Opus・Sol・Neon が並列レビューして Root が突合・判断する。
         すべて通過したら依頼に応じてコミット・PR を作成し、report-in-japanese で完了報告する。
     }
 
@@ -49,9 +49,9 @@ flowchart TD
 
     subgraph Phase3["③ 品質ゲート（該当するものをすべて実行）"]
         subgraph ArchReview["設計適合レビュー: review-architecture（構造変更 / 並列実行）"]
-            AR1["Opus（Claude）"]
+            AR1["Sonnet（Claude）"]
             AR2["Sol（GPT）"]
-            AR3["Neon（Gemini）"]
+            AR3["Hydrogen（Gemini）"]
         end
         ArchJudge{"Root が指摘を突合・判断"}
         GateUI{"画面確認: verify-web-ui（Web UI 変更）"}
@@ -100,20 +100,21 @@ flowchart TD
 | 設計・判断・進行（Root） | セッション選択モデル | セッション選択モデル | セッション選択モデル |
 | 探索・編集・確認の委任 | Haiku（`max`） | Luna（`max`） | カスタムサブエージェント（探索・確認 `flash` / 実装 `pro`） |
 | 設計レビュー（既定） | Opus | Astra | Carbon |
-| 実装・設計適合レビュー（既定） | Opus | Sol | Neon |
+| 設計適合レビュー（既定） | Sonnet | Sol | Hydrogen |
+| 実装レビュー（既定） | Opus | Sol | Neon |
 
 | レビュー方針 | 構成 | 設定・変更 |
 | --- | --- | --- |
 | **複数モデル並列（自動・推奨）** | ログイン済み外部 CLI（Claude・Codex・`agy`）を並列起動して同じ入力を独立レビュー | 導入・更新時に `${XDG_CONFIG_HOME:-~/.config}/agent-skills/reviews/<製品>.json` へ自動保存。手動調整・再検出・単体復帰は `configure-reviews` |
-| **自製品完結** | 上の表のとおり設計用・差分用それぞれの既定 1 体のみで完結 | 外部 CLI 未ログイン時の既定。単体へ戻す場合は `configure-reviews` の `reset` |
+| **自製品完結** | 上の表のとおり設計用・設計適合用・実装用それぞれの既定 1 体のみで完結 | 外部 CLI 未ログイン時の既定。単体へ戻す場合は `configure-reviews` の `reset` |
 
 <details>
 <summary>推論レベルとタイムアウトの決まり方</summary>
 
-レビューの推論レベルは、Root の系統と推論レベルを共通の内部ティア（`T1`〜`T6`）へ変換したうえで [scripts/review_providers.py](scripts/review_providers.py) の対応表から各担当ごとに決める（対応表の上限を超える場合は上限へ丸め、Carbon・Neon は `agy models` 欠損時に利用可能な既知モデルがあれば上位優先で代替する）。\
+レビューの推論レベルは、Root の系統と推論レベルを共通の内部ティア（`T1`〜`T6`）へ変換したうえで [scripts/review_providers.py](scripts/review_providers.py) の対応表から各担当ごとに決める（対応表の上限を超える場合は上限へ丸め、Carbon・Neon・Hydrogen は `agy models` 欠損時に利用可能な既知モデルがあれば上位優先で代替する）。\
 外部 CLI のタイムアウトは内部ティアごとに一律とする（Carbon Root / Neon Root 列の `—` はセッションで選択できる推論レベルとして該当ティアへの入力がないことを表し、Neon Root 列は Carbon 以外の Gemini および Antigravity でのモデル未指定時にも適用する）。
 
-| 内部ティア | Codex・Claude Root | Carbon Root / Neon Root | Carbon / Neon Review | Fable・Opus Review | Astra・Sol Review | 外部 CLI タイムアウト |
+| 内部ティア | Codex・Claude Root | Carbon Root / Neon Root | Carbon / Neon・Hydrogen Review | Fable・Opus・Sonnet Review | Astra・Sol Review | 外部 CLI タイムアウト |
 | :---: | :---: | :---: | :---: | :---: | :---: | :---: |
 | `T1` | `low` | `low` / `low` | `low` / `low` | `low` | `low` | 5 分 |
 | `T2` | `medium` | — / — | `medium` / `medium` | `medium` | `medium` | 10 分 |
@@ -170,9 +171,9 @@ bash scripts/update-skills.sh --claude   # または --codex / --antigravity
 
 | 前提 | 使う場面 |
 | --- | --- |
-| Astra・Sol・Luna を指定できるサブエージェント | Codex の通常レビュー（設計 Astra・差分 Sol）と探索・実装・確認の委任 |
-| Google AI Ultra の個人アカウントでログイン済みの [`agy`](https://antigravity.google/docs/getting-started)（v1.5.24 で現行動作確認） | Antigravity の Carbon・Neon レビュー |
-| Opus を利用できる Claude Code（セッション指定時は Fable） | Claude Code の通常レビュー（設計・差分とも Opus、設計のセッション指定時は Fable） |
+| Astra・Sol・Luna を指定できるサブエージェント | Codex の通常レビュー（設計 Astra・設計適合および実装 Sol）と探索・実装・確認の委任 |
+| Google AI Ultra の個人アカウントでログイン済みの [`agy`](https://antigravity.google/docs/getting-started)（v1.5.24 で現行動作確認） | Antigravity の Carbon・Hydrogen・Neon レビュー |
+| Opus・Sonnet を利用できる Claude Code（セッション指定時は Fable） | Claude Code の通常レビュー（設計・実装 Opus、設計適合 Sonnet、設計のセッション指定時は Fable） |
 | `perl`・Python 3 | Claude Code の Haiku への実装委任（`perl` は macOS 標準同梱） |
 | Git・Python 3.9 以降（macOS は Homebrew 版 `git` 推奨） | 3 製品のレビュー、実装・確認の委任、一括整備 |
 
@@ -319,7 +320,7 @@ git sparse-checkout add '/.agent-skills-root' '/.gitignore' '/scripts/' '/dist/t
 
 | スキル | エージェント | できること |
 | --- | --- | --- |
-| configure-reviews | [Claude Code](dist/claude-code/skills/configure-reviews/SKILL.md)・[Codex](dist/codex/skills/configure-reviews/SKILL.md)・[Antigravity](dist/antigravity/skills/configure-reviews/SKILL.md) | ログイン済み CLI からの自動設定や応答確認をもとに、今後の設計・差分レビューの担当を保存する |
+| configure-reviews | [Claude Code](dist/claude-code/skills/configure-reviews/SKILL.md)・[Codex](dist/codex/skills/configure-reviews/SKILL.md)・[Antigravity](dist/antigravity/skills/configure-reviews/SKILL.md) | ログイン済み CLI からの自動設定や応答確認をもとに、今後の設計・設計適合・実装レビューの担当を保存する |
 
 ### 補助系
 

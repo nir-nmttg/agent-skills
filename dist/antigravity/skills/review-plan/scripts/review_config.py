@@ -8,11 +8,19 @@ from pathlib import Path
 from tempfile import NamedTemporaryFile
 
 PRODUCTS = ("claude-code", "codex", "antigravity")
-KINDS = {"review-plan": "plan", "review-changes": "diff", "review-architecture": "diff"}
-PHASE_KINDS = (("plan", "review-plan"), ("diff", "review-changes"))
-DEFAULTS = {"claude-code": ("opus", "opus"), "codex": ("astra", "sol"), "antigravity": ("carbon", "neon")}
-TEAMS = {"plan": ("astra", "opus", "carbon"), "diff": ("sol", "opus", "neon")}
-OPTIONAL_RUN_REVIEWERS = {"plan": ("fable",), "diff": ()}
+KINDS = {"review-plan": "plan", "review-architecture": "architecture", "review-changes": "diff"}
+PHASE_KINDS = tuple((phase, kind) for kind, phase in KINDS.items())
+DEFAULTS = {
+    "claude-code": {"plan": "opus", "architecture": "sonnet", "diff": "opus"},
+    "codex": {"plan": "astra", "architecture": "sol", "diff": "sol"},
+    "antigravity": {"plan": "carbon", "architecture": "hydrogen", "diff": "neon"},
+}
+TEAMS = {
+    "plan": ("astra", "opus", "carbon"),
+    "architecture": ("sol", "sonnet", "hydrogen"),
+    "diff": ("sol", "opus", "neon"),
+}
+OPTIONAL_RUN_REVIEWERS = {"plan": ("fable",), "architecture": (), "diff": ()}
 EXCLUSIVE_GROUPS = (("opus", "fable"),)
 
 
@@ -26,7 +34,7 @@ def resolve_product(explicit: str | None) -> str:
 
 
 def native_reviewer(product: str, phase: str) -> str:
-    return DEFAULTS[product][0 if phase == "plan" else 1]
+    return DEFAULTS[product][phase]
 
 
 def candidates(product: str, kind: str) -> list[str]:
@@ -96,9 +104,10 @@ def validate(product: str, config: object) -> dict:
 def read_config(product: str) -> dict:
     path, raw = _load_raw_config(product)
     if raw is None:
-        plan, diff = DEFAULTS[product]
-        return {"version": 1, "plan": [plan], "diff": [diff]}
+        return {"version": 1, **{phase: [DEFAULTS[product][phase]] for phase, _ in PHASE_KINDS}}
     try:
+        if is_legacy_two_phase(raw):
+            raise ValueError("旧 2 区分形式の設定です（architecture がありません）")
         for _, kind in PHASE_KINDS:
             _validate_phase(product, kind, raw)
         return raw
@@ -117,8 +126,8 @@ def reviewers(product: str, kind: str) -> list[str]:
         raise _config_error(path, error) from error
 
 
-def save(product: str, plan: list[str], diff: list[str]) -> None:
-    config = validate(product, {"version": 1, "plan": plan, "diff": diff})
+def save(product: str, plan: list[str], architecture: list[str], diff: list[str]) -> None:
+    config = validate(product, {"version": 1, "plan": plan, "architecture": architecture, "diff": diff})
     path = config_path(product)
     path.parent.mkdir(parents=True, exist_ok=True)
     stream = NamedTemporaryFile(mode="w", encoding="utf-8", dir=path.parent, delete=False)
@@ -155,8 +164,19 @@ def _check_format(config: object) -> dict:
     return config
 
 
+def is_legacy_two_phase(config: object) -> bool:
+    return (
+        isinstance(config, dict)
+        and "architecture" not in config
+        and isinstance(config.get("plan"), list)
+        and isinstance(config.get("diff"), list)
+    )
+
+
 def _validate_phase(product: str, kind: str, config: dict) -> list[str]:
     phase = KINDS[kind]
+    if phase == "architecture" and is_legacy_two_phase(config):
+        raise ValueError("旧 2 区分形式の設定です（architecture がありません）")
     team = config.get(phase)
     allowed = candidates(product, kind)
     if not isinstance(team, list) or not team or not all(isinstance(name, str) for name in team):

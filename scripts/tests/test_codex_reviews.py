@@ -22,11 +22,13 @@ OMNI_STUB = r'''import json, os
 from _real_config import (  # noqa: F401
     DEFAULTS,
     EXCLUSIVE_GROUPS,
+    KINDS,
     OPTIONAL_RUN_REVIEWERS,
     PRODUCTS,
     TEAMS,
     apply_fable_override,
     candidates,
+    native_reviewer,
     run_candidates,
     supports_fable_override,
     validate_exclusive,
@@ -35,7 +37,7 @@ def reviewers(product, kind):
     saved = json.loads(os.environ.get("FAKE_REVIEWERS", "{}"))
     if kind in saved:
         return saved[kind]
-    return [DEFAULTS[product][0 if kind == "review-plan" else 1]]
+    return [native_reviewer(product, KINDS[kind])]
 '''
 
 
