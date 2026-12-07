@@ -18,177 +18,211 @@ elif (( $# > 0 )); then
   exit 2
 fi
 
-auto_limit=200
-manual_limit=120
-
-# 日本語を 1 文字ずつ数えられるロケールを選ぶ
-for loc in C.UTF-8 en_US.UTF-8; do
-  if [[ $(LC_ALL=$loc bash -c 's=あ; echo ${#s}' 2>/dev/null) == 1 ]]; then
-    export LC_ALL=$loc
-    break
-  fi
-done
-
 repo_root=$(cd -P "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)
 source "$repo_root/scripts/dist-common.sh"
-py311=$(dist_find_python "(3, 11)" || echo python3)
-
-over=0
-warn=0
-claude_context=0
-codex_context=0
-antigravity_context=0
-for f in "$repo_root"/dist/claude-code/skills/*/SKILL.md "$repo_root"/dist/codex/skills/*/SKILL.md "$repo_root"/dist/antigravity/skills/*/SKILL.md; do
-  [[ -f "$f" ]] || continue
-  name=$(basename "$(dirname "$f")")
-  case "$f" in
-    "$repo_root"/dist/codex/*) name="codex/$name"; target=codex ;;
-    "$repo_root"/dist/antigravity/*) name="antigravity/$name"; target=antigravity ;;
-    *) name="claude/$name"; target=claude ;;
-  esac
-  frontmatter=$(awk '/^---$/ { n++; next } n == 1' "$f")
-  desc=$(sed -n 's/^description:[[:space:]]*//p' <<<"$frontmatter")
-  if [[ $desc == \"* ]]; then
-    desc=$("$py311" -c 'import json,sys; print(json.load(sys.stdin))' <<<"$desc")
-  fi
-  ui_config="$(dirname "$f")/agents/openai.yaml"
-  if grep -q '^disable-model-invocation:[[:space:]]*true' <<<"$frontmatter" || {
-    [[ "$name" == codex/* && -f "$ui_config" ]] &&
-      grep -Eq '^[[:space:]]*allow_implicit_invocation:[[:space:]]*false([[:space:]]*(#.*)?)$' "$ui_config"
-  }; then
-    kind=manual limit=$manual_limit
-  else
-    kind=auto limit=$auto_limit
-    case $target in
-      codex) codex_context=$((codex_context + ${#desc})) ;;
-      antigravity) antigravity_context=$((antigravity_context + ${#desc})) ;;
-      claude) claude_context=$((claude_context + ${#desc})) ;;
-    esac
-  fi
-  mark=""
-  if (( ${#desc} > limit )); then
-    mark="  ← 上限超え（警告）"
-    warn=1
-  fi
-  # Codex の openai.yaml は short_description・default_prompt を必須とし、display_name を禁止する
-  if [[ $target == codex ]]; then
-    for key in short_description default_prompt; do
-      if [[ ! -f "$ui_config" ]] || ! grep -Eq "^[[:space:]]+${key}:[[:space:]]*[^[:space:]]" "$ui_config"; then
-        mark+="  ← openai.yaml に ${key} がない"
-        over=1
-      fi
-    done
-    if [[ -f "$ui_config" ]] && grep -Eq '^[[:space:]]+display_name:' "$ui_config"; then
-      mark+="  ← openai.yaml に display_name がある"
-      over=1
-    fi
-  fi
-  printf '%-6s %3d/%d  %s%s\n' "$kind" "${#desc}" "$limit" "$name" "$mark"
-done
-
-# サブエージェントの description はツールの一覧として毎回読み込まれる。スキルから呼ぶ専用なので短くする
-agent_context=0
-for f in "$repo_root"/dist/claude-code/agents/*.md; do
-  [[ -f "$f" ]] || continue
-  file_name=$(basename "$f" .md)
-  frontmatter=$(awk '/^---$/ { n++; next } n == 1' "$f")
-  desc=$(sed -n 's/^description:[[:space:]]*//p' <<<"$frontmatter")
-  agent_name=$(sed -n 's/^name:[[:space:]]*//p' <<<"$frontmatter")
-  model=$(sed -n 's/^model:[[:space:]]*//p' <<<"$frontmatter")
-  agent_context=$((agent_context + ${#desc}))
-  mark=""
-  if (( ${#desc} > manual_limit )); then
-    mark+="  ← 上限超え（警告）"
-    warn=1
-  fi
-  if [[ "$agent_name" != "$file_name" ]]; then
-    mark+="  ← name（${agent_name:-なし}）がファイル名と違う"
-    over=1
-  fi
-  if [[ "$file_name" == "followup-reviewer" ]]; then
-    if [[ "$model" != "inherit" ]]; then
-      mark+="  ← followup-reviewer の model は inherit にしてください（${model:-なし}）"
-      over=1
-    fi
-  elif [[ ! "$model" =~ ^claude-[a-z0-9-]+$ ]]; then
-    mark+="  ← model がフルのモデル ID ではない（${model:-なし}）"
-    over=1
-  fi
-  printf '%-6s %3d/%d  %s%s\n' agent "${#desc}" "$manual_limit" "claude-agent/$file_name" "$mark"
-done
-codex_agent_context=0
-for f in "$repo_root"/dist/codex/agents/*.toml; do
-  [[ -f "$f" ]] || continue
-  file_name=$(basename "$f" .toml)
-  {
-    IFS= read -r agent_name
-    IFS= read -r model
-    IFS= read -r desc
-  } < <("$py311" -c '
-import sys, tomllib
-with open(sys.argv[1], "rb") as stream:
-    data = tomllib.load(stream)
-for k in ("name", "model", "description"):
-    print(str(data.get(k, "")).replace("\r", " ").replace("\n", " "))
-' "$f")
-  codex_agent_context=$((codex_agent_context + ${#desc}))
-  mark=""
-  if (( ${#desc} > manual_limit )); then
-    mark+="  ← 上限超え（警告）"
-    warn=1
-  fi
-  if [[ "$agent_name" != "$file_name" ]]; then
-    mark+="  ← name（${agent_name:-なし}）がファイル名と違う"
-    over=1
-  fi
-  if [[ "$file_name" == "followup-reviewer" ]]; then
-    if [[ -n "$model" ]]; then
-      mark+="  ← followup-reviewer の model は未設定（親継承）にしてください（${model}）"
-      over=1
-    fi
-  elif [[ ! "$model" =~ ^gpt-[a-z0-9.-]+$ ]]; then
-    mark+="  ← model がフルのモデル ID ではない（${model:-なし}）"
-    over=1
-  fi
-  printf '%-6s %3d/%d  %s%s\n' agent "${#desc}" "$manual_limit" "codex-agent/$file_name" "$mark"
-done
-antigravity_agent_context=0
-for f in "$repo_root"/dist/antigravity/agents/*.md; do
-  [[ -f "$f" ]] || continue
-  file_name=$(basename "$f" .md)
-  frontmatter=$(awk '/^---$/ { n++; next } n == 1' "$f")
-  desc=$(sed -n 's/^description:[[:space:]]*//p' <<<"$frontmatter")
-  agent_name=$(sed -n 's/^name:[[:space:]]*//p' <<<"$frontmatter")
-  model=$(sed -n 's/^model:[[:space:]]*//p' <<<"$frontmatter")
-  subagent_flag=$(sed -n 's/^subagent:[[:space:]]*//p' <<<"$frontmatter")
-  main_agent_flag=$(sed -n 's/^mainAgent:[[:space:]]*//p' <<<"$frontmatter")
-  antigravity_agent_context=$((antigravity_agent_context + ${#desc}))
-  mark=""
-  if (( ${#desc} > manual_limit )); then
-    mark+="  ← 上限超え（警告）"
-    warn=1
-  fi
-  if [[ "$agent_name" != "$file_name" ]]; then
-    mark+="  ← name（${agent_name:-なし}）がファイル名と違う"
-    over=1
-  fi
-  if [[ ! "$model" =~ ^(inherit|flash_lite|flash|pro)$ ]]; then
-    mark+="  ← model が Antigravity のモデルティアではない（${model:-なし}）"
-    over=1
-  fi
-  if [[ "$subagent_flag" != "true" ]]; then
-    mark+="  ← subagent が true ではない（${subagent_flag:-なし}）"
-    over=1
-  fi
-  if [[ "$main_agent_flag" != "false" ]]; then
-    mark+="  ← mainAgent が false ではない（${main_agent_flag:-なし}）"
-    over=1
-  fi
-  printf '%-6s %3d/%d  %s%s\n' agent "${#desc}" "$manual_limit" "antigravity-agent/$file_name" "$mark"
-done
-echo "自動選択用 description の合計: Claude ${claude_context} 文字 / Codex ${codex_context} 文字 / Antigravity ${antigravity_context} 文字 / Claude のサブエージェント ${agent_context} 文字 / Codex のサブエージェント ${codex_agent_context} 文字 / Antigravity のサブエージェント ${antigravity_agent_context} 文字"
-
-if (( strict && warn )); then
-  over=1
+if ! py311=$(dist_find_python "(3, 11)"); then
+  echo "エラー: scripts/check-descriptions.sh の実行には Python 3.11 以降が必要です。" >&2
+  exit 1
 fi
-exit "$over"
+
+PYTHONSAFEPATH=1 exec "$py311" -I -B - "$repo_root" "$strict" <<'PY'
+import json
+from pathlib import Path
+import re
+import sys
+import tomllib
+
+repo_root = Path(sys.argv[1])
+strict = sys.argv[2] == "1"
+
+AUTO_LIMIT = 200
+MANUAL_LIMIT = 120
+CLAUDE_MODEL_RE = re.compile(r"\Aclaude-[a-z0-9-]+\Z")
+CODEX_MODEL_RE = re.compile(r"\Agpt-[a-z0-9.-]+\Z")
+ANTIGRAVITY_MODEL_RE = re.compile(r"\A(inherit|flash_lite|flash|pro)\Z")
+ALLOW_IMPLICIT_FALSE_RE = re.compile(r"^[ \t]*allow_implicit_invocation:[ \t]*false([ \t]*(#.*)?)?$")
+DISABLE_INVOCATION_RE = re.compile(r"^disable-model-invocation:[ \t]*true")
+DISPLAY_NAME_RE = re.compile(r"^[ \t]+display_name:")
+
+
+def read_lf_lines(path: Path) -> list[str]:
+    text = path.read_text(encoding="utf-8")
+    if text.endswith("\n"):
+        text = text[:-1]
+    return [line[:-1] if line.endswith("\r") else line for line in text.split("\n")] if text else []
+
+
+def extract_frontmatter(path: Path) -> list[str]:
+    lines: list[str] = []
+    markers = 0
+    for line in read_lf_lines(path):
+        if line == "---":
+            markers += 1
+            continue
+        if markers == 1:
+            lines.append(line)
+    return lines
+
+
+def fm_value(lines: list[str], key: str) -> str:
+    prefix = f"{key}:"
+    found = [line[len(prefix):].lstrip(" \t") for line in lines if line.startswith(prefix)]
+    return "\n".join(found)
+
+
+over = 0
+warn = 0
+claude_context = 0
+codex_context = 0
+antigravity_context = 0
+
+skill_globs = (
+    ("claude-code", "claude"),
+    ("codex", "codex"),
+    ("antigravity", "antigravity"),
+)
+for target_dir, target_label in skill_globs:
+    skills_dir = repo_root / "dist" / target_dir / "skills"
+    if not skills_dir.is_dir():
+        continue
+    for path in sorted(skills_dir.glob("*/SKILL.md"), key=lambda p: str(p)):
+        if not path.is_file():
+            continue
+        skill_name = path.parent.name
+        name = f"{target_label}/{skill_name}"
+        fm = extract_frontmatter(path)
+        desc = fm_value(fm, "description")
+        if desc.startswith('"'):
+            desc = json.loads(desc)
+        ui_config = path.parent / "agents" / "openai.yaml"
+        ui_lines = read_lf_lines(ui_config) if ui_config.is_file() else None
+        is_manual = any(DISABLE_INVOCATION_RE.search(line) for line in fm) or (
+            target_label == "codex"
+            and ui_lines is not None
+            and any(ALLOW_IMPLICIT_FALSE_RE.match(line) for line in ui_lines)
+        )
+        if is_manual:
+            kind, limit = "manual", MANUAL_LIMIT
+        else:
+            kind, limit = "auto", AUTO_LIMIT
+            if target_label == "codex":
+                codex_context += len(desc)
+            elif target_label == "antigravity":
+                antigravity_context += len(desc)
+            else:
+                claude_context += len(desc)
+        mark = ""
+        if len(desc) > limit:
+            mark += "  ← 上限超え（警告）"
+            warn = 1
+        if target_label == "codex":
+            for key in ("short_description", "default_prompt"):
+                key_re = re.compile(rf"^[ \t]+{key}:[ \t]*[^ \t]")
+                if ui_lines is None or not any(key_re.match(line) for line in ui_lines):
+                    mark += f"  ← openai.yaml に {key} がない"
+                    over = 1
+            if ui_lines is not None and any(DISPLAY_NAME_RE.match(line) for line in ui_lines):
+                mark += "  ← openai.yaml に display_name がある"
+                over = 1
+        print(f"{kind:<6s} {len(desc):3d}/{limit}  {name}{mark}")
+
+agent_context = 0
+claude_agents_dir = repo_root / "dist/claude-code/agents"
+for path in sorted(claude_agents_dir.glob("*.md"), key=lambda p: str(p)) if claude_agents_dir.is_dir() else ():
+    if not path.is_file():
+        continue
+    file_name = path.stem
+    fm = extract_frontmatter(path)
+    desc = fm_value(fm, "description")
+    agent_name = fm_value(fm, "name")
+    model = fm_value(fm, "model")
+    agent_context += len(desc)
+    mark = ""
+    if len(desc) > MANUAL_LIMIT:
+        mark += "  ← 上限超え（警告）"
+        warn = 1
+    if agent_name != file_name:
+        mark += f"  ← name（{agent_name or 'なし'}）がファイル名と違う"
+        over = 1
+    if file_name == "followup-reviewer":
+        if model != "inherit":
+            mark += f"  ← followup-reviewer の model は inherit にしてください（{model or 'なし'}）"
+            over = 1
+    elif not CLAUDE_MODEL_RE.match(model):
+        mark += f"  ← model がフルのモデル ID ではない（{model or 'なし'}）"
+        over = 1
+    print(f"{'agent':<6s} {len(desc):3d}/{MANUAL_LIMIT}  claude-agent/{file_name}{mark}")
+
+codex_agent_context = 0
+codex_agents_dir = repo_root / "dist/codex/agents"
+for path in sorted(codex_agents_dir.glob("*.toml"), key=lambda p: str(p)) if codex_agents_dir.is_dir() else ():
+    if not path.is_file():
+        continue
+    file_name = path.stem
+    try:
+        with path.open("rb") as stream:
+            data = tomllib.load(stream)
+    except tomllib.TOMLDecodeError as exc:
+        print(f"エラー: {path} の TOML 解析に失敗しました: {exc}", file=sys.stderr)
+        sys.exit(1)
+    agent_name = str(data.get("name", "")).replace("\r", " ").replace("\n", " ")
+    model = str(data.get("model", "")).replace("\r", " ").replace("\n", " ")
+    desc = str(data.get("description", "")).replace("\r", " ").replace("\n", " ")
+    codex_agent_context += len(desc)
+    mark = ""
+    if len(desc) > MANUAL_LIMIT:
+        mark += "  ← 上限超え（警告）"
+        warn = 1
+    if agent_name != file_name:
+        mark += f"  ← name（{agent_name or 'なし'}）がファイル名と違う"
+        over = 1
+    if file_name == "followup-reviewer":
+        if model:
+            mark += f"  ← followup-reviewer の model は未設定（親継承）にしてください（{model}）"
+            over = 1
+    elif not CODEX_MODEL_RE.match(model):
+        mark += f"  ← model がフルのモデル ID ではない（{model or 'なし'}）"
+        over = 1
+    print(f"{'agent':<6s} {len(desc):3d}/{MANUAL_LIMIT}  codex-agent/{file_name}{mark}")
+
+antigravity_agent_context = 0
+ag_agents_dir = repo_root / "dist/antigravity/agents"
+for path in sorted(ag_agents_dir.glob("*.md"), key=lambda p: str(p)) if ag_agents_dir.is_dir() else ():
+    if not path.is_file():
+        continue
+    file_name = path.stem
+    fm = extract_frontmatter(path)
+    desc = fm_value(fm, "description")
+    agent_name = fm_value(fm, "name")
+    model = fm_value(fm, "model")
+    subagent_flag = fm_value(fm, "subagent")
+    main_agent_flag = fm_value(fm, "mainAgent")
+    antigravity_agent_context += len(desc)
+    mark = ""
+    if len(desc) > MANUAL_LIMIT:
+        mark += "  ← 上限超え（警告）"
+        warn = 1
+    if agent_name != file_name:
+        mark += f"  ← name（{agent_name or 'なし'}）がファイル名と違う"
+        over = 1
+    if not ANTIGRAVITY_MODEL_RE.match(model):
+        mark += f"  ← model が Antigravity のモデルティアではない（{model or 'なし'}）"
+        over = 1
+    if subagent_flag != "true":
+        mark += f"  ← subagent が true ではない（{subagent_flag or 'なし'}）"
+        over = 1
+    if main_agent_flag != "false":
+        mark += f"  ← mainAgent が false ではない（{main_agent_flag or 'なし'}）"
+        over = 1
+    print(f"{'agent':<6s} {len(desc):3d}/{MANUAL_LIMIT}  antigravity-agent/{file_name}{mark}")
+
+print(
+    f"自動選択用 description の合計: Claude {claude_context} 文字 / Codex {codex_context} 文字 / "
+    f"Antigravity {antigravity_context} 文字 / Claude のサブエージェント {agent_context} 文字 / "
+    f"Codex のサブエージェント {codex_agent_context} 文字 / Antigravity のサブエージェント {antigravity_agent_context} 文字"
+)
+
+if strict and warn:
+    over = 1
+sys.exit(over)
+PY

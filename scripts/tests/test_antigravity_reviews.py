@@ -289,10 +289,11 @@ class AntigravityReviews(unittest.TestCase):
                          {"src/app.py", "src/renamed.py", "src/AGENTS.md", "src/large.txt"})
         prompt = (run_dir / "prompt.md").read_text()
         self.assertIn("materials/project-instructions/src/AGENTS.md", prompt)
-        # 512 KB 超の通常テキストも materials/source/ に含まれ、prompt.md 自体は軽量に保たれる
-        large_material = run_dir / "materials/source/src/large.txt"
+        # 512 KB 超の通常テキストも materials/repo/ に含まれ、prompt.md 自体は軽量に保たれる
+        large_material = run_dir / "materials/repo/src/large.txt"
         self.assertTrue(large_material.is_file())
         self.assertGreater(large_material.stat().st_size, 512_000)
+        self.assertFalse((run_dir / "materials/source/src/large.txt").exists())
         self.assertLess(len(prompt.encode("utf-8")), 16_000)
         # prompt.md が 1 行の巨大 JSON 文字列ではなく複数行 Markdown で出力されること
         self.assertIn("<review-metadata>", prompt)
@@ -413,10 +414,10 @@ class AntigravityReviews(unittest.TestCase):
         self.assertEqual(sol["model"], "gpt-6.2-sol")
         self.assertEqual(info["candidate_tree"], tree)
         prompt = (run_dir / "prompt.md").read_text(encoding="utf-8")
-        self.assertIn("materials/source/src/app.py", prompt)
-        self.assertIn("materials/source/src/new.py", prompt)
-        self.assertIn("value = 2", (run_dir / "materials/source/src/app.py").read_text(encoding="utf-8"))
-        self.assertIn("print('new')", (run_dir / "materials/source/src/new.py").read_text(encoding="utf-8"))
+        self.assertIn("materials/repo-files.txt", prompt)
+        self.assertIn("value = 2", (run_dir / "materials/repo/src/app.py").read_text(encoding="utf-8"))
+        self.assertIn("print('new')", (run_dir / "materials/repo/src/new.py").read_text(encoding="utf-8"))
+        self.assertFalse((run_dir / "materials/source").exists())
 
     def test_effort_alignment_clamps_carbon_and_uses_claude_cli_for_opus(self):
         self.configure(plan=["carbon", "fable", "astra"], diff=["neon", "opus", "sol"])
@@ -478,6 +479,7 @@ class AntigravityReviews(unittest.TestCase):
         self.assertIn("src/leak.py", info["candidate_files"])
         self.assertNotIn("MUST_NOT_APPEAR_8fb18e", prompt)
         self.assertFalse((run_dir / "materials/source/src/leak.py").exists())
+        self.assertFalse((run_dir / "materials/repo/src/leak.py").exists())
         self.assertIn('"omitted_sources": [\n    "src/leak.py"\n  ]', prompt)
         for path in (run_dir / "materials").rglob("*"):
             if path.is_file():
@@ -513,7 +515,8 @@ class AntigravityReviews(unittest.TestCase):
         run(sys.executable, "-I", "-S", "-B", self.runner, "prepare", run_dir,
             "--cd", self.project, "--uncommitted", env=self.env)
         prompt = (run_dir / "prompt.md").read_text(encoding="utf-8")
-        self.assertIn("materials/source/src/app/users/[id]/page.tsx", prompt)
+        self.assertTrue((run_dir / "materials/repo/src/app/users/[id]/page.tsx").is_file())
+        self.assertIn("src/app/users/[id]/page.tsx", (run_dir / "materials/repo-files.txt").read_text(encoding="utf-8"))
         self.assertIn("materials/project-instructions/src/app/users/[id]/AGENTS.md", prompt)
         self.assertIn("materials/staged-diff.patch", prompt)
         self.assertIn("Dynamic route rule.", (run_dir / "materials/project-instructions/src/app/users/[id]/AGENTS.md").read_text(encoding="utf-8"))
@@ -811,7 +814,7 @@ class AntigravityReviews(unittest.TestCase):
         many_dir = self.project / "many"
         many_dir.mkdir()
         for idx in range(950):
-            (many_dir / f"file_{idx:04d}_padding_for_metadata_limit.txt").write_text("x\n", encoding="utf-8")
+            (many_dir / f"file_{idx:04d}_{'p' * 160}.txt").write_text("x\n", encoding="utf-8")
         too_big_prep = self.new_run("review-changes", "prepare-oversize", "--team", "neon")
         (too_big_prep / "requirements.md").write_text("R1: 上限超過 prepare\n", encoding="utf-8")
         prep_res = run(sys.executable, "-I", "-S", "-B", self.runner, "prepare", too_big_prep,

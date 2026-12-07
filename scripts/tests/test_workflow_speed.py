@@ -153,8 +153,17 @@ class WorkflowSpeedTests(unittest.TestCase):
         self.assertIn("src/app.py", diff_text)
         self.assertNotIn("dist/out.txt", diff_text)
         self.assertNotIn("package-lock.json", diff_text)
+        # materials/repo/ からも生成物・ロックファイルが除外され、repo-files.txt に反映される
+        self.assertTrue((run_dir / "materials/repo/src/app.py").is_file())
+        self.assertFalse((run_dir / "materials/repo/dist/out.txt").exists())
+        self.assertFalse((run_dir / "materials/repo/package-lock.json").exists())
+        self.assertFalse((run_dir / "materials/source").exists())
+        repo_listing = (run_dir / "materials/repo-files.txt").read_text(encoding="utf-8").splitlines()
+        self.assertIn("src/app.py", repo_listing)
+        self.assertNotIn("dist/out.txt", repo_listing)
+        self.assertNotIn("package-lock.json", repo_listing)
 
-        # --path dist 明示指定時は自動除外されず dist のみが対象（src/app.py は漏れない）
+        # --path dist 明示指定時は自動除外されず dist のみが対象（src/app.py は漏れない、repo/dist も含まれる）
         res_path = self.review(
             "exec", "--product", "antigravity", "review-changes", "path-dist",
             "--requirements-file", str(req_file), "--uncommitted", "--path", "dist", "--prepare-only",
@@ -164,8 +173,9 @@ class WorkflowSpeedTests(unittest.TestCase):
         info_p = json.loads((rd_path / "run.json").read_text(encoding="utf-8"))
         self.assertEqual(info_p["candidate_files"], ["dist/out.txt"])
         self.assertNotIn("src/app.py", (rd_path / "materials/diff.patch").read_text(encoding="utf-8"))
+        self.assertTrue((rd_path / "materials/repo/dist/out.txt").is_file())
 
-        # --include-generated で全件含まれる
+        # --include-generated で全件含まれる（repo/ にも生成物・ロックファイルが含まれる）
         res_inc = self.review(
             "exec", "--product", "antigravity", "review-changes", "inc-gen",
             "--requirements-file", str(req_file), "--uncommitted", "--include-generated", "--prepare-only",
@@ -174,8 +184,10 @@ class WorkflowSpeedTests(unittest.TestCase):
         rd_inc = self._extract_run_dir(res_inc)
         info_inc = json.loads((rd_inc / "run.json").read_text(encoding="utf-8"))
         self.assertEqual(set(info_inc["candidate_files"]), {"src/app.py", "dist/out.txt", "package-lock.json"})
+        self.assertTrue((rd_inc / "materials/repo/dist/out.txt").is_file())
+        self.assertTrue((rd_inc / "materials/repo/package-lock.json").is_file())
 
-        # サブディレクトリ含む .gitattributes 変更時は属性による自動除外が無効化される
+        # サブディレクトリ含む .gitattributes 変更時は属性による自動除外が無効化される（ロックファイルは引き続き除外）
         (self.project / "src/.gitattributes").write_text("*.py linguist-generated=true\n", encoding="utf-8")
         res_attr = self.review(
             "exec", "--product", "antigravity", "review-changes", "attr-mod",
@@ -186,6 +198,8 @@ class WorkflowSpeedTests(unittest.TestCase):
         info_attr = json.loads((rd_attr / "run.json").read_text(encoding="utf-8"))
         self.assertIn("dist/out.txt", info_attr["candidate_files"])
         self.assertIn("src/app.py", info_attr["candidate_files"])
+        self.assertTrue((rd_attr / "materials/repo/dist/out.txt").is_file())
+        self.assertFalse((rd_attr / "materials/repo/package-lock.json").exists())
         (self.project / "src/.gitattributes").unlink()
 
     def test_all_generated_fallback_and_staged_one_side_empty(self):
@@ -233,12 +247,12 @@ class WorkflowSpeedTests(unittest.TestCase):
         self.assertEqual(json.loads((rd_f2d / "run.json").read_text(encoding="utf-8"))["candidate_files"], ["item"])
         self.assertNotIn("item/generated.txt", (rd_f2d / "materials/diff.patch").read_text(encoding="utf-8"))
 
-    def test_inline_hybrid_and_large_per_file_patches(self):
+    def test_inline_hybrid_repo_snapshot_and_commit_source_fallback(self):
         (self.project / "src/app.py").write_text("x = 10\n", encoding="utf-8")
         req_file = self.base / "req.md"
         req_file.write_text("# 要件\nR1: inline 確認\n", encoding="utf-8")
 
-        # 小規模はインライン有効＋nonce タグあり
+        # 小規模はインライン有効＋nonce タグあり、repo-files.txt はハッシュ登録されるがプロンプト本文にはインライン展開されない
         res = self.review(
             "exec", "--product", "antigravity", "review-changes", "inline-small",
             "--requirements-file", str(req_file), "--uncommitted", "--prepare-only",
@@ -247,11 +261,20 @@ class WorkflowSpeedTests(unittest.TestCase):
         rd = self._extract_run_dir(res)
         info = json.loads((rd / "run.json").read_text(encoding="utf-8"))
         self.assertTrue(info["inline_mode"])
+        self.assertIn("repo-files.txt", info["materials"])
+        self.assertIn("src/app.py", info["repo_candidate_materials"])
         prompt_text = (rd / "prompt.md").read_text(encoding="utf-8")
         self.assertIn("<inlined-materials-", prompt_text)
         self.assertIn("x = 10", prompt_text)
+        self.assertNotIn('path="materials/repo-files.txt"', prompt_text)
 
-        # --no-inline かつ 2 ファイル以上で materials/patches/*.patch が生成されハッシュ登録される
+        # materials/repo/ 内の変更後ファイル改ざんが run 時に拒否される
+        (rd / "materials/repo/src/app.py").write_text("tampered\n", encoding="utf-8")
+        tampered = self.review("run", str(rd), "--effort", "high")
+        self.assertEqual(tampered.returncode, 2)
+        self.assertIn("資材が変更されています", tampered.stderr)
+
+        # --no-inline かつ 2 ファイル以上でも materials/patches/ は生成されない
         (self.project / "src/extra.py").write_text("y = 20\n", encoding="utf-8")
         res_no = self.review(
             "exec", "--product", "antigravity", "review-changes", "no-inline",
@@ -261,13 +284,35 @@ class WorkflowSpeedTests(unittest.TestCase):
         rd_no = self._extract_run_dir(res_no)
         info_no = json.loads((rd_no / "run.json").read_text(encoding="utf-8"))
         self.assertFalse(info_no["inline_mode"])
-        self.assertEqual(info_no["patches_count"], 2)
-        self.assertTrue((rd_no / "materials/patches/src/app.py.patch").is_file())
-        self.assertTrue((rd_no / "materials/patches/src/extra.py.patch").is_file())
-        self.assertIn("patches/src/app.py.patch", info_no["materials"])
+        self.assertNotIn("patches_count", info_no)
+        self.assertFalse((rd_no / "materials/patches").exists())
+        self.assertIn("src/extra.py", (rd_no / "materials/repo-files.txt").read_text(encoding="utf-8"))
 
-        # ネイティブ担当（claude-code opus）では 760 行超の入力が非インラインへフォールバックする
+        # ネイティブ担当（claude-code opus）では 42 KB 未満でも 760 行超の入力が非インラインへフォールバックする
         (self.project / "src/long.py").write_text("".join(f"line_{i} = {i}\n" for i in range(800)), encoding="utf-8")
+        res_nat_lines = self.review(
+            "exec", "--product", "claude-code", "review-changes", "native-line-cap",
+            "--requirements-file", str(req_file), "--uncommitted", "--prepare-only",
+        )
+        self.assertEqual(res_nat_lines.returncode, 0, res_nat_lines.stderr)
+        rd_nat_lines = self._extract_run_dir(res_nat_lines)
+        info_nat_lines = json.loads((rd_nat_lines / "run.json").read_text(encoding="utf-8"))
+        self.assertLess(info_nat_lines["diff_bytes"], 42_000)
+        self.assertFalse(info_nat_lines["inline_mode"])
+        (self.project / "src/long.py").unlink()
+
+        # 70 KB 超〜120 KB 未満の差分は外部 CLI のみ構成でインライン有効、ネイティブ担当あり構成では非インライン
+        (self.project / "src/medium.py").write_text("".join(f"line_{i:04d} = 'payload_value_{i:04d}_abcdefghij'\n" for i in range(1800)), encoding="utf-8")
+        res_med = self.review(
+            "exec", "--product", "antigravity", "review-changes", "inline-70kb",
+            "--requirements-file", str(req_file), "--uncommitted", "--prepare-only",
+        )
+        self.assertEqual(res_med.returncode, 0, res_med.stderr)
+        rd_med = self._extract_run_dir(res_med)
+        info_med = json.loads((rd_med / "run.json").read_text(encoding="utf-8"))
+        self.assertGreater(info_med["diff_bytes"], 70_000)
+        self.assertTrue(info_med["inline_mode"])
+
         res_nat = self.review(
             "exec", "--product", "claude-code", "review-changes", "native-cap",
             "--requirements-file", str(req_file), "--uncommitted", "--prepare-only",
@@ -276,6 +321,34 @@ class WorkflowSpeedTests(unittest.TestCase):
         rd_nat = self._extract_run_dir(res_nat)
         info_nat = json.loads((rd_nat / "run.json").read_text(encoding="utf-8"))
         self.assertFalse(info_nat["inline_mode"])
+
+        # --commit 指定時は repo スナップショットを省き、従来どおり materials/source/ を生成する（prepare --force で残留しない）
+        self.git("add", "src/app.py")
+        self.git("commit", "-qm", "update-app")
+        res_commit = self.review(
+            "exec", "--product", "antigravity", "review-changes", "commit-fallback",
+            "--requirements-file", str(req_file), "--commit", "HEAD", "--prepare-only",
+        )
+        self.assertEqual(res_commit.returncode, 0, res_commit.stderr)
+        rd_c = self._extract_run_dir(res_commit)
+        info_c = json.loads((rd_c / "run.json").read_text(encoding="utf-8"))
+        self.assertFalse(info_c["repo_snapshot"])
+        self.assertNotIn("repo_candidate_materials", info_c)
+        self.assertTrue((rd_c / "materials/source/src/app.py").is_file())
+        self.assertFalse((rd_c / "materials/repo").exists())
+        self.assertFalse((rd_c / "materials/repo-files.txt").exists())
+        self.assertNotIn("materials/repo-files.txt", (rd_c / "prompt.md").read_text(encoding="utf-8"))
+
+        # prepare --force でスナップショット有り→--commit へ切り替えた際に repo_candidate_materials が残留しない
+        res_force = self.review(
+            "prepare", str(rd_no), "--cd", str(self.project), "--commit", "HEAD", "--force",
+        )
+        self.assertEqual(res_force.returncode, 0, res_force.stderr)
+        info_f = json.loads((rd_no / "run.json").read_text(encoding="utf-8"))
+        self.assertFalse(info_f["repo_snapshot"])
+        self.assertNotIn("repo_candidate_materials", info_f)
+        self.assertTrue((rd_no / "materials/source/src/app.py").is_file())
+        self.assertFalse((rd_no / "materials/repo").exists())
 
     def test_exec_validation_cleanup_and_metrics_and_nonblocking_agy(self):
         # 必須入力未指定・空・テンプレート一致は run_dir を作らず exit 2
@@ -434,6 +507,51 @@ class WorkflowSpeedTests(unittest.TestCase):
         outside.write_text("# dummy\n", encoding="utf-8")
         res_out = run_cmd(sys.executable, "-B", ROOT / "scripts/run-tests.py", str(outside), check=False)
         self.assertNotEqual(res_out.returncode, 0)
+
+    def test_check_descriptions_exit_codes_and_strict_mode(self):
+        if sys.version_info < (3, 11):
+            self.skipTest("check-descriptions.sh requires Python 3.11+")
+        mini = self.base / "mini-repo[work]"
+        (mini / "scripts").mkdir(parents=True)
+        for name in ("check-descriptions.sh", "dist-common.sh"):
+            shutil.copy2(ROOT / "scripts" / name, mini / "scripts" / name)
+        script = mini / "scripts/check-descriptions.sh"
+
+        # 不正引数は終了コード 2
+        bad_arg = run_cmd(script, "--unknown", check=False)
+        self.assertEqual(bad_arg.returncode, 2)
+
+        # [] を含むパスでもスキップされず正常な最小 dist は終了コード 0（U+2028 を含む description も破損しない）
+        skill_dir = mini / "dist/codex/skills/sample-skill"
+        (skill_dir / "agents").mkdir(parents=True)
+        (skill_dir / "SKILL.md").write_text('---\nname: sample-skill\ndescription: "短い\u2028説明"\n---\n', encoding="utf-8")
+        (skill_dir / "agents/openai.yaml").write_text(
+            'interface:\n  short_description: "短い"\n  default_prompt: "$sample-skill 実行"\n',
+            encoding="utf-8",
+        )
+        ok_res = run_cmd(script, check=False)
+        self.assertEqual(ok_res.returncode, 0, ok_res.stderr + ok_res.stdout)
+        self.assertIn("codex/sample-skill", ok_res.stdout)
+
+        # 文字数超過のみは既定 0、--strict 時 1
+        (skill_dir / "SKILL.md").write_text(
+            '---\nname: sample-skill\ndescription: "' + ("あ" * 201) + '"\n---\n',
+            encoding="utf-8",
+        )
+        warn_res = run_cmd(script, check=False)
+        self.assertEqual(warn_res.returncode, 0, warn_res.stderr + warn_res.stdout)
+        self.assertIn("上限超え", warn_res.stdout)
+        strict_res = run_cmd(script, "--strict", check=False)
+        self.assertEqual(strict_res.returncode, 1)
+
+        # 構造エラー（openai.yaml の必須項目欠落・display_name あり）は --strict なしでも 1
+        (skill_dir / "SKILL.md").write_text('---\nname: sample-skill\ndescription: "短い説明"\n---\n', encoding="utf-8")
+        (skill_dir / "agents/openai.yaml").write_text('interface:\n  display_name: "bad"\n', encoding="utf-8")
+        struct_res = run_cmd(script, check=False)
+        self.assertEqual(struct_res.returncode, 1)
+        self.assertIn("openai.yaml に short_description がない", struct_res.stdout)
+        self.assertIn("openai.yaml に default_prompt がない", struct_res.stdout)
+        self.assertIn("openai.yaml に display_name がある", struct_res.stdout)
 
 
 if __name__ == "__main__":
