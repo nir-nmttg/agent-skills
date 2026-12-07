@@ -135,7 +135,7 @@ class PreflightTests(unittest.TestCase):
             "perl": '#!/bin/sh\necho "perl test"\n',
             "gh": '#!/bin/sh\nif [ "$1" = auth ]; then exit 1; fi\necho "gh test"\n',
             "brew": '#!/bin/sh\necho "brew test"\n',
-            "agy": '#!/bin/sh\nif [ "$1" = --version ]; then printf "%s\\n" "agy ${AGY_VERSION:-1.5.24}"; elif [ "$1" = models ]; then printf "Hydrogen 1\\nHydrogen 2\\ngemini-4-carbon-low\\ngemini-4-carbon-medium\\ngemini-4-carbon-high\\ngemini-4-hydrogen-low\\ngemini-4-hydrogen-medium\\ngemini-4-hydrogen-high\\ngemini-4-hydrogen-xhigh\\ngemini-4-neon-low\\ngemini-4-neon-medium\\ngemini-4-neon-high\\ngemini-4-neon-xhigh\\n"; elif [ "$1" = -p ]; then printf "%s\\n" "$@" > "$AGY_ARGS_FILE"; echo "diagnostic on stderr" >&2; printf "%s\\n" "$AGY_SKILLS_JSON"; else exit 2; fi\n',
+            "agy": '#!/bin/sh\nif [ "$1" = --version ]; then printf "%s\\n" "agy ${AGY_VERSION:-1.5.24}"; elif [ "$1" = models ]; then if [ -n "$AGY_MODELS_COUNT_FILE" ]; then printf "1\\n" >> "$AGY_MODELS_COUNT_FILE"; fi; if [ "$AGY_MODELS_FAIL" = 1 ]; then echo "agy not logged in" >&2; exit 1; fi; printf "Hydrogen 1\\nHydrogen 2\\ngemini-4-carbon-low\\ngemini-4-carbon-medium\\ngemini-4-carbon-high\\ngemini-4-hydrogen-low\\ngemini-4-hydrogen-medium\\ngemini-4-hydrogen-high\\ngemini-4-hydrogen-xhigh\\ngemini-4-neon-low\\ngemini-4-neon-medium\\ngemini-4-neon-high\\ngemini-4-neon-xhigh\\n"; elif [ "$1" = -p ]; then printf "%s\\n" "$@" > "$AGY_ARGS_FILE"; echo "diagnostic on stderr" >&2; printf "%s\\n" "$AGY_SKILLS_JSON"; else exit 2; fi\n',
         }
         for name, content in stubs.items():
             write_executable(self.fake_bin / name, content)
@@ -228,7 +228,8 @@ class PreflightTests(unittest.TestCase):
         self.assertIn("dist/codex/skills", codex_output)
 
     def test_antigravity_preflight_checks_models_adopted_paths_and_invocation_mode(self) -> None:
-        output = self.check("antigravity")
+        models_count_file = self.agy_args_capture.parent / "agy-models-count.txt"
+        output = self.check("antigravity", {"AGY_MODELS_COUNT_FILE": str(models_count_file)})
         self.assertIn("Hydrogen 1", output)
         self.assertIn("| plain | ✅ 配布先へリンク済み | ✅ 採用元・呼び出し区分が一致 |", output)
         self.assertIn("| checker.md | ✅ 配布先へリンク済み |", output)
@@ -239,6 +240,15 @@ class PreflightTests(unittest.TestCase):
         self.assertIn("neon (agy, gemini-4-neon): モデル一覧に掲載（対応: low/medium/high/xhigh）", output)
         self.assertNotIn("diagnostic on stderr", output)
         self.assertIn('{"disableSlashCommands":false}', self.agy_args_capture.read_text(encoding="utf-8"))
+        # check_skills.py の 1 回実行で agy models の呼び出しは 1 回のみ
+        self.assertEqual(len(models_count_file.read_text(encoding="utf-8").splitlines()), 1)
+
+        # agy models 失敗時も再実行せずエラーを診断結果へ引き継ぐ
+        fail_count_file = self.agy_args_capture.parent / "agy-models-fail-count.txt"
+        fail_output = self.check("antigravity", {"AGY_MODELS_COUNT_FILE": str(fail_count_file), "AGY_MODELS_FAIL": "1"})
+        self.assertEqual(len(fail_count_file.read_text(encoding="utf-8").splitlines()), 1)
+        self.assertIn("モデル一覧を確認できませんでした", fail_output)
+        self.assertIn("agy models が失敗しました (exit=1)", fail_output)
 
     def test_preflight_reads_saved_reviewers_for_each_product(self) -> None:
         config_dir = self.home / ".config/agent-skills/reviews"

@@ -44,7 +44,10 @@ if sys.argv[1:2] == ["models"]:
     ))
     raise SystemExit(0)
 model = sys.argv[sys.argv.index("--model") + 1]
-sys.stdin.read()
+payload_text = sys.stdin.read()
+stdin_file = os.environ.get("FAKE_AGY_STDIN_FILE", "")
+if stdin_file:
+    open(stdin_file, "w", encoding="utf-8").write(payload_text)
 print(json.dumps({"event": "init", "init": {"model": model}}))
 print(json.dumps({"event": "step_update", "step_update": {"step_index": 2, "step_type": "tool", "tool_name": "read_file"}}))
 print(json.dumps({"event": "step_update", "step_update": {"step_index": 2, "step_type": "tool", "tool_name": "read_file"}}))
@@ -557,6 +560,118 @@ class WorkflowSpeedTests(unittest.TestCase):
         self.assertIn("openai.yaml に short_description がない", struct_res.stdout)
         self.assertIn("openai.yaml に default_prompt がない", struct_res.stdout)
         self.assertIn("openai.yaml に display_name がある", struct_res.stdout)
+
+    def test_partial_inline_preserves_mandatory_and_skips_oversized_optional(self):
+        # 巨大な AGENTS.md（ネイティブ上限 42KB 超）があっても、ネイティブ担当ありで必須資料＋小規模変更後ファイルはインライン維持される
+        (self.project / "AGENTS.md").write_text("# Rules\n" + ("rule line " * 10 + "\n") * 500, encoding="utf-8")
+        self.git("add", "AGENTS.md")
+        self.git("commit", "-qm", "add-large-agents")
+        (self.project / "src/app.py").write_text("x = 123\n", encoding="utf-8")
+        req_file = self.base / "req-partial.md"
+        req_file.write_text("# 要件\nR1: 部分インライン確認\n", encoding="utf-8")
+
+        res = self.review(
+            "exec", "--product", "claude-code", "review-changes", "partial-inline",
+            "--requirements-file", str(req_file), "--uncommitted", "--prepare-only",
+        )
+        self.assertEqual(res.returncode, 0, res.stderr)
+        rd = self._extract_run_dir(res)
+        info = json.loads((rd / "run.json").read_text(encoding="utf-8"))
+        self.assertTrue(info["inline_mode"])
+        prompt_text = (rd / "prompt.md").read_text(encoding="utf-8")
+        # 必須資料と変更後ファイル（materials/repo/src/app.py）は同梱され、巨大な AGENTS.md と repo-files.txt は未同梱
+        self.assertIn('path="materials/requirements.md"', prompt_text)
+        self.assertIn('path="materials/diff.patch"', prompt_text)
+        self.assertIn('path="materials/repo/src/app.py"', prompt_text)
+        self.assertNotIn('path="materials/project-instructions/AGENTS.md"', prompt_text)
+        self.assertNotIn('path="materials/repo-files.txt"', prompt_text)
+        self.assertIn("inlined: false", prompt_text)
+        # <review-metadata> の materials 各要素に inlined フラグが付与されている
+        meta_raw = prompt_text.split("<review-metadata>\n", 1)[1].split("\n</review-metadata>", 1)[0]
+        meta = json.loads(meta_raw)
+        by_path = {entry["path"]: entry["inlined"] for entry in meta["materials"]}
+        self.assertTrue(by_path["materials/requirements.md"])
+        self.assertTrue(by_path["materials/diff.patch"])
+        self.assertFalse(by_path["materials/project-instructions/AGENTS.md"])
+        self.assertFalse(by_path["materials/repo-files.txt"])
+
+        # --commit（スナップショットなし）経路でも未同梱の AGENTS.md がある場合は inlined: false 案内と source/* 同梱が出る
+        (self.project / "ref.txt").write_text("ref content\n", encoding="utf-8")
+        self.git("add", "src/app.py", "ref.txt")
+        self.git("commit", "-qm", "commit-partial-inline")
+        res_commit = self.review(
+            "exec", "--product", "claude-code", "review-changes", "partial-inline-commit",
+            "--requirements-file", str(req_file), "--commit", "HEAD", "--reference", "ref.txt", "--prepare-only",
+        )
+        self.assertEqual(res_commit.returncode, 0, res_commit.stderr)
+        rd_c = self._extract_run_dir(res_commit)
+        prompt_c = (rd_c / "prompt.md").read_text(encoding="utf-8")
+        self.assertIn('path="materials/reference/ref.txt"', prompt_c)
+        self.assertIn('path="materials/source/src/app.py"', prompt_c)
+        self.assertNotIn('path="materials/project-instructions/AGENTS.md"', prompt_c)
+        self.assertIn("inlined: false", prompt_c)
+
+    def test_agy_worker_receives_resolved_absolute_paths_without_changing_prompt_hash(self):
+        (self.project / "src/app.py").write_text("x = 77\n", encoding="utf-8")
+        req_file = self.base / "req-agy-path.md"
+        req_file.write_text("# 要件\nR1: agy 絶対パス案内確認\n", encoding="utf-8")
+        stdin_capture = self.base / "agy-stdin.json"
+
+        # 1. repo スナップショットあり：materials と materials/repo の両絶対パスがヘッダーに入り、prompt.md は不変
+        res = self.review(
+            "exec", "--product", "antigravity", "review-changes", "agy-abs-repo",
+            "--team", "neon", "--requirements-file", str(req_file), "--uncommitted", "--effort", "high",
+            env_extra={"FAKE_AGY_STDIN_FILE": str(stdin_capture)},
+        )
+        self.assertEqual(res.returncode, 0, res.stderr)
+        rd = self._extract_run_dir(res)
+        prompt_text = (rd / "prompt.md").read_text(encoding="utf-8")
+        self.assertNotIn("ルート絶対パス", prompt_text)
+        payload = json.loads(stdin_capture.read_text(encoding="utf-8"))
+        content = payload["message"]["content"]
+        self.assertIn("読み取り・検索ツール（read_file 等）には必ず以下の絶対パスを使うこと: /", content)
+        self.assertIn("/materials\n", content)
+        self.assertIn("変更後ファイル・周辺コードのルート絶対パス: /", content)
+        self.assertIn("/materials/repo\n", content)
+
+        # 2. --commit（repo スナップショットなし）：materials のみ記載され materials/repo 行は出ない
+        self.git("add", "src/app.py")
+        self.git("commit", "-qm", "commit-for-agy-path")
+        stdin_commit = self.base / "agy-stdin-commit.json"
+        res_commit = self.review(
+            "exec", "--product", "antigravity", "review-changes", "agy-abs-commit",
+            "--team", "neon", "--requirements-file", str(req_file), "--commit", "HEAD", "--effort", "high",
+            env_extra={"FAKE_AGY_STDIN_FILE": str(stdin_commit)},
+        )
+        self.assertEqual(res_commit.returncode, 0, res_commit.stderr)
+        content_commit = json.loads(stdin_commit.read_text(encoding="utf-8"))["message"]["content"]
+        self.assertIn("読み取り・検索ツール（read_file 等）には必ず以下の絶対パスを使うこと: /", content_commit)
+        self.assertNotIn("変更後ファイル・周辺コードのルート絶対パス:", content_commit)
+
+        # 3. check_prompt_limit は絶対パス長マージンを含めて上限判定し、reserve_path_margin=False で旧基準も維持する
+        review_providers = load_script_module("review_providers", ROOT / "scripts/review_providers.py")
+        base_overhead = len(review_providers.agy_request_payload("", allow_read=True))
+        near_limit_prompt = "a" * (review_providers.AGY_MAX_PROMPT_BYTES - base_overhead - 50)
+        self.assertIsNotNone(review_providers.check_prompt_limit("agy", near_limit_prompt, allow_read=True))
+        self.assertIsNone(review_providers.check_prompt_limit("agy", near_limit_prompt, allow_read=True, reserve_path_margin=False))
+
+        # 4. 事前チェックを通過して実パス込みで初めて超過する場合も invoke() が skipped_oversized を返す
+        with TemporaryDirectory(prefix="agy-final-limit-") as tmp_dir:
+            run_dir = Path(tmp_dir) / "run"
+            mat_dir = run_dir / "materials"
+            (mat_dir / "repo").mkdir(parents=True)
+            with patch.object(review_providers, "resolve_cli", return_value=str(self.fakebin / "agy")):
+                with patch.object(
+                    review_providers,
+                    "check_prompt_limit",
+                    side_effect=[None, "agy の入力上限を超えています（実パス超過）"],
+                ):
+                    row = review_providers.invoke(
+                        "neon", "short prompt", "high", run_dir,
+                        {"gemini-4-neon-high"}, "", product="antigravity", materials_dir=mat_dir,
+                    )
+            self.assertEqual(row["status"], "skipped_oversized")
+            self.assertIn("実パス超過", row["reason"])
 
 
 if __name__ == "__main__":
