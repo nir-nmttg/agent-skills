@@ -7,7 +7,7 @@ allowed-tools: "Bash(python3 -I -S -B *configure-reviews/scripts/omni_review.py*
 
 # レビュー担当を設定する
 
-起動元の製品に、設計用と差分用（実装・設計適合）の担当を保存する。設定は別のリポジトリや新しいチャットにも適用される。導入・更新時（`link-skills.sh`）にはログイン済みの外部 CLI を自動検出して上書き設定される。
+起動元の製品に、設計用と差分用（実装・設計適合）の担当を保存する。設定は別のリポジトリや新しいチャットにも適用される。導入・更新時（`link-skills.sh`）にはログイン済みの外部 CLI を自動検出して上書き設定される。なお、`fable` は別セッションへの設定残りを防ぐため恒常設定には保存できず、ユーザーから指定があったセッションの `review-plan` でのみ単発使用する。
 
 - **現在の組み合わせの確認**は `show` の結果を伝える。
 - **ログイン済み CLI に合わせた自動設定・再検出**は `auto` を実行する（`claude auth status`・`codex login status`・`agy models` で高速に確認し、実推論による応答確認は行わない。自製品の既定担当は常に含まれ、判定不能な外部担当は既存設定が有効なら維持して注記する）。
@@ -32,4 +32,4 @@ python3 -I -S -B "${CLAUDE_SKILL_DIR}/scripts/omni_review.py" save --product cla
 python3 -I -S -B "${CLAUDE_SKILL_DIR}/scripts/omni_review.py" reset --product claude-code
 ```
 
-`needs_agent` の担当は Agent ツールで確認する。対象担当に応じて `subagent_type` に `fable-reviewer` または `opus-reviewer` を指定し、`model` 引数は渡さず、`effort` には `probe` の出力にある `effective_effort` を渡す。入力は `${CLAUDE_SKILL_DIR}/assets/probe.md` の絶対パスだけとし、そのファイルだけを読んで回答するよう伝える。`OMNI_REVIEW_OK` と応答した担当を利用可能とする。
+`needs_agent` の担当は Agent ツールで確認する。`subagent_type` に `opus-reviewer` を指定し、`model` 引数は渡さず、`effort` には `probe` の出力にある `effective_effort` を渡す。入力は `${CLAUDE_SKILL_DIR}/assets/probe.md` の絶対パスだけとし、そのファイルだけを読んで回答するよう伝える。`OMNI_REVIEW_OK` と応答した担当を利用可能とする。

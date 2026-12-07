@@ -2,8 +2,10 @@
 
 | 用途 | 未設定時 | 追加できる担当と経路 |
 | --- | --- | --- |
-| 設計 | Astra（サブエージェント `astra-reviewer`） | Fable（Claude Code CLI）、Carbon（`agy` CLI） |
+| 設計 | Astra（サブエージェント `astra-reviewer`） | Opus（Claude Code CLI）、Carbon（`agy` CLI） |
 | 実装・設計適合 | Sol（サブエージェント `sol-reviewer`） | Opus（Claude Code CLI）、Neon（`agy` CLI） |
+
+設計レビューの Fable 指定セッションでは Claude Code CLI 経由の Fable を利用できる（設定ファイルには保存不可）。
 
 全担当に Root の推論レベルを渡す（`CODEX_THREAD_ID` から自動取得、取得できない場合は `--effort` で指定）。Root の推論レベルを共通の内部ティア（`T1`〜`T6`：`low`→`T1`・`medium`→`T2`・`high`→`T3`・`xhigh`→`T4`・`max`→`T5`・`ultra`→`T6`）へ変換し、内部対応表（`scripts/review_providers.py`）を通じて各担当のモデルと推論レベルを決める（Astra・Sol は `T1`=`low`・`T2`=`medium`・`T3`=`high`・`T4`=`xhigh`・`T5`=`max`・`T6`=`ultra`、Fable・Opus は `T1`=`low`・`T2`=`medium`・`T3`=`high`・`T4`=`xhigh`・`T5`/`T6`=`max`〔`ultra` は `max` へ丸め〕、Carbon は `T1`=`low`・`T2`〜`T4`=`medium`・`T5`/`T6`=`high`、Neon は `T1`=`low`・`T2`/`T3`=`medium`・`T4`=`high`・`T5`/`T6`=`xhigh`）。Carbon・Neon は `agy models` の既知モデル順位に対して実在確認し、中間欠損時は品質優先で上位モデルへ丸め、上位もなければ次点へフォールバックする。
 

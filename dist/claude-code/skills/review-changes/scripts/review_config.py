@@ -10,8 +10,10 @@ from tempfile import NamedTemporaryFile
 PRODUCTS = ("claude-code", "codex", "antigravity")
 KINDS = {"review-plan": "plan", "review-changes": "diff", "review-architecture": "diff"}
 PHASE_KINDS = (("plan", "review-plan"), ("diff", "review-changes"))
-DEFAULTS = {"claude-code": ("fable", "opus"), "codex": ("astra", "sol"), "antigravity": ("carbon", "neon")}
-TEAMS = {"plan": ("astra", "fable", "carbon"), "diff": ("sol", "opus", "neon")}
+DEFAULTS = {"claude-code": ("opus", "opus"), "codex": ("astra", "sol"), "antigravity": ("carbon", "neon")}
+TEAMS = {"plan": ("astra", "opus", "carbon"), "diff": ("sol", "opus", "neon")}
+OPTIONAL_RUN_REVIEWERS = {"plan": ("fable",), "diff": ()}
+EXCLUSIVE_GROUPS = (("opus", "fable"),)
 
 
 def resolve_product(explicit: str | None) -> str:
@@ -30,6 +32,50 @@ def native_reviewer(product: str, phase: str) -> str:
 def candidates(product: str, kind: str) -> list[str]:
     phase = KINDS[kind]
     return list(dict.fromkeys((native_reviewer(product, phase), *TEAMS[phase])))
+
+
+def run_candidates(product: str, kind: str) -> list[str]:
+    phase = KINDS[kind]
+    return list(dict.fromkeys((*candidates(product, kind), *OPTIONAL_RUN_REVIEWERS[phase])))
+
+
+def supports_fable_override(kind: str) -> bool:
+    return "fable" in OPTIONAL_RUN_REVIEWERS[KINDS[kind]]
+
+
+def validate_exclusive(roster: list[str]) -> None:
+    members = set(roster)
+    for group in EXCLUSIVE_GROUPS:
+        matched = [name for name in group if name in members]
+        if len(matched) > 1:
+            raise ValueError(
+                f"{' と '.join(matched)} は同時に指定できません。"
+                f"{matched[1]} を使う場合は {matched[0]} を {matched[1]} に置き換えて指定してください"
+            )
+
+
+def apply_fable_override(roster: list[str]) -> list[str]:
+    replaces = {
+        other
+        for group in EXCLUSIVE_GROUPS
+        if "fable" in group
+        for other in group
+        if other != "fable"
+    }
+    if "fable" in roster:
+        return [name for name in roster if name not in replaces]
+    if any(name in replaces for name in roster):
+        replaced: list[str] = []
+        inserted = False
+        for name in roster:
+            if name in replaces:
+                if not inserted:
+                    replaced.append("fable")
+                    inserted = True
+            else:
+                replaced.append(name)
+        return replaced
+    return [*roster, "fable"]
 
 
 def config_path(product: str) -> Path:
@@ -117,7 +163,17 @@ def _validate_phase(product: str, kind: str, config: dict) -> list[str]:
         raise ValueError(f"{phase} のレビュー担当が不正です（候補: {', '.join(allowed)}）")
     invalid = [name for name in team if name not in allowed]
     if invalid:
-        raise ValueError(f"{phase} のレビュー担当が不正です（不正: {', '.join(invalid)} / 候補: {', '.join(allowed)}）")
+        optional = set(OPTIONAL_RUN_REVIEWERS[phase])
+        optional_hit = [name for name in invalid if name in optional]
+        extra = ""
+        if optional_hit:
+            extra = (
+                f"。{', '.join(optional_hit)} は恒常設定に保存できません"
+                "（セッション指定時の review-plan で --fable または --team を使用）"
+            )
+        raise ValueError(
+            f"{phase} のレビュー担当が不正です（不正: {', '.join(invalid)} / 候補: {', '.join(allowed)}）{extra}"
+        )
     if len(team) != len(set(team)):
         raise ValueError(f"{phase} のレビュー担当が重複しています")
     return list(team)

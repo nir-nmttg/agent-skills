@@ -2,8 +2,10 @@
 
 | 用途 | 未設定時 | 追加できる担当と経路 |
 | --- | --- | --- |
-| 設計 | Fable（Agent `fable-reviewer`） | Astra（Codex CLI）、Carbon（`agy` CLI） |
+| 設計 | Opus（Agent `opus-reviewer`） | Astra（Codex CLI）、Carbon（`agy` CLI） |
 | 実装・設計適合 | Opus（Agent `opus-reviewer`） | Sol（Codex CLI）、Neon（`agy` CLI） |
+
+設計レビューの Fable 指定セッションでは Agent `fable-reviewer` 経由の Fable を利用できる（設定ファイルには保存不可）。
 
 全担当に Root の推論レベルを渡す（空・`auto` は `high`）。Root の推論レベルを共通の内部ティア（`T1`〜`T6`：`low`→`T1`・`medium`→`T2`・`high`→`T3`・`xhigh`→`T4`・`max`→`T5`・`ultra`→`T6`）へ変換し、内部対応表（`scripts/review_providers.py`）を通じて各担当のモデルと推論レベルを決める（Fable・Opus は `T1`=`low`・`T2`=`medium`・`T3`=`high`・`T4`=`xhigh`・`T5`/`T6`=`max`〔`ultra` は `max` へ丸め〕、Astra・Sol は `T1`=`low`・`T2`=`medium`・`T3`=`high`・`T4`=`xhigh`・`T5`=`max`・`T6`=`ultra`、Carbon は `T1`=`low`・`T2`〜`T4`=`medium`・`T5`/`T6`=`high`、Neon は `T1`=`low`・`T2`/`T3`=`medium`・`T4`=`high`・`T5`/`T6`=`xhigh`）。Carbon・Neon は `agy models` の既知モデル順位に対して実在確認し、中間欠損時は品質優先で上位モデルへ丸め、上位もなければ次点へフォールバックする。
 

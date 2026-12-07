@@ -248,23 +248,21 @@ class PreflightTests(unittest.TestCase):
         for product in ("claude-code", "codex", "antigravity"):
             with self.subTest(product=product):
                 (config_dir / f"{product}.json").write_text(json.dumps(
-                    {"version": 1, "plan": ["carbon", "fable", "astra"], "diff": ["neon", "opus", "sol"]}))
+                    {"version": 1, "plan": ["carbon", "opus", "astra"], "diff": ["neon", "opus", "sol"]}))
                 output = self.check(product)
                 lowered = output.lower()
-                for name in ("carbon", "neon", "fable", "opus", "astra", "sol"):
+                for name in ("carbon", "neon", "opus", "astra", "sol"):
                     self.assertIn(name, lowered)
+                self.assertNotIn("fable", lowered)
                 self.assertIn("対応: low/medium/high", output)
                 self.assertIn("対応: low/medium/high/xhigh", output)
                 if product == "claude-code":
-                    self.assertIn("fable (agent, claude-fable-5-2): Claude Code の Agent 一覧で fable-reviewer を確認", output)
                     self.assertIn("opus (agent, claude-opus-5-5): Claude Code の Agent 一覧で opus-reviewer を確認", output)
                 elif product == "antigravity":
-                    self.assertIn("fable (claude, claude-fable-5-2): ログイン済み", output)
                     self.assertIn("opus (claude, claude-opus-5-5): ログイン済み", output)
                 elif product == "codex":
                     self.assertIn("astra (agent, gpt-6.2-astra): Codex のサブエージェント一覧で astra-reviewer を確認", output)
                     self.assertIn("sol (agent, gpt-6.2-sol): Codex のサブエージェント一覧で sol-reviewer を確認", output)
-                    self.assertIn("fable (claude, claude-fable-5-2): ログイン済み", output)
                     self.assertIn("opus (claude, claude-opus-5-5): ログイン済み", output)
 
     def test_antigravity_skills_query_is_skipped_before_cli_1514(self) -> None:
@@ -336,7 +334,7 @@ class PreflightTests(unittest.TestCase):
             self.assertIn(name, cond_line)
 
         # diff のみに sol（Codex CLI 未ログイン）を選んだ場合も review-changes / review-architecture / refactor-codebase が codex-login 不足になる
-        config_path.write_text(json.dumps({"version": 1, "plan": ["fable"], "diff": ["opus", "sol"]}), encoding="utf-8")
+        config_path.write_text(json.dumps({"version": 1, "plan": ["opus"], "diff": ["opus", "sol"]}), encoding="utf-8")
         sol_output = self.check("claude-code")
         sol_ready = next(line for line in sol_output.splitlines() if line.startswith("- 確認した前提を満たす:"))
         sol_blocked = next(line for line in sol_output.splitlines() if line.startswith("- 不足あり:"))

@@ -8,24 +8,24 @@ description: "複数の選択肢や前提判断を含む設計案・実装計画
 レビューを明示的に頼まれたとき、または実装方法・データ・移行などの選択を含む案を提示・実装する前に使う。一通りの方針しかない変更や、ユーザーがレビュー不要とした場合は自動では起動しない。
 
 1. 指定された設計書か会話中の最新案を対象にし、要件と決定済みの事項をそろえる。案がなければ対象を確認する。
-2. 独立したレビュアーに同じ固定入力を渡し、判断の理由と前提を確かめてもらう。担当は `configure-reviews` の設計用設定に従い、全担当に Root の推論レベルを渡す。
+2. 独立したレビュアーに同じ固定入力を渡し、判断の理由と前提を確かめてもらう。担当は `configure-reviews` の設計用設定に従い、全担当に Root の推論レベルを渡す。ユーザーから Fable の指定があったセッションのみ、`--fable` で保存済み設計用担当の `opus` を `fable` に置き換えて実行する（`opus` が含まれない設定では `fable` を末尾に追加し、設定ファイルは変更しない。担当一覧全体を明示上書きする場合は `--team` を使い、`opus` と `fable` は同時指定しない）。
 3. 要件ごとの意見が食い違う場合は、該当箇所と根拠を照らして判断する。採否は [レビュー指摘の採否](references/review-judgment.md)、再レビューは [再レビューの要否と範囲](references/review-followup.md) に従う。
 4. 計画を作成中なら採用した指摘を案に反映する。レビューだけの依頼では原文を保ち、指摘と変更案を返す。
 
 ## Antigravity での実行
 
-未設定時の担当は Carbon。`/configure-reviews` で設計用担当を保存していればその組み合わせを使う。その回だけ担当を指定する場合は `--team`（複数可）を渡す。
+未設定時の担当は Carbon。`/configure-reviews` で設計用担当を保存していればその組み合わせを使う。Fable 指定セッションでは `--fable` を付け、その回だけ担当一覧全体を上書きする場合は `--team`（複数可）を渡す。
 
 対象 checkout 外の一時ファイル（`/tmp` 等）へ要件と制約・設計案を用意し、`exec` で作成・固定・並列実行を 1 コマンドで行える。固定資料を確認してから外部送信したい場合は `--prepare-only` を付けるか、`new-run`・`prepare`・`run` を段階実行する。
 
 ```bash
-agent-skills review exec review-plan <slug> --requirements-file <要件ファイル> --design-file <設計ファイル> [--team <担当>] [--cd <dir>] [--reference <参照ファイル>] --effort <Rootの推論レベル> --root-model <Rootのモデル名> [--timeout <秒>] [--prepare-only]
+agent-skills review exec review-plan <slug> --requirements-file <要件ファイル> --design-file <設計ファイル> [--fable | --team <担当>] [--cd <dir>] [--reference <参照ファイル>] --effort <Rootの推論レベル> --root-model <Rootのモデル名> [--timeout <秒>] [--prepare-only]
 ```
 
-段階実行・再試行・再レビューには次を使う（段階実行時は `new-run` のあとに実行フォルダの `requirements.md`・`design.md` を記入してから `prepare` する。一部担当の失敗時は `exec` を再実行せず同じ `<実行フォルダ>` に `run` を使う）。
+段階実行・再試行・再レビューには次を使う（段階実行時は `new-run` のあとに実行フォルダの `requirements.md`・`design.md` を記入してから `prepare` する。一部担当の失敗時は `exec` を再実行せず同じ `<実行フォルダ>` に `run` を使う。ただし旧 run に未完了の `fable` があり現セッションで指定がなければ再開せず `new-run` でやり直す）。
 
 ```bash
-agent-skills review new-run review-plan <slug> [--team <担当>]
+agent-skills review new-run review-plan <slug> [--fable | --team <担当>]
 agent-skills review prepare <実行フォルダ> [--cd <dir>] [--reference <参照ファイル>]
 agent-skills review run <実行フォルダ> [--only <担当>] --effort <Rootの推論レベル> --root-model <Rootのモデル名> [--timeout <秒>]
 agent-skills review record <実行フォルダ> root --effort <Rootの推論レベル> --model <Rootのモデル名>

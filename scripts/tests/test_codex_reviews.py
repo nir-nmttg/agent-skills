@@ -19,14 +19,23 @@ def run(*args, cwd=None, env=None, check=True, input_text=None):
 
 
 OMNI_STUB = r'''import json, os
-PRODUCTS = ("claude-code", "codex", "antigravity")
+from _real_config import (  # noqa: F401
+    DEFAULTS,
+    EXCLUSIVE_GROUPS,
+    OPTIONAL_RUN_REVIEWERS,
+    PRODUCTS,
+    TEAMS,
+    apply_fable_override,
+    candidates,
+    run_candidates,
+    supports_fable_override,
+    validate_exclusive,
+)
 def reviewers(product, kind):
     saved = json.loads(os.environ.get("FAKE_REVIEWERS", "{}"))
     if kind in saved:
         return saved[kind]
-    return ["astra"] if kind == "review-plan" else ["sol"]
-def candidates(product, kind):
-    return ["astra", "fable", "carbon"] if kind == "review-plan" else ["sol", "opus", "neon"]
+    return [DEFAULTS[product][0 if kind == "review-plan" else 1]]
 '''
 
 
@@ -103,6 +112,7 @@ class CodexReviewRunnerTests(unittest.TestCase):
         (self.skills / ".agent-skills-root").write_text("agent-skills distribution root\n", encoding="utf-8")
         self.script_dir = self.skills / "scripts"
         copy_review_scripts(self.script_dir, exclude=("review_config.py", "review_providers.py"))
+        shutil.copy2(ROOT / "scripts/review_config.py", self.script_dir / "_real_config.py")
         shutil.copy2(ROOT / "scripts/review_providers.py", self.script_dir / "_real_providers.py")
         (self.script_dir / "review_config.py").write_text(OMNI_STUB, encoding="utf-8")
         (self.script_dir / "review_providers.py").write_text(PROVIDERS_STUB, encoding="utf-8")
@@ -423,6 +433,24 @@ class CodexReviewRunnerTests(unittest.TestCase):
         self.assertNotIn("effort_tier", migrated["results"][1])
         self.assertEqual(migrated["results"][0]["root_family"], "codex")
         self.assertEqual(migrated["results"][0]["effort_tier"], "T3")
+
+    def test_plan_fable_override_and_exclusive_pair_on_codex(self):
+        # 1. 保存済み plan に opus がある場合は同位置で fable に置換する
+        self.env["FAKE_REVIEWERS"] = json.dumps({"review-plan": ["astra", "opus", "carbon"]})
+        replaced = self.new_run("review-plan", "codex-fable-replace", "--fable")
+        self.assertEqual(json.loads((replaced / "run.json").read_text(encoding="utf-8"))["reviewers"], ["astra", "fable", "carbon"])
+
+        # 2. 保存済み plan に opus がない場合は末尾に fable を追加する
+        self.env["FAKE_REVIEWERS"] = json.dumps({"review-plan": ["astra"]})
+        appended = self.new_run("review-plan", "codex-fable-append", "--fable")
+        self.assertEqual(json.loads((appended / "run.json").read_text(encoding="utf-8"))["reviewers"], ["astra", "fable"])
+
+        # 3. opus と fable の同時指定は排他エラーになる
+        both = run(PYTHON, "-I", "-S", "-B", self.runner, "new-run", "--product", "codex",
+                   "review-plan", "codex-both", "--team", "astra", "--team", "opus", "--team", "fable",
+                   cwd=self.repo, env=self.env, check=False)
+        self.assertEqual(both.returncode, 2)
+        self.assertIn("opus と fable は同時に指定できません", both.stderr)
 
 
 if __name__ == "__main__":

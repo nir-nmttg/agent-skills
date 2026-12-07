@@ -1,21 +1,21 @@
 ## Claude Code での実行
 
-未設定時の担当は Fable。`/configure-reviews` で設計用担当を保存していればその組み合わせを使う。その回だけ担当を指定する場合は `--team`（複数可）を渡す。
+未設定時の担当は Opus。`/configure-reviews` で設計用担当を保存していればその組み合わせを使う。Fable 指定セッションでは `--fable` を付け、その回だけ担当一覧全体を上書きする場合は `--team`（複数可）を渡す。
 
 既存の設計書ファイルと標準入力（`--requirements-file -` 等）を組み合わせれば、`exec --prepare-only` で実行フォルダ作成と入力固定を 1 コマンドで行える（2 ファイルを新規編集する場合は下の段階実行を使う）。
 
 ```bash
-python3 -I -S -B "${CLAUDE_SKILL_DIR}/scripts/review.py" exec --product claude-code review-plan <slug> --requirements-file - --design-file <設計書ファイル> [--team <担当>] [--cd <dir>] [--reference <参照ファイル>] --prepare-only
+python3 -I -S -B "${CLAUDE_SKILL_DIR}/scripts/review.py" exec --product claude-code review-plan <slug> --requirements-file - --design-file <設計書ファイル> [--fable | --team <担当>] [--cd <dir>] [--reference <参照ファイル>] --prepare-only
 ```
 
 段階実行の場合は、`new-run` が出力した実行フォルダの `requirements.md` に要件と制約、`design.md` に設計案・根拠・未確認の前提を書いてから `prepare` を実行する。
 
 ```bash
-python3 -I -S -B "${CLAUDE_SKILL_DIR}/scripts/review.py" new-run --product claude-code review-plan <slug> [--team <担当>]
+python3 -I -S -B "${CLAUDE_SKILL_DIR}/scripts/review.py" new-run --product claude-code review-plan <slug> [--fable | --team <担当>]
 python3 -I -S -B "${CLAUDE_SKILL_DIR}/scripts/review.py" prepare <実行フォルダ> [--cd <dir>] [--reference <参照ファイル>]
 ```
 
-コマンド出力または `run.json` で共有範囲と担当を確認し、[起動・記録と再レビュー](references/review-workflow.md)・[担当と経路](references/reviewers.md) に沿って自社担当（Agent）と外部 CLI 担当を同じターンで並列起動する（一部担当の失敗時は `exec` を再実行せず同じ `<実行フォルダ>` に `run` を使う）。
+コマンド出力または `run.json` で共有範囲と担当を確認し、[起動・記録と再レビュー](references/review-workflow.md)・[担当と経路](references/reviewers.md) に沿って自社担当（Agent）と外部 CLI 担当を同じターンで並列起動する（一部担当の失敗時は `exec` を再実行せず同じ `<実行フォルダ>` に `run` を使う。ただし旧 run に未完了の `fable` があり現セッションで指定がなければ再開せず `new-run` でやり直す）。
 
 ```bash
 python3 -I -S -B "${CLAUDE_SKILL_DIR}/scripts/review.py" run <実行フォルダ> [--only <担当>] --effort "${CLAUDE_EFFORT}"
