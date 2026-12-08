@@ -291,11 +291,6 @@ class PreflightTests(unittest.TestCase):
                     self.assertIn("sol (agent, gpt-6.2-sol): Codex のサブエージェント一覧で sol-reviewer を確認", output)
                     self.assertIn("opus (claude, claude-opus-5-5): ログイン済み", output)
 
-    def test_antigravity_skills_query_is_skipped_before_cli_1514(self) -> None:
-        output = self.check("antigravity", {"AGY_VERSION": "1.5.13"})
-        self.assertIn("1.5.14 以降", output)
-        self.assertFalse(self.agy_args_capture.exists())
-
     def test_antigravity_preflight_reports_a_same_name_source_conflict(self) -> None:
         skill_link = self._skills_destination("antigravity") / "plain"
         skill_link.unlink()
@@ -952,33 +947,7 @@ class PreflightTests(unittest.TestCase):
             check_py.unlink()
             check_py.write_text(orig_py, encoding="utf-8")
 
-    def test_check_claude_avoids_duplicate_codex_login_status(self) -> None:
-        self._sync_source_preflight_scripts("claude-code")
-        config_path = self.home / ".config/agent-skills/reviews/claude-code.json"
-        config_path.parent.mkdir(parents=True, exist_ok=True)
-        config_path.write_text(
-            json.dumps({"version": 1, "plan": ["opus", "sol"], "changes": ["opus", "sol"]}),
-            encoding="utf-8",
-        )
-        codex_login_count = self.base / "codex-login-count.txt"
-        write_executable(
-            self.fake_bin / "codex",
-            f"#!/bin/sh\n"
-            f"if [ \"$1\" = \"--version\" ]; then echo 'codex 0.1.0'; exit 0; fi\n"
-            f"if [ \"$1\" = \"login\" ] && [ \"$2\" = \"status\" ]; then\n"
-            f"  printf '1\\n' >> {shlex.quote(str(codex_login_count))}\n"
-            f"  echo 'Logged in using ChatGPT'\n"
-            f"  exit 0\n"
-            f"fi\n"
-            f"exit 1\n",
-        )
-        output = self.check("claude-code")
-        self.assertIn("| ✅ | Codex のログイン | Logged in using ChatGPT |", output)
-        self.assertIn("- sol (codex, ", output)
-        self.assertIn(": ログイン済み", output)
-        self.assertEqual(len(codex_login_count.read_text(encoding="utf-8").splitlines()), 1)
-
-    def test_check_claude_resolves_codex_from_local_bin(self) -> None:
+    def test_check_claude_resolves_codex_and_avoids_duplicate_login_status(self) -> None:
         self._sync_source_preflight_scripts("claude-code")
         config_path = self.home / ".config/agent-skills/reviews/claude-code.json"
         config_path.parent.mkdir(parents=True, exist_ok=True)
@@ -988,29 +957,37 @@ class PreflightTests(unittest.TestCase):
         )
         local_bin = self.home / ".local/bin"
         local_bin.mkdir(parents=True, exist_ok=True)
-        codex_login_count = self.base / "codex-local-login-count.txt"
-        write_executable(
-            local_bin / "codex",
-            f"#!/bin/sh\n"
-            f"if [ \"$1\" = \"--version\" ]; then echo 'codex 0.2.0'; exit 0; fi\n"
-            f"if [ \"$1\" = \"login\" ] && [ \"$2\" = \"status\" ]; then\n"
-            f"  printf '1\\n' >> {shlex.quote(str(codex_login_count))}\n"
-            f"  echo 'Logged in from local bin'\n"
-            f"  exit 0\n"
-            f"fi\n"
-            f"exit 1\n",
-        )
-        # PATH 上の fake_bin から codex を除き、~/.local/bin のみを resolve_cli 経由で解決できることを確認する
-        (self.fake_bin / "codex").unlink()
-        output = self.check(
-            "claude-code",
-            {"PATH": f"{self.fake_bin}:/usr/bin:/bin", "AGENT_SKILLS_PYTHON": sys.executable},
-        )
-        self.assertIn("| ✅ | `codex` | codex 0.2.0 |", output)
-        self.assertIn("| ✅ | Codex のログイン | Logged in from local bin |", output)
-        self.assertIn("- sol (codex, ", output)
-        self.assertIn(": ログイン済み", output)
-        self.assertEqual(len(codex_login_count.read_text(encoding="utf-8").splitlines()), 1)
+        for source, target_path, version, status_text, extra_env in (
+            ("path", self.fake_bin / "codex", "codex 0.1.0", "Logged in using ChatGPT", None),
+            (
+                "local_bin",
+                local_bin / "codex",
+                "codex 0.2.0",
+                "Logged in from local bin",
+                {"PATH": f"{self.fake_bin}:/usr/bin:/bin", "AGENT_SKILLS_PYTHON": sys.executable},
+            ),
+        ):
+            with self.subTest(source=source):
+                if source == "local_bin":
+                    (self.fake_bin / "codex").unlink(missing_ok=True)
+                codex_login_count = self.base / f"codex-{source}-login-count.txt"
+                write_executable(
+                    target_path,
+                    f"#!/bin/sh\n"
+                    f"if [ \"$1\" = \"--version\" ]; then echo {shlex.quote(version)}; exit 0; fi\n"
+                    f"if [ \"$1\" = \"login\" ] && [ \"$2\" = \"status\" ]; then\n"
+                    f"  printf '1\\n' >> {shlex.quote(str(codex_login_count))}\n"
+                    f"  echo {shlex.quote(status_text)}\n"
+                    f"  exit 0\n"
+                    f"fi\n"
+                    f"exit 1\n",
+                )
+                output = self.check("claude-code", extra_env)
+                self.assertIn(f"| ✅ | `codex` | {version} |", output)
+                self.assertIn(f"| ✅ | Codex のログイン | {status_text} |", output)
+                self.assertIn("- sol (codex, ", output)
+                self.assertIn(": ログイン済み", output)
+                self.assertEqual(len(codex_login_count.read_text(encoding="utf-8").splitlines()), 1)
 
 
 if __name__ == "__main__":

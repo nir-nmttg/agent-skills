@@ -1196,36 +1196,17 @@ class WorkflowSpeedTests(unittest.TestCase):
         self.assertFalse(json.loads((rd_huge_req / "run.json").read_text(encoding="utf-8"))["inline_mode"])
 
         # followup の fixes.md + 120KB 超 fix-diff.patch でも requirements.md / fixes.md がインライン維持される
-        review_mod = self._load_isolated_review_module("review_partial_followup")
-        huge_patch = "diff --git a/x.py b/x.py\n" + ("+x = 1\n" * 20_000)
-        base_metadata = {
-            "kind": "review-changes",
-            "followup": True,
-            "scope": "followup",
-            "candidate_files": ["x.py"],
-            "materials": [
-                {"path": "materials/requirements.md", "bytes": 10, "sha256": "a"},
-                {"path": "materials/fixes.md", "bytes": 10, "sha256": "b"},
-                {"path": "materials/fix-diff.patch", "bytes": len(huge_patch), "sha256": "c"},
-            ],
-        }
-        prompt_fu, inline_fu, all_inlined_fu = review_mod._plan_prompt(
-            product="antigravity",
-            kind="review-changes",
-            roster=["neon"],
-            is_followup=True,
-            no_inline=False,
-            diff_summary_for_prompt="",
-            base_metadata=base_metadata,
-            regular_inline_entries=[
-                ("requirements.md", "R1: test\n"),
-                ("fixes.md", "F1: fixed\n"),
-                ("fix-diff.patch", huge_patch),
-            ],
+        res_fu = self.review(
+            "exec", "--product", "antigravity", "review-changes", "large-diff-followup",
+            "--followup", str(rd), "--fixes", "F1: fixed\n", "--uncommitted", "--prepare-only",
         )
-        self.assertTrue(inline_fu)
-        self.assertFalse(all_inlined_fu)
-        fu_meta = self._extract_prompt_metadata(prompt_fu)
+        self.assertEqual(res_fu.returncode, 0, res_fu.stderr)
+        rd_fu = self._extract_run_dir(res_fu)
+        info_fu = json.loads((rd_fu / "run.json").read_text(encoding="utf-8"))
+        self.assertTrue(info_fu["inline_mode"])
+        self.assertFalse(info_fu["all_inlined"])
+        prompt_fu = (rd_fu / "prompt.md").read_text(encoding="utf-8")
+        fu_meta = self._extract_prompt_metadata(rd_fu)
         by_fu = {entry["path"]: entry["inlined"] for entry in fu_meta["materials"]}
         self.assertTrue(by_fu["materials/requirements.md"])
         self.assertTrue(by_fu["materials/fixes.md"])

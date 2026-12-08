@@ -189,6 +189,17 @@ check_marker_rules() {
 }
 dist_targets "$registry" check_marker_rules || exit 1
 
+if $DIST_TRACKED; then
+  default_branch=$(dist_default_branch_offline "$root")
+  current_branch=$(git -C "$root" symbolic-ref --short -q HEAD 2>/dev/null || true)
+  if [[ $current_branch != "$default_branch" ]]; then
+    echo "警告: 現在のブランチ（${current_branch:-detached HEAD}）は既定ブランチ（${default_branch}）と異なります。" >&2
+  fi
+  if [[ -n $(GIT_OPTIONAL_LOCKS=0 git -C "$root" status --porcelain -- scripts dist 2>/dev/null || true) ]]; then
+    echo "警告: scripts/ または dist/ に未コミットの変更があります。" >&2
+  fi
+fi
+
 # 専用 CLI 事前検証（配置先衝突の検出を最初の変更前に完了させる）
 bin_dir=$(dist_bin_dir 2>/dev/null || true)
 cli_cfg=$(dist_cli_config_path 2>/dev/null || true)
@@ -203,16 +214,6 @@ if [[ -n $selected_cli_id ]]; then
       exit 1
     fi
   done
-  if $DIST_TRACKED; then
-    default_branch=$(dist_default_branch_offline "$root")
-    current_branch=$(git -C "$root" symbolic-ref --short -q HEAD 2>/dev/null || true)
-    if [[ $current_branch != "$default_branch" ]]; then
-      echo "警告: 現在のブランチ（${current_branch:-detached HEAD}）は既定ブランチ（${default_branch}）と異なります。" >&2
-    fi
-    if [[ -n $(GIT_OPTIONAL_LOCKS=0 git -C "$root" status --porcelain -- scripts dist 2>/dev/null || true) ]]; then
-      echo "警告: scripts/ または dist/ に未コミットの変更があります。" >&2
-    fi
-  fi
   [[ -n $bin_dir ]] || { echo 'エラー: 専用 CLI 入口リンクの配置先を解決できません。' >&2; exit 1; }
   [[ -n $cli_cfg ]] || { echo 'エラー: 専用 CLI 設定ファイルの配置先を解決できません。' >&2; exit 1; }
   entry_link="$bin_dir/agent-skills"

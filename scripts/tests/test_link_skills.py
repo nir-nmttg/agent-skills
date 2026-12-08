@@ -465,10 +465,13 @@ class ProductLinkTests(unittest.TestCase):
     def test_worktree_checkout_warns_and_links(self) -> None:
         worktree = self.base / "worktree"
         self.git("worktree", "add", "-qb", "test-worktree", str(worktree))
+        (worktree / "scripts/dirty-marker.txt").write_text("dirty\n", encoding="utf-8")
 
         result = self.run_linker("--claude", root=worktree)
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertIn("worktree", result.stderr)
+        self.assertIn("既定ブランチ", result.stderr)
+        self.assertIn("未コミットの変更", result.stderr)
         self.link_is(self.claude_config / "skills/report-in-japanese", worktree / "dist/claude-code/skills/report-in-japanese")
 
     def test_updater_and_linker_share_the_checkout_lock(self) -> None:
