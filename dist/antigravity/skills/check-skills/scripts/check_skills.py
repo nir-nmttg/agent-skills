@@ -39,7 +39,7 @@ from review_providers import (
     resolve_agy,
     reviewer_model,
 )
-from safe_env import PRODUCTS, clean_child_env, cli_config_path, resolve_skills_root
+from safe_env import PRODUCTS, clean_child_env, cli_config_path, resolve_cli, resolve_skills_root
 
 def detect_product_from_path() -> str | None:
     # dist/<product>/skills/check-skills/scripts/check_skills.py
@@ -557,10 +557,10 @@ def _first_line(cmd: list[str]) -> str:
         return ""
 
 
-def _claude_codex_login_status() -> tuple[str, str]:
+def _claude_codex_login_status(codex_cmd: str) -> tuple[str, str]:
     try:
         res = subprocess.run(
-            ["codex", "login", "status"],
+            [codex_cmd, "login", "status"],
             env=clean_child_env(),
             timeout=20,
             capture_output=True,
@@ -652,7 +652,7 @@ def check_claude(repo_root: Path, row: dict[str, str], entries: list[tuple[str, 
     codex_users = "設定で GPT（Sol・Astra）を選んだレビュー"
 
     git_path = shutil.which("git") or ""
-    codex_path = (shutil.which("codex") or "") if needs_gpt else ""
+    codex_path = (resolve_cli("codex") or "") if needs_gpt else ""
     perl_path = shutil.which("perl") or ""
     gh_path = shutil.which("gh") or ""
     agy_path = resolve_agy() if "agy" in all_providers else None
@@ -661,10 +661,10 @@ def check_claude(repo_root: Path, row: dict[str, str], entries: list[tuple[str, 
         wt_future = pool.submit(_claude_is_worktree, repo_root)
         tracked_future = pool.submit(_claude_git_tracked_set, repo_root)
         git_ver_future = pool.submit(_first_line, ["git", "--version"]) if git_path else None
-        codex_ver_future = pool.submit(_first_line, ["codex", "--version"]) if codex_path else None
+        codex_ver_future = pool.submit(_first_line, [codex_path, "--version"]) if codex_path else None
         perl_ver_future = pool.submit(_first_line, ["perl", "-e", 'print "perl $^V\n"']) if perl_path else None
         gh_ver_future = pool.submit(_first_line, ["gh", "--version"]) if gh_path else None
-        codex_login_future = pool.submit(_claude_codex_login_status) if codex_path else None
+        codex_login_future = pool.submit(_claude_codex_login_status, codex_path) if codex_path else None
         gh_login_future = pool.submit(_claude_gh_login_status) if gh_path else None
         agy_models_future = (
             pool.submit(query_agy_models, agy_path, timeout=120, force_refresh=True)
@@ -727,9 +727,16 @@ def check_claude(repo_root: Path, row: dict[str, str], entries: list[tuple[str, 
             add("perl", "ng", "`perl`", "見つかりません", "delegate-implementation", "`brew install perl`（macOS には標準で入っている）")
 
         if gh_path:
-            add("gh", "ok", "`gh`", gh_ver or gh_path, "list-github-todos")
+            add("gh", "ok", "`gh`", gh_ver or gh_path, "list-github-todos, suggest-next-step, delegate-verification")
         else:
-            add("gh", "ng", "`gh`", "見つかりません", "list-github-todos", "`brew install gh` のあと `gh auth login`")
+            add(
+                "gh",
+                "ng",
+                "`gh`",
+                "見つかりません",
+                "list-github-todos, suggest-next-step, delegate-verification",
+                "`brew install gh` のあと `gh auth login`",
+            )
 
         py_ver = f"Python {sys.version_info.major}.{sys.version_info.minor}.{sys.version_info.micro}"
         if sys.version_info >= (3, 9):
@@ -746,7 +753,8 @@ def check_claude(repo_root: Path, row: dict[str, str], entries: list[tuple[str, 
             elif codex_state == "unknown":
                 add("codex-login", "ng", "Codex のログイン", "確認できません", codex_users)
             else:
-                add("codex-login", "ng", "Codex のログイン", "未ログイン", codex_users, "`codex login`")
+                codex_login_cmd = "codex login" if shutil.which("codex") else f"{shlex.quote(codex_path)} login"
+                add("codex-login", "ng", "Codex のログイン", "未ログイン", codex_users, f"`{codex_login_cmd}`")
 
         print("\n## クロスレビューの担当と利用経路")
         print_review_diagnostics(
@@ -760,9 +768,22 @@ def check_claude(repo_root: Path, row: dict[str, str], entries: list[tuple[str, 
         if gh_login_res is not None:
             gh_ok, user = gh_login_res
             if gh_ok:
-                add("gh-login", "ok", "GitHub（gh）のログイン", f"@{user}" if user else "", "list-github-todos")
+                add(
+                    "gh-login",
+                    "ok",
+                    "GitHub（gh）のログイン",
+                    f"@{user}" if user else "",
+                    "list-github-todos, suggest-next-step, delegate-verification",
+                )
             else:
-                add("gh-login", "ng", "GitHub（gh）のログイン", "未ログイン", "list-github-todos", "`gh auth login`")
+                add(
+                    "gh-login",
+                    "ng",
+                    "GitHub（gh）のログイン",
+                    "未ログイン",
+                    "list-github-todos, suggest-next-step, delegate-verification",
+                    "`gh auth login`",
+                )
 
     agent_users = "delegate-exploration, delegate-implementation, delegate-verification, review-plan, review-changes, refactor-codebase"
     occupied_links: list[Path] = []

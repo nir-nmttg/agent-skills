@@ -1,4 +1,5 @@
 """配布した初期設定・接続確認を、実際の認証やユーザー設定に触れず確かめる。"""
+from contextlib import redirect_stdout
 import io
 import json
 import os
@@ -9,7 +10,6 @@ import sys
 from tempfile import TemporaryDirectory
 import threading
 import unittest
-from contextlib import redirect_stdout
 from unittest import mock
 
 from _helpers import REPO_ROOT as ROOT, init_git_repo, load_script_module, write_executable

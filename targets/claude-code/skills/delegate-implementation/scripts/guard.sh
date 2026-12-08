@@ -158,7 +158,7 @@ try:
             if (d.startswith("\"") and d.endswith("\"")) or (d.startswith("\x27") and d.endswith("\x27")):
                 d = d[1:-1]
             dp = resolve_rel(d)
-            if not (in_prepared_worktree(dp + "/.") or in_prepared_worktree(dp + "/x")):
+            if not in_prepared_worktree(dp + "/."):
                 deny(f"cd 先が準備済み worktree の外です: {d}")
         destructive_re = re.compile(
             r"(^|[;&|(`[ \t])git([ \t][^;&|\n]*)?[ \t]+(push|reset[ \t]+--hard|clean[ \t]+-[a-zA-Z]*f|checkout[ \t]+--|restore[ \t]|stash([ \t]|$))"

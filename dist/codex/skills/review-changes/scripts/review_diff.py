@@ -80,17 +80,12 @@ def selected_paths(values: list[str]) -> list[str]:
     return paths
 
 
-def verify_source_head(
-    repo: Path,
-    requested_source_head: str | None,
-    *,
-    actual_head: str | None = None,
-) -> tuple[str, str]:
-    head = actual_head if actual_head is not None else git_rev(repo, "HEAD")
+def verify_source_head(repo: Path, requested_source_head: str | None) -> str:
+    head = git_rev(repo, "HEAD")
     source_head = git_rev(repo, f"{requested_source_head or head}^{{commit}}")
     if source_head != head:
         raise ValueError(f"HEAD が prepare 前に変わりました: 期待 {source_head}, 現在 {head}")
-    return head, source_head
+    return head
 
 
 def verify_candidate_tree(repo: Path, requested_candidate_tree: str | None, current_tree: str) -> str:
@@ -115,10 +110,10 @@ def collect_diff(
     previous_staged_tree: str | None = None,
 ) -> CollectedDiff:
     top = repository(source)
-    head, verified_source_head = verify_source_head(top, source_head)
+    head = verify_source_head(top, source_head)
     selected = selected_paths(list(paths or ()))
     excludes = list(exclude_patterns or ())
-    metadata: dict = {"repo": str(top), "head": head, "source_head": verified_source_head, "target_commit": None}
+    metadata: dict = {"repo": str(top), "head": head, "source_head": head, "target_commit": None}
     staged_patch: bytes | None = None
     raw_staged_paths: list[str] = []
     staged_tree: str | None = None
@@ -138,23 +133,23 @@ def collect_diff(
         metadata.update(target_commit=target_commit, candidate_tree=resolved_candidate_tree)
     else:
         if uncommitted:
-            effective_base = verified_source_head
-            scope = f"未コミットの変更（HEAD {verified_source_head[:12]} から）"
+            effective_base = head
+            scope = f"未コミットの変更（HEAD {head[:12]} から）"
         elif base:
-            effective_base, scope = _merge_base_scope(top, base, verified_source_head)
+            effective_base, scope = _merge_base_scope(top, base, head)
         elif previous_candidate_tree:
             prev_tree = checked_tree(top, previous_candidate_tree)
             effective_base = prev_tree
             scope = f"前回レビュー以降の修正差分（{prev_tree[:12]} から）"
             followup_from_prev = True
         else:
-            effective_base, scope = _merge_base_scope(top, default_base(top), verified_source_head)
+            effective_base, scope = _merge_base_scope(top, default_base(top), head)
         staged_tree, current_tree = snapshot(top)
         resolved_candidate_tree = verify_candidate_tree(top, candidate_tree, current_tree)
         metadata.update(base=effective_base, candidate_tree=resolved_candidate_tree, staged_tree=staged_tree)
         if not candidate_tree and staged_tree and staged_tree != resolved_candidate_tree:
             staged_changed_from_prev = bool(previous_staged_tree and staged_tree != previous_staged_tree)
-            raw_staged_paths = _diff_name_only(top, verified_source_head, staged_tree, selected)
+            raw_staged_paths = _diff_name_only(top, head, staged_tree, selected)
 
     raw_patch_paths = _diff_name_only(top, effective_base, resolved_candidate_tree, selected)
 
@@ -165,7 +160,7 @@ def collect_diff(
         all_for_attr = list(raw_patch_paths)
     if raw_staged_paths:
         if selected and staged_tree:
-            all_for_attr.extend(_diff_name_only(top, verified_source_head, staged_tree, []))
+            all_for_attr.extend(_diff_name_only(top, head, staged_tree, []))
         else:
             all_for_attr.extend(raw_staged_paths)
     has_attr_diff = _contains_gitattributes(all_for_attr)
@@ -196,7 +191,7 @@ def collect_diff(
     if staged_tree and raw_staged_paths:
         candidate_staged = _git_diff_review(
             top,
-            verified_source_head,
+            head,
             staged_tree,
             included_staged_paths,
             omit_paths=omit_paths,
@@ -215,7 +210,7 @@ def collect_diff(
     # numstat 収集（対象パス＋自動除外パスの統計）
     patch_numstat = _git_numstat(top, effective_base, resolved_candidate_tree, raw_patch_paths, omit_paths=not selected)
     staged_numstat = (
-        _git_numstat(top, verified_source_head, staged_tree, raw_staged_paths, omit_paths=not selected)
+        _git_numstat(top, head, staged_tree, raw_staged_paths, omit_paths=not selected)
         if (staged_tree and raw_staged_paths)
         else {}
     )

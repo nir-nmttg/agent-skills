@@ -8,7 +8,7 @@ import tomllib
 import unittest
 
 from _distribution_base import DistributionTestCase
-from _helpers import REPO_ROOT as ROOT, run_cmd as run
+from _helpers import REPO_ROOT as ROOT, init_git_repo, run_cmd as run, write_executable
 
 
 class DistributionCatalog(DistributionTestCase):
@@ -172,9 +172,9 @@ class DistributionCatalog(DistributionTestCase):
         self.build("--check")
 
     def test_list_github_todos_uses_the_shared_script_and_reports_auth_failure(self):
-        program = self.workspace / "gh"
         auth_log = self.workspace / "gh-auth.log"
-        program.write_text(
+        write_executable(
+            self.workspace / "gh",
             '#!/bin/sh\n'
             'if [ "$1" = auth ]; then\n'
             '  printf "auth\\n" >> "$AUTH_LOG"\n'
@@ -188,9 +188,8 @@ class DistributionCatalog(DistributionTestCase):
             '  echo "not logged in" >&2\n'
             '  exit 1\n'
             'fi\n'
-            'printf "%s\\n" "$@"\n'
+            'printf "%s\\n" "$@"\n',
         )
-        program.chmod(0o755)
         env = {**os.environ, "PATH": str(self.workspace) + os.pathsep + os.environ["PATH"], "AUTH_LOG": str(auth_log)}
         for target in ("claude-code", "codex", "antigravity"):
             with self.subTest(target=target):
@@ -210,16 +209,11 @@ class DistributionCatalog(DistributionTestCase):
                 self.assertNotIn("未ログイン", api_err.stderr)
 
     def test_git_pr_state_skips_precheck_on_success_and_classifies_failures(self):
-        git_dir = self.workspace / "pr-repo"
-        git_dir.mkdir()
-        run("git", "init", "-b", "feat", cwd=git_dir)
-        run("git", "config", "user.email", "test@example.invalid", cwd=git_dir)
-        run("git", "config", "user.name", "Test", cwd=git_dir)
-        run("git", "commit", "--no-gpg-sign", "--allow-empty", "-m", "init", cwd=git_dir)
+        git_dir = init_git_repo(self.workspace / "pr-repo", branch="feat")
 
-        program = self.workspace / "gh"
         auth_log = self.workspace / "pr-auth.log"
-        program.write_text(
+        write_executable(
+            self.workspace / "gh",
             '#!/bin/sh\n'
             'if [ "$1" = auth ]; then\n'
             '  printf "auth\\n" >> "$AUTH_LOG"\n'
@@ -229,9 +223,8 @@ class DistributionCatalog(DistributionTestCase):
             '  ok) echo "- PR: [#1 title](https://example.invalid/pr/1)（OPEN）"; exit 0 ;;\n'
             '  none) echo "no pull requests found for branch \\"feat\\"" >&2; exit 1 ;;\n'
             '  *) echo "network error" >&2; exit 1 ;;\n'
-            'esac\n'
+            'esac\n',
         )
-        program.chmod(0o755)
         entry = self.dist / "claude-code/skills/suggest-next-step/scripts/git-pr-state.sh"
         base_env = {**os.environ, "PATH": str(self.workspace) + os.pathsep + os.environ["PATH"], "AUTH_LOG": str(auth_log)}
 

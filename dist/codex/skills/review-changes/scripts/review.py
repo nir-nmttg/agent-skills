@@ -639,7 +639,6 @@ def prepare(args: argparse.Namespace) -> None:
     (run / "prompt.md").write_bytes(encoded)
     info.update(
         source=str(repo),
-        repo=str(repo),
         scope=scope,
         source_repository=diff_metadata.get("repo", str(repo)),
         source_head=diff_metadata.get("source_head"),
@@ -656,6 +655,7 @@ def prepare(args: argparse.Namespace) -> None:
         inline_mode=inline_mode,
         all_inlined=all_inlined,
     )
+    info.pop("repo", None)
     info.pop("repo_snapshot", None)
     info.pop("repo_candidate_materials", None)
     write_json_atomic(run / "run.json", info)
@@ -1561,7 +1561,7 @@ def _load_exec_inputs(args: argparse.Namespace, kind: str, *, is_followup: bool)
                 if stdin_used:
                     raise ValueError("標準入力（-）は 1 つの入力オプションにのみ指定できます")
                 stdin_used = True
-                content = sys.stdin.read()
+                content = _read_stdin_utf8().replace("\r\n", "\n").replace("\r", "\n")
             else:
                 content = read_text_file(Path(file_val), f"--{opt_name}-file ({file_val})")
         else:
