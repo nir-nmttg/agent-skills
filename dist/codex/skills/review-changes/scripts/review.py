@@ -1209,8 +1209,6 @@ def _reset_if_forced(run: Path, args: argparse.Namespace) -> None:
 
 def _encode_materials(
     materials: dict[str, str],
-    *,
-    inline_exclude: frozenset[str] = frozenset(),
 ) -> tuple[dict[str, bytes], dict[str, str], list[dict], list[tuple[str, str]]]:
     encoded_materials: dict[str, bytes] = {}
     material_hashes: dict[str, str] = {}
@@ -1223,8 +1221,7 @@ def _encode_materials(
         encoded_materials[key] = data
         material_hashes[key] = digest
         material_entries.append({"path": f"materials/{key}", "bytes": len(data), "sha256": digest})
-        if key not in inline_exclude:
-            regular_inline_entries.append((key, content))
+        regular_inline_entries.append((key, content))
     return encoded_materials, material_hashes, material_entries, regular_inline_entries
 
 

@@ -222,20 +222,60 @@ class AgentSkillsCliIntegrationTests(unittest.TestCase):
         self.assertEqual(direct_no_prod.returncode, 1)
         self.assertIn("AGENT_SKILLS_PRODUCT", direct_no_prod.stderr)
 
+        probe_bin = self.base / "probe-bin"
+        probe_bin.mkdir()
+        prompt_capture = self.base / "probe-prompt.txt"
+        write_executable(
+            probe_bin / "agy",
+            f"#!{sys.executable}\n"
+            "import json, os, pathlib, sys\n"
+            "if sys.argv[1:] == ['models']:\n"
+            "    print('gemini-4-neon-high')\n"
+            "    raise SystemExit(0)\n"
+            "payload = json.loads(sys.stdin.read())\n"
+            "pathlib.Path(os.environ['PROBE_CAPTURE']).write_text(payload['message']['content'], encoding='utf-8')\n"
+            "model = sys.argv[sys.argv.index('--model') + 1]\n"
+            "print(json.dumps({'event': 'init', 'init': {'model': model}}))\n"
+            "print(json.dumps({'event': 'result', 'result': {'status': 'SUCCESS', 'response': 'OMNI_REVIEW_OK'}}))\n",
+        )
+        probe_env = {
+            **env,
+            "PATH": f"{probe_bin}:{env['PATH']}",
+            "PROBE_CAPTURE": str(prompt_capture),
+        }
+
         # フル checkout 相当（skills/ のみ存在・dist/ 未展開）で scripts/omni_review.py が skills/ 配下の probe.md を読める
         dist_backup = self.base / "dist-backup"
         shutil.move(str(self.checkout / "dist"), str(dist_backup))
         try:
-            omni_src = load_script_module("omni_source_probe", self.checkout / "scripts/omni_review.py")
-            self.assertIn("OMNI_REVIEW_OK", omni_src._probe_prompt_text("antigravity"))
+            prompt_capture.unlink(missing_ok=True)
+            full_probe = run_cmd(
+                sys.executable,
+                "-I",
+                "-S",
+                "-B",
+                self.checkout / "scripts/omni_review.py",
+                "probe",
+                "--product",
+                "antigravity",
+                "--effort",
+                "high",
+                env=probe_env,
+                check=True,
+            )
+            full_rows = {json.loads(line)["reviewer"]: json.loads(line) for line in full_probe.stdout.splitlines()}
+            self.assertEqual(full_rows["neon"]["status"], "completed")
+            self.assertIn("OMNI_REVIEW_OK", prompt_capture.read_text(encoding="utf-8"))
         finally:
             shutil.move(str(dist_backup), str(self.checkout / "dist"))
 
-        # sparse checkout 相当（skills/ 未展開）でも scripts/omni_review.py が dist/<product> の probe.md を読める
+        # sparse checkout 相当（skills/ 未展開）でも configure-reviews probe が dist/<product> の probe.md を読める
         shutil.rmtree(self.checkout / "skills")
-        omni_mod = load_script_module("omni_sparse_probe", self.checkout / "scripts/omni_review.py")
-        probe_text = omni_mod._probe_prompt_text("antigravity")
-        self.assertIn("OMNI_REVIEW_OK", probe_text)
+        prompt_capture.unlink(missing_ok=True)
+        sparse_probe = run_cmd(cli, "configure-reviews", "probe", "--effort", "high", env=probe_env, check=True)
+        sparse_rows = {json.loads(line)["reviewer"]: json.loads(line) for line in sparse_probe.stdout.splitlines()}
+        self.assertEqual(sparse_rows["neon"]["status"], "completed")
+        self.assertIn("OMNI_REVIEW_OK", prompt_capture.read_text(encoding="utf-8"))
 
     def test_dist_find_python_and_cli_launcher_guards(self) -> None:
         rel_dir = self.base / "rel-py"
