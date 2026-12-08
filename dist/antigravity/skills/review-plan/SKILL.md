@@ -19,14 +19,14 @@ description: "複数の選択肢や前提判断を含む設計案・実装計画
 短い要件や設計案は `--requirements '<要件>'`・`--design '<設計案>'` で直接渡して一時ファイル作成を省き、長文や複数入力（片方のみ長文との併用を含む）はサンドボックス内の対象 checkout 外の一時ファイル（`/tmp` 等）へ用意して `--requirements-file <要件ファイル>`・`--design-file <設計ファイル>` を使い、`exec` で作成・固定・並列実行を 1 コマンドで行える。固定資料を確認してから外部送信したい場合は `--prepare-only` を付けるか、`new-run`・`prepare`・`run` を段階実行する。
 
 ```bash
-agent-skills review exec review-plan <slug> --requirements '<要件>' --design '<設計案>' [--team <担当>] [--cd <dir>] [--reference <参照ファイル>] --effort <Rootの推論レベル> --root-model <Rootのモデル名> [--timeout <秒>] [--prepare-only]
-agent-skills review exec review-plan <slug> --requirements-file <要件ファイル> --design-file <設計ファイル> [--team <担当>] [--cd <dir>] [--reference <参照ファイル>] --effort <Rootの推論レベル> --root-model <Rootのモデル名> [--timeout <秒>] [--prepare-only]
+agent-skills review exec plan <slug> --requirements '<要件>' --design '<設計案>' [--team <担当>] [--cd <dir>] [--reference <参照ファイル>] --effort <Rootの推論レベル> --root-model <Rootのモデル名> [--timeout <秒>] [--prepare-only]
+agent-skills review exec plan <slug> --requirements-file <要件ファイル> --design-file <設計ファイル> [--team <担当>] [--cd <dir>] [--reference <参照ファイル>] --effort <Rootの推論レベル> --root-model <Rootのモデル名> [--timeout <秒>] [--prepare-only]
 ```
 
 段階実行・再試行・再レビューには次を使う（段階実行時は `new-run` のあとに実行フォルダの `requirements.md`・`design.md` を記入してから `prepare` する。一部担当の失敗時は `exec` を再実行せず同じ `<実行フォルダ>` に `run` を使う）。
 
 ```bash
-agent-skills review new-run review-plan <slug> --root-model <Rootのモデル名> [--team <担当>]
+agent-skills review new-run plan <slug> --root-model <Rootのモデル名> [--team <担当>]
 agent-skills review prepare <実行フォルダ> [--cd <dir>] [--reference <参照ファイル>]
 agent-skills review run <実行フォルダ> [--only <担当>] --effort <Rootの推論レベル> --root-model <Rootのモデル名> [--timeout <秒>]
 agent-skills review record <実行フォルダ> root --effort <Rootの推論レベル> --model <Rootのモデル名>

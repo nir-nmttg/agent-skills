@@ -19,14 +19,14 @@ description: "複数の選択肢や前提判断を含む設計案・実装計画
 短い要件や設計案は `--requirements '<要件>'`・`--design '<設計案>'` で直接渡して一時ファイル作成を省き、長文や複数入力（片方のみ長文との併用を含む）はサンドボックス内の対象 checkout 外の一時ファイル（`/tmp` 等）へ用意して `--requirements-file <要件ファイル>`・`--design-file <設計ファイル>` を使うと、`exec --prepare-only` で実行フォルダ作成と入力固定を 1 コマンドで行える（段階的に行う場合は `new-run`・`prepare` を使う）。
 
 ```bash
-agent-skills review exec review-plan <slug> --requirements '<要件>' --design '<設計案>' --root-model <Rootのモデル名> [--team <担当>] [--cd <dir>] [--reference <参照ファイル>] --prepare-only
-agent-skills review exec review-plan <slug> --requirements-file <要件ファイル> --design-file <設計ファイル> --root-model <Rootのモデル名> [--team <担当>] [--cd <dir>] [--reference <参照ファイル>] --prepare-only
+agent-skills review exec plan <slug> --requirements '<要件>' --design '<設計案>' --root-model <Rootのモデル名> [--team <担当>] [--cd <dir>] [--reference <参照ファイル>] --prepare-only
+agent-skills review exec plan <slug> --requirements-file <要件ファイル> --design-file <設計ファイル> --root-model <Rootのモデル名> [--team <担当>] [--cd <dir>] [--reference <参照ファイル>] --prepare-only
 ```
 
 段階実行の場合は、`new-run` が出力した実行フォルダの `requirements.md` に要件と制約、`design.md` に設計案・根拠・未確認の前提を書いてから `prepare` を実行する。
 
 ```bash
-agent-skills review new-run review-plan <slug> --root-model <Rootのモデル名> [--team <担当>]
+agent-skills review new-run plan <slug> --root-model <Rootのモデル名> [--team <担当>]
 agent-skills review prepare <実行フォルダ> [--cd <dir>] [--reference <参照ファイル>]
 ```
 

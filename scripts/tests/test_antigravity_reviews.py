@@ -1663,6 +1663,84 @@ class AntigravityReviews(unittest.TestCase):
                       "--cd", self.project, "--reference", forbidden_ref, cwd=self.project, env=self.env, check=False)
             self.assertEqual(res.returncode, 2, f"expected reject for {forbidden_ref}")
 
+    def test_short_kind_aliases_and_help(self):
+        # 1. new-run で短縮種別 plan / changes と互換表記 review-plan / review-changes が同一の正規 kind になる
+        for raw_kind, expected_kind in (
+            ("plan", "review-plan"),
+            ("changes", "review-changes"),
+            ("review-plan", "review-plan"),
+            ("review-changes", "review-changes"),
+        ):
+            run_dir = Path(
+                run(
+                    sys.executable, "-I", "-S", "-B", self.runner, "new-run",
+                    "--product", "antigravity", raw_kind, f"alias-{raw_kind}",
+                    cwd=self.project, env=self.env,
+                ).stdout.strip()
+            )
+            self.assertEqual(run_dir.parent, (self.skills / "artifacts" / expected_kind / "antigravity").resolve())
+            info = json.loads((run_dir / "run.json").read_text(encoding="utf-8"))
+            self.assertEqual(info["kind"], expected_kind)
+
+        # 2. exec --prepare-only でも plan / changes を受理し正規の保存先・kind で生成する
+        exec_plan = run(
+            sys.executable, "-I", "-S", "-B", self.runner, "exec",
+            "--product", "antigravity", "plan", "exec-short-plan",
+            "--requirements", "R1: 設計確認", "--design", "案A",
+            "--cd", self.project, "--prepare-only",
+            cwd=self.project, env=self.env,
+        )
+        plan_dir = Path(next(line.split("実行フォルダ: ", 1)[1] for line in exec_plan.stdout.splitlines() if line.startswith("実行フォルダ: ")))
+        self.assertEqual(plan_dir.parent, (self.skills / "artifacts/review-plan/antigravity").resolve())
+        self.assertEqual(json.loads((plan_dir / "run.json").read_text(encoding="utf-8"))["kind"], "review-plan")
+
+        (self.project / "README.md").write_text("# changed\n", encoding="utf-8")
+        exec_changes = run(
+            sys.executable, "-I", "-S", "-B", self.runner, "exec",
+            "--product", "antigravity", "changes", "exec-short-changes",
+            "--requirements", "R1: 差分確認", "--uncommitted",
+            "--cd", self.project, "--prepare-only",
+            cwd=self.project, env=self.env,
+        )
+        changes_dir = Path(next(line.split("実行フォルダ: ", 1)[1] for line in exec_changes.stdout.splitlines() if line.startswith("実行フォルダ: ")))
+        self.assertEqual(changes_dir.parent, (self.skills / "artifacts/review-changes/antigravity").resolve())
+        self.assertEqual(json.loads((changes_dir / "run.json").read_text(encoding="utf-8"))["kind"], "review-changes")
+
+        # 3. exec --prepare-only の互換表記も受理し、run.json の短縮種別は読み込み時に拒否する
+        compat_exec = run(
+            sys.executable, "-I", "-S", "-B", self.runner, "exec",
+            "--product", "antigravity", "review-plan", "exec-compat-plan",
+            "--requirements", "R1: 互換確認", "--design", "互換案",
+            "--cd", self.project, "--prepare-only",
+            cwd=self.project, env=self.env,
+        )
+        compat_dir = Path(next(line.split("実行フォルダ: ", 1)[1] for line in compat_exec.stdout.splitlines() if line.startswith("実行フォルダ: ")))
+        self.assertEqual(json.loads((compat_dir / "run.json").read_text(encoding="utf-8"))["kind"], "review-plan")
+
+        broken_info = json.loads((plan_dir / "run.json").read_text(encoding="utf-8"))
+        broken_info["kind"] = "plan"
+        (plan_dir / "run.json").write_text(json.dumps(broken_info, ensure_ascii=False), encoding="utf-8")
+        bad_run_json = run(
+            sys.executable, "-I", "-S", "-B", self.runner, "prepare", plan_dir,
+            "--cd", self.project, cwd=self.project, env=self.env, check=False,
+        )
+        self.assertEqual(bad_run_json.returncode, 2)
+        self.assertIn("対象外のスキルです", bad_run_json.stderr)
+
+        # 4. 不正な種別は拒否され、ヘルプは短縮形 {plan,changes} を案内する
+        bad = run(
+            sys.executable, "-I", "-S", "-B", self.runner, "new-run",
+            "--product", "antigravity", "unknown", "bad-kind",
+            cwd=self.project, env=self.env, check=False,
+        )
+        self.assertEqual(bad.returncode, 2)
+        for subcmd in ("new-run", "exec"):
+            help_res = run(
+                sys.executable, "-I", "-S", "-B", self.runner, subcmd, "-h",
+                cwd=self.project, env=self.env,
+            )
+            self.assertIn("{plan,changes}", help_res.stdout)
+
 
 if __name__ == "__main__":
     unittest.main()

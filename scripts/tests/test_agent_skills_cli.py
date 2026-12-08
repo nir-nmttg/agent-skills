@@ -430,6 +430,8 @@ class AgentSkillsCliIntegrationTests(unittest.TestCase):
         self.assertEqual(res_with_env.stdout.strip(), "PROD=antigravity")
         res_without_env = run_cmd(cli, "list-github-todos", env={**env, "AGENT_SKILLS_PRODUCT": "stale"}, check=True)
         self.assertEqual(res_without_env.stdout.strip(), "PROD=unset")
+        help_res = run_cmd(cli, "help", env=env, check=True)
+        self.assertIn("設計（plan）・実装（changes）レビュー", help_res.stdout)
 
 
 if __name__ == "__main__":

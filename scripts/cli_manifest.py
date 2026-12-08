@@ -31,9 +31,10 @@ COMMANDS: tuple[CommandSpec, ...] = (
     CommandSpec(
         name="review",
         scope="any",
+        # 実体はルート共用 scripts/review.py（sparse checkout 時は配布先を参照）
         rel_path="skills/review-changes/scripts/review.py",
         pass_product_env=True,
-        description="設計・実装レビューの準備・実行・記録を行う",
+        description="設計（plan）・実装（changes）レビューの準備・実行・記録を行う",
     ),
     CommandSpec(
         name="configure-reviews",
@@ -100,13 +101,8 @@ def command_map(commands: tuple[CommandSpec, ...] | None = None) -> dict[str, Co
 
 def cli_commands_map(commands: tuple[CommandSpec, ...] | None = None) -> dict[str, str]:
     """scripts/<file> から `agent-skills <name>` への変換辞書を返す（重複時は ValueError）。"""
-    specs = COMMANDS if commands is None else commands
-    seen_names: set[str] = set()
     mapping: dict[str, str] = {}
-    for spec in specs:
-        if spec.name in seen_names:
-            raise ValueError(f"CLI コマンド名が重複しています: {spec.name}")
-        seen_names.add(spec.name)
+    for spec in command_map(commands).values():
         ref = spec.script_ref
         if ref in mapping:
             raise ValueError(f"CLI スクリプト参照が重複しています: {ref}")
