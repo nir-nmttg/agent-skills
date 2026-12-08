@@ -285,9 +285,8 @@ def validate_cli_manifest(targets):
             raise ValueError(
                 f"cli_manifest[{spec.name}]: rel_path は skills/<skill>/scripts/<file> 形式にしてください: {spec.rel_path}"
             )
-        interpreter = spec.interpreter
-        if interpreter not in ("python", "bash"):
-            raise ValueError(f"cli_manifest[{spec.name}]: 未対応の interpreter です: {interpreter}")
+        # プロパティ評価で拡張子（.py / .sh）の妥当性を検証する
+        _ = spec.interpreter
         if not isinstance(spec.pass_product_env, bool):
             raise ValueError(f"cli_manifest[{spec.name}]: pass_product_env は真偽値にしてください")
         if (

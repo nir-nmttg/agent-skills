@@ -42,12 +42,6 @@ if ! dist_find_target "$registry" "$selection"; then
   exit 2
 fi
 
-cli_targets_available=false
-cli_targets_raw=
-if cli_targets_raw=$(dist_cli_targets "$root" 2>/dev/null); then
-  cli_targets_available=true
-fi
-
 resolve_physical_path() {
   local target=$1 suffix=""
   while [[ ! -d $target ]]; do
@@ -84,13 +78,10 @@ selected_product() {
   local alias=$2
   [[ $selection == "$alias" ]]
 }
-is_cli_target() {
-  [[ -n $cli_targets_raw ]] && grep -qxF -- "$1" <<<"$cli_targets_raw"
-}
 
 # 配布物と導入先の事前検証
-selected_ids=()
-selected_cli_products=()
+selected_id=
+selected_cli_id=
 selected_phys_paths=()
 prepare_product() {
   local id=$1 alias=$2 skills_dest agents_dest rules_dest phys
@@ -99,7 +90,7 @@ prepare_product() {
     return 1
   fi
   selected_product "$id" "$alias" || return 0
-  selected_ids+=("$id")
+  selected_id=$id
   skills_dest=$(dist_destination "$3" "$4" "$5") && agents_dest=$(dist_destination "$6" "$7" "$8") || {
     echo "$alias の導入先に HOME または設定ディレクトリが必要です。" >&2; return 1
   }
@@ -115,8 +106,8 @@ prepare_product() {
     selected_phys_paths+=("$phys")
   fi
   dist_package_ready "$root" "$id" >> "$plan" || return 1
-  if $cli_targets_available && is_cli_target "$id"; then
-    selected_cli_products+=("$id")
+  if dist_is_cli_target "$root" "$id"; then
+    selected_cli_id=$id
   fi
 }
 dist_targets "$registry" prepare_product || exit 1
@@ -205,7 +196,7 @@ runtime_root=$(dist_runtime_root 2>/dev/null || true)
 launcher_src="$root/scripts/agent-skills"
 entry_link=
 
-if (( ${#selected_cli_products[@]} > 0 )); then
+if [[ -n $selected_cli_id ]]; then
   for cli_file in scripts/agent-skills scripts/agent-skills-dispatch.py scripts/cli_manifest.py scripts/safe_env.py; do
     if [[ ! -f $root/$cli_file || ! -r $root/$cli_file ]]; then
       echo "専用 CLI の導入に必要なファイルがありません: $cli_file" >&2
@@ -242,8 +233,7 @@ if (( ${#selected_cli_products[@]} > 0 )); then
 fi
 
 # ここから実反映フェーズ: 1) 新 CLI 設定 → 2) 入口 symlink 原子切替＆確認 → 3) スキル/ルール更新 → 4) 非選択製品解除 → 5) 旧ランタイム掃除
-if (( ${#selected_cli_products[@]} > 0 )); then
-  selected_cli_id=${selected_cli_products[0]}
+if [[ -n $selected_cli_id ]]; then
   bash_bin=$(command -v bash || echo /bin/bash)
   mkdir -p "$(dirname "$cli_cfg")" "$bin_dir"
   PYTHONSAFEPATH=1 "$py_bin" -B -c '
@@ -464,7 +454,7 @@ unlink_product() {
 dist_targets "$registry" unlink_product || exit 1
 
 # 非 CLI 製品選択時は自管理 CLI と cli.json を解除
-if (( ${#selected_cli_products[@]} == 0 )); then
+if [[ -z $selected_cli_id ]]; then
   if [[ -n $bin_dir ]] && is_self_managed_entry_link "$bin_dir/agent-skills"; then
     rm -f "$bin_dir/agent-skills"
     echo "[cli] $bin_dir"
@@ -487,7 +477,7 @@ if [[ -n $runtime_root && -d $runtime_root && ! -L $runtime_root ]]; then
 fi
 
 # CLI 配置後の PATH 診断
-if (( ${#selected_cli_products[@]} > 0 )); then
+if [[ -n $selected_cli_id ]]; then
   found_cli=$(command -v agent-skills 2>/dev/null || true)
   if [[ -z $found_cli ]]; then
     path_export="\$HOME/.local/bin"
@@ -531,6 +521,4 @@ print(f"plan: {p} / changes: {c}" if (p or c) else "設定済み")
   fi
 }
 
-for selected_id in "${selected_ids[@]}"; do
-  configure_reviews_auto "$selected_id"
-done
+[[ -z $selected_id ]] || configure_reviews_auto "$selected_id"

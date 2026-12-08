@@ -12,7 +12,7 @@ import tempfile
 from typing import Optional
 import unittest
 
-from _helpers import REPO_ROOT
+from _helpers import REPO_ROOT, write_executable
 
 
 class ProductLinkTests(unittest.TestCase):
@@ -424,9 +424,10 @@ class ProductLinkTests(unittest.TestCase):
     def test_link_failure_reports_error_and_same_command_can_finish(self) -> None:
         bin_dir = self.base / "fail-bin"
         bin_dir.mkdir()
-        ln = bin_dir / "ln"
-        ln.write_text("#!/bin/sh\n[ \"${FAIL_LINK:-}\" != 1 ] || exit 41\nexec /bin/ln \"$@\"\n", encoding="utf-8")
-        ln.chmod(0o755)
+        write_executable(
+            bin_dir / "ln",
+            "#!/bin/sh\n[ \"${FAIL_LINK:-}\" != 1 ] || exit 41\nexec /bin/ln \"$@\"\n",
+        )
         path = str(bin_dir) + os.pathsep + os.environ["PATH"]
 
         failed = self.run_linker("--claude", overrides={"PATH": path, "FAIL_LINK": "1"})
@@ -799,12 +800,12 @@ class ProductLinkTests(unittest.TestCase):
 
         fake_bin = self.base / "fake-cli"
         fake_bin.mkdir()
-        (fake_bin / "claude").write_text("#!/bin/sh\n[ \"$1\" = auth ] && [ \"$2\" = status ]\n", encoding="utf-8")
-        (fake_bin / "claude").chmod(0o755)
-        (fake_bin / "codex").write_text("#!/bin/sh\n[ \"$1\" = login ] && [ \"$2\" = status ]\n", encoding="utf-8")
-        (fake_bin / "codex").chmod(0o755)
-        (fake_bin / "agy").write_text("#!/bin/sh\nif [ \"$1\" = models ]; then printf 'gemini-4-carbon-high\\ngemini-4-hydrogen-high\\ngemini-4-neon-high\\n'; exit 0; fi\nexit 1\n", encoding="utf-8")
-        (fake_bin / "agy").chmod(0o755)
+        write_executable(fake_bin / "claude", "#!/bin/sh\n[ \"$1\" = auth ] && [ \"$2\" = status ]\n")
+        write_executable(fake_bin / "codex", "#!/bin/sh\n[ \"$1\" = login ] && [ \"$2\" = status ]\n")
+        write_executable(
+            fake_bin / "agy",
+            "#!/bin/sh\nif [ \"$1\" = models ]; then printf 'gemini-4-carbon-high\\ngemini-4-hydrogen-high\\ngemini-4-neon-high\\n'; exit 0; fi\nexit 1\n",
+        )
         path_override = {
             "PATH": str(fake_bin) + os.pathsep + os.environ.get("PATH", ""),
             "AGENT_SKILLS_PYTHON": sys.executable,
@@ -829,8 +830,10 @@ class ProductLinkTests(unittest.TestCase):
         codex_cfg = self.home / ".config/agent-skills/reviews/codex.json"
         codex_cfg.parent.mkdir(parents=True, exist_ok=True)
         codex_cfg.write_text(json.dumps({"version": 1, "plan": ["astra", "fable"], "diff": ["astra", "carbon"]}), encoding="utf-8")
-        (fake_bin / "agy").write_text("#!/bin/sh\nif [ \"$1\" = models ]; then echo other-model; exit 0; fi\nexit 1\n", encoding="utf-8")
-        (fake_bin / "agy").chmod(0o755)
+        write_executable(
+            fake_bin / "agy",
+            "#!/bin/sh\nif [ \"$1\" = models ]; then echo other-model; exit 0; fi\nexit 1\n",
+        )
         res_codex = self.run_linker("--codex", overrides=path_override)
         self.assertEqual(res_codex.returncode, 0, res_codex.stderr)
         self.assertEqual(

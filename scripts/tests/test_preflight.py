@@ -2,6 +2,8 @@
 from __future__ import annotations
 
 import ast
+from contextlib import redirect_stderr, redirect_stdout
+import io
 import json
 import os
 from pathlib import Path
@@ -13,8 +15,6 @@ import sys
 import tempfile
 import threading
 import unittest
-from contextlib import redirect_stderr, redirect_stdout
-import io
 from unittest import mock
 
 from _helpers import REPO_ROOT as ROOT, init_git_repo, load_script_module, write_executable
@@ -974,6 +974,40 @@ class PreflightTests(unittest.TestCase):
         )
         output = self.check("claude-code")
         self.assertIn("| ✅ | Codex のログイン | Logged in using ChatGPT |", output)
+        self.assertIn("- sol (codex, ", output)
+        self.assertIn(": ログイン済み", output)
+        self.assertEqual(len(codex_login_count.read_text(encoding="utf-8").splitlines()), 1)
+
+    def test_check_claude_resolves_codex_from_local_bin(self) -> None:
+        self._sync_source_preflight_scripts("claude-code")
+        config_path = self.home / ".config/agent-skills/reviews/claude-code.json"
+        config_path.parent.mkdir(parents=True, exist_ok=True)
+        config_path.write_text(
+            json.dumps({"version": 1, "plan": ["opus", "sol"], "changes": ["opus", "sol"]}),
+            encoding="utf-8",
+        )
+        local_bin = self.home / ".local/bin"
+        local_bin.mkdir(parents=True, exist_ok=True)
+        codex_login_count = self.base / "codex-local-login-count.txt"
+        write_executable(
+            local_bin / "codex",
+            f"#!/bin/sh\n"
+            f"if [ \"$1\" = \"--version\" ]; then echo 'codex 0.2.0'; exit 0; fi\n"
+            f"if [ \"$1\" = \"login\" ] && [ \"$2\" = \"status\" ]; then\n"
+            f"  printf '1\\n' >> {shlex.quote(str(codex_login_count))}\n"
+            f"  echo 'Logged in from local bin'\n"
+            f"  exit 0\n"
+            f"fi\n"
+            f"exit 1\n",
+        )
+        # PATH 上の fake_bin から codex を除き、~/.local/bin のみを resolve_cli 経由で解決できることを確認する
+        (self.fake_bin / "codex").unlink()
+        output = self.check(
+            "claude-code",
+            {"PATH": f"{self.fake_bin}:/usr/bin:/bin", "AGENT_SKILLS_PYTHON": sys.executable},
+        )
+        self.assertIn("| ✅ | `codex` | codex 0.2.0 |", output)
+        self.assertIn("| ✅ | Codex のログイン | Logged in from local bin |", output)
         self.assertIn("- sol (codex, ", output)
         self.assertIn(": ログイン済み", output)
         self.assertEqual(len(codex_login_count.read_text(encoding="utf-8").splitlines()), 1)
