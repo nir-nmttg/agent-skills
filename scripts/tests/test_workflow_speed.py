@@ -1109,7 +1109,10 @@ class WorkflowSpeedTests(unittest.TestCase):
         run_cmd("git", "-C", other_repo, "config", "--local", "filter.lfs.clean", "cat", check=True)
         run_cmd("git", "-C", other_repo, "config", "--local", "filter.lfs.required", "true", check=True)
 
-        with patch.object(git_state, "git", wraps=git_state.git) as spy_git:
+        with patch.dict(
+            os.environ,
+            {"GIT_CONFIG_NOSYSTEM": "1", "GIT_CONFIG_GLOBAL": str(self.base / "empty.gitconfig")},
+        ), patch.object(git_state, "git", wraps=git_state.git) as spy_git:
             res1 = git_state.disable_filters(self.project)
             self.assertEqual(res1, [])
             res1.append("mutated")
