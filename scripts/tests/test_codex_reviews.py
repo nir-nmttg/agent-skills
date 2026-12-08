@@ -47,7 +47,7 @@ class AgyCatalog:
     def available_for(self, name, effort=None, *, root_model=None):
         return set(), ""
 
-def invoke(name, prompt, effort, run, available, catalog_error, product="antigravity", materials_dir=None, root_model=None, timeout=None):
+def invoke(name, prompt, effort, run, available, catalog_error, product="antigravity", materials_dir=None, root_model=None, timeout=None, allow_read=None):
     folder = Path(run) / name
     folder.mkdir(exist_ok=True)
     calls = list(folder.glob("invoke-*.json"))

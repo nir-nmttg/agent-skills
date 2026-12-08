@@ -288,11 +288,11 @@ class AntigravityReviews(unittest.TestCase):
                          {"src/app.py", "src/renamed.py", "src/AGENTS.md", "src/large.txt"})
         prompt = (run_dir / "prompt.md").read_text()
         self.assertIn("materials/project-instructions/src/AGENTS.md", prompt)
-        # 512 KB 超の通常テキストも materials/repo/ に含まれ、prompt.md 自体は軽量に保たれる
-        large_material = run_dir / "materials/repo/src/large.txt"
+        # 512 KB 超の通常テキストも materials/source/ に含まれ、prompt.md 自体は軽量に保たれる
+        large_material = run_dir / "materials/source/src/large.txt"
         self.assertTrue(large_material.is_file())
         self.assertGreater(large_material.stat().st_size, 512_000)
-        self.assertFalse((run_dir / "materials/source/src/large.txt").exists())
+        self.assertFalse((run_dir / "materials/repo").exists())
         self.assertLess(len(prompt.encode("utf-8")), 16_000)
         # prompt.md が 1 行の巨大 JSON 文字列ではなく複数行 Markdown で出力されること
         self.assertIn("<review-metadata>", prompt)
@@ -370,7 +370,8 @@ class AntigravityReviews(unittest.TestCase):
         self.assertNotIn("read_file(*)", agy_settings["permissions"]["deny"])
         self.assertIn("--tools", by_provider["claude"]["args"])
         self.assertEqual(by_provider["claude"]["args"][by_provider["claude"]["args"].index("--model") + 1], "claude-fable-5-2")
-        self.assertEqual(by_provider["claude"]["args"][by_provider["claude"]["args"].index("--tools") + 1], "Read,Grep,Glob")
+        # 全同梱（all_inlined=True）のため Claude CLI は --tools ""、全プロバイダ空 workspace で起動する
+        self.assertEqual(by_provider["claude"]["args"][by_provider["claude"]["args"].index("--tools") + 1], "")
         self.assertEqual(by_provider["claude"]["args"][by_provider["claude"]["args"].index("--effort") + 1], "max")
         self.assertNotIn("--bare", by_provider["claude"]["args"])
         self.assertIn('{"mcpServers":{}}', by_provider["claude"]["args"])
@@ -380,8 +381,25 @@ class AntigravityReviews(unittest.TestCase):
         self.assertIn("model_auto_compact_token_limit=900000", by_provider["codex"]["args"])
         self.assertTrue(any('model_reasoning_effort="max"' == entry for entry in by_provider["codex"]["args"]))
         for provider_name in ("agy", "claude", "codex"):
-            self.assertIn("materials/design.md", by_provider[provider_name]["workspace_files"])
-            self.assertIn("materials/reference/src/app.py", by_provider[provider_name]["workspace_files"])
+            self.assertEqual(by_provider[provider_name]["workspace_files"], [])
+        self.assertIn("一切のツール呼び出し", agy_content)
+
+        # 非インライン（all_inlined=False）時は Claude が Read,Grep,Glob で起動し、全3プロバイダに materials/ が複製される
+        noinline_dir = self.new_run("review-plan", "design-noinline", "--root-model", "gemini-4-carbon-high")
+        (noinline_dir / "requirements.md").write_text("R1: 非インライン確認\n", encoding="utf-8")
+        (noinline_dir / "design.md").write_text("非インラインの設計案。\n", encoding="utf-8")
+        run(sys.executable, "-I", "-S", "-B", self.runner, "prepare", noinline_dir,
+            "--cd", self.project, "--reference", "src/app.py", "--no-inline", cwd=self.project, env=self.env)
+        for old_cap in self.capture.glob("*.json"):
+            old_cap.unlink()
+        self.env.pop("FAKE_AGY_FAIL_FIRST", None)
+        run(sys.executable, "-I", "-S", "-B", self.runner, "run", noinline_dir,
+            "--effort", "high", cwd=self.project, env=self.env)
+        ni_by_provider = {entry["provider"]: entry for entry in self.fake_capture()}
+        self.assertEqual(ni_by_provider["claude"]["args"][ni_by_provider["claude"]["args"].index("--tools") + 1], "Read,Grep,Glob")
+        for provider_name in ("agy", "claude", "codex"):
+            self.assertIn("materials/design.md", ni_by_provider[provider_name]["workspace_files"])
+            self.assertIn("materials/reference/src/app.py", ni_by_provider[provider_name]["workspace_files"])
 
     def test_implementation_record_matches_candidate_and_never_falls_back(self):
         self.configure(changes=["neon", "opus", "sol"])
@@ -416,10 +434,10 @@ class AntigravityReviews(unittest.TestCase):
         self.assertEqual(sol["model"], "gpt-6.2-sol")
         self.assertEqual(info["candidate_tree"], tree)
         prompt = (run_dir / "prompt.md").read_text(encoding="utf-8")
-        self.assertIn("materials/repo-files.txt", prompt)
-        self.assertIn("value = 2", (run_dir / "materials/repo/src/app.py").read_text(encoding="utf-8"))
-        self.assertIn("print('new')", (run_dir / "materials/repo/src/new.py").read_text(encoding="utf-8"))
-        self.assertFalse((run_dir / "materials/source").exists())
+        self.assertNotIn("materials/repo-files.txt", prompt)
+        self.assertIn("value = 2", (run_dir / "materials/source/src/app.py").read_text(encoding="utf-8"))
+        self.assertIn("print('new')", (run_dir / "materials/source/src/new.py").read_text(encoding="utf-8"))
+        self.assertFalse((run_dir / "materials/repo").exists())
 
     def test_effort_alignment_clamps_carbon_and_uses_claude_cli_for_opus(self):
         self.configure(plan=["neon", "opus", "sol"], changes=["neon", "opus", "sol"])
@@ -521,8 +539,8 @@ class AntigravityReviews(unittest.TestCase):
         run(sys.executable, "-I", "-S", "-B", self.runner, "prepare", run_dir,
             "--cd", self.project, "--uncommitted", env=self.env)
         prompt = (run_dir / "prompt.md").read_text(encoding="utf-8")
-        self.assertTrue((run_dir / "materials/repo/src/app/users/[id]/page.tsx").is_file())
-        self.assertIn("src/app/users/[id]/page.tsx", (run_dir / "materials/repo-files.txt").read_text(encoding="utf-8"))
+        self.assertTrue((run_dir / "materials/source/src/app/users/[id]/page.tsx").is_file())
+        self.assertFalse((run_dir / "materials/repo").exists())
         self.assertIn("materials/project-instructions/src/app/users/[id]/AGENTS.md", prompt)
         self.assertIn("materials/staged-diff.patch", prompt)
         self.assertIn("Dynamic route rule.", (run_dir / "materials/project-instructions/src/app/users/[id]/AGENTS.md").read_text(encoding="utf-8"))
@@ -854,10 +872,12 @@ class AntigravityReviews(unittest.TestCase):
             ok, reason = providers.invoke_codex(str(stub), "gpt-6.2-astra", "high", "p", ws, att, allow_read=allow_read)
             self.assertEqual(ok, expect_ok, reason)
 
-        # agy: materials_dir=None 時は静的ヘッダ、step_update の permission check failed は failed
+        # agy: materials_dir=None 時は静的ヘッダ、materials_dir 指定時は通常ヘッダ
         static_payload = json.loads(providers.agy_request_payload("body", allow_read=False).decode("utf-8"))
         self.assertIn("一切のツール呼び出し", static_payload["message"]["content"])
-        read_payload = json.loads(providers.agy_request_payload("body", allow_read=True).decode("utf-8"))
+        static_all_inlined = json.loads(providers.agy_request_payload("body", allow_read=True, materials_dir=None).decode("utf-8"))
+        self.assertIn("一切のツール呼び出し", static_all_inlined["message"]["content"])
+        read_payload = json.loads(providers.agy_request_payload("body", allow_read=True, materials_dir=self.base / "materials").decode("utf-8"))
         self.assertIn("materials/", read_payload["message"]["content"])
 
         step_err_stub = self.base / "agy-step-perm-err"
@@ -1604,6 +1624,49 @@ class AntigravityReviews(unittest.TestCase):
         )
         exec_dir = Path(next(line.split("実行フォルダ: ", 1)[1] for line in exec_res.stdout.splitlines() if line.startswith("実行フォルダ: ")))
         self.assertEqual(json.loads((exec_dir / "run.json").read_text())["reviewers"], ["carbon", "fable"])
+
+    def test_plan_review_worktree_allowlist_protects_secrets_and_rejects_diff_options(self):
+        # 1. review-plan では --candidate-tree / --source-head も拒否される
+        plan_dir = self.new_run("review-plan", "plan-guard")
+        (plan_dir / "requirements.md").write_text("R1: 秘密保護\n", encoding="utf-8")
+        (plan_dir / "design.md").write_text("設計案\n", encoding="utf-8")
+        for flag, val in (("--candidate-tree", "deadbeef"), ("--source-head", self.head)):
+            bad = run(sys.executable, "-I", "-S", "-B", self.runner, "prepare", plan_dir,
+                      "--cd", self.project, flag, val, cwd=self.project, env=self.env, check=False)
+            self.assertEqual(bad.returncode, 2)
+            self.assertIn("差分範囲オプション", bad.stderr)
+
+        # 2. .gitignore 対象（.env / .claude/CLAUDE.md）・symlink・.git/config は repo_instructions から除外され、--reference でも拒否される
+        (self.project / ".gitignore").write_text(".env\n.claude/CLAUDE.md\n", encoding="utf-8")
+        (self.project / ".env").write_text("SECRET_ENV_TOKEN_999\n", encoding="utf-8")
+        (self.project / ".claude").mkdir(exist_ok=True)
+        (self.project / ".claude/CLAUDE.md").write_text("PERSONAL_SECRET_INSTRUCTION_888\n", encoding="utf-8")
+        outside = self.base / "outside-env.txt"
+        outside.write_text("OUTSIDE_SECRET_777\n", encoding="utf-8")
+        (self.project / "AGENTS.md").symlink_to(outside)
+        (self.project / "link-ref.txt").symlink_to(self.project / "README.md")
+        self.git("add", ".gitignore")
+        self.git("commit", "-qm", "add gitignore")
+
+        # 通常の prepare は成功し、ignored/symlink の指示ファイルは一切含まれない
+        run(sys.executable, "-I", "-S", "-B", self.runner, "prepare", plan_dir,
+            "--cd", self.project, "--reference", "README.md", cwd=self.project, env=self.env)
+        prompt_text = (plan_dir / "prompt.md").read_text(encoding="utf-8")
+        self.assertIn("設計と実装の前提", prompt_text)
+        for leaked in ("SECRET_ENV_TOKEN_999", "PERSONAL_SECRET_INSTRUCTION_888", "OUTSIDE_SECRET_777"):
+            self.assertNotIn(leaked, prompt_text)
+            for p in (plan_dir / "materials").rglob("*"):
+                if p.is_file():
+                    self.assertNotIn(leaked, p.read_text(encoding="utf-8", errors="ignore"))
+
+        # 禁止ファイルへの --reference はすべて拒否される
+        for forbidden_ref in (".env", ".claude/CLAUDE.md", "link-ref.txt", ".git/config"):
+            bad_ref_dir = self.new_run("review-plan", "bad-ref")
+            (bad_ref_dir / "requirements.md").write_text("R1: 確認\n", encoding="utf-8")
+            (bad_ref_dir / "design.md").write_text("設計\n", encoding="utf-8")
+            res = run(sys.executable, "-I", "-S", "-B", self.runner, "prepare", bad_ref_dir,
+                      "--cd", self.project, "--reference", forbidden_ref, cwd=self.project, env=self.env, check=False)
+            self.assertEqual(res.returncode, 2, f"expected reject for {forbidden_ref}")
 
 
 if __name__ == "__main__":

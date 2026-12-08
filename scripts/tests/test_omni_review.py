@@ -202,7 +202,7 @@ class OmniSetup(unittest.TestCase):
         run(sys.executable, "-I", "-S", "-B", str(review), "prepare", str(followup), "--cd", str(project))
         followup_prompt = (followup / "prompt.md").read_text()
         self.assertIn("# 実装・設計適合の修正確認", followup_prompt)
-        self.assertIn("修正後の内容", (followup / "materials/repo/sample.txt").read_text())
+        self.assertIn("修正後の内容", (followup / "materials/source/sample.txt").read_text())
         (followup / "root").mkdir(exist_ok=True)
         (followup / "root/answer.md").write_text("修正確認 OK\n", encoding="utf-8")
         run(sys.executable, "-I", "-S", "-B", str(review), "record", str(followup), "root",

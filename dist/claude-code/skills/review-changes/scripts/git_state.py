@@ -5,6 +5,7 @@ from functools import lru_cache
 import os
 from pathlib import Path
 import shutil
+import stat
 import subprocess
 import sys
 from tempfile import TemporaryDirectory
@@ -240,6 +241,93 @@ def tree_text(repo, tree, relative, *, max_bytes=512_000):
     return texts.get(relative)
 
 
+def _is_git_worktree(repo_resolved: Path) -> bool:
+    if os.path.lexists(repo_resolved / ".git"):
+        return True
+    try:
+        top = repository(repo_resolved)
+    except (OSError, subprocess.CalledProcessError):
+        return False
+    return repo_resolved.is_relative_to(top)
+
+
+def filter_worktree_readable_paths(repo: Path | str, rels: list[str] | tuple[str, ...], *, strict: bool = False) -> list[str]:
+    """作業ツリーから安全に読める相対パスのみを許可リストで選別する。
+
+    - .git 不含・全階層非 symlink・lstat 通常ファイル・resolve() 後相対パス完全一致を確認
+    - Git 作業ツリー内では `git --literal-pathspecs ls-files -z --cached --others --exclude-standard` の
+      完全一致に含まれるファイルのみ許可する（.gitignore 対象・サブモジュール内・.git 配下を除外）
+    """
+    if not rels:
+        return []
+    repo_resolved = Path(repo).resolve()
+    structural_ok: list[str] = []
+    for raw_rel in rels:
+        rel_path = Path(raw_rel)
+        if rel_path.is_absolute() or not rel_path.parts or ".." in rel_path.parts or ".git" in rel_path.parts:
+            if strict:
+                raise ValueError(f"読み取り許可外のパスです: {raw_rel}")
+            continue
+        current = repo_resolved
+        has_symlink = False
+        for part in rel_path.parts:
+            current = current / part
+            if current.is_symlink():
+                has_symlink = True
+                break
+        if has_symlink:
+            if strict:
+                raise ValueError(f"シンボリックリンク経由のファイルは読めません: {raw_rel}")
+            continue
+        try:
+            st = current.lstat()
+            if not stat.S_ISREG(st.st_mode):
+                if strict:
+                    raise ValueError(f"通常ファイルではありません: {raw_rel}")
+                continue
+            resolved = current.resolve(strict=True)
+        except OSError as error:
+            if strict:
+                raise ValueError(f"ファイルが見つかりません: {raw_rel}") from error
+            continue
+        if not resolved.is_relative_to(repo_resolved) or resolved.relative_to(repo_resolved).as_posix() != raw_rel:
+            if strict:
+                raise ValueError(f"checkout 外または別パスを指すファイルは読めません: {raw_rel}")
+            continue
+        structural_ok.append(raw_rel)
+
+    if not structural_ok:
+        return []
+
+    if _is_git_worktree(repo_resolved):
+        try:
+            raw = git(
+                repo_resolved,
+                "--literal-pathspecs",
+                "ls-files",
+                "-z",
+                "--cached",
+                "--others",
+                "--exclude-standard",
+                "--",
+                *structural_ok,
+            )
+        except (OSError, subprocess.CalledProcessError) as error:
+            if strict:
+                raise ValueError(f"Git 許可リストの確認に失敗しました: {error}") from error
+            return []
+        allowed_set = {os.fsdecode(item) for item in raw.split(b"\0") if item}
+        permitted: list[str] = []
+        for rel in structural_ok:
+            if rel in allowed_set:
+                permitted.append(rel)
+            elif strict:
+                raise ValueError(f"読み取り許可外のファイルです（.gitignore 対象または管理外/サブモジュール）: {rel}")
+        return permitted
+
+    return structural_ok
+
+
 def repo_instructions(repo, *, tree=None, paths=(), max_bytes=512_000):
     repo = Path(repo).resolve()
     names = set(INSTRUCTION_FILES)
@@ -251,17 +339,12 @@ def repo_instructions(repo, *, tree=None, paths=(), max_bytes=512_000):
         texts, _ = tree_texts(repo, tree, sorted_names, max_bytes=max_bytes)
         return {rel: texts[rel] for rel in sorted_names if rel in texts}
     collected = {}
-    for relative in sorted_names:
+    for relative in filter_worktree_readable_paths(repo, sorted_names, strict=False):
         candidate = repo / relative
-        if not candidate.is_file():
-            continue
         try:
-            resolved = candidate.resolve(strict=True)
+            data = candidate.read_bytes()
         except OSError:
             continue
-        if not resolved.is_relative_to(repo):
-            continue
-        data = resolved.read_bytes()
         if len(data) > max_bytes or b"\0" in data:
             continue
         try:

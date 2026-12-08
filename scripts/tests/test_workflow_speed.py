@@ -187,17 +187,13 @@ class WorkflowSpeedTests(unittest.TestCase):
         self.assertIn("src/app.py", diff_text)
         self.assertNotIn("dist/out.txt", diff_text)
         self.assertNotIn("package-lock.json", diff_text)
-        # materials/repo/ からも生成物・ロックファイルが除外され、repo-files.txt に反映される
-        self.assertTrue((run_dir / "materials/repo/src/app.py").is_file())
-        self.assertFalse((run_dir / "materials/repo/dist/out.txt").exists())
-        self.assertFalse((run_dir / "materials/repo/package-lock.json").exists())
-        self.assertFalse((run_dir / "materials/source").exists())
-        repo_listing = (run_dir / "materials/repo-files.txt").read_text(encoding="utf-8").splitlines()
-        self.assertIn("src/app.py", repo_listing)
-        self.assertNotIn("dist/out.txt", repo_listing)
-        self.assertNotIn("package-lock.json", repo_listing)
+        # materials/source/ にも生成物・ロックファイルが含まれず、materials/repo/ は生成されない
+        self.assertTrue((run_dir / "materials/source/src/app.py").is_file())
+        self.assertFalse((run_dir / "materials/source/dist/out.txt").exists())
+        self.assertFalse((run_dir / "materials/source/package-lock.json").exists())
+        self.assertFalse((run_dir / "materials/repo").exists())
 
-        # --path dist 明示指定時は自動除外されず dist のみが対象（src/app.py は漏れない、repo/dist も含まれる）
+        # --path dist 明示指定時は自動除外されず dist のみが対象（src/app.py は漏れない、source/dist も含まれる）
         res_path = self.review(
             "exec", "--product", "antigravity", "review-changes", "path-dist",
             "--requirements-file", str(req_file), "--uncommitted", "--path", "dist", "--prepare-only",
@@ -207,9 +203,9 @@ class WorkflowSpeedTests(unittest.TestCase):
         info_p = json.loads((rd_path / "run.json").read_text(encoding="utf-8"))
         self.assertEqual(info_p["candidate_files"], ["dist/out.txt"])
         self.assertNotIn("src/app.py", (rd_path / "materials/diff.patch").read_text(encoding="utf-8"))
-        self.assertTrue((rd_path / "materials/repo/dist/out.txt").is_file())
+        self.assertTrue((rd_path / "materials/source/dist/out.txt").is_file())
 
-        # --include-generated で全件含まれる（repo/ にも生成物・ロックファイルが含まれる）
+        # --include-generated で全件含まれる（source/ にも生成物・ロックファイルが含まれる）
         res_inc = self.review(
             "exec", "--product", "antigravity", "review-changes", "inc-gen",
             "--requirements-file", str(req_file), "--uncommitted", "--include-generated", "--prepare-only",
@@ -218,8 +214,8 @@ class WorkflowSpeedTests(unittest.TestCase):
         rd_inc = self._extract_run_dir(res_inc)
         info_inc = json.loads((rd_inc / "run.json").read_text(encoding="utf-8"))
         self.assertEqual(set(info_inc["candidate_files"]), {"src/app.py", "dist/out.txt", "package-lock.json"})
-        self.assertTrue((rd_inc / "materials/repo/dist/out.txt").is_file())
-        self.assertTrue((rd_inc / "materials/repo/package-lock.json").is_file())
+        self.assertTrue((rd_inc / "materials/source/dist/out.txt").is_file())
+        self.assertTrue((rd_inc / "materials/source/package-lock.json").is_file())
 
         # サブディレクトリ含む .gitattributes 変更時は属性による自動除外が無効化される（ロックファイルは引き続き除外）
         (self.project / "src/.gitattributes").write_text("*.py linguist-generated=true\n", encoding="utf-8")
@@ -232,8 +228,8 @@ class WorkflowSpeedTests(unittest.TestCase):
         info_attr = json.loads((rd_attr / "run.json").read_text(encoding="utf-8"))
         self.assertIn("dist/out.txt", info_attr["candidate_files"])
         self.assertIn("src/app.py", info_attr["candidate_files"])
-        self.assertTrue((rd_attr / "materials/repo/dist/out.txt").is_file())
-        self.assertFalse((rd_attr / "materials/repo/package-lock.json").exists())
+        self.assertTrue((rd_attr / "materials/source/dist/out.txt").is_file())
+        self.assertFalse((rd_attr / "materials/source/package-lock.json").exists())
         (self.project / "src/.gitattributes").unlink()
 
     def test_all_generated_fallback_and_staged_one_side_empty(self):
@@ -281,12 +277,12 @@ class WorkflowSpeedTests(unittest.TestCase):
         self.assertEqual(json.loads((rd_f2d / "run.json").read_text(encoding="utf-8"))["candidate_files"], ["item"])
         self.assertNotIn("item/generated.txt", (rd_f2d / "materials/diff.patch").read_text(encoding="utf-8"))
 
-    def test_inline_hybrid_repo_snapshot_and_commit_source_fallback(self):
+    def test_inline_hybrid_source_and_all_inlined_flag(self):
         (self.project / "src/app.py").write_text("x = 10\n", encoding="utf-8")
         req_file = self.base / "req.md"
         req_file.write_text("# 要件\nR1: inline 確認\n", encoding="utf-8")
 
-        # 小規模はインライン有効＋nonce タグあり、repo-files.txt はハッシュ登録されるがプロンプト本文にはインライン展開されない
+        # 小規模は全資料インライン有効（inline_mode=True, all_inlined=True）、materials/source/ に保存される
         res = self.review(
             "exec", "--product", "antigravity", "review-changes", "inline-small",
             "--requirements-file", str(req_file), "--uncommitted", "--prepare-only",
@@ -295,15 +291,17 @@ class WorkflowSpeedTests(unittest.TestCase):
         rd = self._extract_run_dir(res)
         info = json.loads((rd / "run.json").read_text(encoding="utf-8"))
         self.assertTrue(info["inline_mode"])
-        self.assertIn("repo-files.txt", info["materials"])
-        self.assertIn("src/app.py", info["repo_candidate_materials"])
+        self.assertTrue(info["all_inlined"])
+        self.assertIn("source/src/app.py", info["materials"])
+        self.assertNotIn("repo-files.txt", info["materials"])
         prompt_text = (rd / "prompt.md").read_text(encoding="utf-8")
         self.assertIn("<inlined-materials-", prompt_text)
+        self.assertIn("全資料が末尾の `<inlined-materials-", prompt_text)
         self.assertIn("x = 10", prompt_text)
-        self.assertNotIn('path="materials/repo-files.txt"', prompt_text)
+        self.assertFalse((rd / "materials/repo").exists())
 
-        # materials/repo/ 内の変更後ファイル改ざんが run 時に拒否される
-        (rd / "materials/repo/src/app.py").write_text("tampered\n", encoding="utf-8")
+        # materials/source/ 内の変更後ファイル改ざんが run 時に拒否される
+        (rd / "materials/source/src/app.py").write_text("tampered\n", encoding="utf-8")
         tampered = self.review("run", str(rd), "--effort", "high")
         self.assertEqual(tampered.returncode, 2)
         self.assertIn("資材が変更されています", tampered.stderr)
@@ -318,9 +316,10 @@ class WorkflowSpeedTests(unittest.TestCase):
         rd_no = self._extract_run_dir(res_no)
         info_no = json.loads((rd_no / "run.json").read_text(encoding="utf-8"))
         self.assertFalse(info_no["inline_mode"])
+        self.assertFalse(info_no["all_inlined"])
         self.assertNotIn("patches_count", info_no)
         self.assertFalse((rd_no / "materials/patches").exists())
-        self.assertIn("src/extra.py", (rd_no / "materials/repo-files.txt").read_text(encoding="utf-8"))
+        self.assertTrue((rd_no / "materials/source/src/extra.py").is_file())
 
         # ネイティブ担当（claude-code opus）では 42 KB 未満でも 760 行超の差分は非インラインへフォールバックし、
         # 必須テキスト入力（requirements.md）のみ部分インラインを維持する。必須入力自体が 760 行超の場合は非インラインになる。
@@ -378,7 +377,7 @@ class WorkflowSpeedTests(unittest.TestCase):
         self.assertTrue(by_path_nat["materials/requirements.md"])
         self.assertFalse(by_path_nat["materials/diff.patch"])
 
-        # --commit 指定時は repo スナップショットを省き、従来どおり materials/source/ を生成する（prepare --force で残留しない）
+        # --commit 指定時も materials/source/ を生成する
         self.git("add", "src/app.py")
         self.git("commit", "-qm", "update-app")
         res_commit = self.review(
@@ -388,21 +387,17 @@ class WorkflowSpeedTests(unittest.TestCase):
         self.assertEqual(res_commit.returncode, 0, res_commit.stderr)
         rd_c = self._extract_run_dir(res_commit)
         info_c = json.loads((rd_c / "run.json").read_text(encoding="utf-8"))
-        self.assertFalse(info_c["repo_snapshot"])
+        self.assertNotIn("repo_snapshot", info_c)
         self.assertNotIn("repo_candidate_materials", info_c)
         self.assertTrue((rd_c / "materials/source/src/app.py").is_file())
         self.assertFalse((rd_c / "materials/repo").exists())
-        self.assertFalse((rd_c / "materials/repo-files.txt").exists())
-        self.assertNotIn("materials/repo-files.txt", (rd_c / "prompt.md").read_text(encoding="utf-8"))
 
-        # prepare --force でスナップショット有り→--commit へ切り替えた際に repo_candidate_materials が残留しない
         res_force = self.review(
             "prepare", str(rd_no), "--cd", str(self.project), "--commit", "HEAD", "--force",
         )
         self.assertEqual(res_force.returncode, 0, res_force.stderr)
         info_f = json.loads((rd_no / "run.json").read_text(encoding="utf-8"))
-        self.assertFalse(info_f["repo_snapshot"])
-        self.assertNotIn("repo_candidate_materials", info_f)
+        self.assertNotIn("repo_snapshot", info_f)
         self.assertTrue((rd_no / "materials/source/src/app.py").is_file())
         self.assertFalse((rd_no / "materials/repo").exists())
 
@@ -532,7 +527,7 @@ class WorkflowSpeedTests(unittest.TestCase):
             self.assertEqual(status_nz, "nonzero")
             self.assertFalse(cache_file.exists())
 
-    def test_tree_texts_batch_and_clone_or_copy(self):
+    def test_tree_texts_batch(self):
         # literal-pathspecs ([id]), binary, deleted の識別
         bracket_dir = self.project / "src/[id]"
         bracket_dir.mkdir(parents=True)
@@ -546,15 +541,6 @@ class WorkflowSpeedTests(unittest.TestCase):
         )
         self.assertEqual(texts, {"src/[id]/page.tsx": "export default 1;\n"})
         self.assertEqual(existing, {"src/[id]/page.tsx", "src/bin.dat"})
-
-        # clone_or_copy 動作確認
-        src = self.base / "src.txt"
-        dst = self.base / "dst.txt"
-        src.write_text("hello cow\n", encoding="utf-8")
-        safe_env.clone_or_copy(src, dst, use_cow=True)
-        self.assertEqual(dst.read_text(encoding="utf-8"), "hello cow\n")
-        self.assertFalse(safe_env.clone_or_copy(src, self.base / "dst2.txt", use_cow=False))
-        self.assertEqual((self.base / "dst2.txt").read_text(encoding="utf-8"), "hello cow\n")
 
     def test_run_tests_runner_nonzero_on_missing_or_outside_module(self):
         res = run_cmd(sys.executable, "-B", ROOT / "scripts/run-tests.py", "nonexistent_test_module", check=False)
@@ -627,12 +613,12 @@ class WorkflowSpeedTests(unittest.TestCase):
         info = json.loads((rd / "run.json").read_text(encoding="utf-8"))
         self.assertTrue(info["inline_mode"])
         prompt_text = (rd / "prompt.md").read_text(encoding="utf-8")
-        # 必須資料と変更後ファイル（materials/repo/src/app.py）は同梱され、巨大な AGENTS.md と repo-files.txt は未同梱
+        # 必須資料と変更後ファイル（materials/source/src/app.py）は同梱され、巨大な AGENTS.md は未同梱
+        self.assertFalse(info["all_inlined"])
         self.assertIn('path="materials/requirements.md"', prompt_text)
         self.assertIn('path="materials/diff.patch"', prompt_text)
-        self.assertIn('path="materials/repo/src/app.py"', prompt_text)
+        self.assertIn('path="materials/source/src/app.py"', prompt_text)
         self.assertNotIn('path="materials/project-instructions/AGENTS.md"', prompt_text)
-        self.assertNotIn('path="materials/repo-files.txt"', prompt_text)
         self.assertIn("inlined: false", prompt_text)
         # <review-metadata> の materials 各要素に inlined フラグが付与されている
         meta_raw = prompt_text.split("<review-metadata>\n", 1)[1].split("\n</review-metadata>", 1)[0]
@@ -641,7 +627,6 @@ class WorkflowSpeedTests(unittest.TestCase):
         self.assertTrue(by_path["materials/requirements.md"])
         self.assertTrue(by_path["materials/diff.patch"])
         self.assertFalse(by_path["materials/project-instructions/AGENTS.md"])
-        self.assertFalse(by_path["materials/repo-files.txt"])
 
         # --commit（スナップショットなし）経路でも未同梱の AGENTS.md がある場合は inlined: false 案内と source/* 同梱が出る
         (self.project / "ref.txt").write_text("ref content\n", encoding="utf-8")
@@ -665,36 +650,34 @@ class WorkflowSpeedTests(unittest.TestCase):
         req_file.write_text("# 要件\nR1: agy 絶対パス案内確認\n", encoding="utf-8")
         stdin_capture = self.base / "agy-stdin.json"
 
-        # 1. repo スナップショットあり：materials と materials/repo の両絶対パスがヘッダーに入り、prompt.md は不変
+        # 1. 全同梱（all_inlined=True）時は静的ヘッダで起動し、materials/ パスは渡さない
         res = self.review(
-            "exec", "--product", "antigravity", "review-changes", "agy-abs-repo",
+            "exec", "--product", "antigravity", "review-changes", "agy-all-inlined",
             "--team", "neon", "--requirements-file", str(req_file), "--uncommitted", "--effort", "high",
             env_extra={"FAKE_AGY_STDIN_FILE": str(stdin_capture)},
         )
         self.assertEqual(res.returncode, 0, res.stderr)
         rd = self._extract_run_dir(res)
+        self.assertTrue(json.loads((rd / "run.json").read_text(encoding="utf-8"))["all_inlined"])
         prompt_text = (rd / "prompt.md").read_text(encoding="utf-8")
         self.assertNotIn("ルート絶対パス", prompt_text)
         payload = json.loads(stdin_capture.read_text(encoding="utf-8"))
         content = payload["message"]["content"]
-        self.assertIn("読み取り・検索ツール（read_file 等）には必ず以下の絶対パスを使うこと: /", content)
-        self.assertIn("/materials\n", content)
-        self.assertIn("変更後ファイル・周辺コードのルート絶対パス: /", content)
-        self.assertIn("/materials/repo\n", content)
+        self.assertIn("一切のツール呼び出し", content)
+        self.assertNotIn("読み取り・検索ツール（read_file 等）には必ず以下の絶対パスを使うこと:", content)
 
-        # 2. --commit（repo スナップショットなし）：materials のみ記載され materials/repo 行は出ない
-        self.git("add", "src/app.py")
-        self.git("commit", "-qm", "commit-for-agy-path")
-        stdin_commit = self.base / "agy-stdin-commit.json"
-        res_commit = self.review(
-            "exec", "--product", "antigravity", "review-changes", "agy-abs-commit",
-            "--team", "neon", "--requirements-file", str(req_file), "--commit", "HEAD", "--effort", "high",
-            env_extra={"FAKE_AGY_STDIN_FILE": str(stdin_commit)},
+        # 2. 非インライン（--no-inline, all_inlined=False）時は materials 絶対パスがヘッダーに入り、materials/repo 行は出ない
+        stdin_noinline = self.base / "agy-stdin-noinline.json"
+        res_noinline = self.review(
+            "exec", "--product", "antigravity", "review-changes", "agy-abs-noinline",
+            "--team", "neon", "--requirements-file", str(req_file), "--uncommitted", "--no-inline", "--effort", "high",
+            env_extra={"FAKE_AGY_STDIN_FILE": str(stdin_noinline)},
         )
-        self.assertEqual(res_commit.returncode, 0, res_commit.stderr)
-        content_commit = json.loads(stdin_commit.read_text(encoding="utf-8"))["message"]["content"]
-        self.assertIn("読み取り・検索ツール（read_file 等）には必ず以下の絶対パスを使うこと: /", content_commit)
-        self.assertNotIn("変更後ファイル・周辺コードのルート絶対パス:", content_commit)
+        self.assertEqual(res_noinline.returncode, 0, res_noinline.stderr)
+        content_noinline = json.loads(stdin_noinline.read_text(encoding="utf-8"))["message"]["content"]
+        self.assertIn("読み取り・検索ツール（read_file 等）には必ず以下の絶対パスを使うこと: /", content_noinline)
+        self.assertIn("/materials\n", content_noinline)
+        self.assertNotIn("変更後ファイル・周辺コードのルート絶対パス:", content_noinline)
 
         # 3. check_prompt_limit は絶対パス長マージンを含めて上限判定し、reserve_path_margin=False で旧基準も維持する
         review_providers = load_script_module("review_providers", ROOT / "scripts/review_providers.py")
@@ -974,8 +957,7 @@ class WorkflowSpeedTests(unittest.TestCase):
         self.assertIn("astra: pending", out)
         self.assertTrue(out.rstrip().endswith(f"結果: {status_p}"))
 
-    def test_repo_note_and_inlined_candidate_files_metadata(self):
-        expected_note = "未同梱ファイルは推測で開かず、必ず `materials/repo-files.txt` で実在パスを確認してから必要な行範囲だけ読んでください。"
+    def test_partial_inline_and_inlined_candidate_files_metadata(self):
         # 850 行の既存ファイルを先にコミットしておき、差分は小さく保ったまま変更後コード全体だけネイティブ行数上限（760行）を超過させる
         (self.project / "src/oversized.py").write_text("".join(f"v_{i} = {i}\n" for i in range(850)), encoding="utf-8")
         self.git("add", "src/oversized.py")
@@ -986,36 +968,37 @@ class WorkflowSpeedTests(unittest.TestCase):
             encoding="utf-8",
         )
         req_file = self.base / "req-meta.md"
-        req_file.write_text("# 要件\nR1: repo_note と inlined_candidate_files 確認\n", encoding="utf-8")
+        req_file.write_text("# 要件\nR1: partial inline と inlined_candidate_files 確認\n", encoding="utf-8")
 
         def extract_meta(prompt_text: str) -> dict:
             raw = prompt_text.split("<review-metadata>\n", 1)[1].split("\n</review-metadata>", 1)[0]
             return json.loads(raw)
 
-        # 1. スナップショットあり＋一部変更後ファイルのみインライン採用（claude-code ネイティブありで 760 行超ファイルだけスキップ）
+        # 1. 一部変更後ファイルのみインライン採用（claude-code ネイティブありで 760 行超ファイルだけスキップ）
         res_partial = self.review(
             "exec", "--product", "claude-code", "review-changes", "meta-partial",
             "--requirements-file", str(req_file), "--uncommitted", "--prepare-only",
         )
         self.assertEqual(res_partial.returncode, 0, res_partial.stderr)
         rd_p = self._extract_run_dir(res_partial)
+        self.assertFalse(json.loads((rd_p / "run.json").read_text(encoding="utf-8"))["all_inlined"])
         prompt_p = (rd_p / "prompt.md").read_text(encoding="utf-8")
-        self.assertIn(expected_note, prompt_p)
+        self.assertNotIn("materials/repo-files.txt", prompt_p)
         meta_p = extract_meta(prompt_p)
         self.assertTrue(meta_p.get("inlined"))
         self.assertEqual(meta_p["inlined_candidate_files"], ["src/small.py"])
         self.assertIn("src/oversized.py", meta_p["candidate_files"])
-        self.assertIn('path="materials/repo/src/small.py"', prompt_p)
-        self.assertNotIn('path="materials/repo/src/oversized.py"', prompt_p)
+        self.assertIn('path="materials/source/src/small.py"', prompt_p)
+        self.assertNotIn('path="materials/source/src/oversized.py"', prompt_p)
 
-        # 2. --no-inline 時はスナップショットありでも inlined_candidate_files が空リスト
+        # 2. --no-inline 時は inlined_candidate_files が空リスト
         res_no = self.review(
             "exec", "--product", "antigravity", "review-changes", "meta-noinline",
             "--requirements-file", str(req_file), "--uncommitted", "--no-inline", "--prepare-only",
         )
         self.assertEqual(res_no.returncode, 0, res_no.stderr)
         prompt_no = (self._extract_run_dir(res_no) / "prompt.md").read_text(encoding="utf-8")
-        self.assertIn(expected_note, prompt_no)
+        self.assertNotIn("materials/repo-files.txt", prompt_no)
         self.assertEqual(extract_meta(prompt_no)["inlined_candidate_files"], [])
 
         # 3. --commit（スナップショットなし）時は repo_note 追加文が含まれず、source/ 同梱の変更後ファイルが inlined_candidate_files に含まれる
@@ -1027,7 +1010,7 @@ class WorkflowSpeedTests(unittest.TestCase):
         )
         self.assertEqual(res_commit.returncode, 0, res_commit.stderr)
         prompt_c = (self._extract_run_dir(res_commit) / "prompt.md").read_text(encoding="utf-8")
-        self.assertNotIn(expected_note, prompt_c)
+        self.assertNotIn("materials/repo-files.txt", prompt_c)
         self.assertIn('path="materials/source/src/small.py"', prompt_c)
         self.assertEqual(extract_meta(prompt_c)["inlined_candidate_files"], ["src/small.py"])
 
@@ -1234,13 +1217,12 @@ class WorkflowSpeedTests(unittest.TestCase):
                 {"path": "materials/fix-diff.patch", "bytes": len(huge_patch), "sha256": "c"},
             ],
         }
-        prompt_fu, inline_fu = review_mod._plan_prompt(
+        prompt_fu, inline_fu, all_inlined_fu = review_mod._plan_prompt(
             product="antigravity",
             kind="review-changes",
             roster=["neon"],
             is_followup=True,
             no_inline=False,
-            repo_snapshotted=False,
             diff_summary_for_prompt="",
             base_metadata=base_metadata,
             regular_inline_entries=[
@@ -1250,6 +1232,7 @@ class WorkflowSpeedTests(unittest.TestCase):
             ],
         )
         self.assertTrue(inline_fu)
+        self.assertFalse(all_inlined_fu)
         fu_meta = json.loads(prompt_fu.split("<review-metadata>\n", 1)[1].split("\n</review-metadata>", 1)[0])
         by_fu = {entry["path"]: entry["inlined"] for entry in fu_meta["materials"]}
         self.assertTrue(by_fu["materials/requirements.md"])
