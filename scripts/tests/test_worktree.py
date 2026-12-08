@@ -1,6 +1,7 @@
 """委任用 worktree.py の準備・差分確認・反映・片づけ・復旧契約を確認するテスト。"""
 from __future__ import annotations
 
+import os
 from pathlib import Path
 import shutil
 import subprocess
@@ -378,6 +379,89 @@ class WorktreeTests(unittest.TestCase):
             # --stat は diff 専用（apply / cleanup では拒否される）
             self.assertEqual(run(sys.executable, "-I", "-S", "-B", wt, "apply", "--stat", wt_run, cwd=repo, check=False).returncode, 2)
             self.assertEqual(run(sys.executable, "-I", "-S", "-B", wt, "cleanup", "--stat", wt_run, cwd=repo, check=False).returncode, 2)
+
+    def test_claude_prepare_verifies_guard_and_agent_identity(self):
+        with TemporaryDirectory(prefix="worktree-claude-guard-") as temp:
+            root = Path(temp)
+            repo = init_git_repo(root / "project")
+            (repo / "app.py").write_text("x = 1\n", encoding="utf-8")
+            run("git", "add", "app.py", cwd=repo)
+            run("git", "commit", "-qm", "seed", cwd=repo)
+
+            wt = self._setup_worktree_script(root)
+            skills = wt.parents[1]
+            agent_src = skills / "dist/claude-code/agents/haiku-implementer.md"
+            guard_src = skills / "dist/claude-code/skills/delegate-implementation/scripts/guard.sh"
+            agent_src.parent.mkdir(parents=True, exist_ok=True)
+            guard_src.parent.mkdir(parents=True, exist_ok=True)
+            agent_src.write_text("---\nname: haiku-implementer\n---\n", encoding="utf-8")
+            guard_src.write_text("#!/usr/bin/env bash\nexit 0\n", encoding="utf-8")
+
+            claude_cfg = root / "claude-cfg"
+            (claude_cfg / "agents").mkdir(parents=True)
+            (claude_cfg / "skills").mkdir(parents=True)
+            env = {**os.environ, "CLAUDE_CONFIG_DIR": str(claude_cfg)}
+
+            # 1. guard.sh の導入リンクが無い場合は拒否される
+            no_guard_link = run(sys.executable, "-I", "-S", "-B", wt, "prepare", "--product", "claude-code", "--cd", repo, cwd=repo, env=env, check=False)
+            self.assertEqual(no_guard_link.returncode, 2)
+            self.assertIn("guard.sh", no_guard_link.stderr)
+
+            # guard.sh を含むスキルディレクトリをリンクする
+            (claude_cfg / "skills/delegate-implementation").symlink_to(
+                skills / "dist/claude-code/skills/delegate-implementation"
+            )
+
+            # 2. haiku-implementer.md 未リンク時は拒否される
+            missing = run(sys.executable, "-I", "-S", "-B", wt, "prepare", "--product", "claude-code", "--cd", repo, cwd=repo, env=env, check=False)
+            self.assertEqual(missing.returncode, 2)
+            self.assertIn("haiku-implementer.md", missing.stderr)
+
+            # 3. 管理外の同名実ファイルがある場合は拒否される
+            installed = claude_cfg / "agents/haiku-implementer.md"
+            installed.write_text("unmanaged agent\n", encoding="utf-8")
+            unmanaged = run(sys.executable, "-I", "-S", "-B", wt, "prepare", "--product", "claude-code", "--cd", repo, cwd=repo, env=env, check=False)
+            self.assertEqual(unmanaged.returncode, 2)
+            self.assertIn("一致していません", unmanaged.stderr)
+
+            # 4. 別 checkout の実ファイルを指すリンクは拒否される
+            other_agent = root / "other-checkout-agent.md"
+            other_agent.write_text("---\nname: haiku-implementer\n---\n", encoding="utf-8")
+            installed.unlink()
+            installed.symlink_to(other_agent)
+            other_link = run(sys.executable, "-I", "-S", "-B", wt, "prepare", "--product", "claude-code", "--cd", repo, cwd=repo, env=env, check=False)
+            self.assertEqual(other_link.returncode, 2)
+            self.assertIn("一致していません", other_link.stderr)
+
+            # 5. 配布元への正しいリンクなら通過する
+            installed.unlink()
+            installed.symlink_to(agent_src)
+            ok = run(sys.executable, "-I", "-S", "-B", wt, "prepare", "--product", "claude-code", "--cd", repo, cwd=repo, env=env)
+            wt_run = Path(ok.stdout.strip())
+            self.assertTrue((wt_run / "worktree").is_dir())
+            run(sys.executable, "-I", "-S", "-B", wt, "cleanup", "--discard", wt_run, cwd=repo, env=env)
+
+            # 6. プロジェクト側に管理外の同名エージェントがある場合は拒否される
+            proj_agent = repo / ".claude/agents/haiku-implementer.md"
+            proj_agent.parent.mkdir(parents=True, exist_ok=True)
+            proj_agent.write_text("project override\n", encoding="utf-8")
+            proj_override = run(sys.executable, "-I", "-S", "-B", wt, "prepare", "--product", "claude-code", "--cd", repo, cwd=repo, env=env, check=False)
+            self.assertEqual(proj_override.returncode, 2)
+            self.assertIn("プロジェクト側", proj_override.stderr)
+            proj_agent.unlink()
+
+            # 7. 配布元の guard.sh が欠損している場合は拒否される
+            guard_src.unlink()
+            no_guard = run(sys.executable, "-I", "-S", "-B", wt, "prepare", "--product", "claude-code", "--cd", repo, cwd=repo, env=env, check=False)
+            self.assertEqual(no_guard.returncode, 2)
+            self.assertIn("guard.sh", no_guard.stderr)
+
+            # 8. 配布元の haiku-implementer.md が欠損している場合はフェイルオープンせず拒否される
+            guard_src.write_text("#!/usr/bin/env bash\nexit 0\n", encoding="utf-8")
+            agent_src.unlink()
+            no_agent_src = run(sys.executable, "-I", "-S", "-B", wt, "prepare", "--product", "claude-code", "--cd", repo, cwd=repo, env=env, check=False)
+            self.assertEqual(no_agent_src.returncode, 2)
+            self.assertIn("配布元の haiku-implementer.md", no_agent_src.stderr)
 
 
 if __name__ == "__main__":

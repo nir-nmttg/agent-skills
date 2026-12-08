@@ -206,7 +206,7 @@ dist_preflight_script() {
     required=(check_skills.py safe_env.py dist_catalog.py agy_client.py review_config.py review_providers.py)
   else
     entry="check.sh"
-    required=(check.sh repo-root.sh dist-common.sh check_skills.py safe_env.py dist_catalog.py agy_client.py review_config.py omni_review.py review_providers.py)
+    required=(check.sh check_skills.py safe_env.py dist_catalog.py agy_client.py review_config.py omni_review.py review_providers.py)
   fi
   if (dist_find_target_id "$root/dist/targets.tsv" "$id" 2>/dev/null && [[ ${DIST_RULES_MODE:-} == marker ]]); then
     required+=(configure-rules.py)

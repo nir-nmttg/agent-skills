@@ -8,29 +8,29 @@ description: "複数の選択肢や前提判断を含む設計案・実装計画
 レビューを明示的に頼まれたとき、または実装方法・データ・移行などの選択を含む案を提示・実装する前に使う。一通りの方針しかない変更や、ユーザーがレビュー不要とした場合は自動では起動しない。
 
 1. 指定された設計書か会話中の最新案を対象にし、要件、利用前提（内部限定か公開か等）、今回やらないこと（非スコープ）、決定済みの事項を `requirements.md` にそろえる。案がなければ対象を確認する。探索で確認した実在する変更予定・根拠ファイルがある場合は、既存の `--reference` で渡して各担当の重複探索を抑える。
-2. 独立したレビュアーに同じ固定入力を渡し、判断の理由と前提を確かめてもらう。担当は `configure-reviews` の設計用設定に従い、全担当に Root の推論レベルを渡す。ユーザーから Fable の指定があったセッションのみ、`--fable` で保存済み設計用担当の `opus` を `fable` に置き換えて実行する（`opus` が含まれない設定では `fable` を末尾に追加し、設定ファイルは変更しない。担当一覧全体を明示上書きする場合は `--team` を使い、`opus` と `fable` は同時指定しない）。
-3. 要件ごとの意見が食い違う場合は、該当箇所と根拠を照らして判断する。採否は [レビュー指摘の採否](references/review-judgment.md)、再レビューは [再レビューの要否と範囲](references/review-followup.md) に従う。
+2. 独立したレビュアーに同じ固定入力を渡し、判断の理由と前提を確かめてもらう。担当は `configure-reviews` の設計用設定（通常は `Opus`・`Sol`・`Neon`）に従い、全担当に Root の推論レベルと `--root-model <Rootのモデル名>` を渡す。現在の Root が上位モデル（`Fable`・`Astra`・`Carbon`）のときは、保存済みの設計用担当の各社を自動で上位モデル（`fable`・`astra`・`carbon`）に切り替えて実行する（未設定の他社は追加しない。担当一覧全体を単発で上書きする場合は `--team` を使い、同社の通常・上位モデルは同時指定しない）。
+3. 要件ごとの意見が食い違う場合は、該当箇所と根拠を照らして判断する。採否は [レビュー指摘の採否](references/review-judgment.md)、再レビューは [再レビューの要否と範囲](references/review-followup.md) に従う（複数参照ファイルを読む場合は同一ターンで並列読取する）。
 4. 計画を作成中なら採用した指摘を案に反映する。レビューだけの依頼では原文を保ち、指摘と変更案を返す。
 
 ## Codex での実行
 
-未設定時の担当は Astra。`$configure-reviews` で設計用担当を保存していればその組み合わせを使う。Fable 指定セッションでは `--fable` を付け、その回だけ担当一覧全体を上書きする場合は `--team`（複数可）を渡す。
+未設定時の担当は Sol。`$configure-reviews` で設計用担当を保存していればその組み合わせを使う。`--root-model <Rootのモデル名>` を渡すと、現在の Root が上位モデル（Astra 等）のときに保存済み各社担当が自動で上位モデル（Astra・Fable・Carbon）に切り替わる。その回だけ担当一覧全体を上書きする場合は `--team`（複数可）を渡す。
 
 短い要件や設計案は `--requirements '<要件>'`・`--design '<設計案>'` で直接渡して一時ファイル作成を省き、長文や複数入力（片方のみ長文との併用を含む）はサンドボックス内の対象 checkout 外の一時ファイル（`/tmp` 等）へ用意して `--requirements-file <要件ファイル>`・`--design-file <設計ファイル>` を使うと、`exec --prepare-only` で実行フォルダ作成と入力固定を 1 コマンドで行える（段階的に行う場合は `new-run`・`prepare` を使う）。
 
 ```bash
-agent-skills review exec review-plan <slug> --requirements '<要件>' --design '<設計案>' [--fable | --team <担当>] [--cd <dir>] [--reference <参照ファイル>] --prepare-only
-agent-skills review exec review-plan <slug> --requirements-file <要件ファイル> --design-file <設計ファイル> [--fable | --team <担当>] [--cd <dir>] [--reference <参照ファイル>] --prepare-only
+agent-skills review exec review-plan <slug> --requirements '<要件>' --design '<設計案>' --root-model <Rootのモデル名> [--team <担当>] [--cd <dir>] [--reference <参照ファイル>] --prepare-only
+agent-skills review exec review-plan <slug> --requirements-file <要件ファイル> --design-file <設計ファイル> --root-model <Rootのモデル名> [--team <担当>] [--cd <dir>] [--reference <参照ファイル>] --prepare-only
 ```
 
 段階実行の場合は、`new-run` が出力した実行フォルダの `requirements.md` に要件と制約、`design.md` に設計案・根拠・未確認の前提を書いてから `prepare` を実行する。
 
 ```bash
-agent-skills review new-run review-plan <slug> [--fable | --team <担当>]
+agent-skills review new-run review-plan <slug> --root-model <Rootのモデル名> [--team <担当>]
 agent-skills review prepare <実行フォルダ> [--cd <dir>] [--reference <参照ファイル>]
 ```
 
-コマンド出力または `run.json` で共有範囲と担当を確認し、[起動・記録と再レビュー](references/review-workflow.md)・[担当と経路](references/reviewers.md) に沿って自社担当（サブエージェント）と外部 CLI 担当を同じターンで並列起動する（一部担当の失敗時は `exec` を再実行せず同じ `<実行フォルダ>` に `run` を使う。ただし旧 run に未完了の `fable` があり現セッションで指定がなければ再開せず `new-run` でやり直す）。
+コマンド出力または `run.json` で共有範囲と担当を確認し、[起動・記録と再レビュー](references/review-workflow.md)・[担当と経路](references/reviewers.md) に沿って自社担当（サブエージェント）と外部 CLI 担当を同じターンで並列起動する（一部担当の失敗時は `exec` を再実行せず同じ `<実行フォルダ>` に `run` を使う）。
 
 ```bash
 agent-skills review run <実行フォルダ> [--only <担当>] [--effort <level>]

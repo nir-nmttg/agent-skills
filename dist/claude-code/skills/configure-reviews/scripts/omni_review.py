@@ -82,7 +82,7 @@ def auto_configure(product: str) -> dict:
                 file=sys.stderr,
             )
 
-    save(product, selected["plan"], selected["architecture"], selected["changes"])
+    save(product, selected["plan"], selected["changes"])
     return read_config(product)
 
 
@@ -192,10 +192,9 @@ def main() -> None:
             command.add_argument("--effort", help="現在の Root の推論レベル")
             command.add_argument("--root-model", help="現在の Root モデル名（Antigravity で指定。省略時は 4 段階の Gemini 既定扱い）")
         if action == "save":
-            command.add_argument("--team", nargs="+", help=argparse.SUPPRESS)
-            command.add_argument("--plan", nargs="+", help="設計用の担当を指定する（--architecture・--changes と併用）")
-            command.add_argument("--architecture", nargs="+", help="設計適合用の担当を指定する（--plan・--changes と併用）")
-            command.add_argument("--changes", nargs="+", help="実装用の担当を指定する（--plan・--architecture と併用）")
+            command.add_argument("--team", nargs="+", help="設計用・実装用に同じ担当を一括指定する（--plan / --changes と排他）")
+            command.add_argument("--plan", nargs="+", help="設計用の担当を指定する（--changes と併用）")
+            command.add_argument("--changes", nargs="+", help="実装用の担当を指定する（--plan と併用）")
     args = parser.parse_args()
     product = resolve_product(args.product)
 
@@ -206,17 +205,14 @@ def main() -> None:
         reset(product)
     elif args.action == "save":
         if args.team:
-            if args.plan or args.architecture or args.changes:
-                raise ValueError("--team は --plan / --architecture / --changes と同時に指定できません")
-            raise ValueError(
-                "設計用・設計適合用・実装用で担当が異なるため --team では一括指定できません。"
-                "--plan <設計担当...> --architecture <設計適合担当...> --changes <実装担当...> で分けて指定してください"
-            )
-        elif args.plan and args.architecture and args.changes:
-            plan, architecture, changes = args.plan, args.architecture, args.changes
+            if args.plan or args.changes:
+                raise ValueError("--team は --plan / --changes と同時に指定できません")
+            plan, changes = args.team, args.team
+        elif args.plan and args.changes:
+            plan, changes = args.plan, args.changes
         else:
-            raise ValueError("--plan・--architecture・--changes のすべてを指定してください")
-        save(product, plan, architecture, changes)
+            raise ValueError("--team、または --plan と --changes の両方を指定してください")
+        save(product, plan, changes)
     elif args.action == "auto":
         print(json.dumps(auto_configure(product), ensure_ascii=False))
         return

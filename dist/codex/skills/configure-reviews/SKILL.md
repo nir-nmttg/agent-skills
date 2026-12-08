@@ -1,11 +1,11 @@
 ---
 name: configure-reviews
-description: "ログイン済み CLI の自動設定や応答確認をもとに、設計・設計適合・実装用のレビュー担当を製品ごとに保存・変更・単体復帰する。"
+description: "ログイン済み CLI の自動設定や応答確認をもとに、設計・実装用のレビュー担当を製品ごとに保存・変更・単体復帰する。"
 ---
 
 # レビュー担当を設定する
 
-起動元の製品に、設計用・設計適合用・実装用の担当を保存する。設定は別のリポジトリや新しいチャットにも適用される。導入・更新時（`link-skills.sh`）にはログイン済みの外部 CLI を自動検出して上書き設定される。なお、`fable` は別セッションへの設定残りを防ぐため恒常設定には保存できず、ユーザーから指定があったセッションの `review-plan` でのみ単発使用する。
+起動元の製品に、設計用・実装用の担当（通常モデルの `Opus`・`Sol`・`Neon` から選択）を保存する。設定は別のリポジトリや新しいチャットにも適用される。導入・更新時（`link-skills.sh`）にはログイン済みの外部 CLI を自動検出して上書き設定される。なお、上位モデル（`fable`・`astra`・`carbon`）は恒常設定には保存できず、Root が上位モデルのセッションで `review-plan` を実行するときに各社の通常担当から自動切替される。
 
 - **現在の組み合わせの確認**は `show` の結果を伝える。
 - **ログイン済み CLI に合わせた自動設定・再検出**は `auto` を実行する（`claude auth status`・`codex login status`・`agy models` で高速に確認し、実推論による応答確認は行わない。自製品の既定担当は常に含まれ、判定不能な外部担当は既存設定が有効なら維持して注記する）。
@@ -17,8 +17,8 @@ description: "ログイン済み CLI の自動設定や応答確認をもとに�
     - **未導入・非対応の担当**（`unavailable`：CLI 未導入またはモデル非対応）
     - **実行エラーの担当**（`failed`：理由を添える）
   - ログインは強制せず、エージェントからログインコマンドを自動実行しない。ユーザーがログインして追加したい場合は、ユーザーにログインを完了してもらってから接続確認コマンドまたは `auto` を再実行する。
-  - 手動選択で新しく加える担当は応答を確認できた候補から選び、設計用・設計適合用・実装用を各 1 人以上にする。保存済みの担当が一時的に応答しない場合は、維持する選択肢も示す。
-  - 選択が決まったら `save` で 3 区分すべてを保存する（用途ごとに担当が異なるため `--plan`・`--architecture`・`--changes` を併用して指定する。次回の `link-skills.sh` / `update-skills.sh` 実行時にはログイン済み CLI に合わせて上書き更新される旨を添える）。設定を読み込めない場合は、診断に沿って `auto`・`save` による再設定または `reset` を案内する。
+  - 手動選択で新しく加える担当は応答を確認できた候補から選び、設計用・実装用を各 1 人以上にする。保存済みの担当が一時的に応答しない場合は、維持する選択肢も示す。
+  - 選択が決まったら `save` で保存する（両区分共通なら `--team <担当...>`、分ける場合は `--plan <設計担当...> --changes <実装担当...>`。次回の `link-skills.sh` / `update-skills.sh` 実行時にはログイン済み CLI に合わせて上書き更新される旨を添える）。設定を読み込めない場合は、診断に沿って `auto`・`save` による再設定または `reset` を案内する。
 
 ## Codex での実行
 
@@ -28,12 +28,13 @@ description: "ログイン済み CLI の自動設定や応答確認をもとに�
 agent-skills configure-reviews show
 agent-skills configure-reviews auto
 agent-skills configure-reviews probe
-agent-skills configure-reviews save --plan <設計担当名...> --architecture <設計適合担当名...> --changes <実装担当名...>
+agent-skills configure-reviews save --team <担当名...>
+agent-skills configure-reviews save --plan <設計担当名...> --changes <実装担当名...>
 agent-skills configure-reviews reset
 ```
 
 接続確認の推論レベルは Root から自動取得する。別途現在の値が分かる場合は `--effort <level>` を指定できる。
 
-`needs_agent` の担当は Codex のサブエージェントで確認する（複数いる場合は同一ターンで並列起動する）。対象担当に応じて `astra-reviewer` または `sol-reviewer` を指定し、`reasoning_effort` は Root に合わせる。入力はこのスキルの `assets/probe.md` の絶対パスだけとし、そのファイルだけを読んで回答するよう伝える。`OMNI_REVIEW_OK` と応答した担当を利用可能とする。
+`needs_agent` の担当は Codex のサブエージェントで確認する。`sol-reviewer` を指定し、`reasoning_effort` は Root に合わせる。入力はこのスキルの `assets/probe.md` の絶対パスだけとし、そのファイルだけを読んで回答するよう伝える。`OMNI_REVIEW_OK` と応答した担当を利用可能とする。
 
 以下はネットワーク・認証・ホーム配下の設定・Git 一時領域へのアクセスが必要なため、サンドボックス外（ホスト）で実行する: `agent-skills configure-reviews`

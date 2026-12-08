@@ -1,6 +1,6 @@
 description = "要件・担当範囲・確認方法が決まった実装や文書編集を、auto モードで Haiku 5.5 に任せる。独立した変更は worktree ごとに並行して進める。"
 argument-hint = "[--cd <リポジトリ>] <実装してほしいこと>"
-allowed-tools = "Bash(bash *delegate-implementation/scripts/guard.sh --self-check), Bash(python3 -I -S -B *delegate-implementation/scripts/worktree.py*), Read, Grep, Glob, Write(//**/artifacts/delegate-implementation/claude-code/**), Edit(//**/artifacts/delegate-implementation/claude-code/**)"
+allowed-tools = "Bash(python3 -I -S -B *delegate-implementation/scripts/worktree.py*), Read, Grep, Glob, Write(//**/artifacts/delegate-implementation/claude-code/**), Edit(//**/artifacts/delegate-implementation/claude-code/**)"
 shared_scripts = ["safe_env.py", "git_state.py", "worktree.py", "repo-root.sh"]
 host_commands = ["scripts/worktree.py"]
 agents = ["haiku-implementer.md"]

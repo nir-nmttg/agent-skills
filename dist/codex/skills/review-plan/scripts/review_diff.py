@@ -306,11 +306,6 @@ def build_diff_summary_text(
     return "\n".join(lines)
 
 
-def has_gitattributes_diff(repo: Path, before: str, after: str) -> bool:
-    """2 つのツリー・コミット間に全階層の .gitattributes の変更が含まれるか返す。"""
-    return _contains_gitattributes(_diff_name_only(repo, before, after, []))
-
-
 def matches_path_selection(relative: str, selected: list[str]) -> bool:
     for raw in selected:
         norm = raw.rstrip("/")

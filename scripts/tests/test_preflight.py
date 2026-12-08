@@ -239,8 +239,6 @@ class PreflightTests(unittest.TestCase):
         self.assertIn("| checker.md | ✅ 配布先へリンク済み |", output)
         self.assertIn("採用元・呼び出し区分が一致", output)
         self.assertIn("実行権限・実行環境・本体 workflow の動作は未確認", output)
-        self.assertIn("carbon (agy, gemini-4-carbon): モデル一覧に掲載（対応: low/medium/high）", output)
-        self.assertIn("hydrogen (agy, gemini-4-hydrogen): モデル一覧に掲載（対応: low/medium/high/xhigh）", output)
         self.assertIn("neon (agy, gemini-4-neon): モデル一覧に掲載（対応: low/medium/high/xhigh）", output)
         self.assertNotIn("diagnostic on stderr", output)
         self.assertIn('{"disableSlashCommands":false}', self.agy_args_capture.read_text(encoding="utf-8"))
@@ -261,28 +259,22 @@ class PreflightTests(unittest.TestCase):
             with self.subTest(product=product):
                 (config_dir / f"{product}.json").write_text(json.dumps({
                     "version": 1,
-                    "plan": ["carbon", "opus", "astra"],
-                    "architecture": ["hydrogen", "sonnet", "sol"],
+                    "plan": ["neon", "opus", "sol"],
                     "changes": ["neon", "opus", "sol"],
                 }))
                 output = self.check(product)
                 lowered = output.lower()
-                for name in ("carbon", "hydrogen", "neon", "opus", "sonnet", "astra", "sol"):
+                for name in ("neon", "opus", "sol"):
                     self.assertIn(name, lowered)
                 self.assertNotIn("fable", lowered)
-                self.assertIn("対応: low/medium/high", output)
                 self.assertIn("対応: low/medium/high/xhigh", output)
                 if product == "claude-code":
                     self.assertIn("opus (agent, claude-opus-5-5): Claude Code の Agent 一覧で opus-reviewer を確認", output)
-                    self.assertIn("sonnet (agent, claude-sonnet-5-5): Claude Code の Agent 一覧で sonnet-reviewer を確認", output)
                 elif product == "antigravity":
                     self.assertIn("opus (claude, claude-opus-5-5): ログイン済み", output)
-                    self.assertIn("sonnet (claude, claude-sonnet-5-5): ログイン済み", output)
                 elif product == "codex":
-                    self.assertIn("astra (agent, gpt-6.2-astra): Codex のサブエージェント一覧で astra-reviewer を確認", output)
                     self.assertIn("sol (agent, gpt-6.2-sol): Codex のサブエージェント一覧で sol-reviewer を確認", output)
                     self.assertIn("opus (claude, claude-opus-5-5): ログイン済み", output)
-                    self.assertIn("sonnet (claude, claude-sonnet-5-5): ログイン済み", output)
 
     def test_antigravity_skills_query_is_skipped_before_cli_1514(self) -> None:
         output = self.check("antigravity", {"AGY_VERSION": "1.5.13"})
@@ -328,7 +320,7 @@ class PreflightTests(unittest.TestCase):
                 self.assertEqual(self.update_capture.read_text(encoding="utf-8").strip(), f"--{alias}")
 
     def test_claude_preflight_classifies_review_skills_without_matching_review_config(self) -> None:
-        extra = ("review-plan", "review-changes", "review-architecture", "refactor-codebase", "configure-reviews")
+        extra = ("review-plan", "review-changes", "refactor-codebase", "configure-reviews")
         skills_base = self._skills_destination("claude-code")
         manifest = self.repo / "dist/claude-code/files.txt"
         rows = manifest.read_text(encoding="utf-8").splitlines()
@@ -343,7 +335,7 @@ class PreflightTests(unittest.TestCase):
         config_path = self.home / ".config/agent-skills/reviews/claude-code.json"
         config_path.parent.mkdir(parents=True, exist_ok=True)
         config_path.write_text(
-            json.dumps({"version": 1, "plan": ["carbon"], "architecture": ["hydrogen"], "changes": ["neon"]}),
+            json.dumps({"version": 1, "plan": ["neon"], "changes": ["neon"]}),
             encoding="utf-8",
         )
 
@@ -352,32 +344,30 @@ class PreflightTests(unittest.TestCase):
         cond_line = next(line for line in output.splitlines() if line.startswith("- 条件付き:"))
         self.assertIn("configure-reviews", ready_line)
         self.assertNotIn("configure-reviews", cond_line)
-        for name in ("review-plan", "review-changes", "review-architecture", "refactor-codebase"):
+        for name in ("review-plan", "review-changes", "refactor-codebase"):
             self.assertIn(name, cond_line)
 
-        # architecture のみに sol（Codex CLI 未ログイン）を選んだ場合は review-architecture / refactor-codebase のみ codex-login 不足になる
+        # plan のみに sol（Codex CLI 未ログイン）を選んだ場合は review-plan / refactor-codebase のみ codex-login 不足になる
         config_path.write_text(
-            json.dumps({"version": 1, "plan": ["opus"], "architecture": ["sonnet", "sol"], "changes": ["opus"]}),
+            json.dumps({"version": 1, "plan": ["opus", "sol"], "changes": ["opus"]}),
             encoding="utf-8",
         )
-        arch_sol_output = self.check("claude-code")
-        arch_sol_ready = next(line for line in arch_sol_output.splitlines() if line.startswith("- 確認した前提を満たす:"))
-        arch_sol_blocked = next(line for line in arch_sol_output.splitlines() if line.startswith("- 不足あり:"))
-        self.assertIn("review-plan", arch_sol_ready)
-        self.assertIn("review-changes", arch_sol_ready)
-        for name in ("review-architecture", "refactor-codebase"):
-            self.assertIn(f"{name}（codex-login）", arch_sol_blocked)
+        plan_sol_output = self.check("claude-code")
+        plan_sol_ready = next(line for line in plan_sol_output.splitlines() if line.startswith("- 確認した前提を満たす:"))
+        plan_sol_blocked = next(line for line in plan_sol_output.splitlines() if line.startswith("- 不足あり:"))
+        self.assertIn("review-changes", plan_sol_ready)
+        for name in ("review-plan", "refactor-codebase"):
+            self.assertIn(f"{name}（codex-login）", plan_sol_blocked)
 
         # changes のみに sol（Codex CLI 未ログイン）を選んだ場合は review-changes / refactor-codebase が codex-login 不足になる
         config_path.write_text(
-            json.dumps({"version": 1, "plan": ["opus"], "architecture": ["sonnet"], "changes": ["opus", "sol"]}),
+            json.dumps({"version": 1, "plan": ["opus"], "changes": ["opus", "sol"]}),
             encoding="utf-8",
         )
         sol_output = self.check("claude-code")
         sol_ready = next(line for line in sol_output.splitlines() if line.startswith("- 確認した前提を満たす:"))
         sol_blocked = next(line for line in sol_output.splitlines() if line.startswith("- 不足あり:"))
         self.assertIn("review-plan", sol_ready)
-        self.assertIn("review-architecture", sol_ready)
         for name in ("review-changes", "refactor-codebase"):
             self.assertIn(f"{name}（codex-login）", sol_blocked)
 
@@ -387,7 +377,7 @@ class PreflightTests(unittest.TestCase):
         broken_blocked = next(line for line in broken_output.splitlines() if line.startswith("- 不足あり:"))
         self.assertIn("configure-reviews", broken_ready)
         self.assertNotIn("configure-reviews", broken_blocked)
-        for name in ("review-plan", "review-changes", "review-architecture", "refactor-codebase"):
+        for name in ("review-plan", "review-changes", "refactor-codebase"):
             self.assertIn(f"{name}（review-settings）", broken_blocked)
 
     def test_macos_apple_xcrun_git_shim_emits_warning_across_all_products(self) -> None:
@@ -757,8 +747,7 @@ class PreflightTests(unittest.TestCase):
         (config_dir / "antigravity.json").write_text(
             json.dumps({
                 "version": 1,
-                "plan": ["astra", "opus", "carbon"],
-                "architecture": ["sol", "sonnet", "hydrogen"],
+                "plan": ["sol", "opus", "neon"],
                 "changes": ["sol", "opus", "neon"],
             }),
             encoding="utf-8",
@@ -777,7 +766,7 @@ class PreflightTests(unittest.TestCase):
 
         def fake_agy_avail(command, reviewers, batch, product, force_refresh=False):
             barrier_all.wait()
-            return {"gemini-4-carbon-high", "gemini-4-hydrogen-high", "gemini-4-neon-high"}, "", False
+            return {"gemini-4-neon-high"}, "", False
 
         buf = io.StringIO()
         with mock.patch.dict(os.environ, {"XDG_CONFIG_HOME": str(self.home / ".config")}, clear=False):
@@ -795,15 +784,10 @@ class PreflightTests(unittest.TestCase):
             lines,
             [
                 "**現在のレビュー担当**",
-                "設計: astra・opus・carbon",
-                "設計適合: sol・sonnet・hydrogen",
+                "設計: sol・opus・neon",
                 "実装: sol・opus・neon",
-                "- astra (codex, gpt-6.2-astra): 未ログインまたは確認できません",
-                "- opus (claude, claude-opus-5-5): ログイン済み",
-                "- carbon (agy, gemini-4-carbon): モデル一覧に掲載（対応: high）",
                 "- sol (codex, gpt-6.2-sol): 未ログインまたは確認できません",
-                "- sonnet (claude, claude-sonnet-5-5): ログイン済み",
-                "- hydrogen (agy, gemini-4-hydrogen): モデル一覧に掲載（対応: high）",
+                "- opus (claude, claude-opus-5-5): ログイン済み",
                 "- neon (agy, gemini-4-neon): モデル一覧に掲載（対応: high）",
                 "実際の応答は configure-reviews で確認できます。",
             ],
@@ -825,12 +809,12 @@ class PreflightTests(unittest.TestCase):
             ):
                 mod.print_review_diagnostics(
                     "antigravity",
-                    agy_models_result=("ok", b"gemini-4-carbon-low\ngemini-4-hydrogen-medium\ngemini-4-neon-xhigh\n", ""),
+                    agy_models_result=("ok", b"gemini-4-neon-xhigh\n", ""),
                 )
         reviewer_lines = [line for line in buf_with_models.getvalue().splitlines() if line.startswith("- ")]
         self.assertEqual(
             [line.split(" ", 2)[1] for line in reviewer_lines],
-            ["astra", "opus", "carbon", "sol", "sonnet", "hydrogen", "neon"],
+            ["sol", "opus", "neon"],
         )
 
     def test_check_antigravity_parallelizes_models_and_skills_preserving_order_and_version_guard(self) -> None:
@@ -897,7 +881,7 @@ class PreflightTests(unittest.TestCase):
 
     def test_claude_check_sh_reduces_python_launches_and_preserves_contracts(self) -> None:
         self._sync_source_preflight_scripts("claude-code")
-        extra = ("review-plan", "review-changes", "review-architecture", "refactor-codebase", "configure-reviews")
+        extra = ("review-plan", "review-changes", "refactor-codebase", "configure-reviews")
         skills_base = self._skills_destination("claude-code")
         manifest = self.repo / "dist/claude-code/files.txt"
         rows = manifest.read_text(encoding="utf-8").splitlines()
@@ -912,7 +896,7 @@ class PreflightTests(unittest.TestCase):
         config_path = self.home / ".config/agent-skills/reviews/claude-code.json"
         config_path.parent.mkdir(parents=True, exist_ok=True)
         config_path.write_text(
-            json.dumps({"version": 1, "plan": ["opus"], "architecture": ["sonnet", "sol"], "changes": ["opus"]}),
+            json.dumps({"version": 1, "plan": ["opus", "sol"], "changes": ["opus"]}),
             encoding="utf-8",
         )
 
@@ -928,12 +912,11 @@ class PreflightTests(unittest.TestCase):
         output = self.check("claude-code", {"PATH": counted_path})
         self.assertEqual(len(py_count_file.read_text(encoding="utf-8").splitlines()), 2)
         self.assertIn("| ✅ | `python3` | Python 3.", output)
-        arch_sol_ready = next(line for line in output.splitlines() if line.startswith("- 確認した前提を満たす:"))
-        arch_sol_blocked = next(line for line in output.splitlines() if line.startswith("- 不足あり:"))
-        self.assertIn("review-plan", arch_sol_ready)
-        self.assertIn("review-changes", arch_sol_ready)
-        self.assertIn("review-architecture（codex-login）", arch_sol_blocked)
-        self.assertIn("refactor-codebase（codex-login）", arch_sol_blocked)
+        plan_sol_ready = next(line for line in output.splitlines() if line.startswith("- 確認した前提を満たす:"))
+        plan_sol_blocked = next(line for line in output.splitlines() if line.startswith("- 不足あり:"))
+        self.assertIn("review-changes", plan_sol_ready)
+        self.assertIn("review-plan（codex-login）", plan_sol_blocked)
+        self.assertIn("refactor-codebase（codex-login）", plan_sol_blocked)
 
         # 設定ファイル破損時も python3 は 2 回起動のままで review-settings 不足を検出する
         py_count_file.unlink()
@@ -945,35 +928,35 @@ class PreflightTests(unittest.TestCase):
         self.assertIn("review-plan（review-settings）", broken_blocked)
         self.assertIn("review-changes（review-settings）", broken_blocked)
 
-        # Python 3.9 未満相当（チェック失敗）では python3 不足を報告する
-        old_py_bin = self.base / "old-py-bin"
-        old_py_bin.mkdir()
-        old_py_count = self.base / "old-py-count.txt"
+        # AGENT_SKILLS_PYTHON のコマンド名指定が PATH の python3 より優先される
+        alt_py_bin = self.base / "alt-py-bin"
+        alt_py_bin.mkdir()
+        alt_marker = self.base / "alt-py-used.txt"
         write_executable(
-            old_py_bin / "python3",
-            f"#!/bin/sh\nprintf '1\\n' >> {shlex.quote(str(old_py_count))}\necho '0|Python 3.8.19|||'\n",
+            alt_py_bin / "custom-py3",
+            f"#!/bin/sh\nprintf 'used\\n' >> {shlex.quote(str(alt_marker))}\nexec {shlex.quote(sys.executable)} \"$@\"\n",
         )
-        old_path = os.pathsep.join([str(old_py_bin), str(self.fake_bin), os.environ.get("PATH", "")])
-        old_output = self.check("claude-code", {"PATH": old_path})
-        self.assertEqual(len(old_py_count.read_text(encoding="utf-8").splitlines()), 2)
-        self.assertIn("| ❌ | `python3` | 3.9 以降が必要です |", old_output)
-        self.assertIn("review-plan（python3", old_output)
+        alt_path = os.pathsep.join([str(alt_py_bin), str(py_wrap_bin), str(self.fake_bin), os.environ.get("PATH", "")])
+        py_count_file.unlink(missing_ok=True)
+        alt_out = self.check("claude-code", {"PATH": alt_path, "AGENT_SKILLS_PYTHON": "custom-py3"})
+        self.assertIn("| ✅ | `python3` | Python 3.", alt_out)
+        self.assertTrue(alt_marker.is_file())
+        self.assertFalse(py_count_file.exists())
 
-        # review_config.py 欠損時もフォールバックのバージョン確認は 1 回のみ実行される
-        (self.repo / "dist/claude-code/skills/check-skills/scripts/review_config.py").unlink()
-        kept_rows = [
-            row
-            for row in manifest.read_text(encoding="utf-8").splitlines()
-            if row and row != "skills/check-skills/scripts/review_config.py"
-        ]
-        manifest.write_text("\n".join(kept_rows) + "\n", encoding="utf-8")
-        subprocess.run(["git", "add", "-A"], cwd=self.repo, check=True)
-        subprocess.run(["git", "commit", "-qm", "drop review_config.py for fallback check"], cwd=self.repo, check=True)
-        py_count_file.unlink()
-        fallback_output = self.check("claude-code", {"PATH": counted_path})
-        self.assertEqual(len(py_count_file.read_text(encoding="utf-8").splitlines()), 2)
-        self.assertIn("| ✅ | `python3` | Python 3.", fallback_output)
-        self.assertIn("| ❌ | クロスレビュー担当の設定 |", fallback_output)
+        # check_skills.py が symlink の場合は実行せずエラーメッセージを出して exit 0 する
+        check_py = self.repo / "dist/claude-code/skills/check-skills/scripts/check_skills.py"
+        orig_py = check_py.read_text(encoding="utf-8")
+        external_py = self.base / "external-check.py"
+        external_py.write_text("print('SHOULD_NOT_RUN')\n", encoding="utf-8")
+        check_py.unlink()
+        check_py.symlink_to(external_py)
+        try:
+            sym_output = self.check("claude-code", {"PATH": counted_path})
+            self.assertNotIn("SHOULD_NOT_RUN", sym_output)
+            self.assertIn("通常ファイルとして見つかりません", sym_output)
+        finally:
+            check_py.unlink()
+            check_py.write_text(orig_py, encoding="utf-8")
 
 
 if __name__ == "__main__":

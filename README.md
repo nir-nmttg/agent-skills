@@ -14,9 +14,9 @@ Claude Code・Codex・Antigravity に、役割分担と品質ゲートを組み�
 flowchart TD
     accTitle: agent-skills 導入後の開発フロー（複数モデル並列レビュー構成）
     accDescr {
-        調査・設計では、広い探索を委任して Root が計画を作成し、review-plan で Opus・Astra・Carbon が同じ入力を並列レビューして Root が突合・判断する。
+        調査・設計では、広い探索を委任して Root が計画を作成し、review-plan で Opus・Sol・Neon（Root が上位モデルのときは Fable・Astra・Carbon）が同じ入力を並列レビューして Root が突合・判断する。
         実装・検証では、条件に合う編集とテストを各製品のサブエージェントへ委任する。
-        品質ゲートでは、構造変更があれば review-architecture で Sonnet・Sol・Hydrogen が並列レビューして Root が突合・判断し、Web UI 変更があれば verify-web-ui を通し、完了報告・コミット前に review-changes で Opus・Sol・Neon が並列レビューして Root が突合・判断する。
+        品質ゲートでは、Web UI 変更があれば verify-web-ui を通し、完了報告・コミット前に review-changes で Opus・Sol・Neon が不具合・回帰と設計整合を 1 回で並列レビューして Root が突合・判断する。
         すべて通過したら依頼に応じてコミット・PR を作成し、report-in-japanese で完了報告する。
     }
 
@@ -25,10 +25,10 @@ flowchart TD
     subgraph Phase1["① 調査・設計"]
         Explore["広い探索を委任: delegate-exploration（該当時）"]
         Plan["Root が設計・計画を作成"]
-        subgraph PlanReview["設計レビュー: review-plan（計画提示・実装前 / 並列実行）"]
-            PR1["Opus（Claude）"]
-            PR2["Astra（GPT）"]
-            PR3["Carbon（Gemini）"]
+        subgraph PlanReview["設計レビュー: review-plan（通常は主力モデル並列 / Root が上位モデル時は Fable・Astra・Carbon）"]
+            PR1["Opus / Fable（Claude）"]
+            PR2["Sol / Astra（GPT）"]
+            PR3["Neon / Carbon（Gemini）"]
         end
         PlanJudge{"Root が指摘を突合・判断"}
         Explore --> Plan
@@ -48,23 +48,13 @@ flowchart TD
     end
 
     subgraph Phase3["③ 品質ゲート（該当するものをすべて実行）"]
-        subgraph ArchReview["設計適合レビュー: review-architecture（構造変更 / 並列実行）"]
-            AR1["Sonnet（Claude）"]
-            AR2["Sol（GPT）"]
-            AR3["Hydrogen（Gemini）"]
-        end
-        ArchJudge{"Root が指摘を突合・判断"}
         GateUI{"画面確認: verify-web-ui（Web UI 変更）"}
-        subgraph ChangesReview["実装レビュー: review-changes（意味が変わる差分 / 並列実行）"]
+        subgraph ChangesReview["実装・設計適合レビュー: review-changes（意味・構造が変わる差分 / 並列実行）"]
             CR1["Opus（Claude）"]
             CR2["Sol（GPT）"]
             CR3["Neon（Gemini）"]
         end
         ChangesJudge{"Root が指摘を突合・判断"}
-        AR1 --> ArchJudge
-        AR2 --> ArchJudge
-        AR3 --> ArchJudge
-        ArchJudge -- "OK" --> GateUI
         GateUI -- "OK / 該当なし" --> CR1
         GateUI -- "OK / 該当なし" --> CR2
         GateUI -- "OK / 該当なし" --> CR3
@@ -79,11 +69,7 @@ flowchart TD
     Start --> Explore
     Plan -- "該当なし" --> Impl
     PlanJudge -- "OK" --> Impl
-    Verify -- "構造変更なし" --> GateUI
-    Verify --> AR1
-    Verify --> AR2
-    Verify --> AR3
-    ArchJudge -- "修正" --> Impl
+    Verify --> GateUI
     GateUI -- "修正" --> Impl
     GateUI -- "実装レビュー不要" --> Commit
     ChangesJudge -- "修正" --> Impl
@@ -92,29 +78,29 @@ flowchart TD
 ```
 
 図の 3 モデル並列レビューはログイン済み CLI が揃った環境の構成例（外部 CLI 未ログイン時は各製品の既定 1 体で完結、修正箇所の再確認は Root 同モデルのサブエージェント 1 体）。\
-設計レビューでユーザーから Fable の指定があったセッションのみ、単発指定で Opus を Fable に置き換えて使える（Opus がない構成では追加、設定ファイルには保存しない）。\
+設計レビューでは、Root が上位モデル（Fable・Astra・Carbon）のセッションのときのみ各社担当が自動で上位モデルへ切り替わる（設定ファイルには保存しない）。\
 パッシブスキルは明示的な省略指示や非対話ワーカー実行時には自動発動しない（詳しい条件は [パッシブスキル](#パッシブスキル) を参照）。
 
 | 役割 | Claude Code | Codex | Antigravity |
 | --- | --- | --- | --- |
 | 設計・判断・進行（Root） | セッション選択モデル | セッション選択モデル | セッション選択モデル |
 | 探索・編集・確認の委任 | Haiku（`max`） | Luna（`max`） | カスタムサブエージェント（探索・確認 `flash` / 実装 `pro`） |
-| 設計レビュー（既定） | Opus | Astra | Carbon |
-| 設計適合レビュー（既定） | Sonnet | Sol | Hydrogen |
-| 実装レビュー（既定） | Opus | Sol | Neon |
+| 設計レビュー（既定） | Opus | Sol | Neon |
+| 設計レビュー（Root が上位モデル時） | Fable | Astra | Carbon |
+| 実装・設計適合レビュー（既定） | Opus | Sol | Neon |
 
 | レビュー方針 | 構成 | 設定・変更 |
 | --- | --- | --- |
 | **複数モデル並列（自動・推奨）** | ログイン済み外部 CLI（Claude・Codex・`agy`）を並列起動して同じ入力を独立レビュー | 導入・更新時に `${XDG_CONFIG_HOME:-~/.config}/agent-skills/reviews/<製品>.json` へ自動保存。手動調整・再検出・単体復帰は `configure-reviews` |
-| **自製品完結** | 上の表のとおり設計用・設計適合用・実装用それぞれの既定 1 体のみで完結 | 外部 CLI 未ログイン時の既定。単体へ戻す場合は `configure-reviews` の `reset` |
+| **自製品完結** | 上の表のとおり設計用・実装用それぞれの既定 1 体のみで完結 | 外部 CLI 未ログイン時の既定。単体へ戻す場合は `configure-reviews` の `reset` |
 
 <details>
 <summary>推論レベルとタイムアウトの決まり方</summary>
 
-レビューの推論レベルは、Root の系統と推論レベルを共通の内部ティア（`T1`〜`T6`）へ変換したうえで [scripts/review_providers.py](scripts/review_providers.py) の対応表から各担当ごとに決める（対応表の上限を超える場合は上限へ丸め、Carbon・Neon・Hydrogen は `agy models` 欠損時に利用可能な既知モデルがあれば上位優先で代替する）。\
+レビューの推論レベルは、Root の系統と推論レベルを共通の内部ティア（`T1`〜`T6`）へ変換したうえで [scripts/review_providers.py](scripts/review_providers.py) の対応表から各担当ごとに決める（対応表の上限を超える場合は上限へ丸め、Carbon・Neon は `agy models` 欠損時に利用可能な既知モデルがあれば上位優先で代替する）。\
 外部 CLI のタイムアウトは内部ティアごとに一律とする（Carbon Root / Neon Root 列の `—` はセッションで選択できる推論レベルとして該当ティアへの入力がないことを表し、Neon Root 列は Carbon 以外の Gemini および Antigravity でのモデル未指定時にも適用する）。
 
-| 内部ティア | Codex・Claude Root | Carbon Root / Neon Root | Carbon / Neon・Hydrogen Review | Fable・Opus・Sonnet Review | Astra・Sol Review | 外部 CLI タイムアウト |
+| 内部ティア | Codex・Claude Root | Carbon Root / Neon Root | Carbon / Neon Review | Fable・Opus Review | Astra・Sol Review | 外部 CLI タイムアウト |
 | :---: | :---: | :---: | :---: | :---: | :---: | :---: |
 | `T1` | `low` | `low` / `low` | `low` / `low` | `low` | `low` | 5 分 |
 | `T2` | `medium` | — / — | `medium` / `medium` | `medium` | `medium` | 10 分 |
@@ -171,9 +157,9 @@ bash scripts/update-skills.sh --claude   # または --codex / --antigravity
 
 | 前提 | 使う場面 |
 | --- | --- |
-| Astra・Sol・Luna を指定できるサブエージェント | Codex の通常レビュー（設計 Astra・設計適合および実装 Sol）と探索・実装・確認の委任 |
-| Google AI Ultra の個人アカウントでログイン済みの [`agy`](https://antigravity.google/docs/getting-started)（v1.5.24 で現行動作確認） | Antigravity の Carbon・Hydrogen・Neon レビュー |
-| Opus・Sonnet を利用できる Claude Code（セッション指定時は Fable） | Claude Code の通常レビュー（設計・実装 Opus、設計適合 Sonnet、設計のセッション指定時は Fable） |
+| Astra・Sol・Luna を指定できるサブエージェント | Codex の通常レビュー（設計・実装 Sol、Root 上位モデル時の設計 Astra）と探索・実装・確認の委任 |
+| Google AI Ultra の個人アカウントでログイン済みの [`agy`](https://antigravity.google/docs/getting-started)（v1.5.24 で現行動作確認） | Antigravity の Neon・Carbon レビュー |
+| Opus・Fable を利用できる Claude Code | Claude Code の通常レビュー（設計・実装 Opus、Root 上位モデル時の設計 Fable） |
 | `perl`・Python 3 | Claude Code の Haiku への実装委任（`perl` は macOS 標準同梱） |
 | Git・Python 3.9 以降（macOS は Homebrew 版 `git` 推奨） | 3 製品のレビュー、実装・確認の委任、一括整備 |
 
@@ -288,9 +274,8 @@ git sparse-checkout add '/.agent-skills-root' '/.gitignore' '/scripts/' '/dist/t
 | review-plan | [Claude Code](dist/claude-code/skills/review-plan/SKILL.md)・[Codex](dist/codex/skills/review-plan/SKILL.md)・[Antigravity](dist/antigravity/skills/review-plan/SKILL.md) | 設定した担当が設計案を独立して読み、要件・前提・確認方法に抜けや誤りがないか確認する | 選択肢や前提判断を含む計画の提示前・実装前 |
 | delegate-implementation | [Claude Code](dist/claude-code/skills/delegate-implementation/SKILL.md)・[Codex](dist/codex/skills/delegate-implementation/SKILL.md)・[Antigravity](dist/antigravity/skills/delegate-implementation/SKILL.md) | コードや文書の編集をサブエージェントに任せる | 変更範囲と確認方法が決まった編集 |
 | delegate-verification | [Claude Code](dist/claude-code/skills/delegate-verification/SKILL.md)・[Codex](dist/codex/skills/delegate-verification/SKILL.md)・[Antigravity](dist/antigravity/skills/delegate-verification/SKILL.md) | テスト・lint・ビルド・CI 出力の確認を任せる | テストの実行や長い失敗ログの切り分け |
-| review-architecture | [Claude Code](dist/claude-code/skills/review-architecture/SKILL.md)・[Codex](dist/codex/skills/review-architecture/SKILL.md)・[Antigravity](dist/antigravity/skills/review-architecture/SKILL.md) | 差分の配置・責務・依存が既存設計に沿っているか確認する | 構造上の判断を含む変更のテスト後・実装レビュー前 |
 | verify-web-ui | [Claude Code](dist/claude-code/skills/verify-web-ui/SKILL.md)・[Codex](dist/codex/skills/verify-web-ui/SKILL.md)・[Antigravity](dist/antigravity/skills/verify-web-ui/SKILL.md) | ブラウザで画面の表示や操作を確かめる | Web アプリの表示・遷移・入力が変わるとき |
-| review-changes | [Claude Code](dist/claude-code/skills/review-changes/SKILL.md)・[Codex](dist/codex/skills/review-changes/SKILL.md)・[Antigravity](dist/antigravity/skills/review-changes/SKILL.md) | 設定した担当が差分を独立して読み、不具合や回帰がないか確認する | 動作や説明の意味が変わる変更の完了報告・コミット・PR の前 |
+| review-changes | [Claude Code](dist/claude-code/skills/review-changes/SKILL.md)・[Codex](dist/codex/skills/review-changes/SKILL.md)・[Antigravity](dist/antigravity/skills/review-changes/SKILL.md) | 設定した担当が差分を独立して読み、不具合・回帰や既存設計との整合を確認する | 動作・説明の意味や構造が変わる変更の完了報告・コミット・PR の前 |
 | report-in-japanese | [Claude Code](dist/claude-code/skills/report-in-japanese/SKILL.md)・[Codex](dist/codex/skills/report-in-japanese/SKILL.md)・[Antigravity](dist/antigravity/skills/report-in-japanese/SKILL.md) | 前提・変更前後・確認結果を自然な日本語で伝える | 報告・進捗・質問・完了説明を書くとき |
 
 ## アクティブスキル
@@ -320,7 +305,7 @@ git sparse-checkout add '/.agent-skills-root' '/.gitignore' '/scripts/' '/dist/t
 
 | スキル | エージェント | できること |
 | --- | --- | --- |
-| configure-reviews | [Claude Code](dist/claude-code/skills/configure-reviews/SKILL.md)・[Codex](dist/codex/skills/configure-reviews/SKILL.md)・[Antigravity](dist/antigravity/skills/configure-reviews/SKILL.md) | ログイン済み CLI からの自動設定や応答確認をもとに、今後の設計・設計適合・実装レビューの担当を保存する |
+| configure-reviews | [Claude Code](dist/claude-code/skills/configure-reviews/SKILL.md)・[Codex](dist/codex/skills/configure-reviews/SKILL.md)・[Antigravity](dist/antigravity/skills/configure-reviews/SKILL.md) | ログイン済み CLI からの自動設定や応答確認をもとに、今後の設計・実装レビューの担当を保存する |
 
 ### 補助系
 

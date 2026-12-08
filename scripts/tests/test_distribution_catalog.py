@@ -27,16 +27,16 @@ class DistributionCatalog(DistributionTestCase):
                     self.assertTrue((self.dist / target / "agents" / agent).is_file())
                 self.assertFalse((self.dist / target / "agents/terra-reviewer.toml").exists())
                 plan_skill_md = (package / "SKILL.md").read_text(encoding="utf-8")
-                self.assertIn("未設定時の担当は Astra", plan_skill_md)
-                self.assertNotIn("sol-reviewer", plan_skill_md)
+                self.assertIn("未設定時の担当は Sol", plan_skill_md)
+                self.assertIn("--root-model", plan_skill_md)
                 plan_settings = tomllib.loads((self.repo / "targets/codex/skills/review-plan/settings.toml").read_text(encoding="utf-8"))
-                self.assertEqual(plan_settings["agents"], ["astra-reviewer.toml", "followup-reviewer.toml"])
+                self.assertEqual(plan_settings["agents"], ["sol-reviewer.toml", "astra-reviewer.toml", "followup-reviewer.toml"])
             if target == "claude-code":
                 for agent in ("fable-reviewer.md", "opus-reviewer.md", "followup-reviewer.md"):
                     self.assertTrue((self.dist / target / "agents" / agent).is_file())
                 plan_skill_md = (package / "SKILL.md").read_text(encoding="utf-8")
                 self.assertIn("未設定時の担当は Opus", plan_skill_md)
-                self.assertIn("--fable", plan_skill_md)
+                self.assertIn("--root-model", plan_skill_md)
                 plan_settings = tomllib.loads((self.repo / "targets/claude-code/skills/review-plan/settings.toml").read_text(encoding="utf-8"))
                 self.assertEqual(plan_settings["agents"], ["opus-reviewer.md", "fable-reviewer.md", "followup-reviewer.md"])
             if target == "antigravity":
@@ -48,7 +48,7 @@ class DistributionCatalog(DistributionTestCase):
                           "new-run", "--product", target, "review-plan", "smoke", cwd=self.workspace, env=env)
             folder = Path(created.stdout.strip())
             self.assertEqual(folder.parent, self.repo / f"artifacts/review-plan/{target}")
-            expected_default = {"claude-code": ["opus"], "codex": ["astra"], "antigravity": ["carbon"]}[target]
+            expected_default = {"claude-code": ["opus"], "codex": ["sol"], "antigravity": ["neon"]}[target]
             self.assertEqual(json.loads((folder / "run.json").read_text(encoding="utf-8"))["reviewers"], expected_default)
             (folder / "requirements.md").write_text("R1: 配布する\n")
             (folder / "design.md").write_text("単体で準備する\n")
@@ -87,10 +87,10 @@ class DistributionCatalog(DistributionTestCase):
                 self.assertEqual("policy:\n  allow_implicit_invocation: false" in config, manual)
         self.assertEqual(listed, found)
         cfg_settings = tomllib.loads((self.repo / "targets/claude-code/skills/configure-reviews/settings.toml").read_text(encoding="utf-8"))
-        self.assertEqual(cfg_settings["agents"], ["opus-reviewer.md", "sonnet-reviewer.md"])
+        self.assertEqual(cfg_settings["agents"], ["opus-reviewer.md"])
         cfg_skill_md = (self.dist / "claude-code/skills/configure-reviews/SKILL.md").read_text(encoding="utf-8")
         self.assertIn("opus-reviewer", cfg_skill_md)
-        self.assertIn("sonnet-reviewer", cfg_skill_md)
+        self.assertNotIn("sonnet-reviewer", cfg_skill_md)
         self.assertNotIn("fable-reviewer", cfg_skill_md)
         for agent in (self.dist / "claude-code/agents").glob("*.md"):
             frontmatter = agent.read_text().split("---\n", 2)[1]
@@ -132,7 +132,7 @@ class DistributionCatalog(DistributionTestCase):
 
     def test_antigravity_packages_all_skills_in_open_skill_format(self):
         packages = sorted((self.dist / "antigravity/skills").glob("*/SKILL.md"))
-        self.assertEqual(len(packages), 21)
+        self.assertEqual(len(packages), 20)
         manual = 0
         for package in packages:
             meta = tomllib.loads((self.repo / "skills" / package.parent.name / "definition.md").read_text().split("+++\n", 2)[1])

@@ -316,15 +316,24 @@ link_one() {
 }
 
 clean_links() {
-  local id=$1 kind=$2 directory=$3 dest name current
+  local id=$1 kind=$2 directory=$3 dest name current suffix root_dir
   for dest in "$directory"/*; do
-    [[ -L $dest && ! -e $dest ]] || continue
+    [[ -L $dest ]] || continue
     name=${dest##*/}
-    current=$(readlink "$dest") || continue
-    if is_self_managed_dist_link "$current" "$id" "$kind" "$name"; then
-      rm -f "$dest" || return 1
-      echo "removed ${name}（配布終了）"
+    if [[ -e $dest && -e "$root/dist/$id/$kind/$name" ]]; then
+      continue
     fi
+    current=$(readlink "$dest") || continue
+    if ! is_self_managed_dist_link "$current" "$id" "$kind" "$name"; then
+      continue
+    fi
+    if [[ -e $dest ]]; then
+      suffix="/dist/${id}/${kind}/${name}"
+      root_dir=${current%"$suffix"}
+      [[ -f "$root_dir/.agent-skills-root" ]] || continue
+    fi
+    rm -f "$dest" || return 1
+    echo "removed ${name}（配布終了）"
   done
 }
 
@@ -514,9 +523,8 @@ configure_reviews_auto() {
 import json, sys
 cfg = json.loads(sys.argv[1])
 p = "・".join(cfg.get("plan", []))
-a = "・".join(cfg.get("architecture", []))
 c = "・".join(cfg.get("changes", []))
-print(f"plan: {p} / architecture: {a} / changes: {c}" if (p or a or c) else "設定済み")
+print(f"plan: {p} / changes: {c}" if (p or c) else "設定済み")
 ' "$auto_json" 2>/dev/null || echo "設定済み")
     echo "[reviews] $id"
     echo "configured  $summary"

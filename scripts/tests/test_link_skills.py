@@ -814,19 +814,18 @@ class ProductLinkTests(unittest.TestCase):
         res_claude = self.run_linker("--claude", overrides=path_override)
         self.assertEqual(res_claude.returncode, 0, res_claude.stderr)
         self.assertIn("[reviews] claude-code", res_claude.stdout)
-        self.assertIn("configured  plan: opus・astra・carbon / architecture: sonnet・sol・hydrogen / changes: opus・sol・neon", res_claude.stdout)
+        self.assertIn("configured  plan: opus・sol・neon / changes: opus・sol・neon", res_claude.stdout)
         claude_cfg = self.home / ".config/agent-skills/reviews/claude-code.json"
         self.assertEqual(
             json.loads(claude_cfg.read_text(encoding="utf-8")),
             {
                 "version": 1,
-                "plan": ["opus", "astra", "carbon"],
-                "architecture": ["sonnet", "sol", "hydrogen"],
+                "plan": ["opus", "sol", "neon"],
                 "changes": ["opus", "sol", "neon"],
             },
         )
 
-        # 2) 旧設計担当（fable）や旧キー（diff）入りの設定も再リンク時に現行 3 区分へ上書き復旧される
+        # 2) 旧設計担当（fable）や旧キー（diff）入りの設定も再リンク時に現行 2 区分へ上書き復旧される
         codex_cfg = self.home / ".config/agent-skills/reviews/codex.json"
         codex_cfg.parent.mkdir(parents=True, exist_ok=True)
         codex_cfg.write_text(json.dumps({"version": 1, "plan": ["astra", "fable"], "diff": ["astra", "carbon"]}), encoding="utf-8")
@@ -838,11 +837,36 @@ class ProductLinkTests(unittest.TestCase):
             json.loads(codex_cfg.read_text(encoding="utf-8")),
             {
                 "version": 1,
-                "plan": ["astra", "opus"],
-                "architecture": ["sol", "sonnet"],
+                "plan": ["sol", "opus"],
                 "changes": ["sol", "opus"],
             },
         )
+
+        # 2b) 別 checkout に実体が残っている配布終了リンク（review-architecture / sonnet-reviewer.md）も自動除去される
+        other_checkout = self.base / "legacy-checkout"
+        other_checkout.mkdir(parents=True)
+        (other_checkout / ".agent-skills-root").write_text("legacy\n", encoding="utf-8")
+        (other_checkout / "dist/claude-code/skills/review-architecture").mkdir(parents=True)
+        (other_checkout / "dist/claude-code/agents").mkdir(parents=True)
+        (other_checkout / "dist/claude-code/agents/sonnet-reviewer.md").write_text("# legacy\n", encoding="utf-8")
+        (self.claude_config / "skills").mkdir(parents=True, exist_ok=True)
+        (self.claude_config / "agents").mkdir(parents=True, exist_ok=True)
+        stale_skill = self.claude_config / "skills/review-architecture"
+        stale_agent = self.claude_config / "agents/sonnet-reviewer.md"
+        stale_skill.symlink_to(other_checkout / "dist/claude-code/skills/review-architecture")
+        stale_agent.symlink_to(other_checkout / "dist/claude-code/agents/sonnet-reviewer.md")
+        # 同じパス末尾でも .agent-skills-root がない別リポジトリの生存リンクは保持される
+        foreign_repo = self.base / "foreign-skills-repo"
+        (foreign_repo / "dist/claude-code/skills/custom-external").mkdir(parents=True)
+        foreign_link = self.claude_config / "skills/custom-external"
+        foreign_link.symlink_to(foreign_repo / "dist/claude-code/skills/custom-external")
+        res_clean = self.run_linker("--claude", overrides=path_override)
+        self.assertEqual(res_clean.returncode, 0, res_clean.stderr)
+        self.assertFalse(stale_skill.exists() or stale_skill.is_symlink())
+        self.assertFalse(stale_agent.exists() or stale_agent.is_symlink())
+        self.assertTrue(foreign_link.is_symlink())
+        self.assertIn("removed review-architecture（配布終了）", res_clean.stdout)
+        self.assertIn("removed sonnet-reviewer.md（配布終了）", res_clean.stdout)
 
         # 3) 自動設定が失敗しても警告のみでリンク導入自体は成功する
         providers = self.root / "scripts/review_providers.py"

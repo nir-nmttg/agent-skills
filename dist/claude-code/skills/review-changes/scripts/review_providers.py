@@ -8,6 +8,7 @@ import json
 import os
 from pathlib import Path
 import re
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -29,7 +30,7 @@ from agy_client import (
     query_agy_models as _query_agy_models,
     query_agy_models_with_meta as _query_agy_models_with_meta,
 )
-from safe_env import clean_child_env, clone_or_copy, resolve_cli
+from safe_env import clean_child_env, resolve_cli
 
 
 FOLLOWUP_NATIVE_REVIEWER = "root"
@@ -72,10 +73,8 @@ ReviewerSpec = make_dataclass(
 
 _CARBON_MODEL = "gemini-4-carbon"
 _NEON_MODEL = "gemini-4-neon"
-_HYDROGEN_MODEL = "gemini-4-hydrogen"
 _FABLE_MODEL = "claude-fable-5-2"
 _OPUS_MODEL = "claude-opus-5-5"
-_SONNET_MODEL = "claude-sonnet-5-5"
 _ASTRA_MODEL = "gpt-6.2-astra"
 _SOL_MODEL = "gpt-6.2-sol"
 
@@ -87,7 +86,6 @@ def _agy_effort_variants(base_model: str) -> tuple[EffortTarget, ...]:
 AGY_KNOWN_MODELS: dict[str, tuple[EffortTarget, ...]] = {
     "carbon": _agy_effort_variants(_CARBON_MODEL),
     "neon": _agy_effort_variants(_NEON_MODEL),
-    "hydrogen": _agy_effort_variants(_HYDROGEN_MODEL),
 }
 
 _CARBON_BY_EFFORT: dict[str, EffortTarget] = {
@@ -95,9 +93,6 @@ _CARBON_BY_EFFORT: dict[str, EffortTarget] = {
 }
 _NEON_BY_EFFORT: dict[str, EffortTarget] = {
     item.effort: item for item in AGY_KNOWN_MODELS["neon"]
-}
-_HYDROGEN_BY_EFFORT: dict[str, EffortTarget] = {
-    item.effort: item for item in AGY_KNOWN_MODELS["hydrogen"]
 }
 
 _STANDARD_INPUT_TIERS: dict[str, str] = {
@@ -178,10 +173,8 @@ REVIEWER_EFFORT_TABLE: dict[str, dict[str, EffortTarget]] = {
         "T6": _CARBON_BY_EFFORT["high"],
     },
     "neon": _gemini_4_effort_targets(_NEON_BY_EFFORT),
-    "hydrogen": _gemini_4_effort_targets(_HYDROGEN_BY_EFFORT),
     "fable": _claude_effort_targets(_FABLE_MODEL),
     "opus": _claude_effort_targets(_OPUS_MODEL),
-    "sonnet": _claude_effort_targets(_SONNET_MODEL),
     "astra": _codex_effort_targets(_ASTRA_MODEL),
     "sol": _codex_effort_targets(_SOL_MODEL),
 }
@@ -189,10 +182,8 @@ REVIEWER_EFFORT_TABLE: dict[str, dict[str, EffortTarget]] = {
 REVIEWER_SPECS: dict[str, ReviewerSpec] = {
     "carbon": ReviewerSpec(base_model=_CARBON_MODEL, external_provider="agy"),
     "neon": ReviewerSpec(base_model=_NEON_MODEL, external_provider="agy"),
-    "hydrogen": ReviewerSpec(base_model=_HYDROGEN_MODEL, external_provider="agy"),
     "fable": ReviewerSpec(base_model=_FABLE_MODEL, external_provider="claude", native_product="claude-code"),
     "opus": ReviewerSpec(base_model=_OPUS_MODEL, external_provider="claude", native_product="claude-code"),
-    "sonnet": ReviewerSpec(base_model=_SONNET_MODEL, external_provider="claude", native_product="claude-code"),
     "astra": ReviewerSpec(base_model=_ASTRA_MODEL, external_provider="codex", native_product="codex"),
     "sol": ReviewerSpec(base_model=_SOL_MODEL, external_provider="codex", native_product="codex"),
     FOLLOWUP_NATIVE_REVIEWER: ReviewerSpec(base_model=FOLLOWUP_NATIVE_REVIEWER, external_provider="agent"),
@@ -218,7 +209,7 @@ CODEX_ALLOWED_ITEM_TYPES = frozenset({"agent_message", "reasoning", "command_exe
 AGY_WORKER_HEADER = (
     "[AGENT_SKILLS_WORKER_MODE]\n"
     "あなたは親エージェントから起動された読み取り専用のレビュー担当です。以下の制約を最優先で厳守してください。\n"
-    "- プロンプト本文に `<inlined-materials-...>` で同梱済みの資料はツールで読み直さず、未同梱資料や周辺コードの確認が必要な場合のみカレントディレクトリ配下の materials/ を読み取り・検索ツールで確認して回答すること。\n"
+    "- プロンプト本文に `<inlined-materials-...>` で同梱済みの資料はツールで読み直さず、未同梱資料（`inlined: false`）の確認が必要な場合のみカレントディレクトリ配下の materials/ を読み取り・検索ツールで確認して回答すること。\n"
     "- グローバル設定配下の SKILL.md やルールの read_file、ファイルの作成・編集・削除、コマンド実行、外部通信、スキル発動は一切行わないこと。\n"
 )
 AGY_STATIC_WORKER_HEADER = (
@@ -284,6 +275,15 @@ def failure_detail(message: str, stderr: bytes) -> str:
 def reviewer_model(name: str, product: str = "antigravity") -> tuple[str, str]:
     spec = REVIEWER_SPECS[name]
     return spec.provider_for(product), spec.base_model
+
+
+_UPPER_ROOT_MODEL_RE = re.compile(r"(?:^|[^a-z0-9])(?:carbon|astra|fable)(?:[^a-z0-9]|$)")
+
+
+def is_upper_root_model(root_model: str | None) -> bool:
+    if not isinstance(root_model, str):
+        return False
+    return bool(_UPPER_ROOT_MODEL_RE.search(root_model.strip().lower()))
 
 
 def resolve_root_family(product: str, root_model: str | None = None) -> str:
@@ -421,17 +421,14 @@ def _agy_worker_header(
     materials_dir: Path | None = None,
     reserve_path_margin: bool = False,
 ) -> str:
-    if not allow_read:
+    if not allow_read or (materials_dir is None and not reserve_path_margin):
         return AGY_STATIC_WORKER_HEADER
     header = AGY_WORKER_HEADER
     if materials_dir is not None:
         resolved = materials_dir.resolve()
         header += f"- 読み取り・検索ツール（read_file 等）には必ず以下の絶対パスを使うこと: {resolved}\n"
-        if (resolved / "repo").is_dir():
-            header += f"- 変更後ファイル・周辺コードのルート絶対パス: {resolved / 'repo'}\n"
     elif reserve_path_margin:
         header += f"- 読み取り・検索ツール（read_file 等）には必ず以下の絶対パスを使うこと: {_AGY_PATH_MARGIN_MATERIALS_DIR}\n"
-        header += f"- 変更後ファイル・周辺コードのルート絶対パス: {_AGY_PATH_MARGIN_MATERIALS_DIR / 'repo'}\n"
     return header
 
 
@@ -504,20 +501,20 @@ def invoke_agy(
     workspace: Path,
     attempt_dir: Path,
     *,
+    allow_read: bool | None = None,
     materials_dir: Path | None = None,
     timeout: int = REVIEW_TIMEOUTS["T3"],
 ) -> tuple[bool, str]:
-    # Allow read-only inspection when materials/ is attached; deny all tools otherwise (e.g. probe).
-    allow_read = materials_dir is not None
+    effective_allow_read = (materials_dir is not None) if allow_read is None else allow_read
     deny = ["write_file(*)", "command(*)", "mcp(*)", "read_url(*)", "execute_url(*)", "download_url(*)"]
-    if not allow_read:
+    if not effective_allow_read:
         deny = ["read_file(*)", *deny]
     settings = json.dumps({
         "agentMode": "plan",
-        "toolPermission": "proceed-in-sandbox" if allow_read else "strict",
+        "toolPermission": "proceed-in-sandbox" if effective_allow_read else "strict",
         "permissions": {"deny": deny},
     })
-    payload = agy_request_payload(prompt, allow_read=allow_read, materials_dir=materials_dir)
+    payload = agy_request_payload(prompt, allow_read=effective_allow_read, materials_dir=materials_dir)
     if len(payload) > AGY_MAX_PROMPT_BYTES:
         return False, (
             f"agy の入力上限（{AGY_MAX_PROMPT_BYTES:,} バイト）を超えています"
@@ -563,7 +560,7 @@ def invoke_agy(
             step_perm_errors.append(raw_msg)
         if step.get("step_type") == "tool":
             tool_name = str(step.get("tool_name") or tool_info.get("name") or "")
-            if not allow_read or tool_name not in AGY_ALLOWED_TOOLS:
+            if not effective_allow_read or tool_name not in AGY_ALLOWED_TOOLS:
                 disallowed_tools.append(tool_name or "unknown")
     if step_perm_errors:
         return False, failure_detail(
@@ -736,6 +733,7 @@ def invoke(
     materials_dir=None,
     root_model=None,
     timeout=None,
+    allow_read=None,
 ):
     provider, base_model = reviewer_model(name, product)
     result = {"reviewer": name, "provider": provider, "model": base_model, "status": "unavailable"}
@@ -761,7 +759,13 @@ def invoke(
         result["reason"] = "--timeout には 1 以上の整数（秒）を指定してください"
         return result
 
-    limit_error = check_prompt_limit(provider, prompt, allow_read=materials_dir is not None)
+    effective_allow_read = (materials_dir is not None) if allow_read is None else bool(allow_read)
+    limit_error = check_prompt_limit(
+        provider,
+        prompt,
+        allow_read=effective_allow_read,
+        reserve_path_margin=materials_dir is not None,
+    )
     if limit_error:
         result["status"] = "skipped_oversized"
         result["reason"] = limit_error
@@ -807,7 +811,7 @@ def invoke(
         if provider == "codex":
             success, reason = invoke_codex(
                 command, final_target.model, final_target.effort, prompt, workspace, folder,
-                allow_read=materials_dir is not None, timeout=effective_timeout,
+                allow_read=effective_allow_read, timeout=effective_timeout,
             )
         elif provider == "claude":
             success, reason = invoke_claude(
@@ -817,7 +821,7 @@ def invoke(
         else:
             agy_materials = workspace / "materials" if materials_dir is not None else None
             if agy_materials is not None:
-                final_limit_error = check_prompt_limit("agy", prompt, allow_read=True, materials_dir=agy_materials)
+                final_limit_error = check_prompt_limit("agy", prompt, allow_read=effective_allow_read, materials_dir=agy_materials)
                 if final_limit_error:
                     result["status"] = "skipped_oversized"
                     result["reason"] = final_limit_error
@@ -825,6 +829,7 @@ def invoke(
                     return result
             success, reason = invoke_agy(
                 command, final_target.model, prompt, workspace, folder,
+                allow_read=effective_allow_read,
                 materials_dir=agy_materials,
                 timeout=effective_timeout,
             )
@@ -838,6 +843,7 @@ def invoke(
                     run=run,
                     workspace=workspace,
                     folder=folder,
+                    allow_read=effective_allow_read,
                     agy_materials=agy_materials,
                     timeout=effective_timeout,
                     result=result,
@@ -1143,6 +1149,7 @@ def _retry_agy_on_model_error(
     run: Path,
     workspace: Path,
     folder: Path,
+    allow_read: bool,
     agy_materials: Path | None,
     timeout: int,
     result: dict,
@@ -1168,6 +1175,7 @@ def _retry_agy_on_model_error(
         prompt,
         workspace,
         folder,
+        allow_read=allow_read,
         materials_dir=agy_materials,
         timeout=timeout,
     )
@@ -1217,7 +1225,6 @@ def _copy_materials(materials_dir: Path, destination: Path) -> None:
     if materials_dir.is_symlink() or not materials_dir.is_dir():
         raise ValueError(f"資材ディレクトリが不正です: {materials_dir}")
     destination.mkdir(parents=True, exist_ok=True)
-    use_cow = sys.platform == "darwin"
     for root, dirs, files in os.walk(materials_dir, followlinks=False):
         root_path = Path(root)
         rel_root = root_path.relative_to(materials_dir)
@@ -1229,4 +1236,4 @@ def _copy_materials(materials_dir: Path, destination: Path) -> None:
             src = root_path / filename
             if src.is_symlink() or not src.is_file():
                 raise ValueError(f"資材ディレクトリ内に通常ファイル以外があります: {rel_root / filename}")
-            use_cow = clone_or_copy(src, destination / rel_root / filename, use_cow=use_cow)
+            shutil.copyfile(src, destination / rel_root / filename)

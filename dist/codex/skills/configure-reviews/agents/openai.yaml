@@ -1,5 +1,5 @@
 interface:
-  short_description: "使えるレビュー担当を確認して、設計・設計適合・実装の組み合わせを保存する"
+  short_description: "使えるレビュー担当を確認して、設計・実装の組み合わせを保存する"
   default_prompt: "$configure-reviews で使えるモデルを確認し、今後のレビュー担当を選びたいです。"
 
 policy:

@@ -2,7 +2,7 @@
 name: delegate-implementation
 description: "要件・担当範囲・確認方法が決まった実装や文書編集を、auto モードで Haiku 5.5 に任せる。独立した変更は worktree ごとに並行して進める。"
 argument-hint: "[--cd <リポジトリ>] <実装してほしいこと>"
-allowed-tools: "Bash(bash *delegate-implementation/scripts/guard.sh --self-check), Bash(python3 -I -S -B *delegate-implementation/scripts/worktree.py*), Read, Grep, Glob, Write(//**/artifacts/delegate-implementation/claude-code/**), Edit(//**/artifacts/delegate-implementation/claude-code/**)"
+allowed-tools: "Bash(python3 -I -S -B *delegate-implementation/scripts/worktree.py*), Read, Grep, Glob, Write(//**/artifacts/delegate-implementation/claude-code/**), Edit(//**/artifacts/delegate-implementation/claude-code/**)"
 ---
 
 # 実装を委任する
@@ -12,19 +12,13 @@ allowed-tools: "Bash(bash *delegate-implementation/scripts/guard.sh --self-check
 1. 変更対象と契約が重ならず、互いの結果を待たずに確かめられる仕事だけを並行にする。依存する変更は先行分を取り込んでから始める。並行作業時や担当ファイルに既存の未コミット変更がある場合は独立した Git worktree で隔離し、単発・非並行かつ担当ファイルが clean な場合は worktree を作らず対象リポジトリを直接編集してもよい。
 2. 各作業に要件、完了条件、担当ファイル、参考箇所、確認方法を渡す。秘密情報は含めない。文書は残す事実やリンクで確かめ、テストの整理では検出する不具合と観測点を保つ。
 3. 終了後に差分と、制約で止められた操作の影響を調べ、要件・担当範囲・既存の挙動に合う変更だけを統合する（worktree を使わない直接編集では、対象リポジトリで担当パスの `git diff` に加え、リポジトリ全体の `git status --short --untracked-files=all` で未追跡ファイルや担当外への意図しない変更が増えていないことも確認する）。中断・差し戻し・競合時は [委任が止まったとき・差分を反映できないとき](references/recovery.md) に従う。
-4. 統合後、担当範囲と完了条件に沿って変更を確認し、実行できなかった項目は未確認として記録する。必要な設計適合・画面確認の後、ユーザーが省くよう頼んだ場合を除き統合差分を `review-changes` で確認する。予定したレビュアー全員の結果が揃わなければ未レビューと明記し、完了を保留する。
+4. 統合後、担当範囲と完了条件に沿って変更を確認し、実行できなかった項目は未確認として記録する（ただし worktree を使わない単発・非並行の直接編集において、委任先の最後の編集後に予定コマンドを実行した終了コード 0・ログ保存先・結果行をメインが確認でき、その後メインも追加編集しておらず設定・依存・共有サービス・実行条件が同一の場合は、統合後の同一テスト再実行を省略できる）。必要な画面確認の後、ユーザーが省くよう頼んだ場合を除き統合差分を `review-changes` で確認する。予定したレビュアー全員の結果が揃わなければ未レビューと明記し、完了を保留する。
 
 ## Claude Code での実行
 
-`haiku-implementer` と作業ルート境界・破壊的操作を検査する `guard.sh` hook を使う。共通方針どおり単発・非並行かつ担当ファイルが clean で、対象リポジトリに未片づけの worktree がなく、さらに対象リポジトリの物理ルートが現在セッションの作業ルートと一致する場合に限り、worktree を作らず直接委任できる（別 checkout を対象にする場合や隔離が必要な場合は `worktree.py prepare` を使う）。
+`haiku-implementer` と作業ルート境界・破壊的操作を検査する `guard.sh` hook を使う（hook とサブエージェントのリンク同一性は、worktree 使用時は `worktree.py prepare` が検査し、直接編集時は導入・更新時の `/check-skills` で事前に確認する）。共通方針どおり単発・非並行かつ担当ファイルが clean で、対象リポジトリに未片づけの worktree がなく、さらに対象リポジトリの物理ルートが現在セッションの作業ルートと一致する場合に限り、worktree を作らず直接委任できる（別 checkout を対象にする場合や隔離が必要な場合は `worktree.py prepare` を使う）。
 
-1. まず `guard.sh --self-check` で hook とサブエージェントのリンクを確かめる（直接編集時も実行する）。
-
-   ```bash
-   bash "${CLAUDE_SKILL_DIR}/scripts/guard.sh" --self-check
-   ```
-
-   隔離が必要な場合は続けて独立した worktree と指示書雛形を準備する。依存フォルダをリンクするため `--link-deps` を付ける（依存のインストールや更新は委任しない）。
+1. 隔離が必要な場合は独立した worktree と指示書雛形を準備する。依存フォルダをリンクするため `--link-deps` を付ける（依存のインストールや更新は委任しない）。
 
    ```bash
    python3 -I -S -B "${CLAUDE_SKILL_DIR}/scripts/worktree.py" prepare --product claude-code [--cd <dir>] --link-deps --include-instructions --lock-command "${CLAUDE_SKILL_DIR}/scripts/locked.sh"
