@@ -92,11 +92,13 @@ def main(argv: list[str] | None = None) -> int:
                 return 2
             files.append(resolved)
     else:
-        files = sorted(TESTS_DIR.glob("test_*.py"))
+        files = list(TESTS_DIR.glob("test_*.py"))
 
     if not files:
         print(f"エラー: 実行対象のテストファイルが見つかりません: {TESTS_DIR}", file=sys.stderr)
         return 1
+
+    files.sort(key=lambda p: (-p.stat().st_size, p.name))
 
     workers = args.jobs if args.jobs > 0 else min(len(files), max(1, os.cpu_count() or 4))
     started = time.monotonic()

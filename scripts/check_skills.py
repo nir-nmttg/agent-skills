@@ -8,6 +8,7 @@ from contextlib import ExitStack
 import json
 import os
 from pathlib import Path
+import platform
 import re
 import shlex
 import shutil
@@ -69,10 +70,7 @@ def is_apple_xcrun_git(git_path: str, *, os_name: str | None = None) -> bool:
     if not git_path:
         return False
     if os_name is None:
-        try:
-            os_name = subprocess.run(["uname", "-s"], env=clean_child_env(), capture_output=True, text=True, check=False).stdout.strip()
-        except OSError:
-            os_name = ""
+        os_name = platform.system()
     if os_name != "Darwin":
         return False
     if git_path == "/usr/bin/git":
@@ -104,6 +102,7 @@ def print_review_diagnostics(
     product: str,
     *,
     agy_models_result: tuple[str, bytes, str] | None = None,
+    cli_login_states: dict[str, str] | None = None,
     config: dict | None = None,
 ) -> None:
     print("\n**現在のレビュー担当**\n")
@@ -126,6 +125,11 @@ def print_review_diagnostics(
     }
     cli_providers = sorted(providers & {"codex", "claude"})
     checks: dict[str, str] = {}
+    if cli_login_states:
+        for provider in cli_providers:
+            if provider in cli_login_states:
+                checks[provider] = login_map[cli_login_states[provider]]
+    pending_cli_providers = [provider for provider in cli_providers if provider not in checks]
     available: set[str] = set()
     agy_error = ""
     if "agy" in providers and agy_models_result is not None:
@@ -136,16 +140,16 @@ def print_review_diagnostics(
             agy_error = models_error
     needs_agy_fetch = "agy" in providers and agy_models_result is None
 
-    if cli_providers or needs_agy_fetch:
+    if pending_cli_providers or needs_agy_fetch:
         with ExitStack() as stack:
             agy_dir: Path | None = None
             if needs_agy_fetch:
                 agy_dir = Path(stack.enter_context(TemporaryDirectory(prefix="preflight-models-")))
-            workers = len(cli_providers) + (1 if needs_agy_fetch else 0)
+            workers = len(pending_cli_providers) + (1 if needs_agy_fetch else 0)
             with ThreadPoolExecutor(max_workers=workers) as pool:
                 cli_futures = {
                     provider: pool.submit(cli_login_state, provider)
-                    for provider in cli_providers
+                    for provider in pending_cli_providers
                 }
                 agy_future = (
                     pool.submit(
@@ -159,7 +163,7 @@ def print_review_diagnostics(
                     if needs_agy_fetch and agy_dir is not None
                     else None
                 )
-                for provider in cli_providers:
+                for provider in pending_cli_providers:
                     checks[provider] = login_map[cli_futures[provider].result()[0]]
                 if agy_future is not None:
                     available, agy_error, _ = agy_future.result()
@@ -553,6 +557,44 @@ def _first_line(cmd: list[str]) -> str:
         return ""
 
 
+def _claude_codex_login_status() -> tuple[str, str]:
+    try:
+        res = subprocess.run(
+            ["codex", "login", "status"],
+            env=clean_child_env(),
+            timeout=20,
+            capture_output=True,
+            text=True,
+            errors="replace",
+            check=False,
+        )
+    except (OSError, subprocess.TimeoutExpired):
+        return "unknown", ""
+    if res.returncode < 0:
+        return "unknown", ""
+    if res.returncode == 0:
+        first = ((res.stdout or res.stderr).splitlines() or ["ログイン済み"])[0]
+        return "logged_in", first.replace("|", "\\|")
+    return "needs_login", ""
+
+
+def _claude_gh_login_status() -> tuple[bool, str]:
+    try:
+        res = subprocess.run(
+            ["gh", "auth", "status"],
+            env=clean_child_env(),
+            capture_output=True,
+            text=True,
+            errors="replace",
+            check=False,
+        )
+    except OSError:
+        return False, ""
+    if res.returncode == 0:
+        return True, _first_line(["gh", "api", "user", "--jq", ".login"])
+    return False, ""
+
+
 def check_claude(repo_root: Path, row: dict[str, str], entries: list[tuple[str, str]]) -> int:
     skills_dir = repo_root / "dist" / row["id"] / "skills"
     agents_src = repo_root / "dist" / row["id"] / "agents"
@@ -569,26 +611,6 @@ def check_claude(repo_root: Path, row: dict[str, str], entries: list[tuple[str, 
         if rules_dir is None:
             print("Claude Code のルール導入先を解決できません。", file=sys.stderr)
             return 1
-
-    wt_rc = _claude_is_worktree(repo_root)
-    main_checkout = wt_rc == 1
-    if wt_rc == 0:
-        link_note = "（git worktree からは削除時にリンク切れになるため、メインの checkout で実行する）"
-    elif wt_rc != 1:
-        link_note = "（メインの checkout か判定できないため、メインの checkout で実行する）"
-    else:
-        link_note = ""
-
-    tracked_set = _claude_git_tracked_set(repo_root)
-
-    def is_tracked(path: Path) -> bool:
-        if tracked_set is None:
-            return True
-        try:
-            rel = path.relative_to(repo_root).as_posix()
-        except ValueError:
-            return True
-        return rel in tracked_set
 
     rows: list[str] = []
     missing: list[str] = []
@@ -630,64 +652,117 @@ def check_claude(repo_root: Path, row: dict[str, str], entries: list[tuple[str, 
     codex_users = "設定で GPT（Sol・Astra）を選んだレビュー"
 
     git_path = shutil.which("git") or ""
-    if not git_path:
-        add("git", "ng", "`git`", "見つかりません", "ほぼすべて", "`brew install git`（または `xcode-select --install`）")
-    elif is_apple_xcrun_git(git_path):
-        git_ver = _first_line(["git", "--version"]) or "/usr/bin/git"
-        add(
-            "git",
-            "warn",
-            "`git`",
-            f"{git_ver}（/usr/bin/git は Apple xcrun シム）",
-            "ほぼすべて",
-            "サンドボックス内で `xcrun_db` エラーが出やすいため、`brew install git` で Homebrew 版を導入し `PATH` で `/usr/bin` より前に配置する",
-        )
-    else:
-        add("git", "ok", "`git`", _first_line(["git", "--version"]) or git_path, "ほぼすべて")
-
-    if needs_gpt:
-        codex_path = shutil.which("codex") or ""
-        if codex_path:
-            add("codex", "ok", "`codex`", _first_line(["codex", "--version"]) or codex_path, codex_users)
-        else:
-            add("codex", "ng", "`codex`", "見つかりません", codex_users, "`brew install --cask codex` のあと `codex login`")
-
+    codex_path = (shutil.which("codex") or "") if needs_gpt else ""
     perl_path = shutil.which("perl") or ""
-    if perl_path:
-        add("perl", "ok", "`perl`", _first_line(["perl", "-e", 'print "perl $^V\n"']) or perl_path, "delegate-implementation")
-    else:
-        add("perl", "ng", "`perl`", "見つかりません", "delegate-implementation", "`brew install perl`（macOS には標準で入っている）")
-
     gh_path = shutil.which("gh") or ""
-    if gh_path:
-        add("gh", "ok", "`gh`", _first_line(["gh", "--version"]) or gh_path, "list-github-todos")
-    else:
-        add("gh", "ng", "`gh`", "見つかりません", "list-github-todos", "`brew install gh` のあと `gh auth login`")
+    agy_path = resolve_agy() if "agy" in all_providers else None
 
-    py_ver = f"Python {sys.version_info.major}.{sys.version_info.minor}.{sys.version_info.micro}"
-    if sys.version_info >= (3, 9):
-        add("python3", "ok", "`python3`", py_ver, "レビュー、委任、一括整備、rename-files")
-    else:
-        add("python3", "ng", "`python3`", "3.9 以降が必要です", "レビュー、委任、一括整備、rename-files", "Python 3.9 以降の python3 を PATH に通してください")
+    with ThreadPoolExecutor(max_workers=8) as pool:
+        wt_future = pool.submit(_claude_is_worktree, repo_root)
+        tracked_future = pool.submit(_claude_git_tracked_set, repo_root)
+        git_ver_future = pool.submit(_first_line, ["git", "--version"]) if git_path else None
+        codex_ver_future = pool.submit(_first_line, ["codex", "--version"]) if codex_path else None
+        perl_ver_future = pool.submit(_first_line, ["perl", "-e", 'print "perl $^V\n"']) if perl_path else None
+        gh_ver_future = pool.submit(_first_line, ["gh", "--version"]) if gh_path else None
+        codex_login_future = pool.submit(_claude_codex_login_status) if codex_path else None
+        gh_login_future = pool.submit(_claude_gh_login_status) if gh_path else None
+        agy_models_future = (
+            pool.submit(query_agy_models, agy_path, timeout=120, force_refresh=True)
+            if agy_path
+            else None
+        )
 
-    if needs_gpt and shutil.which("codex"):
-        res = subprocess.run(["codex", "login", "status"], env=clean_child_env(), capture_output=True, text=True, errors="replace", check=False)
-        if res.returncode == 0:
-            first = ((res.stdout or res.stderr).splitlines() or ["ログイン済み"])[0]
-            add("codex-login", "ok", "Codex のログイン", first.replace("|", "\\|"), codex_users)
+        wt_rc = wt_future.result()
+        tracked_set = tracked_future.result()
+        git_ver = git_ver_future.result() if git_ver_future is not None else ""
+        codex_ver = codex_ver_future.result() if codex_ver_future is not None else ""
+        perl_ver = perl_ver_future.result() if perl_ver_future is not None else ""
+        gh_ver = gh_ver_future.result() if gh_ver_future is not None else ""
+        codex_login_res = codex_login_future.result() if codex_login_future is not None else None
+        agy_models_result: tuple[str, bytes, str] | None = None
+        if agy_models_future is not None:
+            agy_state, agy_out, _, agy_err = agy_models_future.result()
+            agy_models_result = (agy_state, agy_out, agy_err)
+
+        main_checkout = wt_rc == 1
+        if wt_rc == 0:
+            link_note = "（git worktree からは削除時にリンク切れになるため、メインの checkout で実行する）"
+        elif wt_rc != 1:
+            link_note = "（メインの checkout か判定できないため、メインの checkout で実行する）"
         else:
-            add("codex-login", "ng", "Codex のログイン", "未ログイン", codex_users, "`codex login`")
+            link_note = ""
 
-    print("\n## クロスレビューの担当と利用経路")
-    print_review_diagnostics("claude-code", config=review_cfg)
+        def is_tracked(path: Path) -> bool:
+            if tracked_set is None:
+                return True
+            try:
+                rel = path.relative_to(repo_root).as_posix()
+            except ValueError:
+                return True
+            return rel in tracked_set
 
-    if gh_path:
-        res = subprocess.run(["gh", "auth", "status"], env=clean_child_env(), capture_output=True, text=True, errors="replace", check=False)
-        if res.returncode == 0:
-            user = _first_line(["gh", "api", "user", "--jq", ".login"])
-            add("gh-login", "ok", "GitHub（gh）のログイン", f"@{user}" if user else "", "list-github-todos")
+        if not git_path:
+            add("git", "ng", "`git`", "見つかりません", "ほぼすべて", "`brew install git`（または `xcode-select --install`）")
+        elif is_apple_xcrun_git(git_path):
+            add(
+                "git",
+                "warn",
+                "`git`",
+                f"{git_ver or '/usr/bin/git'}（/usr/bin/git は Apple xcrun シム）",
+                "ほぼすべて",
+                "サンドボックス内で `xcrun_db` エラーが出やすいため、`brew install git` で Homebrew 版を導入し `PATH` で `/usr/bin` より前に配置する",
+            )
         else:
-            add("gh-login", "ng", "GitHub（gh）のログイン", "未ログイン", "list-github-todos", "`gh auth login`")
+            add("git", "ok", "`git`", git_ver or git_path, "ほぼすべて")
+
+        if needs_gpt:
+            if codex_path:
+                add("codex", "ok", "`codex`", codex_ver or codex_path, codex_users)
+            else:
+                add("codex", "ng", "`codex`", "見つかりません", codex_users, "`brew install --cask codex` のあと `codex login`")
+
+        if perl_path:
+            add("perl", "ok", "`perl`", perl_ver or perl_path, "delegate-implementation")
+        else:
+            add("perl", "ng", "`perl`", "見つかりません", "delegate-implementation", "`brew install perl`（macOS には標準で入っている）")
+
+        if gh_path:
+            add("gh", "ok", "`gh`", gh_ver or gh_path, "list-github-todos")
+        else:
+            add("gh", "ng", "`gh`", "見つかりません", "list-github-todos", "`brew install gh` のあと `gh auth login`")
+
+        py_ver = f"Python {sys.version_info.major}.{sys.version_info.minor}.{sys.version_info.micro}"
+        if sys.version_info >= (3, 9):
+            add("python3", "ok", "`python3`", py_ver, "レビュー、委任、一括整備、rename-files")
+        else:
+            add("python3", "ng", "`python3`", "3.9 以降が必要です", "レビュー、委任、一括整備、rename-files", "Python 3.9 以降の python3 を PATH に通してください")
+
+        cli_login_states: dict[str, str] = {}
+        if codex_login_res is not None:
+            codex_state, codex_detail = codex_login_res
+            cli_login_states["codex"] = codex_state
+            if codex_state == "logged_in":
+                add("codex-login", "ok", "Codex のログイン", codex_detail, codex_users)
+            elif codex_state == "unknown":
+                add("codex-login", "ng", "Codex のログイン", "確認できません", codex_users)
+            else:
+                add("codex-login", "ng", "Codex のログイン", "未ログイン", codex_users, "`codex login`")
+
+        print("\n## クロスレビューの担当と利用経路")
+        print_review_diagnostics(
+            "claude-code",
+            agy_models_result=agy_models_result,
+            cli_login_states=cli_login_states or None,
+            config=review_cfg,
+        )
+
+        gh_login_res = gh_login_future.result() if gh_login_future is not None else None
+        if gh_login_res is not None:
+            gh_ok, user = gh_login_res
+            if gh_ok:
+                add("gh-login", "ok", "GitHub（gh）のログイン", f"@{user}" if user else "", "list-github-todos")
+            else:
+                add("gh-login", "ng", "GitHub（gh）のログイン", "未ログイン", "list-github-todos", "`gh auth login`")
 
     agent_users = "delegate-exploration, delegate-implementation, delegate-verification, review-plan, review-changes, refactor-codebase"
     occupied_links: list[Path] = []

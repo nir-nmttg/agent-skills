@@ -5,6 +5,7 @@ import ast
 import json
 import os
 from pathlib import Path
+import platform
 import shlex
 import shutil
 import subprocess
@@ -406,12 +407,11 @@ class PreflightTests(unittest.TestCase):
             with self.subTest(git_path=git_path, os_name=os_name):
                 self.assertEqual(mod.is_apple_xcrun_git(git_path, os_name=os_name), expected)
 
-        if not os.access("/usr/bin/git", os.X_OK):
-            self.skipTest("/usr/bin/git が存在しない環境のためエンドツーエンド検証をスキップ")
+        if platform.system() != "Darwin" or not os.access("/usr/bin/git", os.X_OK):
+            self.skipTest("macOS の /usr/bin/git が存在しない環境のためエンドツーエンド検証をスキップ")
 
         darwin_bin = self.base / "darwin-bin"
         darwin_bin.mkdir()
-        write_executable(darwin_bin / "uname", "#!/bin/sh\necho Darwin\n")
         write_executable(darwin_bin / "python3", f"#!/bin/sh\nexec {shlex.quote(sys.executable)} \"$@\"\n")
         shim_path = os.pathsep.join([str(darwin_bin), str(self.fake_bin), "/usr/bin", "/bin", os.environ.get("PATH", "")])
 
@@ -951,6 +951,32 @@ class PreflightTests(unittest.TestCase):
         finally:
             check_py.unlink()
             check_py.write_text(orig_py, encoding="utf-8")
+
+    def test_check_claude_avoids_duplicate_codex_login_status(self) -> None:
+        self._sync_source_preflight_scripts("claude-code")
+        config_path = self.home / ".config/agent-skills/reviews/claude-code.json"
+        config_path.parent.mkdir(parents=True, exist_ok=True)
+        config_path.write_text(
+            json.dumps({"version": 1, "plan": ["opus", "sol"], "changes": ["opus", "sol"]}),
+            encoding="utf-8",
+        )
+        codex_login_count = self.base / "codex-login-count.txt"
+        write_executable(
+            self.fake_bin / "codex",
+            f"#!/bin/sh\n"
+            f"if [ \"$1\" = \"--version\" ]; then echo 'codex 0.1.0'; exit 0; fi\n"
+            f"if [ \"$1\" = \"login\" ] && [ \"$2\" = \"status\" ]; then\n"
+            f"  printf '1\\n' >> {shlex.quote(str(codex_login_count))}\n"
+            f"  echo 'Logged in using ChatGPT'\n"
+            f"  exit 0\n"
+            f"fi\n"
+            f"exit 1\n",
+        )
+        output = self.check("claude-code")
+        self.assertIn("| ✅ | Codex のログイン | Logged in using ChatGPT |", output)
+        self.assertIn("- sol (codex, ", output)
+        self.assertIn(": ログイン済み", output)
+        self.assertEqual(len(codex_login_count.read_text(encoding="utf-8").splitlines()), 1)
 
 
 if __name__ == "__main__":

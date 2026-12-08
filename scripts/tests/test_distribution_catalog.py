@@ -173,17 +173,87 @@ class DistributionCatalog(DistributionTestCase):
 
     def test_list_github_todos_uses_the_shared_script_and_reports_auth_failure(self):
         program = self.workspace / "gh"
-        program.write_text('#!/bin/sh\nif [ "$1" = auth ]; then exit "$AUTH_STATUS"; fi\nprintf "%s\\n" "$@"\n')
+        auth_log = self.workspace / "gh-auth.log"
+        program.write_text(
+            '#!/bin/sh\n'
+            'if [ "$1" = auth ]; then\n'
+            '  printf "auth\\n" >> "$AUTH_LOG"\n'
+            '  exit "$AUTH_STATUS"\n'
+            'fi\n'
+            'if [ "${API_FAIL:-0}" != "0" ]; then\n'
+            '  echo "graphql server error" >&2\n'
+            '  exit "${API_FAIL}"\n'
+            'fi\n'
+            'if [ "$AUTH_STATUS" != "0" ]; then\n'
+            '  echo "not logged in" >&2\n'
+            '  exit 1\n'
+            'fi\n'
+            'printf "%s\\n" "$@"\n'
+        )
         program.chmod(0o755)
-        env = {**os.environ, "PATH": str(self.workspace) + os.pathsep + os.environ["PATH"]}
+        env = {**os.environ, "PATH": str(self.workspace) + os.pathsep + os.environ["PATH"], "AUTH_LOG": str(auth_log)}
         for target in ("claude-code", "codex", "antigravity"):
             with self.subTest(target=target):
+                auth_log.unlink(missing_ok=True)
                 entry = self.dist / target / "skills/list-github-todos/scripts/github-todo.sh"
                 query = run("bash", entry, "repo:example/test", env={**env, "AUTH_STATUS": "0"})
                 self.assertIn("repo:example/test", query.stdout)
+                self.assertFalse(auth_log.exists(), "正常系では事前 gh auth status を呼ばない")
                 failed = run("bash", entry, env={**env, "AUTH_STATUS": "1"}, check=False)
-                self.assertNotEqual(failed.returncode, 0)
-                self.assertIn("未ログイン", failed.stderr)
+                self.assertEqual(failed.returncode, 1)
+                self.assertEqual(failed.stderr.strip(), "gh が未ログインです。`gh auth login` を実行してください。")
+                self.assertTrue(auth_log.exists(), "失敗時は gh auth status で未ログイン判定する")
+                auth_log.unlink(missing_ok=True)
+                api_err = run("bash", entry, env={**env, "AUTH_STATUS": "0", "API_FAIL": "2"}, check=False)
+                self.assertEqual(api_err.returncode, 2)
+                self.assertIn("graphql server error", api_err.stderr)
+                self.assertNotIn("未ログイン", api_err.stderr)
+
+    def test_git_pr_state_skips_precheck_on_success_and_classifies_failures(self):
+        git_dir = self.workspace / "pr-repo"
+        git_dir.mkdir()
+        run("git", "init", "-b", "feat", cwd=git_dir)
+        run("git", "config", "user.email", "test@example.invalid", cwd=git_dir)
+        run("git", "config", "user.name", "Test", cwd=git_dir)
+        run("git", "commit", "--no-gpg-sign", "--allow-empty", "-m", "init", cwd=git_dir)
+
+        program = self.workspace / "gh"
+        auth_log = self.workspace / "pr-auth.log"
+        program.write_text(
+            '#!/bin/sh\n'
+            'if [ "$1" = auth ]; then\n'
+            '  printf "auth\\n" >> "$AUTH_LOG"\n'
+            '  exit "$AUTH_STATUS"\n'
+            'fi\n'
+            'case "$PR_MODE" in\n'
+            '  ok) echo "- PR: [#1 title](https://example.invalid/pr/1)（OPEN）"; exit 0 ;;\n'
+            '  none) echo "no pull requests found for branch \\"feat\\"" >&2; exit 1 ;;\n'
+            '  *) echo "network error" >&2; exit 1 ;;\n'
+            'esac\n'
+        )
+        program.chmod(0o755)
+        entry = self.dist / "claude-code/skills/suggest-next-step/scripts/git-pr-state.sh"
+        base_env = {**os.environ, "PATH": str(self.workspace) + os.pathsep + os.environ["PATH"], "AUTH_LOG": str(auth_log)}
+
+        auth_log.unlink(missing_ok=True)
+        ok_res = run("bash", entry, cwd=git_dir, env={**base_env, "PR_MODE": "ok", "AUTH_STATUS": "0"})
+        self.assertIn("- PR: [#1 title]", ok_res.stdout)
+        self.assertFalse(auth_log.exists(), "正常系では事前 gh auth status を呼ばない")
+
+        auth_log.unlink(missing_ok=True)
+        none_res = run("bash", entry, cwd=git_dir, env={**base_env, "PR_MODE": "none", "AUTH_STATUS": "0"})
+        self.assertIn("- PR: なし", none_res.stdout)
+        self.assertFalse(auth_log.exists(), "PR なしでも gh auth status を呼ばない")
+
+        auth_log.unlink(missing_ok=True)
+        unauth_res = run("bash", entry, cwd=git_dir, env={**base_env, "PR_MODE": "err", "AUTH_STATUS": "1"})
+        self.assertIn("gh が未導入または未ログイン", unauth_res.stdout)
+        self.assertTrue(auth_log.exists())
+
+        auth_log.unlink(missing_ok=True)
+        err_res = run("bash", entry, cwd=git_dir, env={**base_env, "PR_MODE": "err", "AUTH_STATUS": "0"})
+        self.assertIn("GitHub から取得できませんでした", err_res.stdout)
+        self.assertTrue(auth_log.exists())
 
     def test_refactor_codebase_links_step_skills_without_workflow_script(self):
         link = self.workspace / "refactor-codebase"
