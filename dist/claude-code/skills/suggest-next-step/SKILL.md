@@ -1,6 +1,6 @@
 ---
 name: suggest-next-step
-description: "現在のセッションと Git・PR の状態から、次の行動を一つ提案し、承認された範囲で続行する。"
+description: "現在のセッションと Git・PR の状態から、次の行動を一つ提案し、実行する場合の停止点を示す。"
 disable-model-invocation: true
 argument-hint: "[補足]"
 allowed-tools: "Bash(bash *suggest-next-step/scripts/git-pr-state.sh*), mcp__ccd_session_mgmt__list_sessions"

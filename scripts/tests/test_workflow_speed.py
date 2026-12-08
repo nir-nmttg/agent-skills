@@ -12,16 +12,15 @@ from unittest.mock import patch
 
 from _helpers import (
     REPO_ROOT as ROOT,
-    copy_review_scripts,
     init_git_repo,
     load_script_module,
     run_cmd,
+    setup_review_checkout,
     write_executable,
 )
 
 agy_client = load_script_module("agy_client", ROOT / "scripts/agy_client.py")
 git_state = load_script_module("git_state", ROOT / "scripts/git_state.py")
-safe_env = load_script_module("safe_env", ROOT / "scripts/safe_env.py")
 
 AGY_STUB = '''#!/usr/bin/env python3
 import json, os, sys, time
@@ -90,12 +89,7 @@ class WorkflowSpeedTests(unittest.TestCase):
         self.addCleanup(temp.cleanup)
         self.base = Path(temp.name).resolve()
         self.skills_root = self.base / "skills-root"
-        scripts_dir = self.skills_root / "scripts"
-        self.skills_root.mkdir(parents=True)
-        (self.skills_root / ".agent-skills-root").write_text("", encoding="utf-8")
-        copy_review_scripts(scripts_dir)
-        for kind in ("review-plan", "review-changes"):
-            shutil.copytree(ROOT / "skills" / kind / "assets", self.skills_root / "skills" / kind / "assets")
+        scripts_dir = setup_review_checkout(self.skills_root, marker_text="")
         self.review_script = scripts_dir / "review.py"
 
         self.project = init_git_repo(self.base / "project", initial_commit=False)
@@ -142,8 +136,8 @@ class WorkflowSpeedTests(unittest.TestCase):
         self.assertTrue(lines, f"実行フォルダ行が見つかりません:\nSTDOUT:\n{res.stdout}\nSTDERR:\n{res.stderr}")
         return Path(lines[0])
 
-    def _extract_prompt_metadata(self, run_dir: Path) -> dict:
-        prompt_text = (run_dir / "prompt.md").read_text(encoding="utf-8")
+    def _extract_prompt_metadata(self, target: Path | str) -> dict:
+        prompt_text = (target / "prompt.md").read_text(encoding="utf-8") if isinstance(target, Path) else target
         raw = prompt_text.split("<review-metadata>\n", 1)[1].split("\n</review-metadata>", 1)[0]
         return json.loads(raw)
 
@@ -621,8 +615,7 @@ class WorkflowSpeedTests(unittest.TestCase):
         self.assertNotIn('path="materials/project-instructions/AGENTS.md"', prompt_text)
         self.assertIn("inlined: false", prompt_text)
         # <review-metadata> の materials 各要素に inlined フラグが付与されている
-        meta_raw = prompt_text.split("<review-metadata>\n", 1)[1].split("\n</review-metadata>", 1)[0]
-        meta = json.loads(meta_raw)
+        meta = self._extract_prompt_metadata(prompt_text)
         by_path = {entry["path"]: entry["inlined"] for entry in meta["materials"]}
         self.assertTrue(by_path["materials/requirements.md"])
         self.assertTrue(by_path["materials/diff.patch"])
@@ -806,7 +799,7 @@ class WorkflowSpeedTests(unittest.TestCase):
         events = []
         orig_lock = review_mod.lock_file
         orig_read_stdin = review_mod._read_stdin_utf8
-        orig_write_atomic = review_mod._write_text_atomic
+        orig_write_atomic = review_mod.write_text_atomic
         orig_write_json = review_mod.write_json_atomic
 
         class _LockSpy:
@@ -841,7 +834,7 @@ class WorkflowSpeedTests(unittest.TestCase):
             patch.object(sys, "stdin", io.StringIO("ロック内 stdin 回答\n")),
             patch.object(review_mod, "lock_file", side_effect=wrapped_lock),
             patch.object(review_mod, "_read_stdin_utf8", side_effect=wrapped_stdin),
-            patch.object(review_mod, "_write_text_atomic", side_effect=wrapped_write_atomic),
+            patch.object(review_mod, "write_text_atomic", side_effect=wrapped_write_atomic),
             patch.object(review_mod, "write_json_atomic", side_effect=wrapped_write_json),
         ):
             parser = review_mod.build_parser()
@@ -970,10 +963,6 @@ class WorkflowSpeedTests(unittest.TestCase):
         req_file = self.base / "req-meta.md"
         req_file.write_text("# 要件\nR1: partial inline と inlined_candidate_files 確認\n", encoding="utf-8")
 
-        def extract_meta(prompt_text: str) -> dict:
-            raw = prompt_text.split("<review-metadata>\n", 1)[1].split("\n</review-metadata>", 1)[0]
-            return json.loads(raw)
-
         # 1. 一部変更後ファイルのみインライン採用（claude-code ネイティブありで 760 行超ファイルだけスキップ）
         res_partial = self.review(
             "exec", "--product", "claude-code", "review-changes", "meta-partial",
@@ -984,7 +973,7 @@ class WorkflowSpeedTests(unittest.TestCase):
         self.assertFalse(json.loads((rd_p / "run.json").read_text(encoding="utf-8"))["all_inlined"])
         prompt_p = (rd_p / "prompt.md").read_text(encoding="utf-8")
         self.assertNotIn("materials/repo-files.txt", prompt_p)
-        meta_p = extract_meta(prompt_p)
+        meta_p = self._extract_prompt_metadata(prompt_p)
         self.assertTrue(meta_p.get("inlined"))
         self.assertEqual(meta_p["inlined_candidate_files"], ["src/small.py"])
         self.assertIn("src/oversized.py", meta_p["candidate_files"])
@@ -999,7 +988,7 @@ class WorkflowSpeedTests(unittest.TestCase):
         self.assertEqual(res_no.returncode, 0, res_no.stderr)
         prompt_no = (self._extract_run_dir(res_no) / "prompt.md").read_text(encoding="utf-8")
         self.assertNotIn("materials/repo-files.txt", prompt_no)
-        self.assertEqual(extract_meta(prompt_no)["inlined_candidate_files"], [])
+        self.assertEqual(self._extract_prompt_metadata(prompt_no)["inlined_candidate_files"], [])
 
         # 3. --commit（スナップショットなし）時は repo_note 追加文が含まれず、source/ 同梱の変更後ファイルが inlined_candidate_files に含まれる
         self.git("add", "src/small.py")
@@ -1012,7 +1001,7 @@ class WorkflowSpeedTests(unittest.TestCase):
         prompt_c = (self._extract_run_dir(res_commit) / "prompt.md").read_text(encoding="utf-8")
         self.assertNotIn("materials/repo-files.txt", prompt_c)
         self.assertIn('path="materials/source/src/small.py"', prompt_c)
-        self.assertEqual(extract_meta(prompt_c)["inlined_candidate_files"], ["src/small.py"])
+        self.assertEqual(self._extract_prompt_metadata(prompt_c)["inlined_candidate_files"], ["src/small.py"])
 
         # 4. review-plan（変更後ファイルなし）時は inlined_candidate_files が空リスト
         des_file = self.base / "des-meta.md"
@@ -1023,7 +1012,7 @@ class WorkflowSpeedTests(unittest.TestCase):
         )
         self.assertEqual(res_plan.returncode, 0, res_plan.stderr)
         prompt_plan = (self._extract_run_dir(res_plan) / "prompt.md").read_text(encoding="utf-8")
-        self.assertEqual(extract_meta(prompt_plan)["inlined_candidate_files"], [])
+        self.assertEqual(self._extract_prompt_metadata(prompt_plan)["inlined_candidate_files"], [])
 
     def test_dedup_effort_resolution_reference_batch_and_disable_filters_cache(self):
         # 1. exec_review で resolve_requested_effort が 1 回だけ呼ばれる（--prepare-only では 0 回）
@@ -1070,7 +1059,7 @@ class WorkflowSpeedTests(unittest.TestCase):
             self.assertEqual(spy_tt.call_count, 1)
             self.assertEqual(spy_tt.call_args.args[2], ["ref1.txt", "ref2.txt", "ref3.txt", "ref1.txt"])
             self.assertEqual(loaded, [("ref1.txt", "ref1\n"), ("ref2.txt", "ref2\n"), ("ref3.txt", "ref3\n"), ("ref1.txt", "ref1\n")])
-            self.assertEqual(review_mod.load_reference(self.project, "ref2.txt", tree), ("ref2.txt", "ref2\n"))
+            self.assertEqual(review_mod.load_references(self.project, ["ref2.txt"], tree), [("ref2.txt", "ref2\n")])
             self.assertEqual(review_mod.load_references(self.project, [], tree), [])
 
         with self.assertRaises(ValueError):
@@ -1236,7 +1225,7 @@ class WorkflowSpeedTests(unittest.TestCase):
         )
         self.assertTrue(inline_fu)
         self.assertFalse(all_inlined_fu)
-        fu_meta = json.loads(prompt_fu.split("<review-metadata>\n", 1)[1].split("\n</review-metadata>", 1)[0])
+        fu_meta = self._extract_prompt_metadata(prompt_fu)
         by_fu = {entry["path"]: entry["inlined"] for entry in fu_meta["materials"]}
         self.assertTrue(by_fu["materials/requirements.md"])
         self.assertTrue(by_fu["materials/fixes.md"])

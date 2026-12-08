@@ -58,6 +58,28 @@ def resolve_skills_root(start: Path | str | None = None) -> Path:
     raise ValueError("スキル集のルートが見つかりません。メイン checkout からリンクしてください")
 
 
+def write_text_atomic(
+    path: Path | str,
+    content: str,
+    *,
+    fsync: bool = False,
+) -> None:
+    """UTF-8 テキストを一時ファイルへ書き出してから os.replace で原子的に置換する。"""
+    target = Path(path)
+    target.parent.mkdir(parents=True, exist_ok=True)
+    stream = NamedTemporaryFile(mode="w", encoding="utf-8", newline="", dir=target.parent, delete=False)
+    temporary = Path(stream.name)
+    try:
+        with stream:
+            stream.write(content)
+            stream.flush()
+            if fsync:
+                os.fsync(stream.fileno())
+        os.replace(temporary, target)
+    finally:
+        temporary.unlink(missing_ok=True)
+
+
 def write_json_atomic(
     path: Path | str,
     data: object,
@@ -66,20 +88,7 @@ def write_json_atomic(
     indent: int | None = 2,
 ) -> None:
     """JSON を一時ファイルへ書き出してから os.replace で原子的に置換する。"""
-    target = Path(path)
-    target.parent.mkdir(parents=True, exist_ok=True)
-    stream = NamedTemporaryFile(mode="w", encoding="utf-8", dir=target.parent, delete=False)
-    temporary = Path(stream.name)
-    try:
-        with stream:
-            json.dump(data, stream, ensure_ascii=False, indent=indent)
-            stream.write("\n")
-            if fsync:
-                stream.flush()
-                os.fsync(stream.fileno())
-        os.replace(temporary, target)
-    finally:
-        temporary.unlink(missing_ok=True)
+    write_text_atomic(path, json.dumps(data, ensure_ascii=False, indent=indent) + "\n", fsync=fsync)
 
 
 def xdg_dir(env_name: str, default_rel: str) -> Path:

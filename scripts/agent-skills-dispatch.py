@@ -114,6 +114,55 @@ def product_alias(config: dict, product: str) -> str:
     return (config.get("aliases") or {}).get(product, product)
 
 
+def _load_cli_targets() -> list[str]:
+    path = CHECKOUT_DIR / "dist" / "cli-targets.txt"
+    if not path.is_file():
+        return []
+    try:
+        text = path.read_text(encoding="utf-8")
+    except (OSError, UnicodeDecodeError):
+        return []
+    return [line.strip() for line in text.splitlines() if line.strip()]
+
+
+def _load_aliases() -> dict[str, str]:
+    path = CHECKOUT_DIR / "dist" / "targets.tsv"
+    aliases: dict[str, str] = {}
+    if not path.is_file():
+        return aliases
+    try:
+        text = path.read_text(encoding="utf-8")
+    except (OSError, UnicodeDecodeError):
+        return aliases
+    for line in text.splitlines():
+        if not line:
+            continue
+        cols = line.split("\t")
+        if len(cols) >= 2:
+            aliases[cols[0]] = cols[1]
+    return aliases
+
+
+def _git_commit() -> str:
+    if not (CHECKOUT_DIR / ".git").exists():
+        return "archive"
+    try:
+        out = subprocess.check_output(
+            ["git", "-C", str(CHECKOUT_DIR), "rev-parse", "--verify", "HEAD"],
+            env=clean_child_env(strip_git=True),
+            stderr=subprocess.DEVNULL,
+        )
+        return out.decode("ascii").strip()
+    except (OSError, subprocess.CalledProcessError):
+        return "archive"
+
+
+def _report_uninstalled_product(config: dict, target_product: str, reason: str) -> int:
+    alias = product_alias(config, target_product)
+    print(f"エラー: {reason}`scripts/link-skills.sh --{alias}` を実行してください。", file=sys.stderr)
+    return 1
+
+
 def main(argv: list[str]) -> int:
     try:
         config = load_config()
@@ -196,55 +245,6 @@ def main(argv: list[str]) -> int:
         os.execv(python_bin, [python_bin, "-B", "--", str(target_path), *exec_args])
     bash_bin = config["bash_bin"]
     os.execv(bash_bin, [bash_bin, "--", str(target_path), *exec_args])
-    return 1
-
-
-def _load_cli_targets() -> list[str]:
-    path = CHECKOUT_DIR / "dist" / "cli-targets.txt"
-    if not path.is_file():
-        return []
-    try:
-        text = path.read_text(encoding="utf-8")
-    except (OSError, UnicodeDecodeError):
-        return []
-    return [line.strip() for line in text.splitlines() if line.strip()]
-
-
-def _load_aliases() -> dict[str, str]:
-    path = CHECKOUT_DIR / "dist" / "targets.tsv"
-    aliases: dict[str, str] = {}
-    if not path.is_file():
-        return aliases
-    try:
-        text = path.read_text(encoding="utf-8")
-    except (OSError, UnicodeDecodeError):
-        return aliases
-    for line in text.splitlines():
-        if not line:
-            continue
-        cols = line.split("\t")
-        if len(cols) >= 2:
-            aliases[cols[0]] = cols[1]
-    return aliases
-
-
-def _git_commit() -> str:
-    if not (CHECKOUT_DIR / ".git").exists():
-        return "archive"
-    try:
-        out = subprocess.check_output(
-            ["git", "-C", str(CHECKOUT_DIR), "rev-parse", "--verify", "HEAD"],
-            env=clean_child_env(strip_git=True),
-            stderr=subprocess.DEVNULL,
-        )
-        return out.decode("ascii").strip()
-    except (OSError, subprocess.CalledProcessError):
-        return "archive"
-
-
-def _report_uninstalled_product(config: dict, target_product: str, reason: str) -> int:
-    alias = product_alias(config, target_product)
-    print(f"エラー: {reason}`scripts/link-skills.sh --{alias}` を実行してください。", file=sys.stderr)
     return 1
 
 

@@ -10,7 +10,7 @@ import sys
 import tempfile
 import unittest
 
-from _helpers import REPO_ROOT as ROOT, copy_review_scripts, init_git_repo, run_cmd as run
+from _helpers import REPO_ROOT as ROOT, init_git_repo, run_cmd as run, setup_review_checkout
 
 PYTHON = os.environ.get("PYTHON", sys.executable)
 
@@ -74,16 +74,15 @@ class CodexReviewRunnerTests(unittest.TestCase):
         self.addCleanup(self.temp.cleanup)
         self.base = Path(self.temp.name).resolve()
         self.skills = self.base / "agent-skills"
-        self.skills.mkdir()
-        (self.skills / ".agent-skills-root").write_text("agent-skills distribution root\n", encoding="utf-8")
-        self.script_dir = self.skills / "scripts"
-        copy_review_scripts(self.script_dir, exclude=("review_config.py", "review_providers.py"))
+        self.script_dir = setup_review_checkout(
+            self.skills,
+            marker_text="agent-skills distribution root\n",
+            exclude=("review_config.py", "review_providers.py"),
+        )
         shutil.copy2(ROOT / "scripts/review_config.py", self.script_dir / "_real_config.py")
         shutil.copy2(ROOT / "scripts/review_providers.py", self.script_dir / "_real_providers.py")
         (self.script_dir / "review_config.py").write_text(OMNI_STUB, encoding="utf-8")
         (self.script_dir / "review_providers.py").write_text(PROVIDERS_STUB, encoding="utf-8")
-        for kind in ("review-plan", "review-changes"):
-            shutil.copytree(ROOT / "skills" / kind / "assets", self.skills / "skills" / kind / "assets")
         self.runner = self.script_dir / "review.py"
 
         self.repo = init_git_repo(self.base / "project", initial_commit=False)

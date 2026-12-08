@@ -14,17 +14,15 @@ if str(HERE) not in sys.path:
     sys.path.insert(0, str(HERE))
 from review_config import (
     PHASE_KINDS,
-    PRODUCTS,
     candidates,
     config_path,
     native_reviewer,
     read_config,
     reset,
-    resolve_product,
     save,
 )
 import review_providers
-from safe_env import resolve_skills_root
+from safe_env import PRODUCTS, resolve_product, resolve_skills_root
 
 
 def auto_configure(product: str) -> dict:

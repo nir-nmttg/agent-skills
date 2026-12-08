@@ -14,11 +14,8 @@ HERE = Path(__file__).resolve().parent
 if str(HERE) not in sys.path:
     sys.path.insert(0, str(HERE))
 from safe_env import (
-    PRODUCTS,
     clean_child_env,
-    resolve_product,
     resolve_skills_root,
-    write_json_atomic,
 )
 
 INSTRUCTION_FILES = ("AGENTS.md", "CLAUDE.md", ".claude/CLAUDE.md", "GEMINI.md")
@@ -234,11 +231,6 @@ def tree_texts(repo, tree, paths, *, max_bytes=512_000):
         _consume_batch(batch_oids)
 
     return texts, existing
-
-
-def tree_text(repo, tree, relative, *, max_bytes=512_000):
-    texts, _ = tree_texts(repo, tree, [relative], max_bytes=max_bytes)
-    return texts.get(relative)
 
 
 def _is_git_worktree(repo_resolved: Path) -> bool:

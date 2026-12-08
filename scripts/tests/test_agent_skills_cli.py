@@ -32,6 +32,9 @@ class AgentSkillsCliIntegrationTests(unittest.TestCase):
         self.checkout = self.base / "checkout"
         self._clone_checkout(self.checkout)
 
+    def tearDown(self) -> None:
+        self.temp.cleanup()
+
     def _install_cli_stubs(self) -> None:
         stubs = {
             "agy": (
@@ -52,9 +55,6 @@ class AgentSkillsCliIntegrationTests(unittest.TestCase):
         }
         for name, content in stubs.items():
             write_executable(self.fake_bin / name, content)
-
-    def tearDown(self) -> None:
-        self.temp.cleanup()
 
     def _clone_checkout(self, dst: Path) -> None:
         dst.mkdir()

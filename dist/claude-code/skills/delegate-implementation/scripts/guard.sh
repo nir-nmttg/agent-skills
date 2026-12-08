@@ -29,23 +29,6 @@ resolve_python3() {
   return 1
 }
 
-if [[ ${1:-} == --self-check ]]; then
-  config_dir="${CLAUDE_CONFIG_DIR:-$HOME/.claude}"
-  expected_guard="$script_dir/guard.sh"
-  linked_guard="$config_dir/skills/delegate-implementation/scripts/guard.sh"
-  expected_agent="$repo_root/dist/claude-code/agents/haiku-implementer.md"
-  linked_agent="$config_dir/agents/haiku-implementer.md"
-  [[ -f $linked_guard && $linked_guard -ef $expected_guard ]] ||
-    deny "guard.sh のリンク先が現在の配布物と一致しません（${linked_guard}）。scripts/link-skills.sh --claude を実行してください"
-  [[ -f $linked_agent && $linked_agent -ef $expected_agent ]] ||
-    deny "haiku-implementer.md のリンク先が現在の配布物と一致しません（${linked_agent}）。scripts/link-skills.sh --claude を実行してください"
-  py_check=$(resolve_python3) || deny "python3 が見つかりません"
-  "$py_check" -I -S -B -c 'import sys; sys.exit(0 if sys.version_info >= (3, 9) else 1)' >/dev/null 2>&1 ||
-    deny "python3 3.9 以降を実行できません（${py_check}）"
-  echo "OK: guard.sh と haiku-implementer.md のリンクを確認しました"
-  exit 0
-fi
-
 py_bin=$(resolve_python3) || deny "delegate-implementation の guard.sh: python3 が見つからないため止めました"
 
 "$py_bin" -I -S -B -c '

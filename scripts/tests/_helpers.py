@@ -109,3 +109,20 @@ def copy_review_scripts(
         if name in excluded:
             continue
         shutil.copy2(REPO_ROOT / "scripts" / name, dest_dir / name)
+
+
+def setup_review_checkout(
+    skills_root: Path,
+    *,
+    marker_text: str = "test\n",
+    exclude: tuple[str, ...] = (),
+    extra: tuple[str, ...] = (),
+) -> Path:
+    """テスト用のスキル集ルート（.agent-skills-root・レビュー用スクリプト・assets）を構築し scripts/ を返す。"""
+    skills_root.mkdir(parents=True, exist_ok=True)
+    (skills_root / ".agent-skills-root").write_text(marker_text, encoding="utf-8")
+    scripts_dir = skills_root / "scripts"
+    copy_review_scripts(scripts_dir, exclude=exclude, extra=extra)
+    for kind in ("review-plan", "review-changes"):
+        shutil.copytree(REPO_ROOT / "skills" / kind / "assets", skills_root / "skills" / kind / "assets")
+    return scripts_dir
