@@ -1,10 +1,11 @@
 """配布物のビルド再現性、上書き保護、実行規約の強制を確認する。"""
+import ast
 from pathlib import Path
 import sys
 import unittest
 
 from _distribution_base import DistributionTestCase
-from _helpers import run_cmd as run
+from _helpers import REPO_ROOT, run_cmd as run
 
 
 class Distribution(DistributionTestCase):
@@ -180,6 +181,128 @@ class Distribution(DistributionTestCase):
         rules_file.write_text(orig_rules.replace("`review-plan`", "設計レビュー"))
         self.assertNotEqual(self.build("--check", check=False).returncode, 0)
         rules_file.write_text(orig_rules)
+
+    def test_cli_manifest_and_runtime_import_validation(self):
+        manifest_file = self.repo / "scripts/cli_manifest.py"
+        orig_manifest = manifest_file.read_text(encoding="utf-8")
+
+        # 1. cli_manifest.py の不整合（name重複・script_ref重複・rel_path形式不正・未対応拡張子・未定義scope・実体不在）を拒否
+        bad_manifest_cases = (
+            orig_manifest.replace('name="configure-reviews",', 'name="review",', 1),
+            orig_manifest.replace(
+                'rel_path="skills/configure-reviews/scripts/omni_review.py",',
+                'rel_path="skills/configure-reviews/scripts/review.py",',
+                1,
+            ),
+            orig_manifest.replace(
+                'rel_path="skills/review-changes/scripts/review.py",',
+                'rel_path="scripts/review.py",',
+                1,
+            ),
+            orig_manifest.replace(
+                'rel_path="skills/review-changes/scripts/review.py",',
+                'rel_path="skills/review-changes/scripts/../scripts/review.py",',
+                1,
+            ),
+            orig_manifest.replace(
+                'rel_path="skills/review-changes/scripts/review.py",',
+                'rel_path="skills/review-changes/scripts/review.rb",',
+                1,
+            ),
+            orig_manifest.replace('scope="codex",', 'scope="unknown-product",', 1),
+            orig_manifest.replace(
+                'rel_path="skills/review-changes/scripts/review.py",',
+                'rel_path="skills/review-changes/scripts/missing.py",',
+                1,
+            ),
+        )
+        for mutated in bad_manifest_cases:
+            self.assertNotEqual(mutated, orig_manifest)
+            manifest_file.write_text(mutated, encoding="utf-8")
+            self._assert_build_fails_leaving_dist_untouched("--write")
+        manifest_file.write_text(orig_manifest, encoding="utf-8")
+
+        # 2. CLI_FALLBACK_ALLOWED に cli_manifest 未登録のスクリプトを指定すると拒否
+        validators_script = self.repo / "scripts/build_validators.py"
+        orig_validators = validators_script.read_text(encoding="utf-8")
+        mutated_validators = orig_validators.replace(
+            '"check-skills": {"scripts/check_skills.py"},',
+            '"check-skills": {"scripts/check_skills.py", "scripts/unregistered.py"},',
+            1,
+        )
+        self.assertNotEqual(mutated_validators, orig_validators)
+        validators_script.write_text(mutated_validators, encoding="utf-8")
+        self._assert_build_fails_leaving_dist_untouched("--write")
+        validators_script.write_text(orig_validators, encoding="utf-8")
+
+        # 3. safe_env.CLI_PRODUCTS と cli_host_commands=true の不一致を拒否
+        safe_env_file = self.repo / "scripts/safe_env.py"
+        orig_safe_env = safe_env_file.read_text(encoding="utf-8")
+        safe_env_file.write_text(
+            orig_safe_env.replace('CLI_PRODUCTS = ("codex", "antigravity")', 'CLI_PRODUCTS = ("codex",)', 1),
+            encoding="utf-8",
+        )
+        self._assert_build_fails_leaving_dist_untouched("--write")
+        safe_env_file.write_text(orig_safe_env, encoding="utf-8")
+
+        # 4. cli_manifest.py / dist_catalog.py / agent-skills-dispatch.py の許可外ローカル import を --strict で拒否
+        manifest_file.write_text(orig_manifest + "\nimport safe_env\n", encoding="utf-8")
+        self.assertEqual(self.build("--check", check=False).returncode, 0)
+        self.assertNotEqual(self.build("--check", "--strict", check=False).returncode, 0)
+        manifest_file.write_text(orig_manifest, encoding="utf-8")
+
+        catalog_file = self.repo / "scripts/dist_catalog.py"
+        orig_catalog = catalog_file.read_text(encoding="utf-8")
+        catalog_file.write_text(orig_catalog + "\nimport safe_env\n", encoding="utf-8")
+        strict_catalog = self._assert_build_fails_leaving_dist_untouched("--write", "--strict")
+        self.assertIn("許可・同梱されていません", strict_catalog.stderr)
+        catalog_file.write_text(orig_catalog, encoding="utf-8")
+
+        dispatch_file = self.repo / "scripts/agent-skills-dispatch.py"
+        orig_dispatch = dispatch_file.read_text(encoding="utf-8")
+        dispatch_file.write_text(orig_dispatch.replace("from safe_env import", "import review_config\nfrom safe_env import", 1), encoding="utf-8")
+        self.assertEqual(self.build("--check", check=False).returncode, 0)
+        self.assertNotEqual(self.build("--check", "--strict", check=False).returncode, 0)
+        dispatch_file.write_text(orig_dispatch, encoding="utf-8")
+        self.build("--check", "--strict")
+
+    def test_build_validators_unidirectional_dependency_and_isolated_import(self):
+        validators_path = REPO_ROOT / "scripts/build_validators.py"
+        tree = ast.parse(validators_path.read_text(encoding="utf-8"), filename=str(validators_path))
+        imported = set()
+        for node in ast.walk(tree):
+            if isinstance(node, ast.Import):
+                imported.update(alias.name.split(".", 1)[0] for alias in node.names)
+            elif isinstance(node, ast.ImportFrom) and node.module:
+                imported.add(node.module.split(".", 1)[0])
+        self.assertNotIn("build-skills", imported)
+        self.assertNotIn("build_skills", imported)
+
+        # -I（隔離モード）かつルート外 cwd でも build_validators を単独 import できること
+        isolated = run(
+            sys.executable,
+            "-I",
+            "-B",
+            "-c",
+            f"import sys; sys.path.insert(0, {str((self.repo / 'scripts').resolve())!r}); import build_validators; print('OK')",
+            cwd=self.workspace,
+        )
+        self.assertEqual(isolated.stdout.strip(), "OK")
+
+    def test_host_commands_rejects_out_of_scope_cli_command(self):
+        ag_settings = self.repo / "targets/antigravity/skills/delegate-implementation/settings.toml"
+        orig = ag_settings.read_text(encoding="utf-8")
+        ag_settings.write_text(
+            orig + '\nshared_scripts = ["worktree.py", "git_state.py", "safe_env.py"]\nhost_commands = ["scripts/worktree.py"]\n',
+            encoding="utf-8",
+        )
+        try:
+            failed = self.build("--check", check=False)
+            self.assertNotEqual(failed.returncode, 0)
+            self.assertIn("scope（codex）", failed.stderr)
+        finally:
+            ag_settings.write_text(orig, encoding="utf-8")
+        self.build("--check", "--strict")
 
 
 if __name__ == "__main__":

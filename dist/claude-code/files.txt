@@ -13,6 +13,7 @@ skills/check-skills/scripts/agy_client.py
 skills/check-skills/scripts/check.sh
 skills/check-skills/scripts/check_skills.py
 skills/check-skills/scripts/dist-common.sh
+skills/check-skills/scripts/dist_catalog.py
 skills/check-skills/scripts/omni_review.py
 skills/check-skills/scripts/repo-root.sh
 skills/check-skills/scripts/review_config.py

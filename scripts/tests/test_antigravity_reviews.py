@@ -1440,6 +1440,7 @@ class AntigravityReviews(unittest.TestCase):
         self.assertNotIn("effective_effort", bad_timeout)
 
         # 4. check_skills.py の print_review_diagnostics が到達可能モデル基準で対応レベル表示を行うこと
+        shutil.copy2(SOURCE_ROOT / "scripts/dist_catalog.py", self.skills / "scripts/dist_catalog.py")
         shutil.copy2(SOURCE_ROOT / "scripts/check_skills.py", self.skills / "scripts/check_skills.py")
         check_skills_mod = load_script_module("check_skills_under_test", self.skills / "scripts/check_skills.py")
         self.configure(plan=["carbon"], changes=["neon"])

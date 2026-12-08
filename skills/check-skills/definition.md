@@ -2,7 +2,7 @@
 name = "check-skills"
 description = "エージェント用スキルの定義・リンクと必要な実行環境を確認し、利用可否と不足への対処を示す。"
 invocation = "manual"
-shared_scripts = ["safe_env.py", "agy_client.py", "review_config.py", "review_providers.py", "check_skills.py"]
+shared_scripts = ["safe_env.py", "dist_catalog.py", "agy_client.py", "review_config.py", "review_providers.py", "check_skills.py"]
 +++
 
 # スキルを使う準備を確認する
