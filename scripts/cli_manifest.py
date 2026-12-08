@@ -33,7 +33,7 @@ COMMANDS: tuple[CommandSpec, ...] = (
         scope="any",
         rel_path="skills/review-changes/scripts/review.py",
         pass_product_env=True,
-        description="設計・設計適合・実装レビューの準備・実行・記録を行う",
+        description="設計・実装レビューの準備・実行・記録を行う",
     ),
     CommandSpec(
         name="configure-reviews",

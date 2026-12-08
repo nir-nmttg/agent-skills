@@ -94,7 +94,7 @@ class WorkflowSpeedTests(unittest.TestCase):
         self.skills_root.mkdir(parents=True)
         (self.skills_root / ".agent-skills-root").write_text("", encoding="utf-8")
         copy_review_scripts(scripts_dir)
-        for kind in ("review-plan", "review-changes", "review-architecture"):
+        for kind in ("review-plan", "review-changes"):
             shutil.copytree(ROOT / "skills" / kind / "assets", self.skills_root / "skills" / kind / "assets")
         self.review_script = scripts_dir / "review.py"
 
@@ -1208,21 +1208,6 @@ class WorkflowSpeedTests(unittest.TestCase):
         by_path_no = {entry["path"]: entry["inlined"] for entry in meta_no["materials"]}
         self.assertFalse(by_path_no["materials/requirements.md"])
         self.assertFalse(by_path_no["materials/diff.patch"])
-
-        # review-architecture でも constraints.md がインライン維持され diff.patch が inlined: false
-        con_file = self.base / "constraints-large.md"
-        con_file.write_text("# 制約\nC1: 配置ルール維持\n", encoding="utf-8")
-        res_arch = self.review(
-            "exec", "--product", "antigravity", "review-architecture", "large-diff-arch",
-            "--constraints-file", str(con_file), "--uncommitted", "--prepare-only",
-        )
-        self.assertEqual(res_arch.returncode, 0, res_arch.stderr)
-        rd_arch = self._extract_run_dir(res_arch)
-        info_arch = json.loads((rd_arch / "run.json").read_text(encoding="utf-8"))
-        self.assertTrue(info_arch["inline_mode"])
-        by_path_arch = {entry["path"]: entry["inlined"] for entry in self._extract_prompt_metadata(rd_arch)["materials"]}
-        self.assertTrue(by_path_arch["materials/constraints.md"])
-        self.assertFalse(by_path_arch["materials/diff.patch"])
 
         # 必須テキスト入力（requirements.md）自体が 120KB を超える場合は inline_mode=False に落ちる
         huge_req = self.base / "huge-req.md"

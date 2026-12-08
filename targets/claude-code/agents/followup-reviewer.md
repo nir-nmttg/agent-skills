@@ -1,6 +1,6 @@
 ---
 name: followup-reviewer
-description: review-plan・review-changes・review-architecture の修正箇所確認（再レビュー）を親と同じモデルで読み取り専用に担当する
+description: review-plan・review-changes の修正箇所確認（再レビュー）を親と同じモデルで読み取り専用に担当する
 tools: Read, Grep, Glob
 omitClaudeMd: true
 background: true

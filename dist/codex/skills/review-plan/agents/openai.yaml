@@ -1,5 +1,5 @@
 interface:
-  short_description: "[--fable | --team <担当>] [--cd <dir>] [設計書] 設計案を独立レビューする"
+  short_description: "[--team <担当>] [--cd <dir>] [設計書] 設計案を独立レビューする"
   default_prompt: "$review-plan を使って、この設計案を提示する前にレビューしてください。"
 
 policy:

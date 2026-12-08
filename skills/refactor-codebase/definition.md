@@ -3,7 +3,7 @@ name = "refactor-codebase"
 description = "設計整合から文書同期までの6工程を、変更前後の確認と実装レビューを挟んで進める。"
 invocation = "manual"
 references = ["refactoring.md", "pr-merge.md"]
-requires = ["align-architecture", "simplify-code", "restructure-code", "refine-tests", "reorder-declarations", "sync-docs", "report-in-japanese", "review-plan", "review-architecture", "review-changes", "delegate-implementation", "delegate-verification"]
+requires = ["align-architecture", "simplify-code", "restructure-code", "refine-tests", "reorder-declarations", "sync-docs", "report-in-japanese", "review-plan", "review-changes", "delegate-implementation", "delegate-verification"]
 +++
 
 # プロジェクトを工程ごとに整備する
@@ -22,7 +22,7 @@ requires = ["align-architecture", "simplify-code", "restructure-code", "refine-t
 | 5 | `reorder-declarations` | 実装・テストの抽出や統合後に、ファイル内の宣言を読みやすい順に並べる。 |
 | 6 | `sync-docs` | 最終実装に利用・開発・運用の説明と導線を合わせる。 |
 
-3. **変更後の確認と品質ゲート**: 変更前と同じ条件でテスト・lint を再実行する（前後比較ではスナップショット自動更新 `-u` を使わない）。構造変更を含む場合は `review-architecture`、コミット前には必ず `review-changes` を実行し、`configure-reviews` の保存設定（未設定時は製品の既定担当）の全員完了を確認する。
+3. **変更後の確認と品質ゲート**: 変更前と同じ条件でテスト・lint を再実行する（前後比較ではスナップショット自動更新 `-u` を使わない）。コミット前には必ず `review-changes`（不具合・回帰と設計整合を 1 回で確認）を実行し、`configure-reviews` の保存設定（未設定時は製品の既定担当）の全員完了を確認する。
 4. **コミットと報告**: コミットを行う場合は、各コミット前にテストとレビュー完了を満たし、整備で変更したファイルだけを明示して（`git commit -- <対象パス...>`）既存の未コミット変更を巻き込まないようにする。最後に変更前後・確認結果・保留事項を報告する。PR のマージまで依頼された場合は [PR マージの条件](references/pr-merge.md) に従う。
 
 {{execution}}

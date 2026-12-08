@@ -6,7 +6,8 @@
 agent-skills configure-reviews show
 agent-skills configure-reviews auto
 agent-skills configure-reviews probe --effort <現在のRootの推論レベル> --root-model <Rootのモデル名>
-agent-skills configure-reviews save --plan <設計担当名...> --architecture <設計適合担当名...> --changes <実装担当名...>
+agent-skills configure-reviews save --team <担当名...>
+agent-skills configure-reviews save --plan <設計担当名...> --changes <実装担当名...>
 agent-skills configure-reviews reset
 ```
 

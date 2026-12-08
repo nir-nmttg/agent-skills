@@ -1,6 +1,6 @@
 ---
 name: fable-reviewer
-description: review-plan でユーザーから Fable 指定があったセッションのみ読み取り専用レビューを担当する（既定は opus-reviewer）
+description: Root が上位モデル時の review-plan で読み取り専用レビューを担当する（既定は opus-reviewer）
 tools: Read, Grep, Glob
 omitClaudeMd: true
 background: true

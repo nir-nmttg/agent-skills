@@ -37,10 +37,10 @@ from git_state import (
 )
 from review_config import (
     KINDS as REVIEW_CONFIG_KINDS,
-    apply_fable_override,
+    apply_upper_plan_override,
     reviewers,
     run_candidates,
-    supports_fable_override,
+    supports_upper_plan_override,
     validate_exclusive,
 )
 from review_diff import (
@@ -58,6 +58,7 @@ from review_providers import (
     FOLLOWUP_NATIVE_REVIEWER,
     check_prompt_limit,
     invoke,
+    is_upper_root_model,
     plan_reviewer_target,
     planned_row_fields,
     resolve_requested_effort,
@@ -69,7 +70,6 @@ KINDS = tuple(REVIEW_CONFIG_KINDS)
 MAX_FOLLOWUP_DEPTH = {
     "review-plan": 3,
     "review-changes": 1,
-    "review-architecture": 1,
 }
 MAX_MATERIAL_FILE_BYTES = 5_000_000
 MAX_REPO_SNAPSHOT_FILES = 1500
@@ -90,22 +90,17 @@ INITIAL_TEMPLATES = {
     "review-changes": {
         "requirements.md": "# 依頼と受け入れ条件\n\nR1: \n",
     },
-    "review-architecture": {
-        "constraints.md": "# 決定済みの配置・責務・依存の制約\n\n",
-    },
 }
 FIXES_TEMPLATE = "# 対応した指摘と修正内容\n\n- \n"
 
 REQUIRED_INPUTS = {
     "review-plan": ("requirements.md", "design.md"),
     "review-changes": ("requirements.md",),
-    "review-architecture": ("constraints.md",),
 }
 MANDATORY_DIFF_KEYS = frozenset({"design.diff", "diff.patch", "fix-diff.patch", "staged-diff.patch"})
 _EXEC_INPUT_FIELDS = (
     ("requirements", "requirements.md"),
     ("design", "design.md"),
-    ("constraints", "constraints.md"),
     ("fixes", "fixes.md"),
 )
 
@@ -223,7 +218,7 @@ def select_followup_roster(
         return [FOLLOWUP_NATIVE_REVIEWER]
     raise ValueError(
         "修正箇所の再レビュー（--followup）の担当は root（Root と同じモデルの読み取り専用サブエージェント）に固定されています。"
-        "全体を見直す場合は --followup を付けず --team で初回と同じ担当全員を指定してください（現セッションで Fable 指定がなければ fable は opus に置換）"
+        "全体を見直す場合は --followup を付けず新規レビューとして実行してください"
     )
 
 
@@ -422,7 +417,7 @@ def new_run(args: argparse.Namespace) -> None:
     product = resolve_product(args.product)
     kind = valid_kind(args.kind)
     run, _ = _create_run_dir(
-        product, kind, args.slug, args.team, args.followup, use_fable=bool(getattr(args, "fable", False))
+        product, kind, args.slug, args.team, args.followup, root_model=getattr(args, "root_model", None)
     )
     print(run)
 
@@ -895,8 +890,10 @@ def run_selected(
     agy_pending = [name for name in pending_cli if reviewer_model(name, product)[0] == "agy"]
     agy_catalog = AgyCatalog(agy_pending, run, product=product)
 
+    effective_root_model = args.root_model or info.get("root_model")
+
     def _invoke_worker(name: str) -> dict:
-        avail, cat_err = agy_catalog.available_for(name, effort, root_model=args.root_model)
+        avail, cat_err = agy_catalog.available_for(name, effort, root_model=effective_root_model)
         return invoke(
             name,
             prompt,
@@ -906,7 +903,7 @@ def run_selected(
             cat_err,
             product=product,
             materials_dir=materials_dir,
-            root_model=args.root_model,
+            root_model=effective_root_model,
             timeout=args.timeout,
         )
 
@@ -1106,8 +1103,9 @@ def record_native(args: argparse.Namespace) -> int:
 def exec_review(args: argparse.Namespace) -> int:
     product = resolve_product(args.product)
     kind = valid_kind(args.kind)
+    root_model = getattr(args, "root_model", None)
     setup = _resolve_run_setup(
-        product, kind, args.slug, args.team, args.followup, use_fable=bool(getattr(args, "fable", False))
+        product, kind, args.slug, args.team, args.followup, root_model=root_model
     )
     roster = setup[3]
 
@@ -1134,7 +1132,7 @@ def exec_review(args: argparse.Namespace) -> int:
             raise ValueError("現在の Root の推論レベルを --effort で指定してください")
 
     run, _ = _create_run_dir(
-        product, kind, args.slug, args.team, args.followup, loaded_inputs=loaded_inputs, setup=setup
+        product, kind, args.slug, args.team, args.followup, root_model=root_model, loaded_inputs=loaded_inputs, setup=setup
     )
     try:
         args.run_dir = str(run)
@@ -1190,18 +1188,11 @@ def _resolve_run_setup(
     team: list[str] | None,
     followup: str | None,
     *,
-    use_fable: bool = False,
+    root_model: str | None = None,
 ) -> tuple[Path | None, dict | None, int, list[str]]:
     """slug・followup・担当一覧を検証して (previous, previous_info, followup_depth, roster) を返す。"""
     if not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9_-]{0,59}", slug):
         raise ValueError("slug は英数字で始まる 60 文字以内の英数字・ハイフン・アンダースコアにしてください")
-    if use_fable:
-        if not supports_fable_override(kind):
-            raise ValueError("--fable は review-plan でのみ指定できます")
-        if followup is not None:
-            raise ValueError("--fable と --followup は同時に指定できません")
-        if team:
-            raise ValueError("--fable と --team は同時に指定できません（--team で直接 fable を指定してください）")
     previous: Path | None = None
     previous_info: dict | None = None
     followup_depth = 0
@@ -1211,11 +1202,11 @@ def _resolve_run_setup(
         roster = select_followup_roster(previous, previous_info, team)
     elif team:
         roster = validate_roster(product, kind, list(dict.fromkeys(team)))
-    elif use_fable:
-        base_team = reviewers(product, kind)
-        roster = validate_roster(product, kind, apply_fable_override(base_team))
     else:
-        roster = validate_roster(product, kind, reviewers(product, kind))
+        base_team = reviewers(product, kind)
+        if supports_upper_plan_override(kind) and is_upper_root_model(root_model):
+            base_team = apply_upper_plan_override(base_team)
+        roster = validate_roster(product, kind, base_team)
     return previous, previous_info, followup_depth, roster
 
 
@@ -1226,13 +1217,13 @@ def _create_run_dir(
     team: list[str] | None,
     followup: str | None,
     *,
-    use_fable: bool = False,
+    root_model: str | None = None,
     loaded_inputs: dict[str, str] | None = None,
     setup: tuple[Path | None, dict | None, int, list[str]] | None = None,
 ) -> tuple[Path, dict]:
     """実行フォルダ・run.json・初期入力ファイルを作成する（new-run / exec 共通）。"""
     previous, previous_info, followup_depth, roster = (
-        setup if setup is not None else _resolve_run_setup(product, kind, slug, team, followup, use_fable=use_fable)
+        setup if setup is not None else _resolve_run_setup(product, kind, slug, team, followup, root_model=root_model)
     )
     if previous is not None:
         max_depth = MAX_FOLLOWUP_DEPTH[kind]
@@ -1256,6 +1247,9 @@ def _create_run_dir(
             "reviewers": roster,
             "followup_depth": followup_depth,
         }
+        cleaned_root_model = root_model.strip() if isinstance(root_model, str) and root_model.strip() else None
+        if cleaned_root_model is not None:
+            info["root_model"] = cleaned_root_model
         if previous is not None:
             info["followup_of"] = str(previous)
         write_json_atomic(run / "run.json", info)
@@ -1835,7 +1829,7 @@ def build_parser() -> argparse.ArgumentParser:
     create.add_argument("kind", choices=KINDS)
     create.add_argument("slug")
     create.add_argument("--team", action="append", help="今回の担当を明示する（複数回指定可）")
-    create.add_argument("--fable", action="store_true", help="review-plan で保存済み設計担当の opus を fable に置き換える（不在時は fable を追加）")
+    create.add_argument("--root-model", help="現在の Root モデル名（上位モデル時の review-plan 自動切替やティア判定に使用）")
     create.add_argument("--followup", help="前回の実行フォルダから引き継ぐ")
     create.set_defaults(func=new_run)
 
@@ -1850,20 +1844,17 @@ def build_parser() -> argparse.ArgumentParser:
     one.add_argument("kind", choices=KINDS)
     one.add_argument("slug")
     one.add_argument("--team", action="append", help="今回の担当を明示する（複数回指定可）")
-    one.add_argument("--fable", action="store_true", help="review-plan で保存済み設計担当の opus を fable に置き換える（不在時は fable を追加）")
     one.add_argument("--followup", help="前回の実行フォルダから引き継ぐ")
     one.add_argument("--requirements", help="requirements.md の本文")
     one.add_argument("--requirements-file", help="requirements.md の読み込み元ファイル（- で標準入力）")
     one.add_argument("--design", help="design.md の本文")
     one.add_argument("--design-file", help="design.md の読み込み元ファイル（- で標準入力）")
-    one.add_argument("--constraints", help="constraints.md の本文")
-    one.add_argument("--constraints-file", help="constraints.md の読み込み元ファイル（- で標準入力）")
     one.add_argument("--fixes", help="fixes.md の本文（--followup 時）")
     one.add_argument("--fixes-file", help="fixes.md の読み込み元ファイル（- で標準入力）")
     _add_prepare_args(one)
     one.add_argument("--only", action="append", help="固定済み一覧から実行する外部 CLI 担当を絞る（複数回指定可）")
     one.add_argument("--effort", help="現在の Root の推論レベルを指定する")
-    one.add_argument("--root-model", help="現在の Root モデル名（Antigravity で指定。省略時は 4 段階の Gemini 既定扱い）")
+    one.add_argument("--root-model", help="現在の Root モデル名（上位モデル時の review-plan 自動切替やティア判定に使用）")
     one.add_argument("--timeout", type=int, help="実行タイムアウト秒数（未指定時は内部ティア別の既定値）")
     one.add_argument("--prepare-only", action="store_true", help="実行フォルダ作成と入力固定までで終了する")
     one.set_defaults(func=exec_review)
@@ -1872,7 +1863,7 @@ def build_parser() -> argparse.ArgumentParser:
     review.add_argument("run_dir")
     review.add_argument("--only", action="append", help="固定済み一覧から実行する担当を絞る（複数回指定可）")
     review.add_argument("--effort", help="現在の Root の推論レベルを指定する")
-    review.add_argument("--root-model", help="現在の Root モデル名（Antigravity で指定。省略時は 4 段階の Gemini 既定扱い）")
+    review.add_argument("--root-model", help="現在の Root モデル名（ティア判定に使用。省略時は run.json 記録値または製品既定）")
     review.add_argument("--timeout", type=int, help="実行タイムアウト秒数（未指定時は内部ティア別の既定値）")
     review.set_defaults(func=run_reviews)
 

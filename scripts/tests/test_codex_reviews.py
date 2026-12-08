@@ -82,7 +82,7 @@ class CodexReviewRunnerTests(unittest.TestCase):
         shutil.copy2(ROOT / "scripts/review_providers.py", self.script_dir / "_real_providers.py")
         (self.script_dir / "review_config.py").write_text(OMNI_STUB, encoding="utf-8")
         (self.script_dir / "review_providers.py").write_text(PROVIDERS_STUB, encoding="utf-8")
-        for kind in ("review-plan", "review-changes", "review-architecture"):
+        for kind in ("review-plan", "review-changes"):
             shutil.copytree(ROOT / "skills" / kind / "assets", self.skills / "skills" / kind / "assets")
         self.runner = self.script_dir / "review.py"
 
@@ -121,10 +121,13 @@ class CodexReviewRunnerTests(unittest.TestCase):
         return run(PYTHON, "-I", "-S", "-B", self.runner, "record", run_dir, reviewer, *extra,
                    cwd=self.repo, env=env or self.env, check=check, input_text=input_text)
 
-    def test_saved_defaults_are_astra_for_plan_and_sol_for_changes(self):
+    def test_saved_defaults_are_sol_for_plan_and_changes_and_upper_root_promotes_plan(self):
         plan_dir = self.new_run("review-plan", "default-plan")
         self.assertEqual(plan_dir.parent, self.skills / "artifacts/review-plan/codex")
-        self.assertEqual(json.loads((plan_dir / "run.json").read_text(encoding="utf-8"))["reviewers"], ["astra"])
+        self.assertEqual(json.loads((plan_dir / "run.json").read_text(encoding="utf-8"))["reviewers"], ["sol"])
+
+        upper_plan_dir = self.new_run("review-plan", "upper-plan", "--root-model", "gpt-6.2-astra")
+        self.assertEqual(json.loads((upper_plan_dir / "run.json").read_text(encoding="utf-8"))["reviewers"], ["astra"])
 
         diff_dir = self.prepare_changes("default-diff")
         self.assertEqual(diff_dir.parent, self.skills / "artifacts/review-changes/codex")
@@ -282,7 +285,7 @@ class CodexReviewRunnerTests(unittest.TestCase):
         (fix_run / "fixes.md").write_text("F1: value を 3 に修正\n", encoding="utf-8")
         run(PYTHON, "-I", "-S", "-B", self.runner, "prepare", fix_run, "--cd", self.repo, cwd=self.repo, env=self.env)
         fix_prompt = (fix_run / "prompt.md").read_text(encoding="utf-8")
-        self.assertIn("# 実装の修正確認", fix_prompt)
+        self.assertIn("# 実装・設計適合の修正確認", fix_prompt)
         self.assertIn("materials/fix-diff.patch", fix_prompt)
         fix_patch = (fix_run / "materials/fix-diff.patch").read_text(encoding="utf-8")
         self.assertIn("-value = 2", fix_patch)
@@ -396,18 +399,22 @@ class CodexReviewRunnerTests(unittest.TestCase):
         self.assertEqual(migrated["results"][0]["root_family"], "codex")
         self.assertEqual(migrated["results"][0]["effort_tier"], "T3")
 
-    def test_plan_fable_override_and_exclusive_pair_on_codex(self):
-        # 1. 保存済み plan に opus がある場合は同位置で fable に置換する
-        self.env["FAKE_REVIEWERS"] = json.dumps({"review-plan": ["astra", "opus", "carbon"]})
-        replaced = self.new_run("review-plan", "codex-fable-replace", "--fable")
-        self.assertEqual(json.loads((replaced / "run.json").read_text(encoding="utf-8"))["reviewers"], ["astra", "fable", "carbon"])
+    def test_plan_upper_root_model_promotion_and_exclusive_pair_on_codex(self):
+        # 1. Root が上位モデルのときは保存済み plan の各社を一括で上位モデルへ自動昇格する
+        self.env["FAKE_REVIEWERS"] = json.dumps({"review-plan": ["sol", "opus", "neon"]})
+        promoted = self.new_run("review-plan", "codex-upper-all", "--root-model", "gpt-6.2-astra")
+        self.assertEqual(json.loads((promoted / "run.json").read_text(encoding="utf-8"))["reviewers"], ["astra", "fable", "carbon"])
 
-        # 2. 保存済み plan に opus がない場合は末尾に fable を追加する
-        self.env["FAKE_REVIEWERS"] = json.dumps({"review-plan": ["astra"]})
-        appended = self.new_run("review-plan", "codex-fable-append", "--fable")
-        self.assertEqual(json.loads((appended / "run.json").read_text(encoding="utf-8"))["reviewers"], ["astra", "fable"])
+        # 2. 保存済みに含まれない他社は追加されない
+        self.env["FAKE_REVIEWERS"] = json.dumps({"review-plan": ["sol"]})
+        single_promoted = self.new_run("review-plan", "codex-upper-single", "--root-model", "gpt-6.2-astra")
+        self.assertEqual(json.loads((single_promoted / "run.json").read_text(encoding="utf-8"))["reviewers"], ["astra"])
 
-        # 3. opus と fable の同時指定は排他エラーになる
+        # 3. 通常モデル Root では通常担当のまま
+        normal = self.new_run("review-plan", "codex-normal", "--root-model", "gpt-6.2-sol")
+        self.assertEqual(json.loads((normal / "run.json").read_text(encoding="utf-8"))["reviewers"], ["sol"])
+
+        # 4. 同社の通常・上位モデル同時指定は排他エラーになる
         both = run(PYTHON, "-I", "-S", "-B", self.runner, "new-run", "--product", "codex",
                    "review-plan", "codex-both", "--team", "astra", "--team", "opus", "--team", "fable",
                    cwd=self.repo, env=self.env, check=False)

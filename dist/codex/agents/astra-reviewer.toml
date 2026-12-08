@@ -1,5 +1,5 @@
 name = "astra-reviewer"
-description = "review-plan の読み取り専用レビューと configure-reviews の接続確認を担当する"
+description = "Root が上位モデル時の review-plan で読み取り専用レビューを担当する（既定は sol-reviewer）"
 model = "gpt-6.2-astra"
 model_reasoning_effort = "high"
 sandbox_mode = "read-only"

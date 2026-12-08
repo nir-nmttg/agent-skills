@@ -1,5 +1,5 @@
 name = "sol-reviewer"
-description = "review-changes・review-architecture の読み取り専用レビューと configure-reviews の接続確認を担当する"
+description = "review-plan・review-changes の読み取り専用レビューと configure-reviews の接続確認を担当する"
 model = "gpt-6.2-sol"
 model_reasoning_effort = "high"
 sandbox_mode = "read-only"

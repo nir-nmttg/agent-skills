@@ -23,7 +23,7 @@ CLI_FALLBACK_ALLOWED = {
     "check-skills": {"scripts/check_skills.py"},
     "update-skills": {"scripts/update.sh"},
 }
-CLI_SHARED_ASSET_SKILLS = ("configure-reviews", "review-plan", "review-changes", "review-architecture")
+CLI_SHARED_ASSET_SKILLS = ("configure-reviews", "review-plan", "review-changes")
 CLI_FORBIDDEN_SYNTAX_RE = re.compile(
     r"&&|\|\||;|\||[<>]|`|\$\(|\$\{|\$[A-Za-z_@*#?0-9]|\{[^}\s]*,[^}\s]*\}|&\s*$"
 )

@@ -11,20 +11,21 @@ if str(HERE) not in sys.path:
     sys.path.insert(0, str(HERE))
 from safe_env import PRODUCTS, resolve_product, write_json_atomic, xdg_dir
 
-KINDS = {"review-plan": "plan", "review-architecture": "architecture", "review-changes": "changes"}
+KINDS = {"review-plan": "plan", "review-changes": "changes"}
 PHASE_KINDS = tuple((phase, kind) for kind, phase in KINDS.items())
 DEFAULTS = {
-    "claude-code": {"plan": "opus", "architecture": "sonnet", "changes": "opus"},
-    "codex": {"plan": "astra", "architecture": "sol", "changes": "sol"},
-    "antigravity": {"plan": "carbon", "architecture": "hydrogen", "changes": "neon"},
+    "claude-code": {"plan": "opus", "changes": "opus"},
+    "codex": {"plan": "sol", "changes": "sol"},
+    "antigravity": {"plan": "neon", "changes": "neon"},
 }
 TEAMS = {
-    "plan": ("astra", "opus", "carbon"),
-    "architecture": ("sol", "sonnet", "hydrogen"),
+    "plan": ("sol", "opus", "neon"),
     "changes": ("sol", "opus", "neon"),
 }
-OPTIONAL_RUN_REVIEWERS = {"plan": ("fable",), "architecture": (), "changes": ()}
-EXCLUSIVE_GROUPS = (("opus", "fable"),)
+UPPER_PLAN_MAP = {"neon": "carbon", "sol": "astra", "opus": "fable"}
+_LEGACY_PLAN_DOWNGRADE = {upper: normal for normal, upper in UPPER_PLAN_MAP.items()}
+OPTIONAL_RUN_REVIEWERS = {"plan": tuple(UPPER_PLAN_MAP.values()), "changes": ()}
+EXCLUSIVE_GROUPS = tuple(UPPER_PLAN_MAP.items())
 
 
 def native_reviewer(product: str, phase: str) -> str:
@@ -41,8 +42,8 @@ def run_candidates(product: str, kind: str) -> list[str]:
     return list(dict.fromkeys((*candidates(product, kind), *OPTIONAL_RUN_REVIEWERS[phase])))
 
 
-def supports_fable_override(kind: str) -> bool:
-    return "fable" in OPTIONAL_RUN_REVIEWERS[KINDS[kind]]
+def supports_upper_plan_override(kind: str) -> bool:
+    return bool(OPTIONAL_RUN_REVIEWERS[KINDS[kind]])
 
 
 def validate_exclusive(roster: list[str]) -> None:
@@ -56,28 +57,8 @@ def validate_exclusive(roster: list[str]) -> None:
             )
 
 
-def apply_fable_override(roster: list[str]) -> list[str]:
-    replaces = {
-        other
-        for group in EXCLUSIVE_GROUPS
-        if "fable" in group
-        for other in group
-        if other != "fable"
-    }
-    if "fable" in roster:
-        return [name for name in roster if name not in replaces]
-    if any(name in replaces for name in roster):
-        replaced: list[str] = []
-        inserted = False
-        for name in roster:
-            if name in replaces:
-                if not inserted:
-                    replaced.append("fable")
-                    inserted = True
-            else:
-                replaced.append(name)
-        return replaced
-    return [*roster, "fable"]
+def apply_upper_plan_override(roster: list[str]) -> list[str]:
+    return list(dict.fromkeys(UPPER_PLAN_MAP.get(name, name) for name in roster))
 
 
 def config_path(product: str) -> Path:
@@ -116,8 +97,8 @@ def reviewers(product: str, kind: str) -> list[str]:
         raise _config_error(path, error) from error
 
 
-def save(product: str, plan: list[str], architecture: list[str], changes: list[str]) -> None:
-    config = validate(product, {"version": 1, "plan": plan, "architecture": architecture, "changes": changes})
+def save(product: str, plan: list[str], changes: list[str]) -> None:
+    config = validate(product, {"version": 1, "plan": plan, "changes": changes})
     write_json_atomic(config_path(product), config, fsync=True)
 
 
@@ -156,7 +137,7 @@ def _validate_phase(product: str, kind: str, config: dict) -> list[str]:
         if optional_hit:
             extra = (
                 f"。{', '.join(optional_hit)} は恒常設定に保存できません"
-                "（セッション指定時の review-plan で --fable または --team を使用）"
+                "（Root が上位モデル時の review-plan で自動切替、または単発の --team を使用）"
             )
         raise ValueError(
             f"{phase} のレビュー担当が不正です（不正: {', '.join(invalid)} / 候補: {', '.join(allowed)}）{extra}"
@@ -166,11 +147,20 @@ def _validate_phase(product: str, kind: str, config: dict) -> list[str]:
     return list(team)
 
 
+def _normalize_legacy_config(raw: dict) -> dict:
+    """旧3区分・上位モデル既定の保存済み設定を読み取り時に現行2区分へ正規化する。"""
+    normalized = {key: value for key, value in raw.items() if key != "architecture"}
+    plan = normalized.get("plan")
+    if isinstance(plan, list) and all(isinstance(name, str) for name in plan):
+        normalized["plan"] = list(dict.fromkeys(_LEGACY_PLAN_DOWNGRADE.get(name, name) for name in plan))
+    return normalized
+
+
 def _load_raw_config(product: str) -> tuple[Path, dict | None]:
     path = config_path(product)
     try:
         raw = json.loads(path.read_text(encoding="utf-8"))
-        return path, _check_format(raw)
+        return path, _normalize_legacy_config(_check_format(raw))
     except FileNotFoundError:
         return path, None
     except ValueError as error:
