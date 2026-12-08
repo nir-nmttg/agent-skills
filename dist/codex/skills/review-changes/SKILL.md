@@ -34,7 +34,7 @@ agent-skills review prepare <実行フォルダ> [--cd <dir>] [--base <ref> | --
 コマンド出力または `run.json` で共有範囲と担当を確認し、[起動・記録と再レビュー](references/review-workflow.md)・[担当と経路](references/reviewers.md) に沿って自社担当（サブエージェント）と外部 CLI 担当を同じターンで並列起動する（一部担当の失敗時は `exec` を再実行せず同じ `<実行フォルダ>` に `run` を使う）。
 
 ```bash
-agent-skills review run <実行フォルダ> [--only <担当>] [--effort <level>]
+agent-skills review run <実行フォルダ> [--only <担当>] [--effort <level>] [--timeout <秒>]
 agent-skills review record <実行フォルダ> <自社担当> [--effort <level>]
 ```
 

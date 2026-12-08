@@ -448,6 +448,13 @@ def agy_request_payload(
     return (json.dumps({"event": "user", "message": {"content": content}}, ensure_ascii=False) + "\n").encode("utf-8")
 
 
+def _agy_prompt_limit_message(actual: int) -> str:
+    return (
+        f"agy の入力上限（{AGY_MAX_PROMPT_BYTES:,} バイト）を超えています"
+        f"（現在 {actual:,} バイト）。切り詰めを防ぐため起動を中止しました"
+    )
+
+
 def check_prompt_limit(
     provider: str,
     prompt: str,
@@ -473,10 +480,7 @@ def check_prompt_limit(
                 )
             )
         if actual > AGY_MAX_PROMPT_BYTES:
-            return (
-                f"agy の入力上限（{AGY_MAX_PROMPT_BYTES:,} バイト）を超えています"
-                f"（現在 {actual:,} バイト）。切り詰めを防ぐため起動を中止しました"
-            )
+            return _agy_prompt_limit_message(actual)
     elif provider == "codex":
         actual = len(prompt)
         if actual > CODEX_MAX_PROMPT_CHARS:
@@ -516,10 +520,7 @@ def invoke_agy(
     })
     payload = agy_request_payload(prompt, allow_read=effective_allow_read, materials_dir=materials_dir)
     if len(payload) > AGY_MAX_PROMPT_BYTES:
-        return False, (
-            f"agy の入力上限（{AGY_MAX_PROMPT_BYTES:,} バイト）を超えています"
-            f"（現在 {len(payload):,} バイト）。切り詰めを防ぐため起動を中止しました"
-        )
+        return False, _agy_prompt_limit_message(len(payload))
     args = [command, "--input-format", "stream-json", "--output-format", "stream-json",
             "--sandbox", "--disable-slash-commands", "--settings", settings, "--model", model]
     try:

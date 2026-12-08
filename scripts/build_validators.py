@@ -171,21 +171,23 @@ def validate_agent_placeholders(output):
             )
 
 
+_STDLIB_MODULES = frozenset(sys.stdlib_module_names)
+
+
 def _check_python_file_imports(py_file: Path, allowed_local: set[str], label: str, *, strict: bool = False) -> None:
-    stdlib = set(sys.stdlib_module_names)
     tree = ast.parse(py_file.read_text(encoding="utf-8"), filename=str(py_file))
     for node in ast.walk(tree):
         if isinstance(node, ast.Import):
             for alias in node.names:
                 top = alias.name.split(".", 1)[0]
-                if top not in stdlib and top not in allowed_local:
+                if top not in _STDLIB_MODULES and top not in allowed_local:
                     warn_or_raise(f"{label}: ローカル import '{top}' が許可・同梱されていません", strict)
         elif isinstance(node, ast.ImportFrom):
             if node.level > 0:
                 warn_or_raise(f"{label}: 配布・直接実行スクリプトで相対 import は使えません", strict)
             if node.module:
                 top = node.module.split(".", 1)[0]
-                if top not in stdlib and top not in allowed_local:
+                if top not in _STDLIB_MODULES and top not in allowed_local:
                     warn_or_raise(f"{label}: ローカル import '{top}' が許可・同梱されていません", strict)
 
 

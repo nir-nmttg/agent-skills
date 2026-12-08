@@ -374,7 +374,7 @@ git diff --check
 
 [Claude Code](targets/claude-code/target.toml) や [Codex](targets/codex/target.toml) と同じ形式で `targets/<製品>/target.toml` と `targets/<製品>/skills/<名前>/execution.md` を追加する。\
 サブエージェントを使う場合は `targets/<製品>/agents/` に定義本体を置き、`targets/agent-policies.toml` に方針（`fixed` / `inherit` / `root_mapped`）を登録する。\
-ただし現行の `scripts/build-skills.py` は `claude-code`・`codex`・`antigravity` の 3 形式（`root_mapped` は `claude-code`・`codex` のみ）に対応しているため、新しい製品形式を追加する場合は `scripts/safe_env.py`・`scripts/review_config.py`・`scripts/build-skills.py` の定義と描画・検証処理も合わせて拡張する。
+ただし現行の `scripts/build-skills.py` は `claude-code`・`codex`・`antigravity` の 3 形式（`root_mapped` は `claude-code`・`codex` のみ）に対応しているため、新しい製品形式を追加する場合は `scripts/safe_env.py`・`scripts/review_config.py`・`scripts/review_providers.py`・`scripts/check_skills.py`・`scripts/link-skills.sh`・`scripts/build-skills.py` の定義と描画・検証処理も合わせて拡張する。
 
 </details>
 

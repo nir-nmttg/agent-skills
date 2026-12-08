@@ -183,24 +183,23 @@ def collect_diff(
     )
 
     any_excluded = bool(explicit_excluded or auto_excluded)
-    omit_patch_paths = not selected and not any_excluded
+    omit_paths = not selected and not any_excluded
     patch = _git_diff_review(
         top,
         effective_base,
         resolved_candidate_tree,
         included_patch_paths,
-        omit_paths=omit_patch_paths,
+        omit_paths=omit_paths,
         filter_exact=any_excluded,
     )
 
     if staged_tree and raw_staged_paths:
-        omit_staged_paths = not selected and not any_excluded
         candidate_staged = _git_diff_review(
             top,
             verified_source_head,
             staged_tree,
             included_staged_paths,
-            omit_paths=omit_staged_paths,
+            omit_paths=omit_paths,
             filter_exact=any_excluded,
         )
         if candidate_staged.strip():

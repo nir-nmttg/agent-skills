@@ -14,20 +14,16 @@ from tempfile import mkdtemp
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE))
 from git_state import (
-    PRODUCTS,
     diff,
     disable_filters,
     git,
     repo_instructions,
     repository,
-    resolve_product,
     rev,
     skills_checkout,
     snapshot,
-    write_json_atomic,
 )
-
-from safe_env import CLI_PRODUCTS
+from safe_env import CLI_PRODUCTS, PRODUCTS, resolve_product, write_json_atomic
 
 DEFAULT_LINK_DIRS = ("node_modules", ".venv", "venv", "vendor", ".bundle", "Pods")
 IGNORED_CACHE_NAMES = frozenset({
@@ -212,10 +208,7 @@ def prepare(directory, product, *, link_deps=False, include_instructions=False, 
         cleanup_failed = False
         if worktree_created:
             try:
-                for entry in worktree.iterdir() if worktree.is_dir() else ():
-                    if entry.is_symlink():
-                        entry.unlink()
-                git(repo, *disable_filters(repo), "worktree", "remove", "--force", "--", worktree)
+                _remove_worktree_dir(repo, worktree)
             except (OSError, subprocess.CalledProcessError):
                 cleanup_failed = True
         try:
@@ -296,16 +289,13 @@ def cleanup_worktree(repo, worktree, state, applied, *, discard=False, require_e
             if require_exact_patch:
                 raise UnappliedWorktreeChangesError("差分は反映済みですが " + message)
             raise ValueError(message)
-    for name in linked:
-        target = worktree / name
-        if target.is_symlink():
-            target.unlink()
-    git(repo, *disable_filters(repo), "worktree", "remove", "--force", "--", worktree)
+    _remove_worktree_dir(repo, worktree, linked=linked)
     print(f"worktree を片づけました ({worktree})")
 
 
-def inspect(run, command, *, discard=False, cleanup=False, stat=False):
-    state = json.loads((run / "worktree.json").read_text(encoding="utf-8"))
+def inspect(run, command, *, discard=False, cleanup=False, stat=False, state=None):
+    if state is None:
+        state = json.loads((run / "worktree.json").read_text(encoding="utf-8"))
     worktree = run / "worktree"
     repo = Path(state["repo"])
     saved = run / "diff.patch"
@@ -385,6 +375,57 @@ def inspect(run, command, *, discard=False, cleanup=False, stat=False):
                 ) from error
 
 
+def _remove_worktree_dir(repo, worktree, *, linked=None):
+    targets = (worktree / name for name in linked) if linked is not None else (worktree.iterdir() if worktree.is_dir() else ())
+    for target in targets:
+        if target.is_symlink():
+            target.unlink()
+    git(repo, *disable_filters(repo), "worktree", "remove", "--force", "--", worktree)
+
+
+def _apply_options(repo):
+    return (*disable_filters(repo), "-c", "apply.ignoreWhitespace=no", "apply", "--binary", "--whitespace=nowarn", "-p1")
+
+
+def _parse_ignored_entries(raw):
+    return [os.fsdecode(entry[3:]).rstrip("/") for entry in raw.split(b"\0") if entry.startswith(b"!! ")]
+
+
+def _write_applied_patch(run, applied, patch):
+    temporary = run / "applied.tmp"
+    temporary.write_bytes(patch)
+    temporary.replace(applied)
+
+
+def _is_regeneratable_ignored(rel: str) -> bool:
+    parts = Path(rel).parts
+    for part in parts:
+        if part in IGNORED_CACHE_NAMES or part.endswith(".egg-info") or part.endswith(".pyc"):
+            return True
+    return False
+
+
+def _find_uncollected_worktree_entries(worktree, linked):
+    linked_set = set(linked)
+    problems = []
+    for name in linked:
+        target = worktree / name
+        if (target.exists() or target.is_symlink()) and not target.is_symlink():
+            problems.append(f"依存リンクが実体へ置き換わっています: {name}")
+    status_raw = git(worktree, *disable_filters(worktree), "status", "--ignored=matching", "--porcelain=v1", "-z")
+    ignored = []
+    for rel in _parse_ignored_entries(status_raw):
+        if rel in linked_set or any(rel.startswith(name + "/") for name in linked_set):
+            continue
+        if _is_regeneratable_ignored(rel):
+            continue
+        ignored.append(rel)
+    if ignored:
+        sample = ", ".join(ignored[:5]) + (" ..." if len(ignored) > 5 else "")
+        problems.append(f"パッチに含まれない ignore 対象ファイルが残っています: {sample}")
+    return problems
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     commands = parser.add_subparsers(dest="command", required=True)
@@ -430,6 +471,7 @@ def main():
                     discard=getattr(args, "discard", False),
                     cleanup=not getattr(args, "keep", False),
                     stat=getattr(args, "stat", False),
+                    state=state,
                 )
     except subprocess.CalledProcessError as error:
         print("Git の処理に失敗しました: " + error.stderr.decode(errors="replace").strip(), file=sys.stderr)
@@ -438,49 +480,6 @@ def main():
         print(f"エラー: {error}", file=sys.stderr)
         return 2
     return 0
-
-
-def _apply_options(repo):
-    return (*disable_filters(repo), "-c", "apply.ignoreWhitespace=no", "apply", "--binary", "--whitespace=nowarn", "-p1")
-
-
-def _parse_ignored_entries(raw):
-    return [os.fsdecode(entry[3:]).rstrip("/") for entry in raw.split(b"\0") if entry.startswith(b"!! ")]
-
-
-def _write_applied_patch(run, applied, patch):
-    temporary = run / "applied.tmp"
-    temporary.write_bytes(patch)
-    temporary.replace(applied)
-
-
-def _is_regeneratable_ignored(rel: str) -> bool:
-    parts = Path(rel).parts
-    for part in parts:
-        if part in IGNORED_CACHE_NAMES or part.endswith(".egg-info") or part.endswith(".pyc"):
-            return True
-    return False
-
-
-def _find_uncollected_worktree_entries(worktree, linked):
-    linked_set = set(linked)
-    problems = []
-    for name in linked:
-        target = worktree / name
-        if (target.exists() or target.is_symlink()) and not target.is_symlink():
-            problems.append(f"依存リンクが実体へ置き換わっています: {name}")
-    status_raw = git(worktree, *disable_filters(worktree), "status", "--ignored=matching", "--porcelain=v1", "-z")
-    ignored = []
-    for rel in _parse_ignored_entries(status_raw):
-        if rel in linked_set or any(rel.startswith(name + "/") for name in linked_set):
-            continue
-        if _is_regeneratable_ignored(rel):
-            continue
-        ignored.append(rel)
-    if ignored:
-        sample = ", ".join(ignored[:5]) + (" ..." if len(ignored) > 5 else "")
-        problems.append(f"パッチに含まれない ignore 対象ファイルが残っています: {sample}")
-    return problems
 
 
 if __name__ == "__main__":

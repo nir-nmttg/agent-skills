@@ -446,7 +446,7 @@ class OmniSetup(unittest.TestCase):
             "    raise SystemExit(1)\n"
             "raise AssertionError('unlogged-in claude should not be invoked')\n",
         )
-        codex = write_executable(
+        write_executable(
             self.bin / "codex",
             f"#!{sys.executable}\n"
             "import sys\n"

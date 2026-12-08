@@ -29,7 +29,7 @@ from dist_catalog import (
     resolve_bin_dir,
     resolve_destination,
 )
-from review_config import PRODUCTS, read_config
+from review_config import read_config
 from review_providers import (
     agy_known_targets,
     agy_reachable_models,
@@ -38,7 +38,7 @@ from review_providers import (
     resolve_agy,
     reviewer_model,
 )
-from safe_env import clean_child_env, cli_config_path, resolve_skills_root
+from safe_env import PRODUCTS, clean_child_env, cli_config_path, resolve_skills_root
 
 def detect_product_from_path() -> str | None:
     # dist/<product>/skills/check-skills/scripts/check_skills.py
@@ -65,13 +65,14 @@ def resolve_target_product(explicit: str | None) -> str:
     raise ValueError(f"対象製品を特定できません。--product で指定してください（候補: {', '.join(PRODUCTS)}）")
 
 
-def is_apple_xcrun_git(git_path: str) -> bool:
+def is_apple_xcrun_git(git_path: str, *, os_name: str | None = None) -> bool:
     if not git_path:
         return False
-    try:
-        os_name = subprocess.run(["uname", "-s"], env=clean_child_env(), capture_output=True, text=True, check=False).stdout.strip()
-    except OSError:
-        os_name = ""
+    if os_name is None:
+        try:
+            os_name = subprocess.run(["uname", "-s"], env=clean_child_env(), capture_output=True, text=True, check=False).stdout.strip()
+        except OSError:
+            os_name = ""
     if os_name != "Darwin":
         return False
     if git_path == "/usr/bin/git":
@@ -82,15 +83,19 @@ def is_apple_xcrun_git(git_path: str) -> bool:
         return False
 
 
+def is_linked_to(dest: Path, source: Path) -> bool:
+    if not dest.is_symlink():
+        return False
+    try:
+        return os.path.samefile(dest, source)
+    except OSError:
+        return False
+
+
 def link_status(dest: Path, source: Path, *, linked_label: str = "✅ リンク済み") -> str:
-    if dest.is_symlink():
-        try:
-            if os.path.samefile(dest, source):
-                return linked_label
-        except OSError:
-            pass
-        return "⚠️ 同名の項目を確認"
-    if dest.exists():
+    if is_linked_to(dest, source):
+        return linked_label
+    if dest.is_symlink() or dest.exists():
         return "⚠️ 同名の項目を確認"
     return "未リンク"
 
@@ -99,13 +104,15 @@ def print_review_diagnostics(
     product: str,
     *,
     agy_models_result: tuple[str, bytes, str] | None = None,
+    config: dict | None = None,
 ) -> None:
     print("\n**現在のレビュー担当**\n")
-    try:
-        config = read_config(product)
-    except (ValueError, OSError) as error:
-        print(f"設定を確認できません: {error}")
-        return
+    if config is None:
+        try:
+            config = read_config(product)
+        except (ValueError, OSError) as error:
+            print(f"設定を確認できません: {error}")
+            return
     print("設計: " + "・".join(config["plan"]))
     print("実装: " + "・".join(config["changes"]))
     names = list(dict.fromkeys(config["plan"] + config["changes"]))
@@ -597,13 +604,15 @@ def check_claude(repo_root: Path, row: dict[str, str], entries: list[tuple[str, 
 
     plan_providers: list[str] = []
     changes_providers: list[str] = []
+    review_cfg: dict | None = None
     review_cfg_ok = False
     try:
-        cfg = read_config("claude-code")
-        plan_providers = list(dict.fromkeys(reviewer_model(n, "claude-code")[0] for n in cfg["plan"]))
-        changes_providers = list(dict.fromkeys(reviewer_model(n, "claude-code")[0] for n in cfg["changes"]))
+        review_cfg = read_config("claude-code")
+        plan_providers = list(dict.fromkeys(reviewer_model(n, "claude-code")[0] for n in review_cfg["plan"]))
+        changes_providers = list(dict.fromkeys(reviewer_model(n, "claude-code")[0] for n in review_cfg["changes"]))
         review_cfg_ok = bool(plan_providers and changes_providers)
     except (ValueError, OSError, KeyError):
+        review_cfg = None
         review_cfg_ok = False
 
     if not review_cfg_ok:
@@ -670,7 +679,7 @@ def check_claude(repo_root: Path, row: dict[str, str], entries: list[tuple[str, 
             add("codex-login", "ng", "Codex のログイン", "未ログイン", codex_users, "`codex login`")
 
     print("\n## クロスレビューの担当と利用経路")
-    print_review_diagnostics("claude-code")
+    print_review_diagnostics("claude-code", config=review_cfg)
 
     if gh_path:
         res = subprocess.run(["gh", "auth", "status"], env=clean_child_env(), capture_output=True, text=True, errors="replace", check=False)
@@ -703,13 +712,7 @@ def check_claude(repo_root: Path, row: dict[str, str], entries: list[tuple[str, 
             name = src.name
             display = src.stem if strip_ext else name
             dest = dest_dir / name
-            linked = False
-            if dest.is_symlink():
-                try:
-                    linked = os.path.samefile(dest, src)
-                except OSError:
-                    linked = False
-            if not linked:
+            if not is_linked_to(dest, src):
                 unlinked_items.append(display)
                 record_missing_link(dest)
         return found, unlinked_items
@@ -802,13 +805,7 @@ def check_claude(repo_root: Path, row: dict[str, str], entries: list[tuple[str, 
         name = skill.name
         lack: list[str] = []
         dest = link_dir / name
-        linked = False
-        if dest.is_symlink():
-            try:
-                linked = os.path.samefile(dest, skill)
-            except OSError:
-                linked = False
-        if not linked:
+        if not is_linked_to(dest, skill):
             lack.append("links")
             if is_tracked(skill / "SKILL.md"):
                 unlinked_skills.append(name)
@@ -832,12 +829,8 @@ def check_claude(repo_root: Path, row: dict[str, str], entries: list[tuple[str, 
         guard_issues: list[str] = []
         if not guard_script.is_file() or guard_script.is_symlink():
             guard_issues.append("guard.sh が実ファイルとして見つかりません")
-        if impl_agent_src.is_file():
-            try:
-                if not (impl_agent_dest.is_symlink() and os.path.samefile(impl_agent_dest, impl_agent_src)):
-                    guard_issues.append("haiku-implementer.md が配布元と一致していません")
-            except OSError:
-                guard_issues.append("haiku-implementer.md のリンクを確認できません")
+        if impl_agent_src.is_file() and not is_linked_to(impl_agent_dest, impl_agent_src):
+            guard_issues.append("haiku-implementer.md が配布元と一致していません")
         if guard_issues:
             add(
                 "delegate-guard",
@@ -939,10 +932,7 @@ def main(argv: list[str]) -> int:
         return check_antigravity(repo_root, row, entries)
     if product == "codex":
         return check_codex(repo_root, row, entries)
-    if product == "claude-code":
-        return check_claude(repo_root, row, entries)
-    print_review_diagnostics(product)
-    return 0
+    return check_claude(repo_root, row, entries)
 
 
 if __name__ == "__main__":

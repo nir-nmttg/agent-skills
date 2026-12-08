@@ -9,7 +9,7 @@ import sys
 HERE = Path(__file__).resolve().parent
 if str(HERE) not in sys.path:
     sys.path.insert(0, str(HERE))
-from safe_env import PRODUCTS, resolve_product, write_json_atomic, xdg_dir
+from safe_env import PRODUCTS, write_json_atomic, xdg_dir
 
 KINDS = {"review-plan": "plan", "review-changes": "changes"}
 PHASE_KINDS = tuple((phase, kind) for kind, phase in KINDS.items())

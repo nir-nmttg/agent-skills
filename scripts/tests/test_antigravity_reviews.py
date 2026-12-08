@@ -14,7 +14,7 @@ import tempfile
 import unittest
 from unittest import mock
 
-from _helpers import REPO_ROOT as SOURCE_ROOT, copy_review_scripts, init_git_repo, load_script_module, run_cmd as run, write_executable
+from _helpers import REPO_ROOT as SOURCE_ROOT, init_git_repo, load_script_module, run_cmd as run, setup_review_checkout, write_executable
 
 AGY_STUB = r'''#!/usr/bin/env python3
 import json, os, pathlib, sys
@@ -87,12 +87,7 @@ class AntigravityReviews(unittest.TestCase):
         self.addCleanup(self.temp.cleanup)
         self.base = Path(self.temp.name)
         self.skills = self.base / "skills checkout"
-        self.skills.mkdir()
-        (self.skills / ".agent-skills-root").write_text("test\n", encoding="utf-8")
-        runner_dir = self.skills / "scripts"
-        copy_review_scripts(runner_dir, extra=("omni_review.py",))
-        for kind in ("review-plan", "review-changes"):
-            shutil.copytree(SOURCE_ROOT / "skills" / kind / "assets", self.skills / "skills" / kind / "assets")
+        runner_dir = setup_review_checkout(self.skills, extra=("omni_review.py",))
         self.runner = runner_dir / "review.py"
         self.project = init_git_repo(self.base / "sample project", initial_commit=False)
         (self.project / "README.md").write_text("設計と実装の前提\n", encoding="utf-8")

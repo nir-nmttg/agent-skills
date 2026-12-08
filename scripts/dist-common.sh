@@ -318,12 +318,6 @@ dist_index_flags_ready() {
   (( included_bytes == 0 ))
 }
 
-# macOS 標準の /usr/bin/git（Apple xcrun シム）かどうかを判定する。
-dist_is_apple_xcrun_git() {
-  local git_path=${1:-} os_name=${2:-$(uname -s 2>/dev/null || true)}
-  [[ $os_name == Darwin && -n $git_path && ( $git_path == /usr/bin/git || $git_path -ef /usr/bin/git ) ]]
-}
-
 # 指定ディレクトリが git worktree かを判定する（0: worktree / 1: メイン checkout / 2: 判定不能）。
 dist_is_worktree() {
   local root=$1 git_dir common_dir

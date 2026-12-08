@@ -511,9 +511,7 @@ configure_reviews_auto() {
     *) return 0 ;;
   esac
   [[ -f $omni_script ]] || return 0
-  if [[ -z $py_bin ]]; then
-    py_bin=$(dist_find_python "(3, 11)" "(3, 9)" 2>/dev/null || true)
-  fi
+  ensure_python 2>/dev/null || true
   if [[ -z $py_bin ]]; then
     echo "警告: Python 3.9 以降が見つからないためレビュー担当の自動設定を飛ばしました（${id}）。" >&2
     return 0

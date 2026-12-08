@@ -194,6 +194,20 @@ class PreflightTests(unittest.TestCase):
         self.assertEqual(result.returncode, 0, result.stderr)
         return result.stdout
 
+    def _sync_source_preflight_scripts(self, target: str) -> None:
+        dest = self.repo / f"dist/{target}/skills/check-skills/scripts"
+        shutil.copy2(ROOT / "scripts/check_skills.py", dest / "check_skills.py")
+        shutil.copy2(ROOT / "scripts/dist_catalog.py", dest / "dist_catalog.py")
+        if target == "claude-code":
+            shutil.copy2(ROOT / "scripts/omni_review.py", dest / "omni_review.py")
+            shutil.copy2(
+                ROOT / "targets/claude-code/skills/check-skills/scripts/check.sh",
+                dest / "check.sh",
+            )
+        subprocess.run(["git", "add", f"dist/{target}/skills/check-skills/scripts"], cwd=self.repo, check=True)
+        if subprocess.run(["git", "diff", "--cached", "--quiet"], cwd=self.repo).returncode != 0:
+            subprocess.run(["git", "commit", "-qm", f"sync source scripts for {target}"], cwd=self.repo, check=True)
+
     def test_unknown_broken_claude_links_are_conflicts_not_auto_fix_candidates(self) -> None:
         skill_link = self._skills_destination("claude-code") / "plain"
         agent_link = self._agents_destination("claude-code") / "checker.md"
@@ -381,22 +395,16 @@ class PreflightTests(unittest.TestCase):
             self.assertIn(f"{name}（review-settings）", broken_blocked)
 
     def test_macos_apple_xcrun_git_shim_emits_warning_across_all_products(self) -> None:
-        dist_common = self.repo / "scripts/dist-common.sh"
+        mod = load_script_module("check_skills_xcrun_unit", ROOT / "scripts/check_skills.py")
         helper_cases = (
-            ("/usr/bin/git", "Darwin", 0),
-            ("/opt/homebrew/bin/git", "Darwin", 1),
-            ("/usr/bin/git", "Linux", 1),
-            ("", "Darwin", 1),
+            ("/usr/bin/git", "Darwin", True),
+            ("/opt/homebrew/bin/git", "Darwin", False),
+            ("/usr/bin/git", "Linux", False),
+            ("", "Darwin", False),
         )
-        for git_path, os_name, expected_rc in helper_cases:
+        for git_path, os_name, expected in helper_cases:
             with self.subTest(git_path=git_path, os_name=os_name):
-                res = subprocess.run(
-                    ["bash", "-c", 'source "$1"; dist_is_apple_xcrun_git "$2" "$3"', "_", str(dist_common), git_path, os_name],
-                    check=False,
-                    capture_output=True,
-                    text=True,
-                )
-                self.assertEqual(res.returncode, expected_rc)
+                self.assertEqual(mod.is_apple_xcrun_git(git_path, os_name=os_name), expected)
 
         if not os.access("/usr/bin/git", os.X_OK):
             self.skipTest("/usr/bin/git が存在しない環境のためエンドツーエンド検証をスキップ")
@@ -725,20 +733,6 @@ class PreflightTests(unittest.TestCase):
             self.assertEqual(mod.resolve_bin_dir(), Path(custom_bin))
         with mock.patch.dict(os.environ, {}, clear=True):
             self.assertIsNone(mod.resolve_bin_dir())
-
-    def _sync_source_preflight_scripts(self, target: str) -> None:
-        dest = self.repo / f"dist/{target}/skills/check-skills/scripts"
-        shutil.copy2(ROOT / "scripts/check_skills.py", dest / "check_skills.py")
-        shutil.copy2(ROOT / "scripts/dist_catalog.py", dest / "dist_catalog.py")
-        if target == "claude-code":
-            shutil.copy2(ROOT / "scripts/omni_review.py", dest / "omni_review.py")
-            shutil.copy2(
-                ROOT / "targets/claude-code/skills/check-skills/scripts/check.sh",
-                dest / "check.sh",
-            )
-        subprocess.run(["git", "add", f"dist/{target}/skills/check-skills/scripts"], cwd=self.repo, check=True)
-        if subprocess.run(["git", "diff", "--cached", "--quiet"], cwd=self.repo).returncode != 0:
-            subprocess.run(["git", "commit", "-qm", f"sync source scripts for {target}"], cwd=self.repo, check=True)
 
     def test_print_review_diagnostics_parallelizes_cli_login_and_preserves_output_order(self) -> None:
         mod = load_script_module("check_skills_parallel_diag", ROOT / "scripts/check_skills.py")
