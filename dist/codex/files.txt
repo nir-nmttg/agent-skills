@@ -57,7 +57,6 @@ skills/reorder-declarations/agents/openai.yaml
 skills/reorder-declarations/references/refactoring.md
 skills/report-in-japanese/SKILL.md
 skills/report-in-japanese/agents/openai.yaml
-skills/report-in-japanese/references/report-in-japanese.md
 skills/restructure-code/SKILL.md
 skills/restructure-code/agents/openai.yaml
 skills/restructure-code/references/refactoring.md

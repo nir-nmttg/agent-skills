@@ -116,8 +116,65 @@ def write_prompt_template(run, worktree, *, include_instructions=False, lock_com
     (run / "prompt.md").write_text("\n".join(sections), encoding="utf-8")
 
 
+def _verify_claude_delegate_guard(repo=None):
+    """Claude Code 実配布環境で guard.sh 実在と haiku-implementer.md のリンク同一性を検証する。"""
+    checkout = skills_checkout()
+    dist_claude = checkout / "dist/claude-code"
+    if not dist_claude.is_dir():
+        return
+    expected_agent = dist_claude / "agents/haiku-implementer.md"
+    expected_guard = dist_claude / "skills/delegate-implementation/scripts/guard.sh"
+    if not expected_agent.is_file() or expected_agent.is_symlink():
+        raise ValueError(
+            "配布元の haiku-implementer.md が実ファイルとして見つかりません。配布物を確認してください"
+        )
+    if not expected_guard.is_file() or expected_guard.is_symlink():
+        raise ValueError(
+            "delegate-implementation の guard.sh が実ファイルとして見つかりません。配布物を確認してください"
+        )
+    claude_dir = Path(os.environ.get("CLAUDE_CONFIG_DIR") or (Path.home() / ".claude"))
+    installed_guard = claude_dir / "skills/delegate-implementation/scripts/guard.sh"
+    try:
+        guard_same = installed_guard.is_file() and os.path.samefile(installed_guard, expected_guard)
+    except OSError:
+        guard_same = False
+    if not guard_same:
+        raise ValueError(
+            f"{installed_guard} が配布元の guard.sh と一致していません。"
+            "scripts/link-skills.sh --claude を実行してください"
+        )
+    installed_agent = claude_dir / "agents/haiku-implementer.md"
+    try:
+        agent_same = installed_agent.is_symlink() and os.path.samefile(installed_agent, expected_agent)
+    except OSError:
+        agent_same = False
+    if not agent_same:
+        raise ValueError(
+            f"{installed_agent} が配布元の haiku-implementer.md と一致していません（管理外の同名エージェントまたは未リンク）。"
+            "scripts/link-skills.sh --claude を実行してください"
+        )
+    # Claude Code はプロジェクト側の .claude/agents/ をユーザー側より優先するため上書き混入を防ぐ
+    project_roots = {Path.cwd()}
+    if repo is not None:
+        project_roots.add(Path(repo))
+    for project_root in sorted(project_roots):
+        project_agent = project_root / ".claude/agents/haiku-implementer.md"
+        if not os.path.lexists(project_agent):
+            continue
+        try:
+            proj_same = os.path.samefile(project_agent, expected_agent)
+        except OSError:
+            proj_same = False
+        if not proj_same:
+            raise ValueError(
+                f"プロジェクト側に管理外の {project_agent} が存在するため委任を止めました"
+            )
+
+
 def prepare(directory, product, *, link_deps=False, include_instructions=False, lock_command=None):
     repo = repository(directory)
+    if product == "claude-code":
+        _verify_claude_delegate_guard(repo)
     head = rev(repo, "HEAD")
     branch = git(repo, "rev-parse", "--symbolic-full-name", "HEAD").decode().strip()
     _, tree = snapshot(repo, literal=True, allow_unmerged=True)

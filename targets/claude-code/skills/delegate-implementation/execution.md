@@ -1,14 +1,8 @@
 ## Claude Code での実行
 
-`haiku-implementer` と作業ルート境界・破壊的操作を検査する `guard.sh` hook を使う。共通方針どおり単発・非並行かつ担当ファイルが clean で、対象リポジトリに未片づけの worktree がなく、さらに対象リポジトリの物理ルートが現在セッションの作業ルートと一致する場合に限り、worktree を作らず直接委任できる（別 checkout を対象にする場合や隔離が必要な場合は `worktree.py prepare` を使う）。
+`haiku-implementer` と作業ルート境界・破壊的操作を検査する `guard.sh` hook を使う（hook とサブエージェントのリンク同一性は、worktree 使用時は `worktree.py prepare` が検査し、直接編集時は導入・更新時の `/check-skills` で事前に確認する）。共通方針どおり単発・非並行かつ担当ファイルが clean で、対象リポジトリに未片づけの worktree がなく、さらに対象リポジトリの物理ルートが現在セッションの作業ルートと一致する場合に限り、worktree を作らず直接委任できる（別 checkout を対象にする場合や隔離が必要な場合は `worktree.py prepare` を使う）。
 
-1. まず `guard.sh --self-check` で hook とサブエージェントのリンクを確かめる（直接編集時も実行する）。
-
-   ```bash
-   bash "${CLAUDE_SKILL_DIR}/scripts/guard.sh" --self-check
-   ```
-
-   隔離が必要な場合は続けて独立した worktree と指示書雛形を準備する。依存フォルダをリンクするため `--link-deps` を付ける（依存のインストールや更新は委任しない）。
+1. 隔離が必要な場合は独立した worktree と指示書雛形を準備する。依存フォルダをリンクするため `--link-deps` を付ける（依存のインストールや更新は委任しない）。
 
    ```bash
    python3 -I -S -B "${CLAUDE_SKILL_DIR}/scripts/worktree.py" prepare --product claude-code [--cd <dir>] --link-deps --include-instructions --lock-command "${CLAUDE_SKILL_DIR}/scripts/locked.sh"
