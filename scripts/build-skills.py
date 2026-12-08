@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """共通原稿と対象製品の定義から dist を生成・照合する（保守用）。"""
 import argparse
+from concurrent.futures import ThreadPoolExecutor
 import filecmp
 import json
 import os
@@ -943,8 +944,13 @@ def main():
             ("\n".join(cli_ids) + "\n") if cli_ids else "",
             encoding="utf-8",
         )
-        for key in chosen:
-            render(targets[key], stage / key, policies[key], strict=args.strict)
+        with ThreadPoolExecutor(max_workers=len(chosen)) as pool:
+            futures = [
+                pool.submit(render, targets[key], stage / key, policies[key], strict=args.strict)
+                for key in chosen
+            ]
+            for future in futures:
+                future.result()
         validate_root_runtime_imports(ROOT, strict=args.strict)
         validate_cli_shared_parity(stage, targets, chosen, args.write, ROOT, DIST, strict=args.strict)
         changes = compare(stage, DIST, args.write, args.target)

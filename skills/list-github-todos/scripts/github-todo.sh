@@ -16,11 +16,6 @@ if ! command -v gh >/dev/null 2>&1; then
   exit 127
 fi
 
-if ! gh auth status >/dev/null 2>&1; then
-  echo "gh が未ログインです。\`gh auth login\` を実行してください。" >&2
-  exit 1
-fi
-
 common="is:open archived:false sort:updated-desc $*"
 since=$(date -u -v-"${MENTION_DAYS}"d +%Y-%m-%d 2>/dev/null || date -u -d "${MENTION_DAYS} days ago" +%Y-%m-%d)
 
@@ -235,10 +230,22 @@ def table($k):
   end
 JQ
 
+err_file=$(mktemp)
+trap 'rm -f "$err_file"' EXIT
+rc=0
 gh api graphql \
   -f query="$QUERY" \
   -f issueQ="is:issue assignee:@me $common" \
   -f prQ="is:pr assignee:@me $common" \
   -f reviewQ="is:pr review-requested:@me $common" \
   -f mentionQ="mentions:@me updated:>=$since $common" \
-  --jq "def mention_days: $MENTION_DAYS; $FORMAT"
+  --jq "def mention_days: $MENTION_DAYS; $FORMAT" 2>"$err_file" || rc=$?
+if [[ "$rc" -ne 0 ]]; then
+  if ! gh auth status >/dev/null 2>&1; then
+    echo "gh が未ログインです。\`gh auth login\` を実行してください。" >&2
+    exit 1
+  fi
+  cat "$err_file" >&2
+  exit "$rc"
+fi
+cat "$err_file" >&2

@@ -55,7 +55,7 @@ echo '```'
 
 if [[ -z "$branch" ]]; then
   echo "- PR: 未確認（ブランチなし）"
-elif ! command -v gh >/dev/null 2>&1 || ! gh auth status >/dev/null 2>&1; then
+elif ! command -v gh >/dev/null 2>&1; then
   echo "- PR: 未確認（gh が未導入または未ログイン）"
 elif pr=$(LC_ALL=C gh pr view --json number,title,url,state,isDraft,headRefOid,reviewDecision,mergeable,statusCheckRollup --jq '
   def ci: [.statusCheckRollup[]? | [.conclusion, .state, .status] | map(select(. != null and . != "")) | first] as $s
@@ -69,6 +69,8 @@ elif pr=$(LC_ALL=C gh pr view --json number,title,url,state,isDraft,headRefOid,r
   printf '%s\n' "${pr:-- PR: 未確認（取得結果が空）}"
 elif [[ "$pr" == *"no pull requests found for branch"* ]]; then
   echo "- PR: なし"
+elif ! gh auth status >/dev/null 2>&1; then
+  echo "- PR: 未確認（gh が未導入または未ログイン）"
 else
   echo "- PR: 未確認（GitHub から取得できませんでした）"
 fi
