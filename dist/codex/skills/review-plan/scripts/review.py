@@ -61,6 +61,8 @@ from safe_env import (
 )
 
 KINDS = tuple(REVIEW_CONFIG_KINDS)
+KIND_ALIASES = {phase: kind for kind, phase in REVIEW_CONFIG_KINDS.items()}
+KIND_CHOICES = (*KIND_ALIASES, *KINDS)
 MAX_FOLLOWUP_DEPTH = {
     "review-plan": 3,
     "review-changes": 1,
@@ -127,6 +129,10 @@ def valid_kind(kind: str) -> str:
     if kind not in KINDS:
         raise ValueError(f"対象外のスキルです: {kind}")
     return kind
+
+
+def resolve_kind(kind: str) -> str:
+    return valid_kind(KIND_ALIASES.get(kind, kind))
 
 
 def validate_roster(product: str, kind: str, roster: list[str], *, allow_root: bool = False) -> list[str]:
@@ -338,7 +344,7 @@ def update_status(run: Path, info: dict, team: list[str], digest: str, updates: 
 
 def new_run(args: argparse.Namespace) -> None:
     product = resolve_product(args.product)
-    kind = valid_kind(args.kind)
+    kind = resolve_kind(args.kind)
     run, _ = _create_run_dir(
         product, kind, args.slug, args.team, args.followup, root_model=getattr(args, "root_model", None)
     )
@@ -1006,7 +1012,7 @@ def record_native(args: argparse.Namespace) -> int:
 
 def exec_review(args: argparse.Namespace) -> int:
     product = resolve_product(args.product)
-    kind = valid_kind(args.kind)
+    kind = resolve_kind(args.kind)
     root_model = getattr(args, "root_model", None)
     setup = _resolve_run_setup(
         product, kind, args.slug, args.team, args.followup, root_model=root_model
@@ -1578,6 +1584,20 @@ def _cli_label() -> str:
     return "agent-skills review" if os.environ.get("AGENT_SKILLS_PRODUCT") in CLI_PRODUCTS else "review.py"
 
 
+def _add_new_run_args(parser: argparse.ArgumentParser) -> None:
+    parser.add_argument("--product", choices=PRODUCTS, help="対象製品（CLI 経由時は省略可）")
+    parser.add_argument(
+        "kind",
+        choices=KIND_CHOICES,
+        metavar="{plan,changes}",
+        help="レビュー種別（plan: 設計レビュー / changes: 実装レビュー。互換表記 review-plan / review-changes も可）",
+    )
+    parser.add_argument("slug")
+    parser.add_argument("--team", action="append", help="今回の担当を明示する（複数回指定可）")
+    parser.add_argument("--root-model", help="現在の Root モデル名（上位モデル時の review-plan 自動切替やティア判定に使用）")
+    parser.add_argument("--followup", help="前回の実行フォルダから引き継ぐ")
+
+
 def _add_prepare_args(parser: argparse.ArgumentParser) -> None:
     parser.add_argument("--cd", help="対象 checkout（既定: 現在の作業ディレクトリ）")
     scope = parser.add_mutually_exclusive_group()
@@ -1629,12 +1649,7 @@ def build_parser() -> argparse.ArgumentParser:
     sub = root.add_subparsers(dest="command", required=True)
 
     create = sub.add_parser("new-run", help="レビュー用の実行フォルダを作る")
-    create.add_argument("--product", choices=PRODUCTS, help="対象製品（CLI 経由時は省略可）")
-    create.add_argument("kind", choices=KINDS)
-    create.add_argument("slug")
-    create.add_argument("--team", action="append", help="今回の担当を明示する（複数回指定可）")
-    create.add_argument("--root-model", help="現在の Root モデル名（上位モデル時の review-plan 自動切替やティア判定に使用）")
-    create.add_argument("--followup", help="前回の実行フォルダから引き継ぐ")
+    _add_new_run_args(create)
     create.set_defaults(func=new_run)
 
     prep = sub.add_parser("prepare", help="レビュー入力を一度だけ固定する")
@@ -1644,11 +1659,7 @@ def build_parser() -> argparse.ArgumentParser:
     prep.set_defaults(func=prepare)
 
     one = sub.add_parser("exec", help="実行フォルダ作成・入力固定・外部 CLI 実行を一括で行う")
-    one.add_argument("--product", choices=PRODUCTS, help="対象製品（CLI 経由時は省略可）")
-    one.add_argument("kind", choices=KINDS)
-    one.add_argument("slug")
-    one.add_argument("--team", action="append", help="今回の担当を明示する（複数回指定可）")
-    one.add_argument("--followup", help="前回の実行フォルダから引き継ぐ")
+    _add_new_run_args(one)
     one.add_argument("--requirements", help="requirements.md の本文")
     one.add_argument("--requirements-file", help="requirements.md の読み込み元ファイル（- で標準入力）")
     one.add_argument("--design", help="design.md の本文")
@@ -1658,7 +1669,6 @@ def build_parser() -> argparse.ArgumentParser:
     _add_prepare_args(one)
     one.add_argument("--only", action="append", help="固定済み一覧から実行する外部 CLI 担当を絞る（複数回指定可）")
     one.add_argument("--effort", help="現在の Root の推論レベルを指定する")
-    one.add_argument("--root-model", help="現在の Root モデル名（上位モデル時の review-plan 自動切替やティア判定に使用）")
     one.add_argument("--timeout", type=int, help="実行タイムアウト秒数（未指定時は内部ティア別の既定値）")
     one.add_argument("--prepare-only", action="store_true", help="実行フォルダ作成と入力固定までで終了する")
     one.set_defaults(func=exec_review)

@@ -21,14 +21,14 @@ allowed-tools: "Bash(python3 -I -S -B *review-plan/scripts/review.py*), Read, Gr
 短い要件や設計案は `--requirements` / `--design` で直接渡し、長文は標準入力（`--requirements-file -` または `--design-file -` のどちらか一方のみ）や既存の設計書ファイル（`--*-file <ファイル>`）と組み合わせれば、`exec --prepare-only` で実行フォルダ作成と入力固定を 1 コマンドで行える（2 ファイルを新規編集する場合は下の段階実行を使う）。
 
 ```bash
-python3 -I -S -B "${CLAUDE_SKILL_DIR}/scripts/review.py" exec --product claude-code review-plan <slug> --requirements '<要件>' --design '<設計案>' --root-model <Rootのモデル名> [--team <担当>] [--cd <dir>] [--reference <参照ファイル>] --prepare-only
-python3 -I -S -B "${CLAUDE_SKILL_DIR}/scripts/review.py" exec --product claude-code review-plan <slug> --requirements-file - --design-file <設計書ファイル> --root-model <Rootのモデル名> [--team <担当>] [--cd <dir>] [--reference <参照ファイル>] --prepare-only
+python3 -I -S -B "${CLAUDE_SKILL_DIR}/scripts/review.py" exec --product claude-code plan <slug> --requirements '<要件>' --design '<設計案>' --root-model <Rootのモデル名> [--team <担当>] [--cd <dir>] [--reference <参照ファイル>] --prepare-only
+python3 -I -S -B "${CLAUDE_SKILL_DIR}/scripts/review.py" exec --product claude-code plan <slug> --requirements-file - --design-file <設計書ファイル> --root-model <Rootのモデル名> [--team <担当>] [--cd <dir>] [--reference <参照ファイル>] --prepare-only
 ```
 
 段階実行の場合は、`new-run` が出力した実行フォルダの `requirements.md` に要件と制約、`design.md` に設計案・根拠・未確認の前提を書いてから `prepare` を実行する。
 
 ```bash
-python3 -I -S -B "${CLAUDE_SKILL_DIR}/scripts/review.py" new-run --product claude-code review-plan <slug> --root-model <Rootのモデル名> [--team <担当>]
+python3 -I -S -B "${CLAUDE_SKILL_DIR}/scripts/review.py" new-run --product claude-code plan <slug> --root-model <Rootのモデル名> [--team <担当>]
 python3 -I -S -B "${CLAUDE_SKILL_DIR}/scripts/review.py" prepare <実行フォルダ> [--cd <dir>] [--reference <参照ファイル>]
 ```
 

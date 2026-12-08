@@ -5,13 +5,13 @@
 依頼・受け入れ条件・既存契約を標準入力（`--requirements-file -`）や `--requirements` で渡せば、`exec --prepare-only` で実行フォルダ作成と入力固定を 1 コマンドで行える（長文の要件ファイルを編集して渡す場合は下の段階実行を使う）。
 
 ```bash
-python3 -I -S -B "${CLAUDE_SKILL_DIR}/scripts/review.py" exec --product claude-code review-changes <slug> --requirements-file - [--team <担当>] [--cd <dir>] [--base <ref> | --commit <sha> | --uncommitted] [--path <相対パス>] [--exclude-path <除外パターン>] [--include-generated] [--reference <参照ファイル>] --prepare-only
+python3 -I -S -B "${CLAUDE_SKILL_DIR}/scripts/review.py" exec --product claude-code changes <slug> --requirements-file - [--team <担当>] [--cd <dir>] [--base <ref> | --commit <sha> | --uncommitted] [--path <相対パス>] [--exclude-path <除外パターン>] [--include-generated] [--reference <参照ファイル>] --prepare-only
 ```
 
 段階実行の場合は、`new-run` が出力した実行フォルダの `requirements.md` に依頼・受け入れ条件・既存契約を書いてから `prepare` を実行する。
 
 ```bash
-python3 -I -S -B "${CLAUDE_SKILL_DIR}/scripts/review.py" new-run --product claude-code review-changes <slug> [--team <担当>]
+python3 -I -S -B "${CLAUDE_SKILL_DIR}/scripts/review.py" new-run --product claude-code changes <slug> [--team <担当>]
 python3 -I -S -B "${CLAUDE_SKILL_DIR}/scripts/review.py" prepare <実行フォルダ> [--cd <dir>] [--base <ref> | --commit <sha> | --uncommitted] [--path <相対パス>] [--exclude-path <除外パターン>] [--include-generated] [--reference <参照ファイル>]
 ```
 
