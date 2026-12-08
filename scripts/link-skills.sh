@@ -206,7 +206,7 @@ launcher_src="$root/scripts/agent-skills"
 entry_link=
 
 if (( ${#selected_cli_products[@]} > 0 )); then
-  for cli_file in scripts/agent-skills scripts/agent-skills-dispatch.py scripts/safe_env.py; do
+  for cli_file in scripts/agent-skills scripts/agent-skills-dispatch.py scripts/cli_manifest.py scripts/safe_env.py; do
     if [[ ! -f $root/$cli_file || ! -r $root/$cli_file ]]; then
       echo "専用 CLI の導入に必要なファイルがありません: $cli_file" >&2
       exit 1

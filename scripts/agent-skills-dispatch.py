@@ -12,70 +12,8 @@ HERE = Path(__file__).resolve().parent
 CHECKOUT_DIR = HERE.parent
 if str(HERE) not in sys.path:
     sys.path.insert(0, str(HERE))
+from cli_manifest import command_map
 from safe_env import GIT_ENV_VARS, build_safe_path, clean_child_env, cli_config_path, resolve_cli, resolve_python
-
-# 固定許可サブコマンド表: name -> (interpreter_kind, scope, relative_script_path, description)
-# scope: "any"（導入済み製品で実行）, "product"（省略可の製品一致確認）, "<製品ID>"（特定製品専用）
-SUBCOMMANDS = {
-    "review": (
-        "python",
-        "any",
-        "skills/review-changes/scripts/review.py",
-        "設計・設計適合・実装レビューの準備・実行・記録を行う",
-    ),
-    "configure-reviews": (
-        "python",
-        "any",
-        "skills/configure-reviews/scripts/omni_review.py",
-        "レビュー担当の設定表示・自動設定・疎通確認・保存・単体復帰を行う",
-    ),
-    "worktree": (
-        "python",
-        "codex",
-        "skills/delegate-implementation/scripts/worktree.py",
-        "実装委任用 worktree の準備・差分確認・反映・片づけを行う",
-    ),
-    "check-skills": (
-        "python",
-        "product",
-        "skills/check-skills/scripts/check_skills.py",
-        "導入済み製品のスキル導入・リンク・CLI 状態を確認する",
-    ),
-    "list-github-todos": (
-        "bash",
-        "any",
-        "skills/list-github-todos/scripts/github-todo.sh",
-        "自分の GitHub Issue・PR・メンション一覧を取得する",
-    ),
-    "git-pr-state": (
-        "bash",
-        "any",
-        "skills/suggest-next-step/scripts/git-pr-state.sh",
-        "現在の Git・PR 状態を読み取り専用で取得する",
-    ),
-    "update-skills": (
-        "bash",
-        "product",
-        "skills/update-skills/scripts/update.sh",
-        "スキル集を更新し導入済み製品のリンクと状態を確認する",
-    ),
-    "rename-run": (
-        "bash",
-        "any",
-        "skills/rename-files/scripts/new-rename-files-run.sh",
-        "rename-files 用の実行フォルダを新規作成する",
-    ),
-}
-
-PRODUCT_ENV_SUBCOMMANDS = frozenset(
-    {
-        "review",
-        "configure-reviews",
-        "worktree",
-        "check-skills",
-        "update-skills",
-    }
-)
 
 
 def load_config() -> dict:
@@ -141,7 +79,8 @@ def prepare_environment(config: dict, subcommand: str, target_product: str) -> N
     os.environ["PYTHONSAFEPATH"] = "1"
     os.environ["AGENT_SKILLS_PYTHON"] = config["python_bin"]
     os.environ["AGENT_SKILLS_BASH"] = config["bash_bin"]
-    if subcommand in PRODUCT_ENV_SUBCOMMANDS:
+    spec = command_map().get(subcommand)
+    if spec is not None and spec.pass_product_env:
         os.environ["AGENT_SKILLS_PRODUCT"] = target_product
     else:
         os.environ.pop("AGENT_SKILLS_PRODUCT", None)
@@ -154,10 +93,11 @@ def print_help(config: dict) -> None:
     print(f"checkout: {config['checkout_dir']}")
     print()
     print("サブコマンド:")
-    for name in sorted(SUBCOMMANDS):
-        _, scope, _, desc = SUBCOMMANDS[name]
-        suffix = f"（{scope} 専用）" if scope not in ("any", "product") else ""
-        print(f"  {name:18s} {desc}{suffix}")
+    commands = command_map()
+    for name in sorted(commands):
+        spec = commands[name]
+        suffix = f"（{spec.scope} 専用）" if spec.scope not in ("any", "product") else ""
+        print(f"  {name:18s} {spec.description}{suffix}")
     print("  version            参照先 checkout と導入済み製品の情報を表示する")
     print("  help               このヘルプを表示する")
 
@@ -193,13 +133,16 @@ def main(argv: list[str]) -> int:
 
     subcommand = argv[0]
     sub_args = argv[1:]
-    entry = SUBCOMMANDS.get(subcommand)
-    if entry is None:
+    spec = command_map().get(subcommand)
+    if spec is None:
         print(f"エラー: 未定義のサブコマンドです: {subcommand}", file=sys.stderr)
         print("利用可能なサブコマンドは `agent-skills help` で確認してください。", file=sys.stderr)
         return 2
 
-    interpreter_kind, scope, rel_path, desc = entry
+    interpreter_kind = spec.interpreter
+    scope = spec.scope
+    rel_path = spec.rel_path
+    desc = spec.description
     installed = config["installed_product"]
     cli_products = config["cli_products"]
 
@@ -260,7 +203,11 @@ def _load_cli_targets() -> list[str]:
     path = CHECKOUT_DIR / "dist" / "cli-targets.txt"
     if not path.is_file():
         return []
-    return [line.strip() for line in path.read_text(encoding="utf-8").splitlines() if line.strip()]
+    try:
+        text = path.read_text(encoding="utf-8")
+    except (OSError, UnicodeDecodeError):
+        return []
+    return [line.strip() for line in text.splitlines() if line.strip()]
 
 
 def _load_aliases() -> dict[str, str]:
@@ -268,7 +215,11 @@ def _load_aliases() -> dict[str, str]:
     aliases: dict[str, str] = {}
     if not path.is_file():
         return aliases
-    for line in path.read_text(encoding="utf-8").splitlines():
+    try:
+        text = path.read_text(encoding="utf-8")
+    except (OSError, UnicodeDecodeError):
+        return aliases
+    for line in text.splitlines():
         if not line:
             continue
         cols = line.split("\t")

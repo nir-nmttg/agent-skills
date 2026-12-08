@@ -35,6 +35,7 @@ class ProductLinkTests(unittest.TestCase):
             "update-skills.sh",
             "agent-skills",
             "agent-skills-dispatch.py",
+            "cli_manifest.py",
             "safe_env.py",
         ):
             shutil.copy2(REPO_ROOT / "scripts" / name, scripts / name)
@@ -858,6 +859,27 @@ class ProductLinkTests(unittest.TestCase):
         res_auto_fail = self.run_linker("--claude", overrides={**path_override, "XDG_CONFIG_HOME": str(blocked_xdg)})
         self.assertEqual(res_auto_fail.returncode, 0, res_auto_fail.stderr)
         self.assertIn("警告: claude-code のレビュー担当を自動設定できませんでした", res_auto_fail.stderr)
+
+    def test_missing_cli_manifest_stops_cli_product_linking(self) -> None:
+        manifest = self.root / "scripts/cli_manifest.py"
+        backup = manifest.read_bytes()
+        manifest.unlink()
+        try:
+            blocked = self.run_linker("--codex")
+            self.assertNotEqual(blocked.returncode, 0)
+            self.assertIn("scripts/cli_manifest.py", blocked.stderr)
+            self.assertFalse((self.home / ".agents/skills").exists())
+            self.assertFalse((self.home / ".local/bin/agent-skills").exists())
+
+            # 非 CLI 製品（claude-code）のリンクは影響を受けない
+            claude_ok = self.run_linker("--claude")
+            self.assertEqual(claude_ok.returncode, 0, claude_ok.stderr)
+            self.link_is(
+                self.claude_config / "skills/report-in-japanese",
+                self.root / "dist/claude-code/skills/report-in-japanese",
+            )
+        finally:
+            manifest.write_bytes(backup)
 
 
 if __name__ == "__main__":

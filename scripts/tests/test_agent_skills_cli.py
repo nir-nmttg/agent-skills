@@ -371,6 +371,66 @@ class AgentSkillsCliIntegrationTests(unittest.TestCase):
         finally:
             shutil.move(str(dist_common_backup), str(dist_common))
 
+    def test_cli_manifest_helpers_and_product_env(self) -> None:
+        manifest = load_script_module("cli_manifest_test", self.checkout / "scripts/cli_manifest.py")
+        commands = manifest.command_map()
+        cli_map = manifest.cli_commands_map()
+        self.assertEqual(len(manifest.COMMANDS), 8)
+        self.assertEqual(set(commands), {
+            "review",
+            "configure-reviews",
+            "worktree",
+            "check-skills",
+            "list-github-todos",
+            "git-pr-state",
+            "update-skills",
+            "rename-run",
+        })
+        self.assertEqual(commands["review"].script_ref, "scripts/review.py")
+        self.assertEqual(commands["review"].interpreter, "python")
+        self.assertTrue(commands["review"].pass_product_env)
+        self.assertEqual(commands["list-github-todos"].script_ref, "scripts/github-todo.sh")
+        self.assertEqual(commands["list-github-todos"].interpreter, "bash")
+        self.assertFalse(commands["list-github-todos"].pass_product_env)
+        self.assertEqual(cli_map["scripts/worktree.py"], "agent-skills worktree")
+
+        bad_ext = manifest.CommandSpec("bad", "any", "skills/foo/scripts/run.rb", False, "bad")
+        with self.assertRaises(ValueError):
+            _ = bad_ext.interpreter
+
+        dup_name = (
+            manifest.CommandSpec("dup", "any", "skills/a/scripts/a.py", False, "a"),
+            manifest.CommandSpec("dup", "any", "skills/b/scripts/b.py", False, "b"),
+        )
+        with self.assertRaises(ValueError):
+            manifest.command_map(dup_name)
+        with self.assertRaises(ValueError):
+            manifest.cli_commands_map(dup_name)
+
+        dup_ref = (
+            manifest.CommandSpec("one", "any", "skills/a/scripts/same.py", False, "a"),
+            manifest.CommandSpec("two", "any", "skills/b/scripts/same.py", False, "b"),
+        )
+        with self.assertRaises(ValueError):
+            manifest.cli_commands_map(dup_ref)
+
+        # pass_product_env に応じて AGENT_SKILLS_PRODUCT が設定・除去されること
+        env = self._base_env()
+        self._link("--antigravity", env=env, check=True)
+        cli = self.bin_dir / "agent-skills"
+        write_executable(
+            self.checkout / "scripts/check_skills.py",
+            'import os\nprint("PROD=" + os.environ.get("AGENT_SKILLS_PRODUCT", "unset"))\n',
+        )
+        write_executable(
+            self.checkout / "skills/list-github-todos/scripts/github-todo.sh",
+            '#!/usr/bin/env bash\nprintf "PROD=%s\\n" "${AGENT_SKILLS_PRODUCT:-unset}"\n',
+        )
+        res_with_env = run_cmd(cli, "check-skills", env=env, check=True)
+        self.assertEqual(res_with_env.stdout.strip(), "PROD=antigravity")
+        res_without_env = run_cmd(cli, "list-github-todos", env={**env, "AGENT_SKILLS_PRODUCT": "stale"}, check=True)
+        self.assertEqual(res_without_env.stdout.strip(), "PROD=unset")
+
 
 if __name__ == "__main__":
     unittest.main()

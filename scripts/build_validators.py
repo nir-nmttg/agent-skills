@@ -1,0 +1,359 @@
+"""配布物・定義・CLI 整合性を検証する開発時専用モジュール（dist/ 非同梱・Python 3.11+）。"""
+import ast
+import filecmp
+from pathlib import Path
+import re
+import sys
+
+try:
+    import tomllib
+except ImportError:
+    sys.exit("配布物の生成・照合には Python 3.11 以降を使ってください。")
+
+SCRIPT_DIR = Path(__file__).resolve().parent
+if str(SCRIPT_DIR) not in sys.path:
+    sys.path.insert(0, str(SCRIPT_DIR))
+
+import cli_manifest
+
+NAME = re.compile(r"[a-z0-9]+(?:-[a-z0-9]+)*")
+AGENT_PLACEHOLDER_LEFTOVER_BYTES_RE = re.compile(rb"\{\{agent[-_]")
+BACKTICK_REFERENCE_RE = re.compile(r"`(?:(?:\.\./)+[a-z0-9-]+/)?references/[a-zA-Z0-9_.-]+\.md`")
+CLI_FALLBACK_ALLOWED = {
+    "check-skills": {"scripts/check_skills.py"},
+    "update-skills": {"scripts/update.sh"},
+}
+CLI_SHARED_ASSET_SKILLS = ("configure-reviews", "review-plan", "review-changes", "review-architecture")
+CLI_FORBIDDEN_SYNTAX_RE = re.compile(
+    r"&&|\|\||;|\||[<>]|`|\$\(|\$\{|\$[A-Za-z_@*#?0-9]|\{[^}\s]*,[^}\s]*\}|&\s*$"
+)
+
+
+def warn_or_raise(message, strict):
+    if strict:
+        raise ValueError(message)
+    print(f"警告: {message}", file=sys.stderr)
+
+
+def regular_files(directory):
+    if directory.is_symlink():
+        raise ValueError(f"シンボリックリンクのディレクトリは扱えません: {directory}")
+    if directory.exists() and not directory.is_dir():
+        raise ValueError(f"ディレクトリが必要です: {directory}")
+    for path in sorted(directory.rglob("*")):
+        if path.is_symlink() or not (path.is_file() or path.is_dir()):
+            raise ValueError(f"配布には実ファイルを使ってください: {path}")
+        if path.is_file():
+            yield path
+
+
+def read_toml(path):
+    with path.open("rb") as source:
+        return tomllib.load(source)
+
+
+def _strip_optional_bracket_pipes(line):
+    """[opt1 | opt2] 形式のヘルプ排他表記内の ' | ' だけを空白に置換する。"""
+    result = []
+    depth = 0
+    i = 0
+    n = len(line)
+    while i < n:
+        ch = line[i]
+        if ch == "[":
+            depth += 1
+            result.append(ch)
+            i += 1
+        elif ch == "]" and depth > 0:
+            depth -= 1
+            result.append(ch)
+            i += 1
+        elif depth > 0 and line[i : i + 3] == " | ":
+            result.append("   ")
+            i += 3
+        else:
+            result.append(ch)
+            i += 1
+    return "".join(result)
+
+
+def _check_cli_command_line(line, label, *, strict=False):
+    if line.startswith("#"):
+        return
+    if not re.search(r"(?<![A-Za-z0-9_.-])agent-skills(?![A-Za-z0-9_.-])", line):
+        return
+    first_token = line.split(None, 1)[0]
+    if first_token != "agent-skills":
+        warn_or_raise(
+            f"{label}: agent-skills 呼び出し行は先頭を 'agent-skills' にしてください（ラッパーや変数代入不可）: {line}",
+            strict,
+        )
+        return
+    cleaned = re.sub(r"<[^>\s]+>", "PLACEHOLDER", line)
+    cleaned = _strip_optional_bracket_pipes(cleaned)
+    bad = CLI_FORBIDDEN_SYNTAX_RE.search(cleaned)
+    if bad:
+        warn_or_raise(
+            f"{label}: プレフィックス承認を阻害する構文 '{bad.group(0)}' が agent-skills 呼び出し行に含まれています: {line}",
+            strict,
+        )
+
+
+def validate_cli_markdown(text, label, allowed_direct_scripts=(), *, strict=False):
+    """cli_host_commands 対象文書で旧ホスト直接参照とプレフィックス承認阻害構文を検査する。"""
+    allowed = set(allowed_direct_scripts)
+    for script_rel in cli_manifest.cli_commands_map():
+        if script_rel in allowed:
+            continue
+        pattern = r"(?<![A-Za-z0-9_./-])" + re.escape(script_rel) + r"(?![A-Za-z0-9_.-])"
+        if re.search(pattern, text):
+            raise ValueError(f"{label}: CLI 移行済みのためホストスクリプト直接参照 '{script_rel}' を使わないでください")
+
+    in_fence = False
+    fence_marker = ""
+    pending = ""
+    for raw_line in text.splitlines():
+        stripped = raw_line.strip()
+        if not in_fence:
+            match = re.match(r"^(`{3,}|~{3,})", stripped)
+            if match:
+                in_fence = True
+                fence_marker = match.group(1)[0] * len(match.group(1))
+                pending = ""
+            continue
+        if stripped.startswith(fence_marker) and set(stripped) == {fence_marker[0]}:
+            if pending:
+                _check_cli_command_line(pending, label, strict=strict)
+                pending = ""
+            in_fence = False
+            fence_marker = ""
+            continue
+        if stripped.endswith("\\") and not stripped.endswith("\\\\"):
+            pending = (pending + " " + stripped[:-1].rstrip()).strip()
+            continue
+        logical = (pending + " " + stripped).strip() if pending else stripped
+        pending = ""
+        if logical:
+            _check_cli_command_line(logical, label, strict=strict)
+    if pending:
+        _check_cli_command_line(pending, label, strict=strict)
+
+
+def validate_links(output, *, strict=False):
+    for doc in sorted(output.rglob("*.md")):
+        body = doc.read_text(encoding="utf-8")
+        if doc.name == "SKILL.md":
+            bad_ref = BACKTICK_REFERENCE_RE.search(body)
+            if bad_ref:
+                warn_or_raise(
+                    f"{doc.relative_to(output)}: リファレンス参照は Markdown リンクに統一してください: {bad_ref.group(0)}",
+                    strict,
+                )
+        links = re.findall(r"\[[^]\n]*\]\(([^)\s]+)\)", body)
+        if doc.name == "SKILL.md":
+            links.extend(re.findall(r"\$\{CLAUDE_SKILL_DIR\}/([a-zA-Z0-9_./-]+\.(?:md|sh|py))", body))
+        for link in links:
+            path = link.partition("#")[0]
+            if path and "://" not in path:
+                resolved = (doc.parent / path).resolve()
+                if not resolved.is_relative_to(output) or not resolved.exists():
+                    raise ValueError(f"{doc.relative_to(output)}: 配布物内で参照できません: {link}")
+
+
+def validate_agent_placeholders(output):
+    """配布物内の全ファイルに未展開または不正なエージェントプレースホルダが残っていないことを検査する。"""
+    for path in regular_files(output):
+        match = AGENT_PLACEHOLDER_LEFTOVER_BYTES_RE.search(path.read_bytes())
+        if match:
+            raise ValueError(
+                f"{path.relative_to(output)}: 未展開または不正なエージェントプレースホルダが残っています: "
+                f"{match.group(0).decode('ascii')}"
+            )
+
+
+def _check_python_file_imports(py_file: Path, allowed_local: set[str], label: str, *, strict: bool = False) -> None:
+    stdlib = set(sys.stdlib_module_names)
+    tree = ast.parse(py_file.read_text(encoding="utf-8"), filename=str(py_file))
+    for node in ast.walk(tree):
+        if isinstance(node, ast.Import):
+            for alias in node.names:
+                top = alias.name.split(".", 1)[0]
+                if top not in stdlib and top not in allowed_local:
+                    warn_or_raise(f"{label}: ローカル import '{top}' が許可・同梱されていません", strict)
+        elif isinstance(node, ast.ImportFrom):
+            if node.level > 0:
+                warn_or_raise(f"{label}: 配布・直接実行スクリプトで相対 import は使えません", strict)
+            if node.module:
+                top = node.module.split(".", 1)[0]
+                if top not in stdlib and top not in allowed_local:
+                    warn_or_raise(f"{label}: ローカル import '{top}' が許可・同梱されていません", strict)
+
+
+def validate_local_python_imports(output, *, strict=False):
+    """配布物内の Python スクリプトが import するローカル兄弟モジュールが同梱されているか再帰検査する。"""
+    for skill_dir in sorted((output / "skills").glob("*")):
+        scripts_dir = skill_dir / "scripts"
+        if not scripts_dir.is_dir():
+            continue
+        for py_file in sorted(scripts_dir.rglob("*.py")):
+            if not py_file.is_file():
+                continue
+            local_present = {p.stem for p in py_file.parent.glob("*.py") if p.is_file()}
+            _check_python_file_imports(py_file, local_present, str(py_file.relative_to(output)), strict=strict)
+
+
+def validate_root_runtime_imports(root: Path, *, strict=False):
+    """ランタイムや導入処理が直接実行するルート Python スクリプトの依存境界を検証する。"""
+    _check_python_file_imports(root / "scripts/safe_env.py", set(), "scripts/safe_env.py", strict=strict)
+    _check_python_file_imports(root / "scripts/cli_manifest.py", set(), "scripts/cli_manifest.py", strict=strict)
+    _check_python_file_imports(root / "scripts/dist_catalog.py", set(), "scripts/dist_catalog.py", strict=strict)
+    _check_python_file_imports(
+        root / "scripts/agent-skills-dispatch.py",
+        {"safe_env", "cli_manifest"},
+        "scripts/agent-skills-dispatch.py",
+        strict=strict,
+    )
+
+
+def _assert_resource_parity(product_roots, skill_name, subdir, label, *, exclude_fn=None, show_diff=False, strict=False):
+    """CLI 対象製品間で指定リソースディレクトリの構成と内容のバイト一致を検証する。"""
+    present = {
+        tid: root / "skills" / skill_name / subdir
+        for tid, root in product_roots.items()
+        if (root / "skills" / skill_name / subdir).is_dir()
+    }
+    if len(present) < 2:
+        return
+    file_maps = {}
+    for tid, res_dir in present.items():
+        excluded = exclude_fn(tid, skill_name) if exclude_fn else set()
+        file_maps[tid] = {
+            p.relative_to(res_dir): p
+            for p in regular_files(res_dir)
+            if p.name not in excluded
+        }
+    ordered_ids = sorted(file_maps)
+    base_id = ordered_ids[0]
+    base_files = file_maps[base_id]
+    for other_id in ordered_ids[1:]:
+        other_files = file_maps[other_id]
+        if set(base_files) != set(other_files):
+            suffix = (
+                f": {sorted(str(p) for p in set(base_files) ^ set(other_files))}"
+                if show_diff
+                else ""
+            )
+            warn_or_raise(
+                f"CLI 共通{label}の構成が {base_id} と {other_id} で一致しません ({skill_name}){suffix}",
+                strict,
+            )
+            continue
+        for rel, base_path in sorted(base_files.items()):
+            if not filecmp.cmp(base_path, other_files[rel], shallow=False):
+                warn_or_raise(
+                    f"CLI 共通{label}の内容が {base_id} と {other_id} で一致しません: {skill_name}/{subdir}/{rel}",
+                    strict,
+                )
+
+
+def validate_cli_manifest(targets):
+    """cli_manifest.py と CLI_FALLBACK_ALLOWED の自己整合性を検証する。"""
+    commands_by_name = cli_manifest.command_map()
+    cli_commands = cli_manifest.cli_commands_map()
+    if not commands_by_name:
+        raise ValueError("cli_manifest.COMMANDS が空です")
+    valid_scopes = {"any", "product", *targets.keys()}
+    for spec in cli_manifest.COMMANDS:
+        if not isinstance(spec.name, str) or not NAME.fullmatch(spec.name):
+            raise ValueError(f"cli_manifest[{spec.name!r}]: 不正なコマンド名です")
+        if spec.scope not in valid_scopes:
+            raise ValueError(f"cli_manifest[{spec.name}]: 未定義の scope が指定されています: {spec.scope}")
+        if not isinstance(spec.rel_path, str) or "\\" in spec.rel_path:
+            raise ValueError(
+                f"cli_manifest[{spec.name}]: rel_path は skills/<skill>/scripts/<file> 形式にしてください: {spec.rel_path!r}"
+            )
+        parts = spec.rel_path.split("/")
+        if (
+            len(parts) != 4
+            or parts[0] != "skills"
+            or not NAME.fullmatch(parts[1])
+            or parts[2] != "scripts"
+            or not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9_.-]*", parts[3])
+        ):
+            raise ValueError(
+                f"cli_manifest[{spec.name}]: rel_path は skills/<skill>/scripts/<file> 形式にしてください: {spec.rel_path}"
+            )
+        interpreter = spec.interpreter
+        if interpreter not in ("python", "bash"):
+            raise ValueError(f"cli_manifest[{spec.name}]: 未対応の interpreter です: {interpreter}")
+        if not isinstance(spec.pass_product_env, bool):
+            raise ValueError(f"cli_manifest[{spec.name}]: pass_product_env は真偽値にしてください")
+        if (
+            not isinstance(spec.description, str)
+            or not spec.description.strip()
+            or "\n" in spec.description
+            or "\r" in spec.description
+        ):
+            raise ValueError(f"cli_manifest[{spec.name}]: description は非空の1行文字列にしてください")
+
+    for skill_name, allowed_scripts in CLI_FALLBACK_ALLOWED.items():
+        unknown = set(allowed_scripts) - set(cli_commands)
+        if unknown:
+            raise ValueError(
+                f"CLI_FALLBACK_ALLOWED[{skill_name}] に cli_manifest 未登録のスクリプトがあります: {sorted(unknown)}"
+            )
+
+
+def validate_cli_shared_parity(stage, targets, chosen, write_mode, root: Path, dist: Path, *, strict=False):
+    """配布物内の実行先実在と CLI 製品間の共通リソース一致を検証する。"""
+    cli_ids = [tid for tid, cfg in targets.items() if cfg.get("cli_host_commands")]
+
+    # include_skills 未設定の CLI 製品では COMMANDS の全実行先が stage 内に実在することを確認
+    for tid in cli_ids:
+        if tid not in chosen or "include_skills" in targets[tid]:
+            continue
+        prod_stage = stage / tid
+        for spec in cli_manifest.COMMANDS:
+            if spec.scope in ("any", "product") or spec.scope == tid:
+                target_file = prod_stage / spec.rel_path
+                if not target_file.is_file():
+                    raise ValueError(f"{tid}: cli_manifest[{spec.name}] の実行先が配布物にありません: {spec.rel_path}")
+
+    if len(cli_ids) < 2:
+        return
+    if write_mode and len(chosen) < len(targets):
+        return
+    product_roots = {}
+    for tid in cli_ids:
+        if tid in chosen:
+            product_roots[tid] = stage / tid
+        elif (dist / tid).is_dir():
+            product_roots[tid] = dist / tid
+    if len(product_roots) < 2:
+        return
+
+    def target_only_scripts(tid, skill_name):
+        settings = root / "targets" / tid / "skills" / skill_name / "settings.toml"
+        excluded = set()
+        if settings.is_file():
+            opts = read_toml(settings)
+            excluded.update(opts.get("target_scripts", []))
+            excluded.update(opts.get("shared_scripts", []))
+        return excluded
+
+    shared_skills = sorted(
+        {
+            spec.rel_path.split("/")[1]
+            for spec in cli_manifest.COMMANDS
+            if spec.scope in ("any", "product")
+        }
+    )
+    if not shared_skills:
+        raise ValueError("CLI 共通スクリプト一致検査の対象スキルが空です（cli_manifest の scope 定義を確認してください）")
+    for skill_name in shared_skills:
+        _assert_resource_parity(
+            product_roots, skill_name, "scripts", "スクリプト", exclude_fn=target_only_scripts, show_diff=True, strict=strict
+        )
+
+    for skill_name in CLI_SHARED_ASSET_SKILLS:
+        _assert_resource_parity(product_roots, skill_name, "assets", "アセット", strict=strict)

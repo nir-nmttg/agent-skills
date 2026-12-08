@@ -1,6 +1,7 @@
 """target ID lookup、切れたリンクの保護、更新 wrapper の alias 解決を確認する。"""
 from __future__ import annotations
 
+import ast
 import json
 import os
 from pathlib import Path
@@ -11,7 +12,7 @@ import sys
 import tempfile
 import threading
 import unittest
-from contextlib import redirect_stdout
+from contextlib import redirect_stderr, redirect_stdout
 import io
 from unittest import mock
 
@@ -506,7 +507,11 @@ class PreflightTests(unittest.TestCase):
         self.assertNotIn("Claude が実行できるコマンド", out_claude_conflict)
 
     def test_check_skills_targets_tsv_validation_matches_dist_common(self):
-        mod = load_script_module("check_skills_mod", ROOT / "scripts/check_skills.py")
+        catalog = load_script_module("dist_catalog_mod", ROOT / "scripts/dist_catalog.py")
+        check_mod = load_script_module("check_skills_mod", ROOT / "scripts/check_skills.py")
+        self.assertEqual(check_mod.load_target_row.__module__, "dist_catalog")
+        self.assertEqual(check_mod.resolve_bin_dir.__module__, "dist_catalog")
+        self.assertEqual(check_mod.CatalogError.__module__, "dist_catalog")
 
         valid_line = "codex\tcodex\t-\t.agents\tskills\tCODEX_HOME\t.codex\tagents\tCODEX_HOME\t.codex\tAGENTS.md\tmarker\n"
         cases = [
@@ -527,7 +532,13 @@ class PreflightTests(unittest.TestCase):
             with self.subTest(case=label):
                 tsv = self.base / f"targets-{label}.tsv"
                 tsv.write_text(content, encoding="utf-8")
-                py_ok = mod.load_target_row(tsv, "codex") is not None
+                err_buf = io.StringIO()
+                with redirect_stderr(err_buf):
+                    try:
+                        py_ok = catalog.load_target_row(tsv, "codex") is not None
+                    except catalog.CatalogError:
+                        py_ok = False
+                self.assertEqual(err_buf.getvalue(), "")
                 sh_res = subprocess.run(
                     [
                         "bash",
@@ -545,6 +556,178 @@ class PreflightTests(unittest.TestCase):
                 self.assertEqual(sh_ok, expect_ok, f"Bash mismatch for {label}")
                 self.assertEqual(py_ok, sh_ok, f"Parity mismatch for {label}")
 
+        # ファイル不在（None）と symlink・破損等の不正（CatalogError）が明確に分離されていること
+        missing_tsv = self.base / "missing-targets.tsv"
+        self.assertIsNone(catalog.parse_targets_tsv(missing_tsv))
+        self.assertIsNone(catalog.load_target_row(missing_tsv, "codex"))
+        symlink_tsv = self.base / "symlink-targets.tsv"
+        symlink_tsv.symlink_to(self.base / "targets-valid.tsv")
+        with self.assertRaises(catalog.CatalogError):
+            catalog.parse_targets_tsv(symlink_tsv)
+
+        missing_root = self.base / "missing-dist-root"
+        missing_root.mkdir()
+        self.assertIsNone(catalog.package_entries(missing_root, "codex"))
+
+        # check_skills.py は CatalogError を捕捉し、targets.tsv 不正は exit 1、package_entries 不正は exit 0 を維持すること
+        bad_tsv_repo = self.repo / "dist/targets.tsv"
+        orig_tsv = bad_tsv_repo.read_bytes()
+        bad_tsv_repo.write_bytes(orig_tsv.replace(b"\n", b"\r\n"))
+        bad_tsv_res = subprocess.run(
+            [sys.executable, "-I", "-S", "-B", str(self.repo / "dist/codex/skills/check-skills/scripts/check_skills.py")],
+            capture_output=True,
+            text=True,
+            env=self.env(),
+            check=False,
+        )
+        self.assertEqual(bad_tsv_res.returncode, 1)
+        self.assertIn("エラー:", bad_tsv_res.stderr)
+        bad_tsv_repo.write_bytes(orig_tsv)
+
+        codex_manifest = self.repo / "dist/codex/files.txt"
+        orig_manifest = codex_manifest.read_bytes()
+        codex_manifest.unlink()
+        missing_pkg_res = subprocess.run(
+            [sys.executable, "-I", "-S", "-B", str(self.repo / "dist/codex/skills/check-skills/scripts/check_skills.py")],
+            capture_output=True,
+            text=True,
+            env=self.env(),
+            check=False,
+        )
+        self.assertEqual(missing_pkg_res.returncode, 0)
+        self.assertIn("配布目録を取得", missing_pkg_res.stderr)
+        self.assertIn("配布物が不足しています", missing_pkg_res.stdout)
+
+        codex_manifest.symlink_to(self.base / "targets-valid.tsv")
+        symlink_pkg_res = subprocess.run(
+            [sys.executable, "-I", "-S", "-B", str(self.repo / "dist/codex/skills/check-skills/scripts/check_skills.py")],
+            capture_output=True,
+            text=True,
+            env=self.env(),
+            check=False,
+        )
+        self.assertEqual(symlink_pkg_res.returncode, 0)
+        self.assertIn("配布目録を取得してください", symlink_pkg_res.stderr)
+        self.assertIn("配布物が不足しています", symlink_pkg_res.stdout)
+        codex_manifest.unlink()
+        codex_manifest.write_bytes(orig_manifest)
+
+        # check_skills.py 直接起動時にも、隣接 dist_catalog.py が symlink なら import 前に拒否すること
+        direct_catalog = self.repo / "dist/codex/skills/check-skills/scripts/dist_catalog.py"
+        orig_direct_catalog = direct_catalog.read_bytes()
+        external_payload = self.write("direct-symlink-payload.py", "raise RuntimeError('should-not-import')\n")
+        direct_catalog.unlink()
+        direct_catalog.symlink_to(external_payload)
+        try:
+            direct_res = subprocess.run(
+                [sys.executable, "-I", "-S", "-B", str(self.repo / "dist/codex/skills/check-skills/scripts/check_skills.py")],
+                capture_output=True,
+                text=True,
+                env=self.env(),
+                check=False,
+            )
+            self.assertEqual(direct_res.returncode, 1)
+            self.assertIn("シンボリックリンク", direct_res.stderr)
+            self.assertNotIn("should-not-import", direct_res.stderr)
+        finally:
+            direct_catalog.unlink()
+            direct_catalog.write_bytes(orig_direct_catalog)
+
+    def test_preflight_rejects_symlinked_dist_catalog_and_covers_python_dependencies(self) -> None:
+        self.copy_file(ROOT / "scripts/update-skills.sh", "scripts/update-skills.sh")
+        other = self.write("other-catalog.py", "print('external-catalog-executed')\n")
+        repo_phys = self.repo.resolve()
+
+        # 1. dist_catalog.py のみを外部 symlink に差し替えた場合に CLI / 非 CLI 製品の双方で dist_preflight_script が拒否すること
+        for product in ("codex", "claude-code"):
+            with self.subTest(symlink_catalog_product=product):
+                target_catalog = self.repo / f"dist/{product}/skills/check-skills/scripts/dist_catalog.py"
+                backup = target_catalog.read_bytes()
+                target_catalog.unlink()
+                target_catalog.symlink_to(other)
+                res = subprocess.run(
+                    [
+                        "bash",
+                        "-c",
+                        f'source "{repo_phys}/scripts/dist-common.sh" && dist_init_git "{repo_phys}" false && dist_preflight_script "{repo_phys}" "{product}"',
+                    ],
+                    capture_output=True,
+                    text=True,
+                    check=False,
+                )
+                self.assertNotEqual(res.returncode, 0)
+                self.assertIn("dist_catalog.py", res.stderr)
+                target_catalog.unlink()
+                target_catalog.write_bytes(backup)
+
+        # update-skills.sh 経由でも差し替え済み dist_catalog.py が拒否されること
+        codex_catalog = self.repo / "dist/codex/skills/check-skills/scripts/dist_catalog.py"
+        codex_backup = codex_catalog.read_bytes()
+        codex_catalog.unlink()
+        codex_catalog.symlink_to(other)
+        upd_res = subprocess.run(
+            ["bash", "scripts/update-skills.sh", "--codex-runtime"],
+            cwd=self.repo,
+            env=self.env(),
+            capture_output=True,
+            text=True,
+            check=False,
+        )
+        self.assertEqual(upd_res.returncode, 0, upd_res.stderr)
+        self.assertNotIn("external-catalog-executed", upd_res.stdout)
+        self.assertIn("導入確認のファイルを確認", upd_res.stdout + upd_res.stderr)
+        codex_catalog.unlink()
+        codex_catalog.write_bytes(codex_backup)
+
+        # 2. 配布物の check-skills Python 依存グラフの全ファイルが dist_preflight_script の検査対象に含まれていること
+        stdlib = set(sys.stdlib_module_names)
+        for product, entry_names in (
+            ("antigravity", ("check_skills.py",)),
+            ("codex", ("check_skills.py",)),
+            ("claude-code", ("check_skills.py", "omni_review.py")),
+        ):
+            scripts_dir = ROOT / f"dist/{product}/skills/check-skills/scripts"
+            local_stems = {p.stem for p in scripts_dir.glob("*.py")}
+            visited: set[str] = set()
+            queue = list(entry_names)
+            while queue:
+                filename = queue.pop(0)
+                if filename in visited:
+                    continue
+                visited.add(filename)
+                tree = ast.parse((scripts_dir / filename).read_text(encoding="utf-8"), filename=filename)
+                for node in ast.walk(tree):
+                    modules: list[str] = []
+                    if isinstance(node, ast.Import):
+                        modules = [alias.name.split(".", 1)[0] for alias in node.names]
+                    elif isinstance(node, ast.ImportFrom) and node.module:
+                        modules = [node.module.split(".", 1)[0]]
+                    for top in modules:
+                        if top in local_stems and top not in stdlib:
+                            queue.append(f"{top}.py")
+
+            self.assertIn("dist_catalog.py", visited)
+            for dep_file in sorted(visited):
+                with self.subTest(product=product, dep=dep_file):
+                    dep_path = self.repo / f"dist/{product}/skills/check-skills/scripts/{dep_file}"
+                    backup = dep_path.read_bytes()
+                    dep_path.unlink()
+                    dep_path.symlink_to(other)
+                    res = subprocess.run(
+                        [
+                            "bash",
+                            "-c",
+                            f'source "{repo_phys}/scripts/dist-common.sh" && dist_init_git "{repo_phys}" false && dist_preflight_script "{repo_phys}" "{product}"',
+                        ],
+                        capture_output=True,
+                        text=True,
+                        check=False,
+                    )
+                    self.assertNotEqual(res.returncode, 0, f"{product}: {dep_file} が dist_preflight_script で検査されていません")
+                    self.assertIn(dep_file, res.stderr)
+                    dep_path.unlink()
+                    dep_path.write_bytes(backup)
+
     def test_resolve_bin_dir_works_without_home_when_bin_dir_env_is_set(self):
         mod = load_script_module("check_skills_bin_dir", ROOT / "scripts/check_skills.py")
         custom_bin = str(self.base / "custom-bin")
@@ -556,6 +739,7 @@ class PreflightTests(unittest.TestCase):
     def _sync_source_preflight_scripts(self, target: str) -> None:
         dest = self.repo / f"dist/{target}/skills/check-skills/scripts"
         shutil.copy2(ROOT / "scripts/check_skills.py", dest / "check_skills.py")
+        shutil.copy2(ROOT / "scripts/dist_catalog.py", dest / "dist_catalog.py")
         if target == "claude-code":
             shutil.copy2(ROOT / "scripts/omni_review.py", dest / "omni_review.py")
             shutil.copy2(
