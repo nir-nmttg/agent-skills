@@ -15,9 +15,11 @@ flowchart TD
     accTitle: agent-skills 導入後の開発フロー（複数モデル並列レビュー構成）
     accDescr {
         調査・設計では、広い探索を委任して Root が計画を作成し、review-plan で Opus・Sol・Neon（Root が上位モデルのときは Fable・Astra・Carbon）が同じ入力を並列レビューして Root が突合・判断する。
+        設計レビューの指摘対応で修正箇所の再確認が必要な場合は followup-reviewer（Root 同モデル 1 体）でフォローアップレビューを行い、全体見直しが必要な場合は計画を作り直して再度並列レビューする。
         実装・検証では、条件に合う編集とテストを各製品のサブエージェントへ委任する。
-        品質ゲートでは、Web UI 変更があれば verify-web-ui を通し、完了報告・コミット前に review-changes で Opus・Sol・Neon が不具合・回帰と設計整合を 1 回で並列レビューして Root が突合・判断する。
-        すべて通過したら依頼に応じてコミット・PR を作成し、report-in-japanese で完了報告する。
+        品質ゲートでは、Web UI 変更があれば verify-web-ui を通し、通過後または該当なしの場合に Root が実装レビューの要否と種別を判断する。
+        初回または全体見直しでは review-changes で Opus・Sol・Neon が不具合・回帰と設計整合を 1 回で並列レビューし、指摘修正・検証後に修正箇所の再確認が必要な場合は followup-reviewer（Root 同モデル 1 体）でフォローアップレビューを行い、Root が突合・判断する。
+        再レビュー条件に該当しない場合や上限に達した場合は残った指摘を報告して区切り、依頼に応じてコミット・PR を作成し、report-in-japanese で完了報告する。
     }
 
     Start(["依頼を受け取る"])
@@ -31,6 +33,7 @@ flowchart TD
             PR3["Neon / Carbon（Gemini）"]
         end
         PlanJudge{"Root が指摘を突合・判断"}
+        PlanFollowup["フォローアップレビュー: followup-reviewer（修正箇所の確認 / Root 同モデル 1 体）"]
         Explore --> Plan
         Plan --> PR1
         Plan --> PR2
@@ -38,7 +41,9 @@ flowchart TD
         PR1 --> PlanJudge
         PR2 --> PlanJudge
         PR3 --> PlanJudge
-        PlanJudge -- "見直し" --> Plan
+        PlanJudge -- "全体見直し" --> Plan
+        PlanJudge -- "設計修正・再確認" --> PlanFollowup
+        PlanFollowup --> PlanJudge
     end
 
     subgraph Phase2["② 実装・検証"]
@@ -49,18 +54,23 @@ flowchart TD
 
     subgraph Phase3["③ 品質ゲート（該当するものをすべて実行）"]
         GateUI{"画面確認: verify-web-ui（Web UI 変更）"}
+        ChangesRoute{"実装レビュー要否・種別（Root 判断）"}
         subgraph ChangesReview["実装・設計適合レビュー: review-changes（意味・構造が変わる差分 / 並列実行）"]
             CR1["Opus（Claude）"]
             CR2["Sol（GPT）"]
             CR3["Neon（Gemini）"]
         end
+        ChangesFollowup["フォローアップレビュー: followup-reviewer（修正箇所の確認 / Root 同モデル 1 体）"]
         ChangesJudge{"Root が指摘を突合・判断"}
-        GateUI -- "OK / 該当なし" --> CR1
-        GateUI -- "OK / 該当なし" --> CR2
-        GateUI -- "OK / 該当なし" --> CR3
+        GateUI -- "OK / 該当なし" --> ChangesRoute
+        ChangesRoute -- "初回・全体見直し" --> CR1
+        ChangesRoute -- "初回・全体見直し" --> CR2
+        ChangesRoute -- "初回・全体見直し" --> CR3
+        ChangesRoute -- "修正箇所の再確認（修正・検証後）" --> ChangesFollowup
         CR1 --> ChangesJudge
         CR2 --> ChangesJudge
         CR3 --> ChangesJudge
+        ChangesFollowup --> ChangesJudge
     end
 
     Commit["コミット / PR（依頼時）"]
@@ -68,17 +78,18 @@ flowchart TD
 
     Start --> Explore
     Plan -- "該当なし" --> Impl
-    PlanJudge -- "OK" --> Impl
+    PlanJudge -- "OK / 再レビュー不要" --> Impl
     Verify --> GateUI
     GateUI -- "修正" --> Impl
-    GateUI -- "実装レビュー不要" --> Commit
+    ChangesRoute -- "実装レビュー不要" --> Commit
     ChangesJudge -- "修正" --> Impl
-    ChangesJudge -- "OK" --> Commit
+    ChangesJudge -- "OK / 再レビュー不要" --> Commit
     Commit --> Done
 ```
 
-図の 3 モデル並列レビューはログイン済み CLI が揃った環境の構成例（外部 CLI 未ログイン時は各製品の既定 1 体で完結、修正箇所の再確認は Root 同モデルのサブエージェント 1 体）。\
+図の 3 モデル並列レビューはログイン済み CLI が揃った環境の構成例（外部 CLI 未ログイン時は各製品の既定 1 体で完結）。\
 設計レビューでは、Root が上位モデル（Fable・Astra・Carbon）のセッションのときのみ各社担当が自動で上位モデルへ切り替わる（設定ファイルには保存しない）。\
+修正箇所の再確認（フォローアップレビュー）は Root と同モデル・同推論レベルのサブエージェント 1 体（`followup-reviewer`）で行い、要否・上限は [再レビューの要否と範囲](references/review-followup.md) に従う。\
 パッシブスキルは明示的な省略指示や非対話ワーカー実行時には自動発動しない（詳しい条件は [パッシブスキル](#パッシブスキル) を参照）。
 
 | 役割 | Claude Code | Codex | Antigravity |
@@ -88,6 +99,7 @@ flowchart TD
 | 設計レビュー（既定） | Opus | Sol | Neon |
 | 設計レビュー（Root が上位モデル時） | Fable | Astra | Carbon |
 | 実装・設計適合レビュー（既定） | Opus | Sol | Neon |
+| フォローアップレビュー（修正箇所の確認） | Root 同モデル 1 体（`followup-reviewer`） | Root 同モデル 1 体（`followup-reviewer`） | Root 同モデル 1 体（`followup-reviewer`） |
 
 | レビュー方針 | 構成 | 設定・変更 |
 | --- | --- | --- |
@@ -97,7 +109,7 @@ flowchart TD
 <details>
 <summary>推論レベルとタイムアウトの決まり方</summary>
 
-レビューの推論レベルは、Root の系統と推論レベルを共通の内部ティア（`T1`〜`T6`）へ変換したうえで [scripts/review_providers.py](scripts/review_providers.py) の対応表から各担当ごとに決める（対応表の上限を超える場合は上限へ丸め、Carbon・Neon は `agy models` 欠損時に利用可能な既知モデルがあれば上位優先で代替する）。\
+通常レビューの推論レベルは、Root の系統と推論レベルを共通の内部ティア（`T1`〜`T6`）へ変換したうえで [scripts/review_providers.py](scripts/review_providers.py) の対応表から各担当ごとに決める（対応表の上限を超える場合は上限へ丸め、Carbon・Neon は `agy models` 欠損時に利用可能な既知モデルがあれば上位優先で代替する）。\
 外部 CLI のタイムアウトは内部ティアごとに一律とする（Carbon Root / Neon Root 列の `—` はセッションで選択できる推論レベルとして該当ティアへの入力がないことを表し、Neon Root 列は Carbon 以外の Gemini および Antigravity でのモデル未指定時にも適用する）。
 
 | 内部ティア | Codex・Claude Root | Carbon Root / Neon Root | Carbon / Neon Review | Fable・Opus Review | Astra・Sol Review | 外部 CLI タイムアウト |
@@ -109,7 +121,7 @@ flowchart TD
 | `T5` | `max` | `high` / `xhigh` | `high` / `xhigh` | `max` | `max` | 30 分 |
 | `T6` | `ultra` | — / — | `high` / `xhigh` | `max` | `ultra` | 30 分 |
 
-委任サブエージェントおよび再レビュー（`followup-reviewer`）の方針は [targets/agent-policies.toml](targets/agent-policies.toml) を正とする。
+委任サブエージェントおよびフォローアップレビュー（`followup-reviewer`）の方針は [targets/agent-policies.toml](targets/agent-policies.toml) を正とする。
 
 </details>
 
