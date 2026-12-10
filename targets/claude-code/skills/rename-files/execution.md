@@ -8,3 +8,5 @@
 | 列挙 | `python3 "${CLAUDE_SKILL_DIR}/scripts/rename-files.py" inventory "$TARGET" > "$RUN/plan.json"` |
 | プレビュー | `python3 "${CLAUDE_SKILL_DIR}/scripts/rename-files.py" apply "$RUN/plan.json" > "$RUN/preview.jsonl"` |
 | 適用 | `python3 "${CLAUDE_SKILL_DIR}/scripts/rename-files.py" apply "$RUN/plan.json" --apply > "$RUN/result.jsonl"` |
+
+ユーザーから明示指定があった場合のみ、列挙に `--recursive`、プレビューと適用の両方に `--allow-no-date` を付けられる。

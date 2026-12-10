@@ -1,6 +1,6 @@
 ## Claude Code での実行
 
-組み込みブラウザ操作は `built-in-browser` に従い、テストの担当は `delegate-verification` の基準で決める。起動コマンドと DB・キャッシュ・外部 API の接続先を確認し、パスワードやトークンは報告に含めない。
+組み込みブラウザツール（`preview_*` 等。`built-in-browser` がある環境では併用）を使い、テストの担当は `delegate-verification` の基準で決める。起動コマンドと DB・キャッシュ・外部 API の接続先を確認し、パスワードやトークンは報告に含めない。
 
 - `preview_list` または `lsof -nP -iTCP -sTCP:LISTEN`・`lsof -a -p <PID> -d cwd`・`ps` で待受プロセスと作業場所（cwd）を照合し、**同じ対象リポジトリ（および worktree）から起動中のローカル開発サーバーであればそのまま検証対象として再利用する**（再起動が必要なときだけ確認する）。別リポジトリや別 worktree のサーバーが同一ポートを使っている場合は別ポートで起動する。
 - 既存の `.claude/launch.json` があれば使い、追加が必要なら未追跡ファイルに設定を加えて空きポートで `preview_start` を使う。ローカル開発 DB が止まっている場合は [ローカル開発環境の再構築・DB 操作の扱い](references/development-rebuild.md) に従って起動・確認できる。

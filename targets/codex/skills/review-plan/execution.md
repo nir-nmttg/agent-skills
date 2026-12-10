@@ -1,15 +1,14 @@
 ## Codex での実行
 
-未設定時の担当は Sol。`$configure-reviews` で設計用担当を保存していればその組み合わせを使う。`--root-model <Rootのモデル名>` を渡すと、現在の Root が上位モデル（Astra 等）のときに保存済み各社担当が自動で上位モデル（Astra・Fable・Carbon）に切り替わる。その回だけ担当一覧全体を上書きする場合は `--team`（複数可）を渡す。
+未設定時の担当は Sol。`$configure-reviews` の設計用設定を使い、`--root-model <Rootのモデル名>` を渡すと Root が上位モデル（Astra 等）のときに保存済み各社担当が上位モデルへ自動切替される（単発上書きは `--team` 複数可）。
 
-短い要件や設計案は `--requirements '<要件>'`・`--design '<設計案>'` で直接渡して一時ファイル作成を省き、長文や複数入力（片方のみ長文との併用を含む）はサンドボックス内の対象 checkout 外の一時ファイル（`/tmp` 等）へ用意して `--requirements-file <要件ファイル>`・`--design-file <設計ファイル>` を使うと、`exec --prepare-only` で実行フォルダ作成と入力固定を 1 コマンドで行える（段階的に行う場合は `new-run`・`prepare` を使う）。
+`exec --prepare-only` で実行フォルダ作成と入力固定を 1 コマンドで行える。長文は対象 checkout 外の一時ファイル（`/tmp` 等）に用意して `--requirements-file <ファイル>`・`--design-file <ファイル>` で渡せる（片方のみ併用可）。
 
 ```bash
 agent-skills review exec plan <slug> --requirements '<要件>' --design '<設計案>' --root-model <Rootのモデル名> [--team <担当>] [--cd <dir>] [--reference <参照ファイル>] --prepare-only
-agent-skills review exec plan <slug> --requirements-file <要件ファイル> --design-file <設計ファイル> --root-model <Rootのモデル名> [--team <担当>] [--cd <dir>] [--reference <参照ファイル>] --prepare-only
 ```
 
-段階実行の場合は、`new-run` が出力した実行フォルダの `requirements.md` に要件と制約、`design.md` に設計案・根拠・未確認の前提を書いてから `prepare` を実行する。
+段階実行する場合は `new-run` 後に `requirements.md`・`design.md` を記入して `prepare` する。
 
 ```bash
 agent-skills review new-run plan <slug> --root-model <Rootのモデル名> [--team <担当>]

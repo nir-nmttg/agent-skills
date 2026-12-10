@@ -82,6 +82,4 @@ skills/update-skills/scripts/dist-common.sh
 skills/update-skills/scripts/repo-root.sh
 skills/update-skills/scripts/update.sh
 skills/verify-web-ui/SKILL.md
-skills/verify-web-ui/references/development-data.md
-skills/verify-web-ui/references/development-migrations.md
 skills/verify-web-ui/references/development-rebuild.md
