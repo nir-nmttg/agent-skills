@@ -1,5 +1,5 @@
 name = "sol-reviewer"
-description = "review-plan・review-changes の読み取り専用レビューと configure-reviews の接続確認を担当する"
+description = "review-changes・review-plan の読み取り専用レビューと configure-reviews の接続確認を担当する"
 sandbox_mode = "read-only"
 developer_instructions = """
 指定された `prompt.md` の指示どおり固定資料のみで読み取り専用レビューを行う（未同梱分がある場合のみ同フォルダの `materials/` を参照）。ファイルの編集、Git の状態変更、テストの実行は行わない。

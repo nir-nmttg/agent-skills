@@ -15,17 +15,17 @@ KINDS = {"review-plan": "plan", "review-changes": "changes"}
 PHASE_KINDS = tuple((phase, kind) for kind, phase in KINDS.items())
 DEFAULTS = {
     "claude-code": {"plan": "opus", "changes": "opus"},
-    "codex": {"plan": "sol", "changes": "sol"},
-    "antigravity": {"plan": "neon", "changes": "neon"},
+    "codex": {"plan": "astra", "changes": "sol"},
+    "antigravity": {"plan": "carbon", "changes": "neon"},
 }
 TEAMS = {
-    "plan": ("sol", "opus", "neon"),
+    "plan": ("astra", "opus", "carbon"),
     "changes": ("sol", "opus", "neon"),
 }
-UPPER_PLAN_MAP = {"neon": "carbon", "sol": "astra", "opus": "fable"}
-_LEGACY_PLAN_DOWNGRADE = {upper: normal for normal, upper in UPPER_PLAN_MAP.items()}
-OPTIONAL_RUN_REVIEWERS = {"plan": tuple(UPPER_PLAN_MAP.values()), "changes": ()}
-EXCLUSIVE_GROUPS = tuple(UPPER_PLAN_MAP.items())
+UPPER_PLAN_MAP = {"opus": "fable"}
+_LEGACY_PLAN_MIGRATE = {"sol": "astra", "neon": "carbon", "fable": "opus"}
+OPTIONAL_RUN_REVIEWERS = {"plan": ("fable", "sol", "neon"), "changes": ()}
+EXCLUSIVE_GROUPS = (("neon", "carbon"), ("sol", "astra"), ("opus", "fable"))
 
 
 def native_reviewer(product: str, phase: str) -> str:
@@ -137,7 +137,7 @@ def _validate_phase(product: str, kind: str, config: dict) -> list[str]:
         if optional_hit:
             extra = (
                 f"。{', '.join(optional_hit)} は恒常設定に保存できません"
-                "（Root が上位モデル時の review-plan で自動切替、または単発の --team を使用）"
+                "（fable は Root が上位モデル時の review-plan で自動切替、単発指定は --team を使用）"
             )
         raise ValueError(
             f"{phase} のレビュー担当が不正です（不正: {', '.join(invalid)} / 候補: {', '.join(allowed)}）{extra}"
@@ -148,11 +148,11 @@ def _validate_phase(product: str, kind: str, config: dict) -> list[str]:
 
 
 def _normalize_legacy_config(raw: dict) -> dict:
-    """旧3区分・上位モデル既定の保存済み設定を読み取り時に現行2区分へ正規化する。"""
+    """旧3区分や旧既定の保存済み設定を読み取り時に現行2区分へ正規化する。"""
     normalized = {key: value for key, value in raw.items() if key != "architecture"}
     plan = normalized.get("plan")
     if isinstance(plan, list) and all(isinstance(name, str) for name in plan):
-        normalized["plan"] = list(dict.fromkeys(_LEGACY_PLAN_DOWNGRADE.get(name, name) for name in plan))
+        normalized["plan"] = list(dict.fromkeys(_LEGACY_PLAN_MIGRATE.get(name, name) for name in plan))
     return normalized
 
 

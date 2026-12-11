@@ -1,6 +1,6 @@
 ## Claude Code での実行
 
-未設定時の担当は Opus（`/configure-reviews` で変更可）。`--root-model <Rootのモデル名>` で上位モデル自動切替、単発の担当一覧上書きには `--team`（複数可）を使う。
+未設定時の担当は Opus（`/configure-reviews` で変更可）。単発で担当を指定する場合は `--team`（複数可）を使う。
 
 `--requirements` / `--design`、または `--requirements-file` / `--design-file`（標準入力 `-` は片方のみ）で渡し、`exec --prepare-only` で 1 コマンド準備できる（2 ファイルを新規編集する場合は下の段階実行を使う）。
 

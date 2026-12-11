@@ -51,60 +51,57 @@ class OmniSetup(unittest.TestCase):
 
     def test_persist_change_cancel_and_reset_for_one_product(self):
         for product, team in (
-            ("codex", (["sol"], ["sol"])),
-            ("antigravity", (["neon"], ["neon"])),
+            ("codex", (["astra"], ["sol"])),
+            ("antigravity", (["carbon"], ["neon"])),
             ("claude-code", (["opus"], ["opus"])),
         ):
             cfg = json.loads(self.config(product, "show"))
             self.assertEqual((cfg["plan"], cfg["changes"]), team)
             self.assertNotIn("architecture", cfg)
-        self.config("codex", "save", "--plan", "sol", "opus", "--changes", "sol", "neon")
+        self.config("codex", "save", "--plan", "astra", "opus", "--changes", "sol", "neon")
         cfg = json.loads(self.config("codex", "show"))
-        self.assertEqual(cfg["plan"], ["sol", "opus"])
+        self.assertEqual(cfg["plan"], ["astra", "opus"])
         self.assertEqual(cfg["changes"], ["sol", "neon"])
-        # --team で設計用・実装用を一括保存できる
-        self.config("codex", "save", "--team", "sol", "opus", "neon")
-        self.assertEqual(
-            json.loads(self.config("codex", "show")),
-            {"version": 1, "plan": ["sol", "opus", "neon"], "changes": ["sol", "opus", "neon"]},
-        )
-        self.config("codex", "save", "--team", "sol", "--plan", "sol", ok=False)
-        self.config("codex", "save", "--plan", "sol", ok=False)
-        self.config("codex", "save", "--plan", "sol", "--changes", "unknown", ok=False)
-        # 上位モデル（fable・astra・carbon）や廃止モデル（sonnet・hydrogen・terra）は恒常設定に保存できない
-        for product, default_name in (
-            ("codex", "sol"),
-            ("antigravity", "neon"),
-            ("claude-code", "opus"),
+        # 廃止した --team 指定は拒否され、保存済み設定も変わらない
+        self.config("codex", "save", "--team", "sol", "opus", "neon", ok=False)
+        self.assertEqual(json.loads(self.config("codex", "show")), cfg)
+        self.config("codex", "save", "--plan", "astra", ok=False)
+        self.config("codex", "save", "--plan", "astra", "--changes", "unknown", ok=False)
+        # fable・sol・neon は plan の恒常設定に保存不可、fable・astra・carbon は changes に保存不可、廃止モデルも不可
+        for product, plan_default, changes_default in (
+            ("codex", "astra", "sol"),
+            ("antigravity", "carbon", "neon"),
+            ("claude-code", "opus", "opus"),
         ):
-            for upper_name in ("fable", "astra", "carbon"):
+            for bad_plan_name in ("fable", "sol", "neon"):
                 entry = ROOT / "dist" / product / "skills" / NAME / "scripts/omni_review.py"
                 bad_plan = subprocess.run(
                     [sys.executable, "-I", "-S", "-B", entry, "save", "--product", product,
-                     "--plan", upper_name, "--changes", default_name],
+                     "--plan", bad_plan_name, "--changes", changes_default],
                     env=self.env, cwd=self.work, text=True, capture_output=True,
                 )
                 self.assertNotEqual(bad_plan.returncode, 0)
                 self.assertIn("恒常設定に保存できません", bad_plan.stderr)
-                self.config(product, "save", "--plan", default_name, "--changes", upper_name, ok=False)
+            for bad_changes_name in ("fable", "astra", "carbon"):
+                self.config(product, "save", "--plan", plan_default, "--changes", bad_changes_name, ok=False)
             for retired in ("sonnet", "hydrogen", "terra"):
-                self.config(product, "save", "--team", retired, ok=False)
+                self.config(product, "save", "--plan", retired, "--changes", changes_default, ok=False)
         self.assertEqual(json.loads(self.config("claude-code", "show"))["plan"], ["opus"])
         path = self.root / "config/agent-skills/reviews/codex.json"
-        # 旧3区分 JSON（architecture キーと plan の上位モデル既定）は読込時に現行2区分へ自動正規化される
+        # 旧3区分 JSON（architecture キー）や旧 plan 既定（sol・neon・fable）は読込時に現行2区分へ自動正規化される
         claude_cfg_path = self.root / "config/agent-skills/reviews/claude-code.json"
         claude_cfg_path.parent.mkdir(parents=True, exist_ok=True)
         claude_cfg_path.write_text(
             json.dumps({
                 "version": 1,
-                "plan": ["opus", "fable", "astra", "carbon"],
+                "plan": ["opus", "fable", "sol", "neon"],
                 "architecture": ["sonnet", "sol", "hydrogen"],
                 "changes": ["opus", "neon"],
             }),
             encoding="utf-8",
         )
         migrated = json.loads(self.config("claude-code", "show"))
-        self.assertEqual(migrated, {"version": 1, "plan": ["opus", "sol", "neon"], "changes": ["opus", "neon"]})
+        self.assertEqual(migrated, {"version": 1, "plan": ["opus", "astra", "carbon"], "changes": ["opus", "neon"]})
         # 旧キー（diff）のままの設定は changes 不足として再設定案内エラーを返す
         claude_cfg_path.write_text(
             json.dumps({"version": 1, "plan": ["opus"], "architecture": ["sonnet"], "diff": ["opus", "neon"]}),
@@ -121,7 +118,7 @@ class OmniSetup(unittest.TestCase):
         self.config("claude-code", "reset")
         # 候補外の担当（astra / carbon）が changes に残った設定は show・review-changes でエラーになりつつ review-plan は止めず、save で復旧できる
         path.write_text(
-            json.dumps({"version": 1, "plan": ["astra", "carbon"], "changes": ["astra", "carbon"]}),
+            json.dumps({"version": 1, "plan": ["sol", "neon"], "changes": ["astra", "carbon"]}),
             encoding="utf-8",
         )
         self.config("codex", "show", ok=False)
@@ -133,20 +130,20 @@ class OmniSetup(unittest.TestCase):
             env=self.env, cwd=self.work, text=True, capture_output=True,
         )
         self.assertEqual(codex_plan_ok.returncode, 0, codex_plan_ok.stderr)
-        self.assertEqual(json.loads(codex_plan_ok.stdout), ["sol", "neon"])
-        self.config("codex", "save", "--plan", "sol", "opus", "--changes", "sol", "opus")
-        self.assertEqual(json.loads(self.config("codex", "show"))["plan"], ["sol", "opus"])
+        self.assertEqual(json.loads(codex_plan_ok.stdout), ["astra", "carbon"])
+        self.config("codex", "save", "--plan", "astra", "opus", "--changes", "sol", "opus")
+        self.assertEqual(json.loads(self.config("codex", "show"))["plan"], ["astra", "opus"])
         self.assertEqual(json.loads(self.config("codex", "show"))["changes"], ["sol", "opus"])
         path.write_text("{")
         self.config("codex", "show", ok=False)
         self.config("codex", "reset")
         self.assertFalse(path.exists())
-        self.assertEqual(json.loads(self.config("codex", "show"))["plan"], ["sol"])
+        self.assertEqual(json.loads(self.config("codex", "show"))["plan"], ["astra"])
         self.assertEqual(json.loads(self.config("codex", "show"))["changes"], ["sol"])
         # AGENT_SKILLS_PRODUCT による --product 省略
         self.env["AGENT_SKILLS_PRODUCT"] = "codex"
         try:
-            self.assertEqual(json.loads(self.cli("codex", "omni_review.py", "show"))["plan"], ["sol"])
+            self.assertEqual(json.loads(self.cli("codex", "omni_review.py", "show"))["plan"], ["astra"])
         finally:
             self.env.pop("AGENT_SKILLS_PRODUCT", None)
 
@@ -186,7 +183,7 @@ class OmniSetup(unittest.TestCase):
         self.assertIn("+end-of-reviewed-input", (initial / "materials/diff.patch").read_text())
         self.assertIn("比較対象の元の契約", (initial / "materials/reference/contract.md").read_text())
 
-        self.config("claude-code", "save", "--plan", "sol", "--changes", "neon", "sol")
+        self.config("claude-code", "save", "--plan", "astra", "--changes", "neon", "sol")
         rejected_team = subprocess.run(
             [sys.executable, "-I", "-S", "-B", str(review),
              "new-run", "--product", "claude-code", "review-changes", "fix-bad", "--followup", str(initial), "--team", "opus"],
@@ -276,7 +273,7 @@ class OmniSetup(unittest.TestCase):
                 product, "probe", "--effort", "high").splitlines())}
             self.assertNotIn("terra", rows)
             self.assertNotIn("fable", rows)
-            self.assertEqual(set(rows), {"opus", "sol", "neon"})
+            self.assertEqual(set(rows), {"astra", "opus", "carbon", "sol", "neon"})
             if product == "claude-code":
                 self.assertEqual(rows["opus"]["status"], "needs_agent")
                 self.assertEqual(rows["opus"]["model"], "claude-opus-5-5")
@@ -285,11 +282,15 @@ class OmniSetup(unittest.TestCase):
                 self.assertEqual(rows["opus"]["requested_effort"], "high")
                 self.assertEqual(rows["opus"]["effective_effort"], "high")
                 self.assertNotIn("root_model", rows["opus"])
+                self.assertEqual(rows["astra"]["provider"], "codex")
                 self.assertEqual(rows["sol"]["provider"], "codex")
+                self.assertEqual(rows["carbon"]["model"], "gemini-4-carbon-medium")
                 self.assertEqual(rows["neon"]["model"], "gemini-4-neon-medium")
                 self.assertEqual(rows["neon"]["root_family"], "claude")
                 self.assertEqual(rows["neon"]["effort_tier"], "T3")
             elif product == "codex":
+                self.assertEqual(rows["astra"]["provider"], "agent")
+                self.assertEqual(rows["astra"]["status"], "needs_agent")
                 self.assertEqual(rows["sol"]["provider"], "agent")
                 self.assertEqual(rows["sol"]["status"], "needs_agent")
                 self.assertEqual(rows["sol"]["model"], "gpt-6.2-sol")
@@ -304,6 +305,7 @@ class OmniSetup(unittest.TestCase):
                 self.assertEqual(rows["opus"]["effort_tier"], "T3")
                 self.assertEqual(rows["opus"]["requested_effort"], "high")
                 self.assertEqual(rows["opus"]["effective_effort"], "high")
+                self.assertEqual(rows["carbon"]["model"], "gemini-4-carbon-medium")
                 self.assertEqual(rows["neon"]["model"], "gemini-4-neon-medium")
                 self.assertEqual(rows["neon"]["root_family"], "codex")
                 self.assertEqual(rows["neon"]["effort_tier"], "T3")
@@ -315,15 +317,20 @@ class OmniSetup(unittest.TestCase):
                 self.assertEqual(rows["opus"]["effort_tier"], "T4")
                 self.assertEqual(rows["opus"]["requested_effort"], "high")
                 self.assertEqual(rows["opus"]["effective_effort"], "xhigh")
+                self.assertEqual(rows["astra"]["provider"], "codex")
                 self.assertEqual(rows["sol"]["provider"], "codex")
                 self.assertEqual(rows["sol"]["root_family"], "gemini")
                 self.assertEqual(rows["sol"]["effort_tier"], "T4")
+                self.assertEqual(rows["carbon"]["model"], "gemini-4-carbon-medium")
                 self.assertEqual(rows["neon"]["model"], "gemini-4-neon-high")
                 self.assertEqual(rows["neon"]["root_family"], "gemini")
                 self.assertEqual(rows["neon"]["effort_tier"], "T4")
-            self.assertEqual(rows["neon"]["phases"], ["plan", "changes"])
+            self.assertEqual(rows["astra"]["phases"], ["plan"])
+            self.assertEqual(rows["carbon"]["phases"], ["plan"])
             self.assertEqual(rows["opus"]["phases"], ["plan", "changes"])
-            self.assertEqual(rows["sol"]["phases"], ["plan", "changes"])
+            self.assertEqual(rows["sol"]["phases"], ["changes"])
+            self.assertEqual(rows["neon"]["phases"], ["changes"])
+            self.assertEqual(rows["carbon"]["status"], "unavailable")
             self.assertEqual(rows["neon"]["status"], "unavailable")
         self.env["FAKE_CLAUDE_INVALID"] = "1"
         try:
@@ -367,7 +374,9 @@ class OmniSetup(unittest.TestCase):
         self.assertEqual(rows["neon"]["requested_effort"], "xhigh")
         self.assertEqual(rows["neon"]["effective_effort"], "xhigh")
         self.assertNotIn("fable", rows)
-        self.assertNotIn("carbon", rows)
+        self.assertEqual(rows["carbon"]["status"], "completed")
+        self.assertEqual(rows["carbon"]["model"], "gemini-4-carbon-high")
+        self.assertEqual(rows["carbon"]["effective_effort"], "high")
         self.assertEqual(rows["opus"]["provider"], "claude")
         self.assertEqual(rows["opus"]["status"], "completed")
         self.assertEqual(rows["opus"]["effective_effort"], "max")
@@ -415,8 +424,10 @@ class OmniSetup(unittest.TestCase):
         # 1) すべて未導入 → unavailable + error_kind=not_installed
         not_installed = {r["reviewer"]: r for r in map(json.loads, self.config(
             "antigravity", "probe", "--effort", "high").splitlines())}
-        self.assertEqual(set(not_installed), {"neon", "opus", "sol"})
+        self.assertEqual(set(not_installed), {"carbon", "astra", "opus", "neon", "sol"})
         for name, expected_model in (
+            ("carbon", "gemini-4-carbon-medium"),
+            ("astra", "gpt-6.2-astra"),
             ("neon", "gemini-4-neon-high"),
             ("opus", "claude-opus-5-5"),
             ("sol", "gpt-6.2-sol"),
@@ -548,8 +559,8 @@ class OmniSetup(unittest.TestCase):
         # 1) 全外部 CLI 未導入 → 自製品の既定担当 1 体のみを保存
         for product, expected_plan, expected_changes in (
             ("claude-code", ["opus"], ["opus"]),
-            ("codex", ["sol"], ["sol"]),
-            ("antigravity", ["neon"], ["neon"]),
+            ("codex", ["astra"], ["sol"]),
+            ("antigravity", ["carbon"], ["neon"]),
         ):
             saved = json.loads(self.config(product, "auto"))
             self.assertEqual(
@@ -586,7 +597,7 @@ class OmniSetup(unittest.TestCase):
             json.loads(self.config("codex", "auto")),
             {
                 "version": 1,
-                "plan": ["sol", "opus", "neon"],
+                "plan": ["astra", "opus", "carbon"],
                 "changes": ["sol", "opus", "neon"],
             },
         )
@@ -594,7 +605,7 @@ class OmniSetup(unittest.TestCase):
             json.loads(self.config("antigravity", "auto")),
             {
                 "version": 1,
-                "plan": ["neon", "opus"],
+                "plan": ["carbon", "opus"],
                 "changes": ["neon", "opus"],
             },
         )
@@ -602,12 +613,12 @@ class OmniSetup(unittest.TestCase):
             json.loads(self.config("claude-code", "auto")),
             {
                 "version": 1,
-                "plan": ["opus", "neon"],
+                "plan": ["opus", "carbon"],
                 "changes": ["opus", "neon"],
             },
         )
 
-        # 到達不能な表外上位モデル (neon max) のみ掲載時は model_unavailable 扱いとなり採用されない
+        # 到達不能な表外上位モデル (carbon xhigh / neon max) のみ掲載時は model_unavailable 扱いとなり採用されない
         write_executable(
             agy,
             f"#!{sys.executable}\n"
@@ -616,7 +627,7 @@ class OmniSetup(unittest.TestCase):
             "print('gemini-4-carbon-xhigh\\ngemini-4-neon-max')\n",
         )
         out_of_table = json.loads(self.config("codex", "auto"))
-        self.assertEqual(out_of_table["plan"], ["sol", "opus"])
+        self.assertEqual(out_of_table["plan"], ["astra", "opus"])
         self.assertEqual(out_of_table["changes"], ["sol", "opus"])
         write_executable(
             agy,
@@ -635,11 +646,11 @@ class OmniSetup(unittest.TestCase):
             recovered,
             {
                 "version": 1,
-                "plan": ["sol", "opus", "neon"],
+                "plan": ["astra", "opus", "carbon"],
                 "changes": ["sol", "opus", "neon"],
             },
         )
-        self.assertEqual(json.loads(self.config("codex", "show"))["plan"], ["sol", "opus", "neon"])
+        self.assertEqual(json.loads(self.config("codex", "show"))["plan"], ["astra", "opus", "carbon"])
         self.assertEqual(json.loads(self.config("codex", "show"))["changes"], ["sol", "opus", "neon"])
 
         # 4) 通常非ゼロ終了（未ログイン・ログアウト）は claude・agy とも既存設定から確実に除外される
@@ -647,7 +658,7 @@ class OmniSetup(unittest.TestCase):
         write_executable(claude, f"#!{sys.executable}\nraise SystemExit(1)\n")
         self.assertEqual(
             json.loads(self.config("codex", "auto")),
-            {"version": 1, "plan": ["sol"], "changes": ["sol"]},
+            {"version": 1, "plan": ["astra"], "changes": ["sol"]},
         )
 
         # 5) シグナル終了などの判定不能は、既存 JSON からフェーズ別に現行候補を引き継ぎ stderr に注記する
@@ -673,7 +684,7 @@ class OmniSetup(unittest.TestCase):
         self.assertEqual(kept_plan_migrated.returncode, 0, kept_plan_migrated.stderr)
         self.assertEqual(
             json.loads(kept_plan_migrated.stdout),
-            {"version": 1, "plan": ["sol", "opus"], "changes": ["sol", "opus"]},
+            {"version": 1, "plan": ["astra", "opus"], "changes": ["sol", "opus"]},
         )
         self.assertIn("既存設定を維持", kept_plan_migrated.stderr)
 
@@ -681,7 +692,7 @@ class OmniSetup(unittest.TestCase):
         excluded = subprocess.run([sys.executable, "-I", "-S", "-B", entry, "auto", "--product", "codex"],
                                   env=self.env, cwd=self.work, text=True, capture_output=True)
         self.assertEqual(excluded.returncode, 0, excluded.stderr)
-        self.assertEqual(json.loads(excluded.stdout)["plan"], ["sol"])
+        self.assertEqual(json.loads(excluded.stdout)["plan"], ["astra"])
         self.assertEqual(json.loads(excluded.stdout)["changes"], ["sol"])
         self.assertIn("除外しました", excluded.stderr)
 
@@ -694,7 +705,7 @@ class OmniSetup(unittest.TestCase):
         self.assertEqual(local_res.returncode, 0, local_res.stderr)
         self.assertEqual(
             json.loads(local_res.stdout),
-            {"version": 1, "plan": ["opus", "sol"], "changes": ["opus", "sol"]},
+            {"version": 1, "plan": ["opus", "astra"], "changes": ["opus", "sol"]},
         )
 
     def test_probe_reviewers_parallelizes_prechecks_and_preserves_order_and_errors(self):
@@ -789,8 +800,8 @@ class OmniSetup(unittest.TestCase):
             "print(json.dumps({'event': 'result', 'result': {'status': 'SUCCESS', 'response': 'OMNI_REVIEW_OK'}}))\n",
         )
         for product, peers, codex_logged_in, expected_order, opus_status, sol_status in (
-            ("antigravity", "claude,codex,agy", "0", ["neon", "sol", "opus"], "completed", "needs_login"),
-            ("claude-code", "codex,agy", "1", ["opus", "sol", "neon"], "needs_agent", "completed"),
+            ("antigravity", "claude,codex,agy", "0", ["carbon", "astra", "opus", "neon", "sol"], "completed", "needs_login"),
+            ("claude-code", "codex,agy", "1", ["opus", "astra", "carbon", "sol", "neon"], "needs_agent", "completed"),
         ):
             with self.subTest(product=product):
                 sync_dir = self.root / f"probe-sync-{product}"

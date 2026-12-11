@@ -27,10 +27,10 @@ class DistributionCatalog(DistributionTestCase):
                     self.assertTrue((self.dist / target / "agents" / agent).is_file())
                 self.assertFalse((self.dist / target / "agents/terra-reviewer.toml").exists())
                 plan_skill_md = (package / "SKILL.md").read_text(encoding="utf-8")
-                self.assertIn("未設定時の担当は Sol", plan_skill_md)
+                self.assertIn("未設定時の担当は Astra", plan_skill_md)
                 self.assertIn("--root-model", plan_skill_md)
                 plan_settings = tomllib.loads((self.repo / "targets/codex/skills/review-plan/settings.toml").read_text(encoding="utf-8"))
-                self.assertEqual(plan_settings["agents"], ["sol-reviewer.toml", "astra-reviewer.toml", "followup-reviewer.toml"])
+                self.assertEqual(plan_settings["agents"], ["astra-reviewer.toml", "sol-reviewer.toml", "followup-reviewer.toml"])
             if target == "claude-code":
                 for agent in ("fable-reviewer.md", "opus-reviewer.md", "followup-reviewer.md"):
                     self.assertTrue((self.dist / target / "agents" / agent).is_file())
@@ -48,7 +48,7 @@ class DistributionCatalog(DistributionTestCase):
                           "new-run", "--product", target, "review-plan", "smoke", cwd=self.workspace, env=env)
             folder = Path(created.stdout.strip())
             self.assertEqual(folder.parent, self.repo / f"artifacts/review-plan/{target}")
-            expected_default = {"claude-code": ["opus"], "codex": ["sol"], "antigravity": ["neon"]}[target]
+            expected_default = {"claude-code": ["opus"], "codex": ["astra"], "antigravity": ["carbon"]}[target]
             self.assertEqual(json.loads((folder / "run.json").read_text(encoding="utf-8"))["reviewers"], expected_default)
             (folder / "requirements.md").write_text("R1: 配布する\n")
             (folder / "design.md").write_text("単体で準備する\n")
