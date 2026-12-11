@@ -1,6 +1,6 @@
 ## Codex での実行
 
-未設定時の担当は Sol。`$configure-reviews` の設計用設定を使い、`--root-model <Rootのモデル名>` を渡すと Root が上位モデル（Astra 等）のときに保存済み各社担当が上位モデルへ自動切替される（単発上書きは `--team` 複数可）。
+未設定時の担当は Astra。`$configure-reviews` の設計用設定を使い、単発指定は `--team`（複数可）を渡す。
 
 `exec --prepare-only` で実行フォルダ作成と入力固定を 1 コマンドで行える。長文は対象 checkout 外の一時ファイル（`/tmp` 等）に用意して `--requirements-file <ファイル>`・`--design-file <ファイル>` で渡せる（片方のみ併用可）。
 

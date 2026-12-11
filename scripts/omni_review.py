@@ -190,9 +190,8 @@ def main() -> None:
             command.add_argument("--effort", help="現在の Root の推論レベル")
             command.add_argument("--root-model", help="現在の Root モデル名（Antigravity で指定。省略時は 4 段階の Gemini 既定扱い）")
         if action == "save":
-            command.add_argument("--team", nargs="+", help="設計用・実装用に同じ担当を一括指定する（--plan / --changes と排他）")
-            command.add_argument("--plan", nargs="+", help="設計用の担当を指定する（--changes と併用）")
-            command.add_argument("--changes", nargs="+", help="実装用の担当を指定する（--plan と併用）")
+            command.add_argument("--plan", nargs="+", required=True, help="設計用の担当を指定する")
+            command.add_argument("--changes", nargs="+", required=True, help="実装用の担当を指定する")
     args = parser.parse_args()
     product = resolve_product(args.product)
 
@@ -202,15 +201,7 @@ def main() -> None:
     if args.action == "reset":
         reset(product)
     elif args.action == "save":
-        if args.team:
-            if args.plan or args.changes:
-                raise ValueError("--team は --plan / --changes と同時に指定できません")
-            plan, changes = args.team, args.team
-        elif args.plan and args.changes:
-            plan, changes = args.plan, args.changes
-        else:
-            raise ValueError("--team、または --plan と --changes の両方を指定してください")
-        save(product, plan, changes)
+        save(product, args.plan, args.changes)
     elif args.action == "auto":
         print(json.dumps(auto_configure(product), ensure_ascii=False))
         return

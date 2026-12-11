@@ -14,7 +14,7 @@ Claude Code・Codex・Antigravity に、役割分担と品質ゲートを組み�
 flowchart TD
     accTitle: agent-skills 導入後の開発フロー（複数モデル並列レビュー構成）
     accDescr {
-        調査・設計では、広い探索を委任して Root が計画を作成し、review-plan で Opus・Sol・Neon（Root が上位モデルのときは Fable・Astra・Carbon）が同じ入力を並列レビューして Root が突合・判断する。
+        調査・設計では、広い探索を委任して Root が計画を作成し、review-plan で Astra・Carbon・Opus（Root が上位モデルのときは Opus が Fable に切替）が同じ入力を並列レビューして Root が突合・判断する。
         設計レビューの指摘対応で修正箇所の再確認が必要な場合は followup-reviewer（Root 同モデル 1 体）でフォローアップレビューを行い、全体見直しが必要な場合は計画を作り直して再度並列レビューする。
         実装・検証では、条件に合う編集とテストを各製品のサブエージェントへ委任する。
         品質ゲートでは、Web UI 変更があれば verify-web-ui を通し、通過後または該当なしの場合に Root が実装レビューの要否と種別を判断する。
@@ -27,10 +27,10 @@ flowchart TD
     subgraph Phase1["① 調査・設計"]
         Explore["広い探索を委任: delegate-exploration（該当時）"]
         Plan["Root が設計・計画を作成"]
-        subgraph PlanReview["設計レビュー: review-plan（通常は主力モデル並列 / Root が上位モデル時は Fable・Astra・Carbon）"]
+        subgraph PlanReview["設計レビュー: review-plan（並列実行 / Root が上位モデル時は Claude のみ Fable へ切替）"]
             PR1["Opus / Fable（Claude）"]
-            PR2["Sol / Astra（GPT）"]
-            PR3["Neon / Carbon（Gemini）"]
+            PR2["Astra（GPT）"]
+            PR3["Carbon（Gemini）"]
         end
         PlanJudge{"Root が指摘を突合・判断"}
         PlanFollowup["フォローアップレビュー: followup-reviewer（修正箇所の確認 / Root 同モデル 1 体）"]
@@ -88,7 +88,7 @@ flowchart TD
 ```
 
 図の 3 モデル並列レビューはログイン済み CLI が揃った環境の構成例（外部 CLI 未ログイン時は各製品の既定 1 体で完結）。\
-設計レビューでは、Root が上位モデル（Fable・Astra・Carbon）のセッションのときのみ各社担当が自動で上位モデルへ切り替わる（設定ファイルには保存しない）。\
+設計レビューは Astra・Carbon・Opus を既定とし、Root が上位モデル（Fable・Astra・Carbon）のセッションでは Opus が Fable へ自動で切り替わる（単発の担当変更は `--team` を使用）。\
 修正箇所の再確認（フォローアップレビュー）は Root と同モデル・同推論レベルのサブエージェント 1 体（`followup-reviewer`）で行い、要否・上限は [再レビューの要否と範囲](references/review-followup.md) に従う。\
 パッシブスキルは明示的な省略指示や非対話ワーカー実行時には自動発動しない（詳しい条件は [パッシブスキル](#パッシブスキル) を参照）。
 
@@ -96,8 +96,7 @@ flowchart TD
 | --- | --- | --- | --- |
 | 設計・判断・進行（Root） | セッション選択モデル | セッション選択モデル | セッション選択モデル |
 | 探索・編集・確認の委任 | Haiku（`max`） | Luna（`max`） | カスタムサブエージェント（探索・確認 `flash` / 実装 `pro`） |
-| 設計レビュー（既定） | Opus | Sol | Neon |
-| 設計レビュー（Root が上位モデル時） | Fable | Astra | Carbon |
+| 設計レビュー（既定） | Opus（上位 Root 時は Fable） | Astra | Carbon |
 | 実装・設計適合レビュー（既定） | Opus | Sol | Neon |
 | フォローアップレビュー（修正箇所の確認） | Root 同モデル 1 体（`followup-reviewer`） | Root 同モデル 1 体（`followup-reviewer`） | Root 同モデル 1 体（`followup-reviewer`） |
 
@@ -169,7 +168,7 @@ bash scripts/update-skills.sh --claude   # または --codex / --antigravity
 
 | 前提 | 使う場面 |
 | --- | --- |
-| Astra・Sol・Luna を指定できるサブエージェント | Codex の通常レビュー（設計・実装 Sol、Root 上位モデル時の設計 Astra）と探索・実装・確認の委任 |
+| Astra・Sol・Luna を指定できるサブエージェント | Codex の通常レビュー（設計 Astra、実装 Sol）と探索・実装・確認の委任 |
 | Google AI Ultra の個人アカウントでログイン済みの [`agy`](https://antigravity.google/docs/getting-started)（v1.5.24 で現行動作確認） | Antigravity の Neon・Carbon レビュー |
 | Opus・Fable を利用できる Claude Code | Claude Code の通常レビュー（設計・実装 Opus、Root 上位モデル時の設計 Fable） |
 | `perl`・Python 3 | Claude Code の Haiku への実装委任（`perl` は macOS 標準同梱） |

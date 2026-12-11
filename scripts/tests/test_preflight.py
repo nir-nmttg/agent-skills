@@ -736,7 +736,7 @@ class PreflightTests(unittest.TestCase):
         (config_dir / "antigravity.json").write_text(
             json.dumps({
                 "version": 1,
-                "plan": ["sol", "opus", "neon"],
+                "plan": ["astra", "opus", "carbon"],
                 "changes": ["sol", "opus", "neon"],
             }),
             encoding="utf-8",
@@ -755,7 +755,7 @@ class PreflightTests(unittest.TestCase):
 
         def fake_agy_avail(command, reviewers, batch, product, force_refresh=False):
             barrier_all.wait()
-            return {"gemini-4-neon-high"}, "", False
+            return {"gemini-4-carbon-high", "gemini-4-neon-high"}, "", False
 
         buf = io.StringIO()
         with mock.patch.dict(os.environ, {"XDG_CONFIG_HOME": str(self.home / ".config")}, clear=False):
@@ -773,10 +773,12 @@ class PreflightTests(unittest.TestCase):
             lines,
             [
                 "**現在のレビュー担当**",
-                "設計: sol・opus・neon",
+                "設計: astra・opus・carbon",
                 "実装: sol・opus・neon",
-                "- sol (codex, gpt-6.2-sol): 未ログインまたは確認できません",
+                "- astra (codex, gpt-6.2-astra): 未ログインまたは確認できません",
                 "- opus (claude, claude-opus-5-5): ログイン済み",
+                "- carbon (agy, gemini-4-carbon): モデル一覧に掲載（対応: high）",
+                "- sol (codex, gpt-6.2-sol): 未ログインまたは確認できません",
                 "- neon (agy, gemini-4-neon): モデル一覧に掲載（対応: high）",
                 "実際の応答は configure-reviews で確認できます。",
             ],
@@ -803,7 +805,7 @@ class PreflightTests(unittest.TestCase):
         reviewer_lines = [line for line in buf_with_models.getvalue().splitlines() if line.startswith("- ")]
         self.assertEqual(
             [line.split(" ", 2)[1] for line in reviewer_lines],
-            ["sol", "opus", "neon"],
+            ["astra", "opus", "carbon", "sol", "neon"],
         )
 
     def test_check_antigravity_parallelizes_models_and_skills_preserving_order_and_version_guard(self) -> None:

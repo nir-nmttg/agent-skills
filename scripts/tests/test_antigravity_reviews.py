@@ -177,11 +177,11 @@ class AntigravityReviews(unittest.TestCase):
     def test_default_rosters_and_reviewers_are_frozen_per_run(self):
         plan = self.new_run("review-plan", "default-plan")
         diff = self.new_run("review-changes", "default-diff")
-        self.assertEqual(json.loads((plan / "run.json").read_text())["reviewers"], ["neon"])
+        self.assertEqual(json.loads((plan / "run.json").read_text())["reviewers"], ["carbon"])
         self.assertEqual(json.loads((diff / "run.json").read_text())["reviewers"], ["neon"])
 
         # new-run --team で 1 名に固定した実行は完了までその 1 名を保ち、followup は root に固定される
-        self.configure(plan=["neon", "opus", "sol"])
+        self.configure(plan=["carbon", "opus", "astra"])
         first = self.new_run("review-plan", "one-reviewer", "--team", "carbon")
         (first / "requirements.md").write_text("R1: 固定 roster を確認する\n", encoding="utf-8")
         (first / "design.md").write_text("同じ入力を使う。\n", encoding="utf-8")
@@ -208,14 +208,14 @@ class AntigravityReviews(unittest.TestCase):
 
         # 3 名で準備した通常実行は run --only で部分実行しても roster を縮小しない
         three = self.prepare_plan("three-reviewers")
-        self.env["FAKE_AGY_MODELS"] = "gemini-4-neon-high"
-        partial = run(sys.executable, "-I", "-S", "-B", self.runner, "run", three, "--only", "neon",
+        self.env["FAKE_AGY_MODELS"] = "gemini-4-carbon-medium\ngemini-4-carbon-high"
+        partial = run(sys.executable, "-I", "-S", "-B", self.runner, "run", three, "--only", "carbon",
                       "--effort", "high", cwd=self.project, env=self.env, check=False)
         self.assertEqual(partial.returncode, 1)
         partial_status = json.loads((three / "status.json").read_text())
         self.assertEqual(partial_status["status"], "incomplete")
-        self.assertEqual(partial_status["reviewers"], ["neon", "opus", "sol"])
-        self.assertEqual(json.loads((three / "run.json").read_text())["reviewers"], ["neon", "opus", "sol"])
+        self.assertEqual(partial_status["reviewers"], ["carbon", "opus", "astra"])
+        self.assertEqual(json.loads((three / "run.json").read_text())["reviewers"], ["carbon", "opus", "astra"])
 
     def test_workflow_team_is_not_shrunk_by_initial_only(self):
         self.configure(changes=["neon", "opus", "sol"])
@@ -1566,30 +1566,30 @@ class AntigravityReviews(unittest.TestCase):
         self.assertEqual(migrated["results"][1]["effort_tier"], "T4")
 
     def test_upper_root_model_promotion_and_exclusivity_guards(self):
-        # 1. Root が上位モデル（Carbon/Astra/Fable）のときは保存済み plan の各社を自動で上位モデルへ置換し、設定ファイルは変えない
-        self.configure(plan=["neon", "opus", "sol"], changes=["neon", "opus", "sol"])
+        # 1. Root が上位モデル（Carbon/Astra/Fable）のときは保存済み plan の opus のみを fable へ自動置換し、設定ファイルは変えない
+        self.configure(plan=["carbon", "opus", "astra"], changes=["neon", "opus", "sol"])
         for upper_root in ("gemini-4-carbon-high", "Gemini 4 Carbon (High)", "claude-fable-5-2", "gpt-6.2-astra"):
             promoted = self.new_run("review-plan", "upper-all", "--root-model", upper_root)
             self.assertEqual(json.loads((promoted / "run.json").read_text())["reviewers"], ["carbon", "fable", "astra"])
         self.assertEqual(
             json.loads((self.xdg / "agent-skills/reviews/antigravity.json").read_text())["plan"],
-            ["neon", "opus", "sol"],
+            ["carbon", "opus", "astra"],
         )
 
-        # 2. 保存済みに含まれない他社は追加されない
-        self.configure(plan=["neon", "sol"], changes=["neon", "sol"])
+        # 2. 保存済みに opus が含まれない場合は fable は追加されない
+        self.configure(plan=["carbon", "astra"], changes=["neon", "sol"])
         partial = self.new_run("review-plan", "upper-partial", "--root-model", "gemini-4-carbon-high")
         self.assertEqual(json.loads((partial / "run.json").read_text())["reviewers"], ["carbon", "astra"])
 
-        # 3. 未設定時は既定（neon）のみ carbon に昇格し、通常モデル Root では neon のまま
+        # 3. 未設定時は通常モデル Root でも既定（carbon）を使う
         (self.xdg / "agent-skills/reviews/antigravity.json").unlink()
         unset_upper = self.new_run("review-plan", "upper-unset", "--root-model", "gemini-4-carbon-medium")
         self.assertEqual(json.loads((unset_upper / "run.json").read_text())["reviewers"], ["carbon"])
         unset_normal = self.new_run("review-plan", "normal-unset", "--root-model", "gemini-4-neon-high")
-        self.assertEqual(json.loads((unset_normal / "run.json").read_text())["reviewers"], ["neon"])
+        self.assertEqual(json.loads((unset_normal / "run.json").read_text())["reviewers"], ["carbon"])
 
         # 4. review-changes では上位 Root モデルでも昇格せず通常担当のまま
-        self.configure(plan=["neon", "opus"], changes=["neon", "opus"])
+        self.configure(plan=["carbon", "opus"], changes=["neon", "opus"])
         diff_upper = self.new_run("review-changes", "diff-upper", "--root-model", "gemini-4-carbon-high")
         self.assertEqual(json.loads((diff_upper / "run.json").read_text())["reviewers"], ["neon", "opus"])
 
@@ -1606,7 +1606,17 @@ class AntigravityReviews(unittest.TestCase):
             self.assertEqual(res.returncode, 2, f"expected failure for {bad_args}")
             self.assertIn(expected_msg, res.stderr)
 
-        # 6. exec review-plan --root-model <上位モデル> --prepare-only も同様に自動昇格する
+        # 6. 通常モデル Root でも保存済みの carbon・astra は維持され、opus だけがそのまま残る
+        self.configure(plan=["carbon", "opus", "astra"], changes=["neon", "opus", "sol"])
+        normal_all = self.new_run("review-plan", "normal-all", "--root-model", "gemini-4-neon-high")
+        self.assertEqual(json.loads((normal_all / "run.json").read_text())["reviewers"], ["carbon", "opus", "astra"])
+
+        # 6b. 単発 --team で通常モデル（sol・neon）や fable を明示指定できる
+        downgraded = self.new_run("review-plan", "downgrade-team", "--team", "neon", "--team", "sol", "--team", "fable")
+        self.assertEqual(json.loads((downgraded / "run.json").read_text())["reviewers"], ["neon", "sol", "fable"])
+
+        # 7. exec review-plan --root-model <上位モデル> --prepare-only も同様に自動昇格する
+        self.configure(plan=["carbon", "opus"], changes=["neon", "opus"])
         req_file = self.base / "req-upper.md"
         des_file = self.base / "des-upper.md"
         req_file.write_text("R1: 確認\n", encoding="utf-8")
