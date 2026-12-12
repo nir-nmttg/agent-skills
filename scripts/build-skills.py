@@ -40,7 +40,6 @@ import cli_manifest
 from dist_catalog import (
     TARGET_ENV_RE as ENV_VAR_RE,
     TARGET_PATH_RE as LOCATION_PATH_RE,
-    TARGET_RULES_SUBDIR_RE as RULES_SUBDIR_RE,
 )
 from review_providers import (
     EFFORTS,
@@ -665,7 +664,9 @@ def render_skill(source, target_config, target, kind, output, target_policies, *
     options_file = native / "settings.toml"
     options = read_toml(options_file) if options_file.exists() else {}
     common_keys = {"references", "requires", "shared_scripts", "host_commands"}
-    native_keys = {"description", "target_scripts", "target_references", "agents", *common_keys}
+    native_keys = {"target_scripts", "target_references", "agents", *common_keys}
+    if meta["invocation"] == "manual":
+        native_keys.add("description")
     if kind == "claude-code":
         native_keys.update(("argument-hint", "allowed-tools"))
     if kind == "codex":
@@ -761,13 +762,13 @@ def registry():
     return result
 
 
-def location_columns(target_id, group, locations, subdir_re=LOCATION_PATH_RE):
+def location_columns(target_id, group, locations):
     """配置先グループの環境変数とパスを検証し、TSV 列を返す。"""
     env = locations.get("env", "-")
     if env != "-" and not ENV_VAR_RE.fullmatch(env):
         raise ValueError(f"{target_id}/{group}: 不正な環境変数")
-    for key, pattern in (("default", LOCATION_PATH_RE), ("subdir", subdir_re)):
-        if not pattern.fullmatch(locations[key]):
+    for key in ("default", "subdir"):
+        if not LOCATION_PATH_RE.fullmatch(locations[key]):
             raise ValueError(f"{target_id}/{group}: 不正な配置先")
     return [env, locations["default"], locations["subdir"]]
 
@@ -777,61 +778,13 @@ def registry_row(target):
     columns = [target_id, target["alias"]]
     for group in ("skills", "agents"):
         columns.extend(location_columns(target_id, group, target[group]))
-    rules = target.get("rules")
-    if rules is None:
-        columns.extend(["-", "-", "-", "-"])
-    else:
-        columns.extend(location_columns(target_id, "rules", rules, subdir_re=RULES_SUBDIR_RE))
-        mode = rules.get("mode")
-        if mode not in {"link", "marker"}:
-            raise ValueError(f"{target_id}/rules: mode は link または marker です")
-        columns.append(mode)
     return "\t".join(columns)
 
 
-def render_rules(target, all_auto_skills, output, *, strict=False):
-    source = ROOT / "rules/passive-skills.md"
-    if not source.is_file() or source.is_symlink():
-        raise ValueError(f"共通ルール原稿がありません: {source}")
-    content = source.read_text(encoding="utf-8")
-    stripped_lines = content.lstrip("\ufeff").splitlines()
-    first_line = stripped_lines[0].strip() if stripped_lines else ""
-    if first_line in {"---", "+++"}:
-        raise ValueError(f"{source}: 共通ルール原稿に frontmatter は書けません")
-    mentioned = set(re.findall(r"`([a-z0-9]+(?:-[a-z0-9]+)*)`", content))
-    unknown = mentioned - all_auto_skills
-    if unknown:
-        warn_or_raise(
-            f"{source}: invocation=auto の実在スキルではない名前が含まれています: {sorted(unknown)}",
-            strict,
-        )
-    missing = all_auto_skills - mentioned
-    if missing:
-        warn_or_raise(
-            f"{source}: invocation=auto のスキルが不足しています: {sorted(missing)}",
-            strict,
-        )
-    if "include_skills" in target:
-        return
-    dest = output / "rules/agent-skills.md"
-    if target["format"] == "antigravity":
-        _validate_source_and_dest(source, dest)
-        dest.parent.mkdir(parents=True, exist_ok=True)
-        dest.write_text("---\ntrigger: always_on\n---\n\n" + content, encoding="utf-8")
-        dest.chmod(0o755 if source.stat().st_mode & 0o111 else 0o644)
-    else:
-        copy_file(source, dest)
-
-
 def render(target, output, target_policies, *, strict=False):
-    all_source_dirs = {p.parent.name: p.parent for p in sorted((ROOT / "skills").glob("*/definition.md"))}
-    if not all_source_dirs:
+    source_dirs = {p.parent.name: p.parent for p in sorted((ROOT / "skills").glob("*/definition.md"))}
+    if not source_dirs:
         raise ValueError("配布するスキルがありません")
-    all_auto_skills = {
-        name for name, src in all_source_dirs.items()
-        if definition(src / "definition.md")[0]["invocation"] == "auto"
-    }
-    source_dirs = dict(all_source_dirs)
     native = ROOT / "targets" / target["id"]
     for overlay in (native / "skills").glob("*"):
         if overlay.is_dir() and overlay.name not in source_dirs:
@@ -850,8 +803,6 @@ def render(target, output, target_policies, *, strict=False):
             if not (native / "agents" / agent).is_file():
                 raise ValueError(f"{name}: 必須のサブエージェントがありません: {agent}")
     render_agents(target, native, output, target_policies, strict=strict)
-    if target.get("rules") is not None:
-        render_rules(target, all_auto_skills, output, strict=strict)
     validate_links(output, strict=strict)
     validate_local_python_imports(output, strict=strict)
     files = [str(p.relative_to(output)) for p in regular_files(output)]

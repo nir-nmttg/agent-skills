@@ -1,6 +1,6 @@
 ---
 name: delegate-exploration
-description: "複数ファイルにまたがる定義・呼び出し元・影響範囲の広い探索で原則起動し、読み取り探索を Haiku 5.5 に任せて結論と根拠の場所を受け取る。"
+description: "複数ファイルにまたがる定義・利用箇所・影響範囲の広い調査を委任し、結論と根拠を得る。"
 argument-hint: "[--cd <リポジトリ>] <調べてほしいこと>"
 allowed-tools: "Read, Grep, Glob"
 ---

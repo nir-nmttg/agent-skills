@@ -58,7 +58,7 @@ class AgentSkillsCliIntegrationTests(unittest.TestCase):
 
     def _clone_checkout(self, dst: Path) -> None:
         dst.mkdir()
-        for rel in (".agent-skills-root", "dist", "scripts", "skills", "targets", "references", "rules"):
+        for rel in (".agent-skills-root", "dist", "scripts", "skills", "targets", "references"):
             src = REPO_ROOT / rel
             if src.is_dir():
                 shutil.copytree(src, dst / rel, ignore=shutil.ignore_patterns("__pycache__", "*.pyc"))

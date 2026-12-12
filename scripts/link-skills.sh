@@ -2,13 +2,15 @@
 # 生成済みの製品を 1 製品排他でリンクする。生成・依存解決は保守側で済ませる。
 set -euo pipefail
 
-usage='使い方: scripts/link-skills.sh --claude | --codex | --antigravity | --登録別名 [--rules] [--backup-replace]'
+usage='使い方: scripts/link-skills.sh --claude | --codex | --antigravity | --登録別名 [--backup-replace]'
 if (( $# == 1 )) && [[ $1 == -h || $1 == --help ]]; then echo "$usage"; exit 0; fi
 usage_error() { echo "$usage" >&2; exit 2; }
-selection= sync_rules=false backup_replace=false
+selection= backup_replace=false
 for option in "$@"; do
   case $option in
-    --rules) $sync_rules && usage_error; sync_rules=true ;;
+    --rules)
+      echo 'エラー: --rules は廃止されました。グローバル指示ファイルの導入・同期には対応していません。' >&2
+      exit 2 ;;
     --backup-replace) $backup_replace && usage_error; backup_replace=true ;;
     --allow-dirty|--takeover-runtime) ;; # 後方互換のため受理（既定で許可）
     --help) usage_error ;;
@@ -84,11 +86,7 @@ selected_id=
 selected_cli_id=
 selected_phys_paths=()
 prepare_product() {
-  local id=$1 alias=$2 skills_dest agents_dest rules_dest phys
-  if $sync_rules && [[ $alias == rules ]]; then
-    echo '製品の別名 rules が導入オプションと重複しています。' >&2
-    return 1
-  fi
+  local id=$1 alias=$2 skills_dest agents_dest phys
   selected_product "$id" "$alias" || return 0
   selected_id=$id
   skills_dest=$(dist_destination "$3" "$4" "$5") && agents_dest=$(dist_destination "$6" "$7" "$8") || {
@@ -98,13 +96,6 @@ prepare_product() {
   selected_phys_paths+=("$phys")
   phys=$(resolve_physical_path "$agents_dest") || { echo "$alias のエージェント導入先を解決できません: $agents_dest" >&2; return 1; }
   selected_phys_paths+=("$phys")
-  if [[ ${12:--} != - ]]; then
-    rules_dest=$(dist_destination "$9" "${10}" "${11}") || {
-      echo "$alias のルール導入先に HOME または設定ディレクトリが必要です。" >&2; return 1
-    }
-    phys=$(resolve_physical_path "$rules_dest") || { echo "$alias のルール導入先を解決できません: $rules_dest" >&2; return 1; }
-    selected_phys_paths+=("$phys")
-  fi
   dist_package_ready "$root" "$id" >> "$plan" || return 1
   if dist_is_cli_target "$root" "$id"; then
     selected_cli_id=$id
@@ -113,13 +104,12 @@ prepare_product() {
 dist_targets "$registry" prepare_product || exit 1
 
 check_destination_conflict() {
-  local id=$1 alias=$2 rules_env=${9:--} rules_default=${10:--} rules_subdir=${11:--} rules_mode=${12:--}
+  local id=$1 alias=$2
   selected_product "$id" "$alias" && return 0
   local dest phys sel_path
   for dest in \
     "$(dist_destination "$3" "$4" "$5" 2>/dev/null || true)" \
-    "$(dist_destination "$6" "$7" "$8" 2>/dev/null || true)" \
-    "$([[ $rules_mode != - ]] && dist_destination "$rules_env" "$rules_default" "$rules_subdir" 2>/dev/null || true)"; do
+    "$(dist_destination "$6" "$7" "$8" 2>/dev/null || true)"; do
     [[ -n $dest ]] || continue
     phys=$(resolve_physical_path "$dest" 2>/dev/null || true)
     [[ -n $phys ]] || continue
@@ -133,7 +123,19 @@ check_destination_conflict() {
 }
 dist_targets "$registry" check_destination_conflict || exit 1
 
-rules_script="$root/scripts/configure-rules.py"
+# 移行案内だけを行う。旧リンクは配布物の削除後も readlink で判別できる。
+warn_legacy_rules() {
+  local id=$1 dest
+  dest=$(dist_destination "$2" "$3" "$4") || return 0
+  if [[ -L $dest && $(readlink "$dest") == */dist/"$id"/rules/agent-skills.md ]] ||
+     { [[ $id == codex && -f $dest && -r $dest ]] && grep -qF '<!-- agent-skills:' "$dest" 2>/dev/null; }; then
+    echo "注: $dest に旧ルールが残っている可能性があります。README の「旧ルールの解除」を確認してください。" >&2
+  fi
+}
+warn_legacy_rules claude-code CLAUDE_CONFIG_DIR .claude rules/agent-skills.md
+warn_legacy_rules codex CODEX_HOME .codex AGENTS.md
+warn_legacy_rules antigravity - .gemini config/rules/agent-skills.md
+
 py_bin=
 ensure_python() {
   if [[ -n $py_bin ]]; then return 0; fi
@@ -152,42 +154,6 @@ is_self_managed_dist_link() {
   local current=$1 id=$2 kind=$3 name=$4
   [[ $current == "$root/dist/$id/$kind/$name" || $current == */dist/$id/$kind/$name ]]
 }
-
-# マーカールール事前検証
-check_marker_rules() {
-  local id=$1 alias=$2 rules_env=${9:--} rules_default=${10:--} rules_subdir=${11:--} rules_mode=${12:--}
-  [[ $rules_mode == marker ]] || return 0
-  local dest
-  if selected_product "$id" "$alias"; then
-    $sync_rules || return 0
-    local src="$root/dist/$id/rules/agent-skills.md"
-    [[ -f $src ]] || return 0
-    dest=$(dist_destination "$rules_env" "$rules_default" "$rules_subdir") || return 1
-    if [[ -e $dest || -L $dest ]]; then
-      if [[ -L $dest ]]; then
-        local cur
-        cur=$(readlink "$dest") || return 1
-        [[ $cur != "$root/dist/$id/rules/agent-skills.md" ]] || return 0
-      fi
-      ensure_python || return 1
-      PYTHONSAFEPATH=1 "$py_bin" -B -- "$rules_script" --check "$src" "$dest" || return 1
-    fi
-  else
-    dest=$(dist_destination "$rules_env" "$rules_default" "$rules_subdir" 2>/dev/null || true)
-    [[ -n $dest && -e $dest ]] || return 0
-    if [[ -L $dest ]]; then
-      local cur
-      cur=$(readlink "$dest") || return 1
-      ! is_self_managed_dist_link "$cur" "$id" rules agent-skills.md || return 0
-    fi
-    if [[ -r $dest ]] && ! grep -qF '<!-- agent-skills:' "$dest" 2>/dev/null; then
-      return 0
-    fi
-    ensure_python || return 1
-    PYTHONSAFEPATH=1 "$py_bin" -B -- "$rules_script" --check-remove "$dest" || return 1
-  fi
-}
-dist_targets "$registry" check_marker_rules || exit 1
 
 if $DIST_TRACKED; then
   default_branch=$(dist_default_branch_offline "$root")
@@ -233,7 +199,7 @@ if [[ -n $selected_cli_id ]]; then
   ensure_python || exit 1
 fi
 
-# ここから実反映フェーズ: 1) 新 CLI 設定 → 2) 入口 symlink 原子切替＆確認 → 3) スキル/ルール更新 → 4) 非選択製品解除 → 5) 旧ランタイム掃除
+# ここから実反映フェーズ: 1) 新 CLI 設定 → 2) 入口 symlink 原子切替＆確認 → 3) スキル更新 → 4) 非選択製品解除 → 5) 旧ランタイム掃除
 if [[ -n $selected_cli_id ]]; then
   bash_bin=$(command -v bash || echo /bin/bash)
   mkdir -p "$(dirname "$cli_cfg")" "$bin_dir"
@@ -328,68 +294,23 @@ clean_links() {
   done
 }
 
-install_marker_rule() {
-  local id=$1 name=$2 dest=$3 source="$root/dist/$1/rules/$2" current
-  mkdir -p "$(dirname "$dest")" || return 1
-  if [[ -L $dest ]]; then
-    current=$(readlink "$dest") || return 1
-    if [[ $current == "$source" ]]; then echo "linked  $dest"; return 0; fi
-    if is_self_managed_dist_link "$current" "$id" rules "$name"; then
-      ln -sfn "$source" "$dest" || return 1
-      echo "relinked  $dest"
-      return 0
-    fi
-    if $sync_rules; then
-      ensure_python || return 1
-      PYTHONSAFEPATH=1 "$py_bin" -B -- "$rules_script" "$source" "$dest" || return 1
-    else
-      echo "skip $dest: 別の場所へのリンクを保持します（追記するには --rules を付けて実行してください）。" >&2
-    fi
-  elif [[ -e $dest ]]; then
-    if $sync_rules; then
-      ensure_python || return 1
-      PYTHONSAFEPATH=1 "$py_bin" -B -- "$rules_script" "$source" "$dest" || return 1
-    else
-      echo "skip $dest: 既存のルールファイルを保持します（追記するには --rules を付けて実行してください）。" >&2
-    fi
-  else
-    ln -s "$source" "$dest" || return 1
-    echo "added   $dest"
-  fi
-}
-
 install_product() {
-  local id=$1 alias=$2 skill_dir agent_dir rules_env=${9:--} rules_default=${10:--} rules_subdir=${11:--} rules_mode=${12:--}
-  local rules_dest= product kind name
+  local id=$1 alias=$2
+  local skill_dir agent_dir product kind name
   selected_product "$id" "$alias" || return 0
   skill_dir=$(dist_destination "$3" "$4" "$5") || return 1
   agent_dir=$(dist_destination "$6" "$7" "$8") || return 1
   mkdir -p "$skill_dir" "$agent_dir" || return 1
-  if [[ $rules_mode != - ]]; then
-    rules_dest=$(dist_destination "$rules_env" "$rules_default" "$rules_subdir") || return 1
-    if [[ $rules_mode == link ]]; then
-      mkdir -p "$rules_dest" || return 1
-    fi
-  fi
   echo "[$id] $skill_dir"
   while IFS=$'\t' read -r product kind name; do
     [[ $product == "$id" ]] || continue
     case $kind in
       skills) link_one "$id" "$kind" "$name" "$skill_dir" || return 1 ;;
       agents) link_one "$id" "$kind" "$name" "$agent_dir" || return 1 ;;
-      rules)
-        if [[ $rules_mode == link ]]; then
-          link_one "$id" "$kind" "$name" "$rules_dest" || return 1
-        elif [[ $rules_mode == marker ]]; then
-          install_marker_rule "$id" "$name" "$rules_dest" || return 1
-        fi ;;
     esac
   done < "$plan"
   clean_links "$id" skills "$skill_dir" || return 1
   clean_links "$id" agents "$agent_dir" || return 1
-  if [[ $rules_mode == link ]]; then
-    clean_links "$id" rules "$rules_dest" || return 1
-  fi
 }
 dist_targets "$registry" install_product || exit 1
 
@@ -408,43 +329,15 @@ unlink_dir_links() {
 }
 
 unlink_product() {
-  local id=$1 alias=$2 rules_env=${9:--} rules_default=${10:--} rules_subdir=${11:--} rules_mode=${12:--}
+  local id=$1 alias=$2
   selected_product "$id" "$alias" && return 0
-  local skill_dir agent_dir rules_dest header_dir remove_out line current
+  local skill_dir agent_dir header_dir line
   local unlink_lines=()
   skill_dir=$(dist_destination "$3" "$4" "$5" 2>/dev/null || true)
   agent_dir=$(dist_destination "$6" "$7" "$8" 2>/dev/null || true)
-  if [[ $rules_mode != - ]]; then
-    rules_dest=$(dist_destination "$rules_env" "$rules_default" "$rules_subdir" 2>/dev/null || true)
-  else
-    rules_dest=
-  fi
-  header_dir=${skill_dir:-${agent_dir:-$rules_dest}}
+  header_dir=${skill_dir:-$agent_dir}
   unlink_dir_links "$id" skills "$skill_dir" || return 1
   unlink_dir_links "$id" agents "$agent_dir" || return 1
-  if [[ $rules_mode == link ]]; then
-    unlink_dir_links "$id" rules "$rules_dest" || return 1
-  elif [[ $rules_mode == marker && -n $rules_dest ]]; then
-    local needs_marker_remove=false
-    if [[ -L $rules_dest ]]; then
-      current=$(readlink "$rules_dest" 2>/dev/null || true)
-      if is_self_managed_dist_link "$current" "$id" rules agent-skills.md; then
-        rm -f "$rules_dest" || return 1
-        unlink_lines+=("unlinked  $rules_dest")
-      elif [[ -e $rules_dest ]]; then
-        needs_marker_remove=true
-      fi
-    elif [[ -f $rules_dest ]]; then
-      needs_marker_remove=true
-    fi
-    if $needs_marker_remove && grep -qF '<!-- agent-skills:' "$rules_dest" 2>/dev/null; then
-      ensure_python || return 1
-      remove_out=$(PYTHONSAFEPATH=1 "$py_bin" -B -- "$rules_script" --remove "$rules_dest") || return 1
-      if [[ $remove_out == removed\ * ]]; then
-        unlink_lines+=("unlinked  ${rules_dest}（マーカー区間を除去しました）")
-      fi
-    fi
-  fi
   if (( ${#unlink_lines[@]} > 0 )); then
     echo "[$id] $header_dir"
     for line in "${unlink_lines[@]}"; do

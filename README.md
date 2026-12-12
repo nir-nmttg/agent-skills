@@ -4,93 +4,35 @@ Claude Code・Codex・Antigravity に、役割分担と品質ゲートを組み�
 
 | 特徴 | 内容 |
 | --- | --- |
-| **3 製品で共通の開発体験** | Claude Code・Codex・Antigravity に同じスキル体系と発動ルールを配置し、どの環境でも同じ流れで開発できる |
-| **分業と品質ゲート** | 設計・判断は Root、広い探索・編集・検証はサブエージェントが担い、節目ごとにレビューや画面確認を挟む |
+| **3 製品共通のスキル** | Claude Code・Codex・Antigravity の Root が各スキルの `description` をもとに自動選択する |
+| **分業と品質確認** | 広い調査や実装、検証を委任でき、設計レビューや画面確認も個別に使える |
 | **複数モデルの並列レビュー** | 導入時にログイン済みの Claude・GPT・Gemini CLI を自動検出し、独立した並列レビューを構成する |
 
-## 導入後の開発フロー
+## スキルの選び方
+
+Root は依頼や作業状況に応じて、[パッシブスキル](#パッシブスキル)を個別に選ぶ。\
+自動選択されないこともあり、使わなかったスキルを完了前に一括で呼び出す処理はない。\
+確実に使いたいときは Claude Code・Antigravity で `/スキル名`、Codex で `$スキル名` を指定する。
 
 ```mermaid
 flowchart TD
-    accTitle: agent-skills 導入後の開発フロー（複数モデル並列レビュー構成）
+    accTitle: Root が作業に合わせて選べるパッシブスキル
     accDescr {
-        調査・設計では、広い探索を委任して Root が計画を作成し、review-plan で Opus・Astra・Neon が同じ入力を並列レビューして Root が突合・判断する。
-        設計レビューの指摘対応で修正箇所の再確認が必要な場合は followup-reviewer（Root 同モデル 1 体）でフォローアップレビューを行い、全体見直しが必要な場合は計画を作り直して再度並列レビューする。
-        実装・検証では、条件に合う編集とテストを各製品のサブエージェントへ委任する。
-        品質ゲートでは、Web UI 変更があれば verify-web-ui を通し、通過後または該当なしの場合に Root が実装レビューの要否と種別を判断する。
-        初回または全体見直しでは review-changes で Opus・Astra・Neon が不具合・回帰と設計整合を 1 回で並列レビューし、指摘修正・検証後に修正箇所の再確認が必要な場合は followup-reviewer（Root 同モデル 1 体）でフォローアップレビューを行い、Root が突合・判断する。
-        再レビュー条件に該当しない場合や上限に達した場合は残った指摘を報告して区切り、依頼に応じてコミット・PR を作成して完了報告する。
+        Root は自分で作業するか、探索、実装、検証の委任、設計レビュー、画面確認、差分レビューから必要なものを選ぶ。
+        図の各分岐は組み合わせて利用できる。
     }
-
-    Start(["依頼を受け取る"])
-
-    subgraph Phase1["① 調査・設計"]
-        Explore["広い探索を委任: delegate-exploration（該当時）"]
-        Plan["Root が設計・計画を作成"]
-        subgraph PlanReview["設計レビュー: review-plan（並列実行）"]
-            PR1["Opus（Claude）"]
-            PR2["Astra（GPT）"]
-            PR3["Neon（Gemini）"]
-        end
-        PlanJudge{"Root が指摘を突合・判断"}
-        PlanFollowup["フォローアップレビュー: followup-reviewer（修正箇所の確認 / Root 同モデル 1 体）"]
-        Explore --> Plan
-        Plan --> PR1
-        Plan --> PR2
-        Plan --> PR3
-        PR1 --> PlanJudge
-        PR2 --> PlanJudge
-        PR3 --> PlanJudge
-        PlanJudge -- "全体見直し" --> Plan
-        PlanJudge -- "設計修正・再確認" --> PlanFollowup
-        PlanFollowup --> PlanJudge
-    end
-
-    subgraph Phase2["② 実装・検証"]
-        Impl["編集を委任: delegate-implementation（該当時）"]
-        Verify["テスト・lint を委任: delegate-verification（該当時）"]
-        Impl --> Verify
-    end
-
-    subgraph Phase3["③ 品質ゲート（該当するものをすべて実行）"]
-        GateUI{"画面確認: verify-web-ui（Web UI 変更）"}
-        ChangesRoute{"実装レビュー要否・種別（Root 判断）"}
-        subgraph ChangesReview["実装・設計適合レビュー: review-changes（意味・構造が変わる差分 / 並列実行）"]
-            CR1["Opus（Claude）"]
-            CR2["Astra（GPT）"]
-            CR3["Neon（Gemini）"]
-        end
-        ChangesFollowup["フォローアップレビュー: followup-reviewer（修正箇所の確認 / Root 同モデル 1 体）"]
-        ChangesJudge{"Root が指摘を突合・判断"}
-        GateUI -- "OK / 該当なし" --> ChangesRoute
-        ChangesRoute -- "初回・全体見直し" --> CR1
-        ChangesRoute -- "初回・全体見直し" --> CR2
-        ChangesRoute -- "初回・全体見直し" --> CR3
-        ChangesRoute -- "修正箇所の再確認（修正・検証後）" --> ChangesFollowup
-        CR1 --> ChangesJudge
-        CR2 --> ChangesJudge
-        CR3 --> ChangesJudge
-        ChangesFollowup --> ChangesJudge
-    end
-
-    Commit["コミット / PR（依頼時）"]
-    Done(["完了報告"])
-
-    Start --> Explore
-    Plan -- "該当なし" --> Impl
-    PlanJudge -- "OK / 再レビュー不要" --> Impl
-    Verify --> GateUI
-    GateUI -- "修正" --> Impl
-    ChangesRoute -- "実装レビュー不要" --> Commit
-    ChangesJudge -- "修正" --> Impl
-    ChangesJudge -- "OK / 再レビュー不要" --> Commit
-    Commit --> Done
+    Root["Root（Claude / GPT / Gemini）"] --> Direct["直接作業"]
+    Root --> Explore["探索を委任<br/>delegate-exploration"]
+    Root --> Plan["設計レビュー<br/>review-plan"]
+    Root --> Implement["実装を委任<br/>delegate-implementation"]
+    Root --> Verify["検証を委任<br/>delegate-verification"]
+    Root --> UI["画面確認<br/>verify-web-ui"]
+    Root --> Review["差分レビュー<br/>review-changes"]
 ```
 
-図の 3 モデル並列レビューはログイン済み CLI が揃った環境の構成例（外部 CLI 未ログイン時は各製品の既定 1 体で完結）。\
-設計・実装レビューとも担当候補は Opus・Astra・Neon とする（単発の担当変更は `--team` を使用）。\
-修正箇所の再確認（フォローアップレビュー）は Root と同モデル・同推論レベルのサブエージェント 1 体（`followup-reviewer`）で行い、要否・上限は [再レビューの要否と範囲](references/review-followup.md) に従う。\
-パッシブスキルは明示的な省略指示や非対話ワーカー実行時には自動発動しない（詳しい条件は [パッシブスキル](#パッシブスキル) を参照）。
+選択したスキルでは、その手順と完了条件に従う。\
+例えば実装を委任した場合は、ユーザーが明示的に省略した場合を除き、統合した差分をレビューする。\
+修正箇所の再確認は Root と同じモデル・推論レベルの `followup-reviewer` 1 体が担当し、要否・上限は [再レビューの要否と範囲](references/review-followup.md) に従う。
 
 | 役割 | Claude Code | Codex | Antigravity |
 | --- | --- | --- | --- |
@@ -127,19 +69,46 @@ flowchart TD
 
 ### 導入する
 
-メイン checkout（`git worktree` ではない作業ツリー）のルートで、利用する 1 製品を指定して実行する。
+メイン checkout（`git worktree` ではない作業ツリー）のルートで、利用する 1 製品を指定して実行する。\
+導入・更新時にグローバルやプロジェクトの指示ファイルは変更しない。\
+旧版を使っていた場合は、更新前に [旧ルールの解除](#旧ルールの解除) を確認する。
 
 | 導入先 | コマンド |
 | --- | --- |
 | Claude Code | `scripts/link-skills.sh --claude` |
-| Codex | `scripts/link-skills.sh --codex`（既存 `~/.codex/AGENTS.md` がある場合は `--rules` を併用） |
+| Codex | `scripts/link-skills.sh --codex` |
 | Antigravity | `scripts/link-skills.sh --antigravity` |
 
-- 排他 1 環境リンク方式のため、別の製品を指定すると他製品の自管理リンク・Codex マーカー区間・不要な自管理 CLI は自動解除される。
+- 排他 1 環境リンク方式のため、別の製品を指定すると他製品の自管理リンク・不要な自管理 CLI は自動解除される。
 - Antigravity・Codex では専用 CLI を `~/.local/bin/agent-skills` へ配置する。\
   `PATH` に `~/.local/bin` がない場合は、非対話シェルからも使えるよう `~/.zshenv` 等へ `export PATH="$HOME/.local/bin:$PATH"` を追加する。
 - 導入完了時にログイン済みの外部 CLI を自動検出して並列レビュー構成を保存する。\
   導入直後は下の `check-skills` で導入状態と前提を確認する。
+
+### 旧ルールの解除
+
+旧版の発動ルールを使っていた場合は、次の場所を確認する。\
+通常の更新では旧リンクが切れることがあり、Codex の既存ファイルに書き込まれた指示は引き続き有効になる。\
+`--rules` は廃止した。
+
+| 製品 | 旧配置 | 旧リンクの参照先（導入元の checkout からの相対パス） |
+| --- | --- | --- |
+| Claude Code | `${CLAUDE_CONFIG_DIR:-$HOME/.claude}/rules/agent-skills.md` | `dist/claude-code/rules/agent-skills.md` |
+| Codex | `${CODEX_HOME:-$HOME/.codex}/AGENTS.md` | `dist/codex/rules/agent-skills.md` |
+| Antigravity | `~/.gemini/config/rules/agent-skills.md` | `dist/antigravity/rules/agent-skills.md` |
+
+1. 対象ごとに新しい退避先を用意し、リンクは `readlink` で参照先を記録し、通常ファイルは `cp -p` でコピーする。\
+   解除済みの場所はそのままにする。
+2. リンク切れも含め、表に示した導入元の配布ファイルを直接指すと確認できたリンクだけを外し、配布ファイル自体は変更しない。\
+   Codex の `AGENTS.md` が個人の dotfiles へのリンクなら、リンクは残す。\
+   自分が管理する通常ファイルだと確認できた場合だけ、管理元で実体を退避し、次の手順を適用する。
+3. Codex の通常ファイルでは、コードブロック外の単独行に `<!-- agent-skills:start -->` と `<!-- agent-skills:end -->` がこの順で 1 組あるか確認する。\
+   最後に同期した版が不明なら `git log --diff-filter=AM --oneline -- dist/codex/rules/agent-skills.md` で履歴を探し、`git show <コミット>:dist/codex/rules/agent-skills.md` で内容を確認する。\
+   前後の空行と改行コード（LF・CRLF）の違いを除いて旧配布物と一致する場合だけ、両端を含む区間を取り除き、ほかの本文・改行・権限を保つ。\
+   空になってもファイルは残し、マーカーの破損、個人の追記、由来が不明な場合は変更しない。
+4. 退避した内容と差分を照合し、旧ルールが残っていないことを確かめて新しいセッションを開く。\
+   旧リンクやマーカーを残すと、更新・再リンク時に引き続き解除案内が表示される。\
+   復旧する場合は退避したファイルを戻すか、旧版に戻した上で記録した参照先にリンクを張り直す。
 
 ### 確認・更新する
 
@@ -156,7 +125,6 @@ bash scripts/update-skills.sh --claude   # または --codex / --antigravity
 
 - 進行中の作業（委任・レビュー・一括整備）を終えてから更新する。\
   更新・再リンク時にレビュー担当はログイン済み CLI に合わせて再設定される。
-- Codex で既存の `~/.codex/AGENTS.md` へマーカー同期している場合は、`update-skills` 実行後に `scripts/link-skills.sh --codex --rules` を再実行してルール更新を反映する（`scripts/update-skills.sh` 自体は `--rules` に非対応）。
 - 再リンク後に反映されない場合は、新しいセッションを開始するかアプリを再起動する（Antigravity CLI のスキル一覧は `/skills reload` でも更新可）。
 
 ### 詳細・環境別の設定
@@ -180,7 +148,7 @@ bash scripts/update-skills.sh --claude   # または --codex / --antigravity
 | --- | --- |
 | 追加担当の CLI・認証（Claude Code CLI / Codex CLI / `agy`） | 複数モデル並列レビューの接続確認と実行 |
 | Python 3.11 以降 | 原稿からの配布物生成・照合、description チェック、テスト実行 |
-| Python 3.9 以降 | `rename-files`、`--rules` 同期、専用 CLI（`agent-skills`）の配置・実行・診断 |
+| Python 3.9 以降 | `rename-files`、専用 CLI（`agent-skills`）の配置・実行・診断 |
 | `gh` のログイン | `list-github-todos`、`suggest-next-step` の PR 確認、CI ログ確認 |
 | 操作可能なブラウザ（Antigravity CLI は Chrome） | `verify-web-ui` |
 | macOS・Linux（WSL を含む）、並行委任用の Git 作業ツリー | `delegate-implementation` の worktree 補助 |
@@ -193,13 +161,13 @@ bash scripts/update-skills.sh --claude   # または --codex / --antigravity
 
 既定のリンク先は次のとおり。
 
-| 環境 | スキル | サブエージェント | 共通ルール | 専用 CLI |
-| --- | --- | --- | --- | --- |
-| Claude Code | `~/.claude/skills/` | `~/.claude/agents/` | `~/.claude/rules/agent-skills.md` | 不使用（`allowed-tools` を維持） |
-| Codex | `~/.agents/skills/` | `~/.codex/agents/` | `~/.codex/AGENTS.md`（既存ファイルは `--rules` でマーカー区間を更新） | `~/.local/bin/agent-skills` → `<リポジトリ>/scripts/agent-skills` |
-| Antigravity | `~/.gemini/config/skills/` | `~/.gemini/config/agents/` | `~/.gemini/config/rules/agent-skills.md` | `~/.local/bin/agent-skills` → `<リポジトリ>/scripts/agent-skills` |
+| 環境 | スキル | サブエージェント | 専用 CLI |
+| --- | --- | --- | --- |
+| Claude Code | `~/.claude/skills/` | `~/.claude/agents/` | 不使用（`allowed-tools` を維持） |
+| Codex | `~/.agents/skills/` | `~/.codex/agents/` | `~/.local/bin/agent-skills` → `<リポジトリ>/scripts/agent-skills` |
+| Antigravity | `~/.gemini/config/skills/` | `~/.gemini/config/agents/` | `~/.local/bin/agent-skills` → `<リポジトリ>/scripts/agent-skills` |
 
-- **環境変数**：`CLAUDE_CONFIG_DIR`（Claude Code 配置先）、`CODEX_HOME`（Codex のエージェント・ルール配置先）、`AGENT_SKILLS_BIN_DIR`（専用 CLI 入口）、`XDG_CONFIG_HOME`（専用 CLI・レビュー設定の配置先）、`XDG_CACHE_HOME`（`agy` モデル一覧キャッシュ配置先）、`XDG_DATA_HOME`（旧ランタイム配置先）、`XDG_STATE_HOME`（`--backup-replace` の退避先）。
+- **環境変数**：`CLAUDE_CONFIG_DIR`（Claude Code 配置先）、`CODEX_HOME`（Codex のエージェント配置先）、`AGENT_SKILLS_BIN_DIR`（専用 CLI 入口）、`XDG_CONFIG_HOME`（専用 CLI・レビュー設定の配置先）、`XDG_CACHE_HOME`（`agy` モデル一覧キャッシュ配置先）、`XDG_DATA_HOME`（旧ランタイム配置先）、`XDG_STATE_HOME`（`--backup-replace` の退避先）。
 - **導入オプション**：非既定ブランチ・未コミット変更・worktree からの実行は警告付きで続行する。\
   既存の管理外ファイルやリンクを退避して置き換える場合は `--backup-replace` を付ける。
 - **保護動作**：既存の同名ファイルや管理外のリンクは上書きせず `skip` する（ただし `~/.local/bin/agent-skills` に管理外のファイルや別リンクがある場合は `--backup-replace` なしでは導入全体を停止する）。\
@@ -225,7 +193,7 @@ Antigravity・Codex ではホスト実行スクリプトを専用 CLI `agent-ski
 | `agent-skills update-skills` | メイン checkout の `git fetch` / `merge --ff-only` と再同期 | **常時許可しない（個別承認）** |
 | `agent-skills rename-run` | `artifacts/rename-files/` 配下に実行フォルダを作成 | 個別承認推奨 |
 
-旧バージョンへ戻す場合は、checkout を戻したあとに自管理の専用 CLI リンクと設定を確認して解除し、戻した版の `scripts/link-skills.sh --<製品>`（Codex で既存 `AGENTS.md` のマーカー同期を使っていた場合は `--rules` を併用）で再導入して `agent-skills version` と `check-skills` で起動・同期状態を確認する。\
+旧バージョンへ戻す場合は、checkout を戻したあとに自管理の専用 CLI リンクと設定を確認して解除し、戻した版の `scripts/link-skills.sh --<製品>`で再導入して `agent-skills version` と `check-skills` で起動・同期状態を確認する。\
 管理外の同名実ファイルや別 checkout のリンクを誤って消さないよう、リンク先が対象 checkout の `scripts/agent-skills` または旧ランタイム `runtime/current/bin/agent-skills` であることを確認して解除した場合のみ `cli.json` を削除する。\
 `--backup-replace` で既存ファイルを退避していた場合は `${XDG_STATE_HOME:-$HOME/.local/state}/agent-skills/backup/` から必要に応じて復元し、レビュー担当の構成変更を含む場合は旧版の `configure-reviews` で再設定する。
 
@@ -249,7 +217,7 @@ if [ -L "$cli" ]; then
 fi
 
 # 2. 戻した版のリンカーで対象製品を再導入し、check-skills で状態を確認する
-scripts/link-skills.sh --antigravity   # Codex（マーカー同期あり）は --codex --rules / Claude は --claude
+scripts/link-skills.sh --antigravity   # Codex は --codex / Claude は --claude
 ```
 
 </details>
@@ -281,10 +249,10 @@ git sparse-checkout add '/.agent-skills-root' '/.gitignore' '/scripts/' '/dist/t
 
 | スキル | エージェント | できること | 使う場面 |
 | --- | --- | --- | --- |
-| delegate-exploration | [Claude Code](dist/claude-code/skills/delegate-exploration/SKILL.md)・[Codex](dist/codex/skills/delegate-exploration/SKILL.md)・[Antigravity](dist/antigravity/skills/delegate-exploration/SKILL.md) | 定義・呼び出し元・既存パターンの広い探索を任せる | 複数ファイル・広範囲の調査（原則委任） |
+| delegate-exploration | [Claude Code](dist/claude-code/skills/delegate-exploration/SKILL.md)・[Codex](dist/codex/skills/delegate-exploration/SKILL.md)・[Antigravity](dist/antigravity/skills/delegate-exploration/SKILL.md) | 定義・呼び出し元・既存パターンの広い探索を任せる | 複数ファイル・広範囲の調査 |
 | review-plan | [Claude Code](dist/claude-code/skills/review-plan/SKILL.md)・[Codex](dist/codex/skills/review-plan/SKILL.md)・[Antigravity](dist/antigravity/skills/review-plan/SKILL.md) | 設定した担当が設計案を独立して読み、要件・前提・確認方法に抜けや誤りがないか確認する | 選択肢や前提判断を含む計画の提示前・実装前 |
-| delegate-implementation | [Claude Code](dist/claude-code/skills/delegate-implementation/SKILL.md)・[Codex](dist/codex/skills/delegate-implementation/SKILL.md)・[Antigravity](dist/antigravity/skills/delegate-implementation/SKILL.md) | コードや文書の編集をサブエージェントに任せる | 計画確定後や複数ファイル・並行可能な編集（原則委任） |
-| delegate-verification | [Claude Code](dist/claude-code/skills/delegate-verification/SKILL.md)・[Codex](dist/codex/skills/delegate-verification/SKILL.md)・[Antigravity](dist/antigravity/skills/delegate-verification/SKILL.md) | テスト・lint・ビルド・CI 出力の確認を任せる | テスト全体・複数検査・長い失敗ログの確認（原則委任） |
+| delegate-implementation | [Claude Code](dist/claude-code/skills/delegate-implementation/SKILL.md)・[Codex](dist/codex/skills/delegate-implementation/SKILL.md)・[Antigravity](dist/antigravity/skills/delegate-implementation/SKILL.md) | コードや文書の編集をサブエージェントに任せる | 要件・範囲・確認方法が決まったまとまった編集 |
+| delegate-verification | [Claude Code](dist/claude-code/skills/delegate-verification/SKILL.md)・[Codex](dist/codex/skills/delegate-verification/SKILL.md)・[Antigravity](dist/antigravity/skills/delegate-verification/SKILL.md) | テスト・lint・ビルド・CI 出力の確認を任せる | テスト全体・複数検査・長い失敗ログの確認 |
 | verify-web-ui | [Claude Code](dist/claude-code/skills/verify-web-ui/SKILL.md)・[Codex](dist/codex/skills/verify-web-ui/SKILL.md)・[Antigravity](dist/antigravity/skills/verify-web-ui/SKILL.md) | ブラウザで画面の表示や操作を確かめる | Web アプリの表示・遷移・入力が変わるとき |
 | review-changes | [Claude Code](dist/claude-code/skills/review-changes/SKILL.md)・[Codex](dist/codex/skills/review-changes/SKILL.md)・[Antigravity](dist/antigravity/skills/review-changes/SKILL.md) | 設定した担当が差分を独立して読み、不具合・回帰や既存設計との整合を確認する | 動作・説明の意味や構造が変わる変更の完了報告・コミット・PR の前 |
 
@@ -348,10 +316,9 @@ flowchart LR
 
 | 変更するもの | 編集元 |
 | --- | --- |
-| 各製品に共通の目的・手順・呼び出し区分 | [skills/](skills/) の各 `definition.md` |
+| 各製品に共通の説明・目的・手順・呼び出し区分 | [skills/](skills/) の各 `definition.md` |
 | 一つのスキルで使う処理・資料 | `skills/<名前>/{scripts,references,assets}/` |
 | 複数スキルで使う判断基準・処理 | [references/](references/)・[scripts/](scripts/) |
-| パッシブスキル発動ルール | [rules/passive-skills.md](rules/passive-skills.md) |
 | 製品固有のスキル実行手順 | `targets/<製品>/skills/<名前>/execution.md` |
 | 製品固有の引数・表示・許可ツール | `targets/<製品>/skills/<名前>/settings.toml` |
 | 製品の配置・サブエージェント | [Claude Code](targets/claude-code/)・[Codex](targets/codex/)・[Antigravity](targets/antigravity/) |

@@ -14,7 +14,7 @@ class DistributionTestCase(unittest.TestCase):
         cls._template_temp = TemporaryDirectory(prefix="agent-skills-dist-tpl-")
         cls._template_repo = Path(cls._template_temp.name).resolve() / "skill sources"
         ignore = shutil.ignore_patterns("__pycache__", "*.pyc")
-        for directory in ("skills", "targets", "scripts", "references", "rules"):
+        for directory in ("skills", "targets", "scripts", "references"):
             shutil.copytree(ROOT / directory, cls._template_repo / directory, ignore=ignore)
         shutil.copy2(ROOT / ".agent-skills-root", cls._template_repo)
         run(sys.executable, "-B", cls._template_repo / "scripts/build-skills.py", "--write")

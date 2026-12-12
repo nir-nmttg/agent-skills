@@ -8,7 +8,6 @@ import re
 SAFE_ID_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]*$")
 TARGET_ENV_RE = re.compile(r"^[A-Z][A-Z0-9_]*_(?:HOME|CONFIG_DIR)$")
 TARGET_PATH_RE = re.compile(r"^\.?[a-z][a-z0-9-]*(?:/\.?[a-z][a-z0-9-]*)*$")
-TARGET_RULES_SUBDIR_RE = re.compile(r"^\.?[A-Za-z0-9][A-Za-z0-9_.-]*(?:/\.?[A-Za-z0-9][A-Za-z0-9_.-]*)*$")
 
 
 class CatalogError(ValueError):
@@ -38,29 +37,18 @@ def parse_targets_tsv(targets_tsv: Path) -> list[dict[str, str]] | None:
         cols = line.split("\t")
         if any(col == "" for col in cols):
             raise CatalogError(f"{targets_tsv} に空の列があります。")
-        if len(cols) < 8 or len(cols) > 12:
+        if len(cols) != 8:
             raise CatalogError(f"{targets_tsv} の列数が不正です。")
-        while len(cols) < 12:
-            cols.append("-")
-        tid, alias, se, sd, ss, ae, ad, ass, re_env, rd, rs, rm = cols
+        tid, alias, se, sd, ss, ae, ad, ass = cols
         valid = (
             bool(SAFE_ID_RE.fullmatch(tid))
             and bool(SAFE_ID_RE.fullmatch(alias))
             and (se == "-" or bool(TARGET_ENV_RE.fullmatch(se)))
             and (ae == "-" or bool(TARGET_ENV_RE.fullmatch(ae)))
-            and (re_env == "-" or bool(TARGET_ENV_RE.fullmatch(re_env)))
             and bool(TARGET_PATH_RE.fullmatch(sd))
             and bool(TARGET_PATH_RE.fullmatch(ss))
             and bool(TARGET_PATH_RE.fullmatch(ad))
             and bool(TARGET_PATH_RE.fullmatch(ass))
-            and (
-                rm == "-"
-                or (
-                    rm in ("link", "marker")
-                    and bool(TARGET_PATH_RE.fullmatch(rd))
-                    and bool(TARGET_RULES_SUBDIR_RE.fullmatch(rs))
-                )
-            )
         )
         if not valid:
             raise CatalogError(f"{targets_tsv} に不正な target 設定があります。")
@@ -78,10 +66,6 @@ def parse_targets_tsv(targets_tsv: Path) -> list[dict[str, str]] | None:
                 "agents_env": ae,
                 "agents_default": ad,
                 "agents_subdir": ass,
-                "rules_env": re_env,
-                "rules_default": rd,
-                "rules_subdir": rs,
-                "rules_mode": rm,
             }
         )
     if not rows:
@@ -154,7 +138,7 @@ def package_entries(repo_root: Path, target_id: str) -> list[tuple[str, str]] | 
         expected = sorted(line for line in raw_manifest.splitlines() if line)
 
         actual: list[str] = []
-        for folder in ("skills", "agents", "rules"):
+        for folder in ("skills", "agents"):
             root_sub = base / folder
             if root_sub.is_symlink():
                 actual.append(folder)
@@ -194,10 +178,6 @@ def package_entries(repo_root: Path, target_id: str) -> list[tuple[str, str]] | 
             if not SAFE_ID_RE.fullmatch(parts[1]):
                 raise CatalogError(f"不正な配布パス: {rel}")
             entries.append(("agents", parts[1]))
-        elif len(parts) == 2 and parts[0] == "rules":
-            if not SAFE_ID_RE.fullmatch(parts[1]):
-                raise CatalogError(f"不正な配布パス: {rel}")
-            entries.append(("rules", parts[1]))
         elif parts[0] != "skills":
             raise CatalogError(f"不正な配布パス: {rel}")
 

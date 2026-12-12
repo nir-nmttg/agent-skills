@@ -13,9 +13,3 @@ subdir = "skills"
 env = "CODEX_HOME"
 default = ".codex"
 subdir = "agents"
-
-[rules]
-env = "CODEX_HOME"
-default = ".codex"
-subdir = "AGENTS.md"
-mode = "marker"

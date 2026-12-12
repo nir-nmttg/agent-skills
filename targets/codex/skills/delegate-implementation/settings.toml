@@ -1,4 +1,3 @@
-description = "計画確定後や複数ファイル・並行可能なコード・文書の編集で原則起動し、要件と確認方法が決まった変更を GPT-6 Luna（max）に任せる。単発の clean 編集は直接、並行・隔離は Git worktree で進める。"
 short_description = "[--cd <dir>] <実装内容> Luna に実装を任せて差分を反映"
 default_prompt = "$delegate-implementation を使って、要件の決まった変更を Luna に任せてください。"
 shared_scripts = ["safe_env.py", "git_state.py", "worktree.py"]

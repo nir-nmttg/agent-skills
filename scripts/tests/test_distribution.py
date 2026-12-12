@@ -1,7 +1,9 @@
 """配布物のビルド再現性、上書き保護、実行規約の強制を確認する。"""
 import ast
+import json
 from pathlib import Path
 import sys
+import tomllib
 import unittest
 
 from _distribution_base import DistributionTestCase
@@ -169,37 +171,25 @@ class Distribution(DistributionTestCase):
         self.assertIn("{{execution}}", no_exec_res.stderr)
         no_exec_def.write_text(orig_no_exec)
 
-        # 7. rules/passive-skills.md の自動検証（配布内容・frontmatter 二重付与防止・存在しないスキル・単一語スキル・auto 漏れを拒否）
-        rules_file = self.repo / "rules/passive-skills.md"
-        orig_rules = rules_file.read_text(encoding="utf-8")
-        orig_rules_bytes = rules_file.read_bytes()
-        ag_rules = (self.dist / "antigravity/rules/agent-skills.md").read_text(encoding="utf-8")
-        self.assertEqual(ag_rules, "---\ntrigger: always_on\n---\n\n" + orig_rules)
-        for target in ("claude-code", "codex"):
-            dist_rules_bytes = (self.dist / target / "rules/agent-skills.md").read_bytes()
-            self.assertEqual(dist_rules_bytes, orig_rules_bytes)
-            self.assertNotIn(b"trigger: always_on", dist_rules_bytes)
-        for header in (
-            "---\ntrigger: always_on\n---\n\n",
-            "---  \ntrigger: always_on\n---\n\n",
-            '+++\ntrigger = "always_on"\n+++\n\n',
-        ):
-            rules_file.write_text(header + orig_rules, encoding="utf-8")
-            bad_fm = self._assert_build_fails_leaving_dist_untouched("--write")
-            self.assertIn("frontmatter", bad_fm.stderr)
-            for target in ("antigravity", "claude-code", "codex"):
-                bad_target = self.build("--check", "--target", target, check=False)
-                self.assertNotEqual(bad_target.returncode, 0, f"{target}: {header!r}")
-                self.assertIn("frontmatter", bad_target.stderr)
-        rules_file.write_text(orig_rules + "\n- `list-github-todos`\n")
-        self.assertNotEqual(self.build("--check", check=False).returncode, 0)
-        rules_file.write_text(orig_rules + "\n- `demo`\n")
-        self.assertNotEqual(self.build("--check", check=False).returncode, 0)
-        rules_file.write_text(orig_rules.replace("`review-plan`", "設計レビュー", 1))
-        missing_plan = self.build("--check", "--strict", check=False)
-        self.assertNotEqual(missing_plan.returncode, 0)
-        self.assertIn("review-plan", missing_plan.stderr)
-        rules_file.write_text(orig_rules, encoding="utf-8")
+    def test_passive_descriptions_are_shared_without_global_rules(self):
+        targets = ("claude-code", "codex", "antigravity")
+        for target in targets:
+            self.assertFalse((self.dist / target / "rules").exists())
+        for source in (self.repo / "skills").glob("*/definition.md"):
+            meta = tomllib.loads(source.read_text().split("+++\n", 2)[1])
+            if meta["invocation"] != "auto":
+                continue
+            self.assertLessEqual(len(meta["description"]), 200)
+            for target in targets:
+                skill = self.dist / target / "skills" / meta["name"] / "SKILL.md"
+                header = skill.read_text().split("---\n", 2)[1]
+                self.assertIn(f"name: {meta['name']}\n", header)
+                self.assertIn("description: " + json.dumps(meta["description"], ensure_ascii=False) + "\n", header)
+
+        settings = self.repo / "targets/codex/skills/review-plan/settings.toml"
+        settings.write_text('description = "別の説明"\n' + settings.read_text())
+        result = self._assert_build_fails_leaving_dist_untouched("--write")
+        self.assertIn("description", result.stderr)
 
     def test_cli_manifest_and_runtime_import_validation(self):
         manifest_file = self.repo / "scripts/cli_manifest.py"

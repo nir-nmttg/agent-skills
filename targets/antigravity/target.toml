@@ -12,8 +12,3 @@ subdir = "config/skills"
 [agents]
 default = ".gemini"
 subdir = "config/agents"
-
-[rules]
-default = ".gemini"
-subdir = "config/rules"
-mode = "link"

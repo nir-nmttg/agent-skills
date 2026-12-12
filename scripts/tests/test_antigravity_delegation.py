@@ -7,6 +7,22 @@ from _helpers import REPO_ROOT as ROOT, load_script_module
 
 
 class AntigravityDelegation(unittest.TestCase):
+    def test_workers_keep_their_limits_without_global_instructions(self):
+        for path in (ROOT / "dist/claude-code/agents").glob("*.md"):
+            header = path.read_text().split("---\n", 2)[1]
+            self.assertIn("omitClaudeMd: true", header, path)
+            tools = re.search(r"(?m)^tools: (.+)$", header).group(1).split(", ")
+            self.assertFalse({"Agent", "Task", "Skill"}.intersection(tools), path)
+        for path in (ROOT / "dist/codex/agents").glob("*.toml"):
+            agent = tomllib.loads(path.read_text())
+            self.assertFalse(agent["skills"]["include_instructions"], path)
+            if path.stem.startswith("luna-"):
+                self.assertIn("再委任", agent["developer_instructions"], path)
+        for path in (ROOT / "dist/antigravity/agents").glob("*.md"):
+            text = path.read_text()
+            self.assertIn("再委任", text, path)
+            self.assertNotIn("invoke_subagent", text.split("---\n", 2)[1], path)
+
     def test_shared_scripts_and_antigravity_agents_are_unified(self):
         expected_ag_agents = {
             "delegate-exploration": ["delegate-explorer.md"],
@@ -16,6 +32,7 @@ class AntigravityDelegation(unittest.TestCase):
         impl_meta = tomllib.loads((ROOT / "skills/delegate-implementation/definition.md").read_text().split("+++\n", 2)[1])
         self.assertNotIn("shared_scripts", impl_meta)
         self.assertNotIn("host_commands", impl_meta)
+        self.assertIn("review-changes", impl_meta["requires"])
         for target in ("claude-code", "codex"):
             impl_settings = tomllib.loads((ROOT / f"targets/{target}/skills/delegate-implementation/settings.toml").read_text())
             self.assertTrue({"git_state.py", "worktree.py"}.issubset(set(impl_settings["shared_scripts"])))
@@ -143,15 +160,14 @@ class AntigravityDelegation(unittest.TestCase):
             self.assertIn(snippet, exec_text, f"{product} の execution.md に {snippet} がありません")
             self.assertNotIn("--cleanup", exec_text)
 
-    def test_worker_marker_and_denial_contract_match_across_runners_and_rules(self):
+    def test_worker_marker_and_denial_contract_match_across_runners(self):
         review_providers = load_script_module("review_providers", ROOT / "scripts/review_providers.py")
         agy_client = load_script_module("agy_client", ROOT / "scripts/agy_client.py")
 
-        marker = review_providers.AGY_WORKER_HEADER.splitlines()[0]
-        self.assertEqual(marker, "[AGENT_SKILLS_WORKER_MODE]")
-        passive_rules = (ROOT / "rules/passive-skills.md").read_text(encoding="utf-8")
-        self.assertIn(marker, passive_rules)
-        self.assertIn("カスタムサブエージェント", passive_rules)
+        for header in (review_providers.AGY_WORKER_HEADER, review_providers.AGY_STATIC_WORKER_HEADER):
+            self.assertEqual(header.splitlines()[0], "[AGENT_SKILLS_WORKER_MODE]")
+            self.assertIn("スキル発動", header)
+        self.assertNotIn("invoke_subagent", review_providers.AGY_ALLOWED_TOOLS)
         self.assertEqual(agy_client.AGY_STDERR_DENIAL_RE.pattern, review_providers.AGY_STDERR_DENIAL_RE.pattern)
         self.assertEqual(agy_client.AGY_STDERR_DENIAL_RE.flags, review_providers.AGY_STDERR_DENIAL_RE.flags)
         sample_denied = [{"action": "write_file", "display_name": "Edit"}, {"action": "read_file"}, "raw"]

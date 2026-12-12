@@ -1,2 +1,1 @@
-description = "テスト全体・複数検査・ビルド・CI の長い出力や失敗の切り分けで原則起動し、delegate-checker サブエージェントに検証を任せる。"
 agents = ["delegate-checker.md"]

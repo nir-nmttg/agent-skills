@@ -1,5 +1,4 @@
 description = "Codex 用スキルの定義・設定・リンクと実行環境を確認し、使える範囲と不足への対処を示す。"
 short_description = "スキルの定義・リンクと必要な環境を確認し、利用可否と不足への対処をまとめる"
 default_prompt = "$check-skills を使って、このリポジトリの Codex スキルと対象プロジェクトで使う準備ができているかを確認してください。"
-shared_scripts = ["configure-rules.py"]
 host_commands = ["scripts/check_skills.py"]

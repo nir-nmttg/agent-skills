@@ -1,6 +1,6 @@
 ---
 name: delegate-implementation
-description: "計画確定後や複数ファイル・並行可能な実装・文書編集で原則起動し、要件と確認方法が決まった変更を auto モードで Haiku 5.5 に任せる。独立した変更は worktree ごとに並行して進める。"
+description: "要件・範囲・確認方法が決まった、まとまった実装や文書編集を委任し、差分を確認する。"
 argument-hint: "[--cd <リポジトリ>] <実装してほしいこと>"
 allowed-tools: "Bash(python3 -I -S -B *delegate-implementation/scripts/worktree.py*), Read, Grep, Glob, Write(//**/artifacts/delegate-implementation/claude-code/**), Edit(//**/artifacts/delegate-implementation/claude-code/**)"
 ---

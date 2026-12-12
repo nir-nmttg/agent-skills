@@ -390,19 +390,6 @@ def check_antigravity(repo_root: Path, row: dict[str, str], entries: list[tuple[
             src = repo_root / "dist" / row["id"] / "agents" / name
             print(f"| {name} | {link_status(agents_link / name, src, linked_label='✅ 配布先へリンク済み')} |")
 
-    rule_names = [name for kind, name in entries if kind == "rules"]
-    if row["rules_mode"] == "link" and rule_names:
-        rules_link = resolve_destination(row["rules_env"], row["rules_default"], row["rules_subdir"])
-        if rules_link is None:
-            print("Antigravity のルール導入先を解決できません。", file=sys.stderr)
-            return 1
-        print(f"\nglobal rules: `{rules_link}`\n")
-        print("| ルール | 既定位置のリンク |")
-        print("| --- | --- |")
-        for name in rule_names:
-            src = repo_root / "dist" / row["id"] / "rules" / name
-            print(f"| {name} | {link_status(rules_link / name, src, linked_label='✅ 配布先へリンク済み')} |")
-
     if not agy:
         print("\n`agy` CLI は PATH と `~/.local/bin/agy` に見つかりません。モデル一覧と Antigravity の採用状態は未確認です。")
     else:
@@ -424,39 +411,10 @@ def check_antigravity(repo_root: Path, row: dict[str, str], entries: list[tuple[
     return 0
 
 
-def codex_rule_status(source: Path, dest: Path) -> str:
-    helper = HERE / "configure-rules.py"
-    if helper.is_file() and not helper.is_symlink():
-        res = subprocess.run(
-            [sys.executable, "-B", "--", str(helper), "--status", str(source), str(dest)],
-            env=clean_child_env({"PYTHONSAFEPATH": "1"}),
-            capture_output=True,
-            text=True,
-            errors="replace",
-            check=False,
-        )
-        status = res.stdout.strip() if res.returncode == 0 else "unreadable"
-        return {
-            "linked": "✅ リンク済み",
-            "synced": "✅ マーカー同期済み",
-            "outdated": "⚠️ ルール未同期（--rules で更新）",
-            "invalid": "⚠️ マーカー不正",
-            "other-link": "⚠️ 同名の項目を確認",
-            "not-regular": "⚠️ 同名の項目を確認",
-            "missing": "未リンク",
-        }.get(status, "⚠️ 要確認")
-    return link_status(dest, source)
-
-
 def check_codex(repo_root: Path, row: dict[str, str], entries: list[tuple[str, str]]) -> int:
     print("**Codex 配布スキルの基本確認**\n")
     skills_link = resolve_destination(row["skills_env"], row["skills_default"], row["skills_subdir"])
     agents_link = resolve_destination(row["agents_env"], row["agents_default"], row["agents_subdir"])
-    rules_link = (
-        resolve_destination(row["rules_env"], row["rules_default"], row["rules_subdir"])
-        if row["rules_mode"] != "-"
-        else None
-    )
     if skills_link is None or agents_link is None:
         print("Codex の導入先を解決できません。", file=sys.stderr)
         return 1
@@ -482,24 +440,12 @@ def check_codex(repo_root: Path, row: dict[str, str], entries: list[tuple[str, s
         if kind == "skills":
             definition = "SKILL.md・openai.yaml" if (src / "agents/openai.yaml").is_file() else "SKILL.md"
             status = link_status(skills_link / name, src)
-        elif kind == "rules":
-            if row["rules_mode"] == "-" or rules_link is None:
-                continue
-            if row["rules_mode"] == "marker":
-                definition = "AGENTS.md"
-                status = codex_rule_status(src, rules_link)
-            else:
-                definition = "rule"
-                status = link_status(rules_link / name, src)
         else:
             definition = "agent"
             status = link_status(agents_link / name, src)
         print(f"| {kind} | {name} | {definition} | {status} |")
 
-    print(
-        f"\nリンクを反映する場合はメイン checkout で `scripts/link-skills.sh --{row['alias']}` を実行してください"
-        "（既存の通常ファイル `~/.codex/AGENTS.md` を同期する場合は `--rules` を併用し、実行すると他製品の自管理リンクは解除されます）。"
-    )
+    print(f"\nリンクを反映する場合はメイン checkout で `scripts/link-skills.sh --{row['alias']}` を実行してください。他製品の自管理リンクは解除されます。")
     print_review_diagnostics("codex")
     print_runtime_diagnostics("codex", repo_root, row["alias"])
     return 0
@@ -598,19 +544,12 @@ def _claude_gh_login_status() -> tuple[bool, str]:
 def check_claude(repo_root: Path, row: dict[str, str], entries: list[tuple[str, str]]) -> int:
     skills_dir = repo_root / "dist" / row["id"] / "skills"
     agents_src = repo_root / "dist" / row["id"] / "agents"
-    rules_src = repo_root / "dist" / row["id"] / "rules"
     link_alias = row["alias"]
     link_dir = resolve_destination(row["skills_env"], row["skills_default"], row["skills_subdir"])
     agents_dir = resolve_destination(row["agents_env"], row["agents_default"], row["agents_subdir"])
     if link_dir is None or agents_dir is None:
         print("Claude Code の導入先を解決できません。", file=sys.stderr)
         return 1
-    rules_dir: Path | None = None
-    if row["rules_mode"] == "link":
-        rules_dir = resolve_destination(row["rules_env"], row["rules_default"], row["rules_subdir"])
-        if rules_dir is None:
-            print("Claude Code のルール導入先を解決できません。", file=sys.stderr)
-            return 1
 
     rows: list[str] = []
     missing: list[str] = []
@@ -796,36 +735,18 @@ def check_claude(repo_root: Path, row: dict[str, str], entries: list[tuple[str, 
         else:
             can_link = True
 
-    def check_md_links(src_dir: Path, dest_dir: Path, *, strip_ext: bool) -> tuple[bool, list[str]]:
-        unlinked_items: list[str] = []
-        found = False
-        if not src_dir.is_dir():
-            return False, []
-        for src in sorted(src_dir.glob("*.md")):
-            if not src.is_file() or not is_tracked(src):
-                continue
-            found = True
-            name = src.name
-            display = src.stem if strip_ext else name
-            dest = dest_dir / name
-            if not is_linked_to(dest, src):
-                unlinked_items.append(display)
-                record_missing_link(dest)
-        return found, unlinked_items
-
-    _, unlinked_agents = check_md_links(agents_src, agents_dir, strip_ext=True)
+    unlinked_agents = []
+    for src in sorted(agents_src.glob("*.md")):
+        if not src.is_file() or not is_tracked(src):
+            continue
+        dest = agents_dir / src.name
+        if not is_linked_to(dest, src):
+            unlinked_agents.append(src.stem)
+            record_missing_link(dest)
     if not unlinked_agents:
         add("agents-link", "ok", f"`{agents_dir}` へのリンク", "すべてリンク済み", agent_users)
     else:
         add("agents-link", "ng", f"`{agents_dir}` へのリンク", f"未リンク: {' '.join(unlinked_agents)}", agent_users)
-
-    if row["rules_mode"] == "link" and rules_dir is not None and rules_src.is_dir():
-        found_rules, unlinked_rules = check_md_links(rules_src, rules_dir, strip_ext=False)
-        if found_rules:
-            if not unlinked_rules:
-                add("rules-link", "ok", f"`{rules_dir}` へのリンク", "すべてリンク済み", "パッシブスキル発動ルール")
-            else:
-                add("rules-link", "ng", f"`{rules_dir}` へのリンク", f"未リンク: {' '.join(unlinked_rules)}", "パッシブスキル発動ルール")
 
     if tracked_set is not None:
         untracked: list[str] = []
@@ -975,7 +896,7 @@ def check_claude(repo_root: Path, row: dict[str, str], entries: list[tuple[str, 
         link_cmd = f"bash {shlex.quote(str(repo_root / 'scripts/link-skills.sh'))} --{link_alias}"
         print("\n## Claude が実行できるコマンド\n")
         print(
-            f"- `link-skills.sh --{link_alias}` は、Claude Code 用のスキル・サブエージェント・ルールをユーザー用ディレクトリにリンクし、他製品の自管理リンクや専用 CLI を解除する。新しいサブエージェントは次のセッションから使える。\n"
+            f"- `link-skills.sh --{link_alias}` は、Claude Code 用のスキル・サブエージェントをユーザー用ディレクトリにリンクし、他製品の自管理リンクや専用 CLI を解除する。新しいサブエージェントは次のセッションから使える。\n"
         )
         print("```bash")
         print(link_cmd)

@@ -1,2 +1,1 @@
-description = "計画確定後や複数ファイル・並行可能な実装・文書編集で原則起動し、要件と確認方法が決まった変更を delegate-implementer サブエージェントへ委任する。"
 agents = ["delegate-implementer.md"]

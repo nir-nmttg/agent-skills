@@ -12,4 +12,4 @@ agent-skills check-skills
 python3 -I -S -B scripts/check_skills.py
 ```
 
-配布物のファイル整合、Python・Git の環境、スキル・サブエージェント・ルール（`AGENTS.md` のマーカー同期を含む）のリンク状態、専用 CLI (`agent-skills`) の配置・`PATH`・設定（`cli.json` の導入製品）、保存済みのレビュー担当と外部 CLI 診断を確認・報告する。指定プロジェクトや改名先があればそのパスで構成と権限も確かめる（「このプロジェクト」は現在の作業場所とし、指定がないときのプロジェクト固有条件は未確認とする）。モデルの実応答を確かめる場合は `$configure-reviews`、リンク不足は `scripts/link-skills.sh --codex` を案内する。
+配布物のファイル整合、Python・Git の環境、スキル・サブエージェントのリンク状態、専用 CLI (`agent-skills`) の配置・`PATH`・設定（`cli.json` の導入製品）、保存済みのレビュー担当と外部 CLI 診断を確認・報告する。指定プロジェクトや改名先があればそのパスで構成と権限も確かめる（「このプロジェクト」は現在の作業場所とし、指定がないときのプロジェクト固有条件は未確認とする）。モデルの実応答を確かめる場合は `$configure-reviews`、リンク不足は `scripts/link-skills.sh --codex` を案内する。
