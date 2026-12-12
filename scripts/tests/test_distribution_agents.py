@@ -306,7 +306,7 @@ class DistributionAgents(DistributionTestCase):
             'alias = "minimal-tool"\n'
             'display_name = "Minimal Tool"\n'
             'format = "agent-skills"\n'
-            'include_skills = ["report-in-japanese"]\n'
+            'include_skills = ["verify-web-ui"]\n'
             '\n'
             '[skills]\n'
             'default = ".minimal"\n'
@@ -317,8 +317,11 @@ class DistributionAgents(DistributionTestCase):
             'subdir = "agents"\n',
             encoding="utf-8",
         )
+        minimal_exec = no_agent_dir / "skills/verify-web-ui/execution.md"
+        minimal_exec.parent.mkdir(parents=True)
+        minimal_exec.write_text("## Minimal Tool での実行\n\n開発環境のブラウザで確認する。\n", encoding="utf-8")
         self.build("--write", "--target", "minimal-tool")
-        self.assertTrue((self.dist / "minimal-tool/skills/report-in-japanese/SKILL.md").is_file())
+        self.assertTrue((self.dist / "minimal-tool/skills/verify-web-ui/SKILL.md").is_file())
         self.assertFalse((self.dist / "minimal-tool/agents").exists())
         shutil.rmtree(no_agent_dir)
         shutil.rmtree(self.dist / "minimal-tool")

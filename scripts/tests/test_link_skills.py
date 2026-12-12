@@ -49,7 +49,7 @@ class ProductLinkTests(unittest.TestCase):
         )
         self.write("dist/cli-targets.txt", "antigravity\ncodex\n")
 
-        self.skill("claude-code", "report-in-japanese")
+        self.skill("claude-code", "review-changes")
         self.skill("claude-code", "delegate-exploration")
         self.skill("claude-code", "suggest-next-step")
         self.agent("claude-code", "haiku-explorer.md")
@@ -57,7 +57,7 @@ class ProductLinkTests(unittest.TestCase):
         self.file_list(
             "claude-code",
             [
-                "skills/report-in-japanese/SKILL.md",
+                "skills/review-changes/SKILL.md",
                 "skills/delegate-exploration/SKILL.md",
                 "skills/suggest-next-step/SKILL.md",
                 "agents/haiku-explorer.md",
@@ -75,10 +75,10 @@ class ProductLinkTests(unittest.TestCase):
                 "agents/luna-explorer.toml",
             ],
         )
-        self.skill("antigravity", "report-in-japanese")
+        self.skill("antigravity", "review-changes")
         self.skill("antigravity", "suggest-next-step")
         self.file_list("antigravity", [
-            "skills/report-in-japanese/SKILL.md",
+            "skills/review-changes/SKILL.md",
             "skills/suggest-next-step/SKILL.md",
         ])
 
@@ -187,7 +187,7 @@ class ProductLinkTests(unittest.TestCase):
 
         res_ag = self.run_linker("--antigravity")
         self.assertEqual(res_ag.returncode, 0, res_ag.stderr)
-        self.link_is(self.home / ".gemini/config/skills/report-in-japanese", self.root / "dist/antigravity/skills/report-in-japanese")
+        self.link_is(self.home / ".gemini/config/skills/review-changes", self.root / "dist/antigravity/skills/review-changes")
         self.assertFalse((self.home / ".agents/skills/list-github-todos").is_symlink())
         self.assertFalse((self.home / ".agents/skills/suggest-next-step").is_symlink())
         self.assertFalse((self.codex_home / "agents/luna-explorer.toml").is_symlink())
@@ -201,11 +201,11 @@ class ProductLinkTests(unittest.TestCase):
 
         res_claude = self.run_linker("--claude")
         self.assertEqual(res_claude.returncode, 0, res_claude.stderr)
-        self.link_is(self.claude_config / "skills/report-in-japanese", self.root / "dist/claude-code/skills/report-in-japanese")
+        self.link_is(self.claude_config / "skills/review-changes", self.root / "dist/claude-code/skills/review-changes")
         self.link_is(self.claude_config / "agents/haiku-explorer.md", self.root / "dist/claude-code/agents/haiku-explorer.md")
-        self.assertFalse((self.home / ".gemini/config/skills/report-in-japanese").exists())
+        self.assertFalse((self.home / ".gemini/config/skills/review-changes").exists())
         self.assertIn("[antigravity]", res_claude.stdout)
-        self.assertIn("unlinked  report-in-japanese", res_claude.stdout)
+        self.assertIn("unlinked  review-changes", res_claude.stdout)
         self.assertNotIn("[codex]", res_claude.stdout)
 
     def test_single_product_links_without_a_lock_command(self) -> None:
@@ -221,14 +221,14 @@ class ProductLinkTests(unittest.TestCase):
         result = self.run_linker("--antigravity", overrides={"PATH": str(no_lock_bin)})
 
         self.assertEqual(result.returncode, 0, result.stderr)
-        self.link_is(self.home / ".gemini/config/skills/report-in-japanese", self.root / "dist/antigravity/skills/report-in-japanese")
+        self.link_is(self.home / ".gemini/config/skills/review-changes", self.root / "dist/antigravity/skills/review-changes")
         self.assertFalse(self.claude_config.exists())
         self.assertFalse((self.home / ".agents/skills").exists())
 
     def test_antigravity_alias_links_only_the_requested_product(self) -> None:
         result = self.run_linker("--antigravity")
         self.assertEqual(result.returncode, 0, result.stderr)
-        self.link_is(self.home / ".gemini/config/skills/report-in-japanese", self.root / "dist/antigravity/skills/report-in-japanese")
+        self.link_is(self.home / ".gemini/config/skills/review-changes", self.root / "dist/antigravity/skills/review-changes")
         self.assertTrue((self.home / ".gemini/config/agents").is_dir())
         self.assertFalse(self.claude_config.exists())
         self.assertFalse((self.home / ".agents/skills").exists())
@@ -286,9 +286,9 @@ class ProductLinkTests(unittest.TestCase):
         claude_skills.mkdir(parents=True)
         claude_agents.mkdir(parents=True)
 
-        personal_skill = self.write("personal/skills/report-in-japanese/SKILL.md", "private\n").parent
+        personal_skill = self.write("personal/skills/review-changes/SKILL.md", "private\n").parent
         personal_agent = self.write("personal/agents/haiku-explorer.md", "private\n")
-        (claude_skills / "report-in-japanese").symlink_to(personal_skill)
+        (claude_skills / "review-changes").symlink_to(personal_skill)
         (claude_agents / "haiku-explorer.md").symlink_to(personal_agent)
         broken_target = self.base / "missing/delegate-exploration"
         (claude_skills / "delegate-exploration").symlink_to(broken_target)
@@ -296,7 +296,7 @@ class ProductLinkTests(unittest.TestCase):
 
         result = self.run_linker("--claude")
         self.assertEqual(result.returncode, 0, result.stderr)
-        self.link_is(claude_skills / "report-in-japanese", personal_skill)
+        self.link_is(claude_skills / "review-changes", personal_skill)
         self.link_is(claude_skills / "delegate-exploration", broken_target)
         self.link_is(claude_agents / "haiku-explorer.md", personal_agent)
         self.link_is(claude_agents / "opus-reviewer.md", self.root / "dist/claude-code/agents/opus-reviewer.md")
@@ -330,7 +330,7 @@ class ProductLinkTests(unittest.TestCase):
 
         claude_result = self.run_linker("--claude")
         self.assertEqual(claude_result.returncode, 0, claude_result.stderr)
-        self.link_is(self.claude_config / "skills/report-in-japanese", self.root / "dist/claude-code/skills/report-in-japanese")
+        self.link_is(self.claude_config / "skills/review-changes", self.root / "dist/claude-code/skills/review-changes")
         self.assertFalse(self.codex_home.exists())
 
     def test_manifest_must_match_package_files_on_disk(self) -> None:
@@ -342,7 +342,7 @@ class ProductLinkTests(unittest.TestCase):
         # files.txt に掲載されディスクにも実在するローカル追加ファイルは git add 前でもリンクできる
         self.write("dist/claude-code/skills/suggest-next-step/assets/local.md", "local\n")
         self.file_list("claude-code", [
-            "skills/report-in-japanese/SKILL.md",
+            "skills/review-changes/SKILL.md",
             "skills/delegate-exploration/SKILL.md",
             "skills/suggest-next-step/SKILL.md",
             "skills/suggest-next-step/assets/local.md",
@@ -360,16 +360,16 @@ class ProductLinkTests(unittest.TestCase):
         self.assertFalse(self.claude_config.exists())
 
     def test_unlisted_local_addition_is_kept_out_of_public_links(self) -> None:
-        self.write("dist/claude-code/skills/report-in-japanese/local-note.md", "local addition\n")
+        self.write("dist/claude-code/skills/review-changes/local-note.md", "local addition\n")
 
         result = self.run_linker("--claude")
         self.assertNotEqual(result.returncode, 0)
         self.assertFalse(self.claude_config.exists())
-        self.assertTrue((self.root / "dist/claude-code/skills/report-in-japanese/local-note.md").is_file())
+        self.assertTrue((self.root / "dist/claude-code/skills/review-changes/local-note.md").is_file())
 
     def test_one_skill_sparse_checkout_fails_until_product_directory_is_added(self) -> None:
         self.git("sparse-checkout", "init", "--cone")
-        self.git("sparse-checkout", "set", "scripts", "dist/claude-code/skills/report-in-japanese")
+        self.git("sparse-checkout", "set", "scripts", "dist/claude-code/skills/review-changes")
 
         one_skill = self.run_linker("--claude")
         self.assertNotEqual(one_skill.returncode, 0)
@@ -378,7 +378,7 @@ class ProductLinkTests(unittest.TestCase):
         self.git("sparse-checkout", "add", "dist/claude-code", "scripts")
         complete = self.run_linker("--claude")
         self.assertEqual(complete.returncode, 0, complete.stderr)
-        self.link_is(self.claude_config / "skills/report-in-japanese", self.root / "dist/claude-code/skills/report-in-japanese")
+        self.link_is(self.claude_config / "skills/review-changes", self.root / "dist/claude-code/skills/review-changes")
         self.assertFalse((self.root / "dist/codex/skills").exists())
 
     def test_switching_unlinks_previous_product_even_when_sparse_checkout_omits_it(self) -> None:
@@ -390,7 +390,7 @@ class ProductLinkTests(unittest.TestCase):
         )
         self.write("dist/claude-code/rules/agent-skills.md", "# Claude ルール\n")
         self.file_list("claude-code", [
-            "skills/report-in-japanese/SKILL.md", "skills/delegate-exploration/SKILL.md",
+            "skills/review-changes/SKILL.md", "skills/delegate-exploration/SKILL.md",
             "skills/suggest-next-step/SKILL.md", "agents/haiku-explorer.md", "agents/opus-reviewer.md",
             "rules/agent-skills.md",
         ])
@@ -415,7 +415,7 @@ class ProductLinkTests(unittest.TestCase):
 
         switched = self.run_linker("--claude")
         self.assertEqual(switched.returncode, 0, switched.stderr)
-        self.link_is(self.claude_config / "skills/report-in-japanese", self.root / "dist/claude-code/skills/report-in-japanese")
+        self.link_is(self.claude_config / "skills/review-changes", self.root / "dist/claude-code/skills/review-changes")
         self.assertFalse((self.home / ".agents/skills/list-github-todos").is_symlink())
         self.assertFalse((self.codex_home / "agents/luna-explorer.toml").is_symlink())
         self.assertEqual(codex_agents.read_text(encoding="utf-8"), "# 個人メモ\n\n")
@@ -432,12 +432,12 @@ class ProductLinkTests(unittest.TestCase):
 
         failed = self.run_linker("--claude", overrides={"PATH": path, "FAIL_LINK": "1"})
         self.assertNotEqual(failed.returncode, 0)
-        self.assertNotIn("added   report-in-japanese", failed.stdout)
-        self.assertFalse((self.claude_config / "skills/report-in-japanese").is_symlink())
+        self.assertNotIn("added   review-changes", failed.stdout)
+        self.assertFalse((self.claude_config / "skills/review-changes").is_symlink())
 
         retried = self.run_linker("--claude")
         self.assertEqual(retried.returncode, 0, retried.stderr)
-        self.link_is(self.claude_config / "skills/report-in-japanese", self.root / "dist/claude-code/skills/report-in-japanese")
+        self.link_is(self.claude_config / "skills/review-changes", self.root / "dist/claude-code/skills/review-changes")
 
     def test_noncone_checkout_includes_root_files_and_only_the_selected_product(self):
         self.git("sparse-checkout", "set", "--no-cone", "/scripts/", "/dist/codex/skills/")
@@ -453,12 +453,12 @@ class ProductLinkTests(unittest.TestCase):
     def test_backup_replace_backs_up_existing_file_before_linking(self):
         claude_skills = self.claude_config / "skills"
         claude_skills.mkdir(parents=True)
-        existing = claude_skills / "report-in-japanese"
+        existing = claude_skills / "review-changes"
         existing.write_text("custom\n", encoding="utf-8")
         result = self.run_linker("--claude", "--backup-replace")
         self.assertEqual(result.returncode, 0, result.stderr)
-        self.link_is(existing, self.root / "dist/claude-code/skills/report-in-japanese")
-        backups = list((self.home / ".local/state/agent-skills/backup").rglob("report-in-japanese"))
+        self.link_is(existing, self.root / "dist/claude-code/skills/review-changes")
+        backups = list((self.home / ".local/state/agent-skills/backup").rglob("review-changes"))
         self.assertEqual(len(backups), 1)
         self.assertEqual(backups[0].read_text(encoding="utf-8"), "custom\n")
 
@@ -472,7 +472,7 @@ class ProductLinkTests(unittest.TestCase):
         self.assertIn("worktree", result.stderr)
         self.assertIn("既定ブランチ", result.stderr)
         self.assertIn("未コミットの変更", result.stderr)
-        self.link_is(self.claude_config / "skills/report-in-japanese", worktree / "dist/claude-code/skills/report-in-japanese")
+        self.link_is(self.claude_config / "skills/review-changes", worktree / "dist/claude-code/skills/review-changes")
 
     def test_updater_and_linker_share_the_checkout_lock(self) -> None:
         if shutil.which("flock"):
@@ -533,7 +533,7 @@ class ProductLinkTests(unittest.TestCase):
             env=self.env(), capture_output=True, text=True,
         )
         self.assertEqual(ag_update.returncode, 0, ag_update.stdout + ag_update.stderr)
-        self.link_is(self.home / ".gemini/config/skills/report-in-japanese", self.root / "dist/antigravity/skills/report-in-japanese")
+        self.link_is(self.home / ".gemini/config/skills/review-changes", self.root / "dist/antigravity/skills/review-changes")
         self.assertFalse((self.home / ".agents/skills/list-github-todos").exists())
         self.assertIn("unlinked  list-github-todos", ag_update.stdout)
         self.assertIn("### Antigravity", ag_update.stdout)
@@ -562,10 +562,10 @@ class ProductLinkTests(unittest.TestCase):
             "antigravity\tantigravity\t-\t.gemini\tconfig/skills\t-\t.gemini\tconfig/agents\t-\t.gemini\tconfig/rules\tlink\n",
         )
         for product, base_files in (
-            ("claude-code", ["skills/report-in-japanese/SKILL.md", "skills/delegate-exploration/SKILL.md",
+            ("claude-code", ["skills/review-changes/SKILL.md", "skills/delegate-exploration/SKILL.md",
                              "skills/suggest-next-step/SKILL.md", "agents/haiku-explorer.md", "agents/opus-reviewer.md"]),
             ("codex", ["skills/list-github-todos/SKILL.md", "skills/suggest-next-step/SKILL.md", "agents/luna-explorer.toml"]),
-            ("antigravity", ["skills/report-in-japanese/SKILL.md", "skills/suggest-next-step/SKILL.md"]),
+            ("antigravity", ["skills/review-changes/SKILL.md", "skills/suggest-next-step/SKILL.md"]),
         ):
             self.write(f"dist/{product}/rules/agent-skills.md", "# ルール v1\n")
             self.file_list(product, [*base_files, "rules/agent-skills.md"])
@@ -668,7 +668,7 @@ class ProductLinkTests(unittest.TestCase):
         codex_agents.chmod(0o444)
         blocked_ro = self.run_linker("--antigravity")
         self.assertNotEqual(blocked_ro.returncode, 0)
-        self.assertFalse((self.home / ".gemini/config/skills/report-in-japanese").exists())
+        self.assertFalse((self.home / ".gemini/config/skills/review-changes").exists())
         self.link_is(self.home / ".agents/skills/list-github-todos", self.root / "dist/codex/skills/list-github-todos")
         codex_agents.chmod(0o644)
 
@@ -676,7 +676,7 @@ class ProductLinkTests(unittest.TestCase):
         codex_agents.write_text("# broken\n<!-- agent-skills:start -->\n", encoding="utf-8")
         blocked_broken = self.run_linker("--antigravity")
         self.assertNotEqual(blocked_broken.returncode, 0)
-        self.assertFalse((self.home / ".gemini/config/skills/report-in-japanese").exists())
+        self.assertFalse((self.home / ".gemini/config/skills/review-changes").exists())
         self.link_is(self.home / ".agents/skills/list-github-todos", self.root / "dist/codex/skills/list-github-todos")
 
         # 未作成の ~/.codex/AGENTS.md は通常リンクでシンボリックリンクされ、他製品切替で削除される
@@ -880,8 +880,8 @@ class ProductLinkTests(unittest.TestCase):
         res_missing_one = self.run_linker("--claude", overrides=path_override)
         self.assertEqual(res_missing_one.returncode, 0, res_missing_one.stderr)
         self.assertIn("警告: claude-code のレビュー担当を自動設定できませんでした", res_missing_one.stderr)
-        self.link_is(self.claude_config / "skills/report-in-japanese",
-                     self.root / "dist/claude-code/skills/report-in-japanese")
+        self.link_is(self.claude_config / "skills/review-changes",
+                     self.root / "dist/claude-code/skills/review-changes")
 
         shutil.copy2(REPO_ROOT / "scripts/review_providers.py", providers)
         blocked_xdg = self.base / "blocked-xdg-file"
@@ -905,8 +905,8 @@ class ProductLinkTests(unittest.TestCase):
             claude_ok = self.run_linker("--claude")
             self.assertEqual(claude_ok.returncode, 0, claude_ok.stderr)
             self.link_is(
-                self.claude_config / "skills/report-in-japanese",
-                self.root / "dist/claude-code/skills/report-in-japanese",
+                self.claude_config / "skills/review-changes",
+                self.root / "dist/claude-code/skills/review-changes",
             )
         finally:
             manifest.write_bytes(backup)

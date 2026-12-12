@@ -161,9 +161,9 @@ class Distribution(DistributionTestCase):
             self.assertIn(expected_err, res.stderr)
             impl_settings.write_text(orig_impl_settings)
 
-        no_exec_def = self.repo / "skills/report-in-japanese/definition.md"
+        no_exec_def = self.repo / "skills/simplify-code/definition.md"
         orig_no_exec = no_exec_def.read_text()
-        no_exec_def.write_text(orig_no_exec.replace('invocation = "auto"\n', 'invocation = "auto"\nhost_commands = ["scripts/x.sh"]\n'))
+        no_exec_def.write_text(orig_no_exec.replace('invocation = "manual"\n', 'invocation = "manual"\nhost_commands = ["scripts/x.sh"]\n'))
         no_exec_res = self.build("--check", check=False)
         self.assertNotEqual(no_exec_res.returncode, 0)
         self.assertIn("{{execution}}", no_exec_res.stderr)
