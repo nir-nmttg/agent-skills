@@ -13,22 +13,18 @@ from safe_env import PRODUCTS, write_json_atomic, xdg_dir
 
 KINDS = {"review-plan": "plan", "review-changes": "changes"}
 PHASE_KINDS = tuple((phase, kind) for kind, phase in KINDS.items())
+_DEFAULT_REVIEWER = {
+    "claude-code": "opus",
+    "codex": "astra",
+    "antigravity": "neon",
+}
+_COMMON_TEAM = ("astra", "opus", "neon")
 DEFAULTS = {
-    "claude-code": {"plan": "opus", "changes": "opus"},
-    "codex": {"plan": "astra", "changes": "astra"},
-    "antigravity": {"plan": "carbon", "changes": "neon"},
+    product: {phase: reviewer for phase, _ in PHASE_KINDS}
+    for product, reviewer in _DEFAULT_REVIEWER.items()
 }
-TEAMS = {
-    "plan": ("astra", "opus", "carbon"),
-    "changes": ("astra", "opus", "neon"),
-}
-UPPER_PLAN_MAP = {"opus": "fable"}
-_LEGACY_PHASE_MIGRATE = {
-    "plan": {"sol": "astra", "neon": "carbon", "fable": "opus"},
-    "changes": {"sol": "astra"},
-}
-OPTIONAL_RUN_REVIEWERS = {"plan": ("fable", "neon"), "changes": ()}
-EXCLUSIVE_GROUPS = (("neon", "carbon"), ("opus", "fable"))
+TEAMS = {phase: _COMMON_TEAM for phase, _ in PHASE_KINDS}
+_EXPECTED_CONFIG_KEYS = frozenset({"version", *(phase for phase, _ in PHASE_KINDS)})
 
 
 def native_reviewer(product: str, phase: str) -> str:
@@ -38,30 +34,6 @@ def native_reviewer(product: str, phase: str) -> str:
 def candidates(product: str, kind: str) -> list[str]:
     phase = KINDS[kind]
     return list(dict.fromkeys((native_reviewer(product, phase), *TEAMS[phase])))
-
-
-def run_candidates(product: str, kind: str) -> list[str]:
-    phase = KINDS[kind]
-    return list(dict.fromkeys((*candidates(product, kind), *OPTIONAL_RUN_REVIEWERS[phase])))
-
-
-def supports_upper_plan_override(kind: str) -> bool:
-    return bool(OPTIONAL_RUN_REVIEWERS[KINDS[kind]])
-
-
-def validate_exclusive(roster: list[str]) -> None:
-    members = set(roster)
-    for group in EXCLUSIVE_GROUPS:
-        matched = [name for name in group if name in members]
-        if len(matched) > 1:
-            raise ValueError(
-                f"{' と '.join(matched)} は同時に指定できません。"
-                f"{matched[1]} を使う場合は {matched[0]} を {matched[1]} に置き換えて指定してください"
-            )
-
-
-def apply_upper_plan_override(roster: list[str]) -> list[str]:
-    return list(dict.fromkeys(UPPER_PLAN_MAP.get(name, name) for name in roster))
 
 
 def config_path(product: str) -> Path:
@@ -82,9 +54,7 @@ def read_config(product: str) -> dict:
     if raw is None:
         return {"version": 1, **{phase: [DEFAULTS[product][phase]] for phase, _ in PHASE_KINDS}}
     try:
-        for _, kind in PHASE_KINDS:
-            _validate_phase(product, kind, raw)
-        return raw
+        return validate(product, raw)
     except ValueError as error:
         raise _config_error(path, error) from error
 
@@ -121,7 +91,12 @@ def _config_error(path: Path, detail: object) -> ValueError:
 
 
 def _check_format(config: object) -> dict:
-    if not isinstance(config, dict) or type(config.get("version")) is not int or config["version"] != 1:
+    if (
+        not isinstance(config, dict)
+        or type(config.get("version")) is not int
+        or config["version"] != 1
+        or not set(config.keys()) <= _EXPECTED_CONFIG_KEYS
+    ):
         raise ValueError("未知の設定形式です")
     return config
 
@@ -134,50 +109,25 @@ def _validate_phase(product: str, kind: str, config: dict) -> list[str]:
         raise ValueError(f"{phase} のレビュー担当が不正です（候補: {', '.join(allowed)}）")
     invalid = [name for name in team if name not in allowed]
     if invalid:
-        optional = set(OPTIONAL_RUN_REVIEWERS[phase])
-        optional_hit = [name for name in invalid if name in optional]
-        extra = ""
-        if optional_hit:
-            extra = (
-                f"。{', '.join(optional_hit)} は恒常設定に保存できません"
-                "（fable は Root が上位モデル時の review-plan で自動切替、単発指定は --team を使用）"
-            )
         raise ValueError(
-            f"{phase} のレビュー担当が不正です（不正: {', '.join(invalid)} / 候補: {', '.join(allowed)}）{extra}"
+            f"{phase} のレビュー担当が不正です（不正: {', '.join(invalid)} / 候補: {', '.join(allowed)}）"
         )
     if len(team) != len(set(team)):
         raise ValueError(f"{phase} のレビュー担当が重複しています")
     return list(team)
 
 
-def _normalize_legacy_config(raw: dict) -> dict:
-    """旧3区分や旧既定の保存済み設定を読み取り時に現行2区分へ正規化する。"""
-    normalized = {key: value for key, value in raw.items() if key != "architecture"}
-    for phase, mapping in _LEGACY_PHASE_MIGRATE.items():
-        team = normalized.get(phase)
-        if (
-            isinstance(team, list)
-            and all(isinstance(name, str) for name in team)
-            and any(name in mapping for name in team)
-        ):
-            mapped = [mapping.get(name, name) for name in team]
-            if len(team) == len(set(team)):
-                mapped = list(dict.fromkeys(mapped))
-            normalized[phase] = mapped
-    return normalized
-
-
-def load_normalized_config(product: str) -> dict | None:
-    """保存済み設定の形式検査と旧設定の正規化のみを行って返す（未作成時は None）。"""
-    _, normalized = _load_raw_config(product)
-    return normalized
+def load_saved_config(product: str) -> dict | None:
+    """保存済み設定の形式検査のみを行って返す（未作成時は None）。"""
+    _, raw = _load_raw_config(product)
+    return raw
 
 
 def _load_raw_config(product: str) -> tuple[Path, dict | None]:
     path = config_path(product)
     try:
         raw = json.loads(path.read_text(encoding="utf-8"))
-        return path, _normalize_legacy_config(_check_format(raw))
+        return path, _check_format(raw)
     except FileNotFoundError:
         return path, None
     except ValueError as error:

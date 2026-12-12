@@ -5,13 +5,13 @@
 `exec --prepare-only` で実行フォルダ作成と入力固定を 1 コマンドで行える。長文は対象 checkout 外の一時ファイル（`/tmp` 等）に用意して `--requirements-file <ファイル>`・`--design-file <ファイル>` で渡せる（片方のみ併用可）。
 
 ```bash
-agent-skills review exec plan <slug> --requirements '<要件>' --design '<設計案>' --root-model <Rootのモデル名> [--team <担当>] [--cd <dir>] [--reference <参照ファイル>] --prepare-only
+agent-skills review exec plan <slug> --requirements '<要件>' --design '<設計案>' [--team <担当>] [--cd <dir>] [--reference <参照ファイル>] --prepare-only
 ```
 
 段階実行する場合は `new-run` 後に `requirements.md`・`design.md` を記入して `prepare` する。
 
 ```bash
-agent-skills review new-run plan <slug> --root-model <Rootのモデル名> [--team <担当>]
+agent-skills review new-run plan <slug> [--team <担当>]
 agent-skills review prepare <実行フォルダ> [--cd <dir>] [--reference <参照ファイル>]
 ```
 

@@ -30,11 +30,8 @@ from git_state import (
 )
 from review_config import (
     KINDS as REVIEW_CONFIG_KINDS,
-    apply_upper_plan_override,
+    candidates,
     reviewers,
-    run_candidates,
-    supports_upper_plan_override,
-    validate_exclusive,
 )
 from review_diff import (
     build_diff_summary_text,
@@ -45,7 +42,6 @@ from review_providers import (
     FOLLOWUP_NATIVE_REVIEWER,
     check_prompt_limit,
     invoke,
-    is_upper_root_model,
     plan_reviewer_target,
     planned_row_fields,
     resolve_requested_effort,
@@ -138,7 +134,7 @@ def resolve_kind(kind: str) -> str:
 def validate_roster(product: str, kind: str, roster: list[str], *, allow_root: bool = False) -> list[str]:
     if allow_root and roster == [FOLLOWUP_NATIVE_REVIEWER]:
         return [FOLLOWUP_NATIVE_REVIEWER]
-    allowed = run_candidates(product, kind)
+    allowed = candidates(product, kind)
     if (
         not isinstance(roster, list)
         or not roster
@@ -147,7 +143,6 @@ def validate_roster(product: str, kind: str, roster: list[str], *, allow_root: b
         or not set(roster) <= set(allowed)
     ):
         raise ValueError(f"レビュー担当一覧が許可された候補と一致しません（候補: {', '.join(allowed)}）")
-    validate_exclusive(roster)
     return list(roster)
 
 
@@ -533,6 +528,7 @@ def prepare(args: argparse.Namespace) -> None:
     run, info = run_path(args.run_dir)
     product = info["product"]
     kind = info["kind"]
+    roster = frozen_roster(run, info)
     if info.get("prompt_sha256"):
         _reset_if_forced(run, args)
 
@@ -618,7 +614,7 @@ def prepare(args: argparse.Namespace) -> None:
     prompt, inline_mode, all_inlined = _plan_prompt(
         product=product,
         kind=kind,
-        roster=info["reviewers"],
+        roster=roster,
         is_followup=is_followup,
         no_inline=bool(getattr(args, "no_inline", False)),
         diff_summary_for_prompt=diff_summary_for_prompt,
@@ -626,7 +622,7 @@ def prepare(args: argparse.Namespace) -> None:
         regular_inline_entries=regular_inline_entries,
     )
 
-    _warn_prompt_limits(product, info["reviewers"], prompt)
+    _warn_prompt_limits(product, roster, prompt)
 
     if kind == "review-plan":
         diff_bytes = len(encoded_materials.get("design.diff", b""))
@@ -1015,7 +1011,7 @@ def exec_review(args: argparse.Namespace) -> int:
     kind = resolve_kind(args.kind)
     root_model = getattr(args, "root_model", None)
     setup = _resolve_run_setup(
-        product, kind, args.slug, args.team, args.followup, root_model=root_model
+        product, kind, args.slug, args.team, args.followup
     )
     roster = setup[3]
 
@@ -1097,8 +1093,6 @@ def _resolve_run_setup(
     slug: str,
     team: list[str] | None,
     followup: str | None,
-    *,
-    root_model: str | None = None,
 ) -> tuple[Path | None, dict | None, int, list[str]]:
     """slug・followup・担当一覧を検証して (previous, previous_info, followup_depth, roster) を返す。"""
     if not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9_-]{0,59}", slug):
@@ -1113,10 +1107,7 @@ def _resolve_run_setup(
     elif team:
         roster = validate_roster(product, kind, list(dict.fromkeys(team)))
     else:
-        base_team = reviewers(product, kind)
-        if supports_upper_plan_override(kind) and is_upper_root_model(root_model):
-            base_team = apply_upper_plan_override(base_team)
-        roster = validate_roster(product, kind, base_team)
+        roster = validate_roster(product, kind, reviewers(product, kind))
     return previous, previous_info, followup_depth, roster
 
 
@@ -1133,7 +1124,7 @@ def _create_run_dir(
 ) -> tuple[Path, dict]:
     """実行フォルダ・run.json・初期入力ファイルを作成する（new-run / exec 共通）。"""
     previous, previous_info, followup_depth, roster = (
-        setup if setup is not None else _resolve_run_setup(product, kind, slug, team, followup, root_model=root_model)
+        setup if setup is not None else _resolve_run_setup(product, kind, slug, team, followup)
     )
     if previous is not None:
         max_depth = MAX_FOLLOWUP_DEPTH[kind]
@@ -1591,7 +1582,7 @@ def _add_new_run_args(parser: argparse.ArgumentParser) -> None:
     )
     parser.add_argument("slug")
     parser.add_argument("--team", action="append", help="今回の担当を明示する（複数回指定可）")
-    parser.add_argument("--root-model", help="現在の Root モデル名（上位モデル時の review-plan 自動切替やティア判定に使用）")
+    parser.add_argument("--root-model", help="現在の Root モデル名（Antigravity で指定。省略時は 4 段階の Gemini 既定扱い）")
     parser.add_argument("--followup", help="前回の実行フォルダから引き継ぐ")
 
 

@@ -1,4 +1,3 @@
-agents/fable-reviewer.md
 agents/followup-reviewer.md
 agents/haiku-checker.md
 agents/haiku-explorer.md

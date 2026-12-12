@@ -12,5 +12,5 @@
 各製品の実行章で案内するレビューコマンド（以下 `<レビューコマンド>`）で実行する。
 
 - **修正箇所を確認する場合**: `<レビューコマンド> exec [--product <製品>] <plan|changes> <slug>-r<回> --followup <前回の実行フォルダ> --fixes '<修正内容>'`（または `--fixes-file <ファイル>`）で作成と入力固定を 1 コマンドで準備できる（`agent-skills review` は `--product` 省略可。担当は自動で `root` に固定。`requirements.md`・`design.md` は省略時に引き継ぐが、`review-plan` は更新後の設計を `--design` / `--design-file` で必ず渡す。他も変更時のみ `--requirements` 等を指定）。長文編集時は `new-run [--product <製品>] <plan|changes> <slug>-r<回> --followup <前回の実行フォルダ>` で更新後に `prepare` を実行する。差分系は前回スナップショットからの差分を自動抽出する（不可時は `--base` 等で明示）。準備後は各製品の [起動・記録と再レビュー](review-workflow.md) に従い、Root と同じモデルの読み取り専用サブエージェント（`followup-reviewer`）で確認し、`record` で結果を記録する。
-- **全体を見直す場合**: `<レビューコマンド> new-run [--product <製品>] <plan|changes> <slug>-r<回> [--root-model <Rootのモデル名>]`（単発上書き時は `--team <担当>` を複数回指定）で新規実行し、修正後を初回と同じ比較範囲で `prepare` する（`agent-skills review` は `--product` 省略可。`review-plan` では Root が上位モデル時に自動切替）。前回の実行フォルダと通算回数を記録・報告に引き継ぐ。
+- **全体を見直す場合**: `<レビューコマンド> new-run [--product <製品>] <plan|changes> <slug>-r<回>`（単発上書き時は `--team <担当>` を複数回指定）で新規実行し、修正後を初回と同じ比較範囲で `prepare` する（`agent-skills review` は `--product` 省略可）。前回の実行フォルダと通算回数を記録・報告に引き継ぐ。
 - **入力の制約**: 各担当は `prompt.md` と `materials/` の固定資料だけを読み取り専用で確認するため、比較用の周辺コードは `--reference` で追加する。5 MB を超える変更ファイルは差分のみを同梱する。

@@ -29,19 +29,23 @@ class DistributionCatalog(DistributionTestCase):
                     self.assertFalse((self.dist / target / "agents" / retired_agent).exists())
                 plan_skill_md = (package / "SKILL.md").read_text(encoding="utf-8")
                 self.assertIn("未設定時の担当は Astra", plan_skill_md)
-                self.assertIn("--root-model", plan_skill_md)
+                self.assertNotIn("--root-model", plan_skill_md)
                 plan_settings = tomllib.loads((self.repo / "targets/codex/skills/review-plan/settings.toml").read_text(encoding="utf-8"))
                 self.assertEqual(plan_settings["agents"], ["astra-reviewer.toml", "followup-reviewer.toml"])
             if target == "claude-code":
-                for agent in ("fable-reviewer.md", "opus-reviewer.md", "followup-reviewer.md"):
+                for agent in ("opus-reviewer.md", "followup-reviewer.md"):
                     self.assertTrue((self.dist / target / "agents" / agent).is_file())
+                self.assertFalse((self.dist / target / "agents/fable-reviewer.md").exists())
                 plan_skill_md = (package / "SKILL.md").read_text(encoding="utf-8")
                 self.assertIn("未設定時の担当は Opus", plan_skill_md)
-                self.assertIn("--root-model", plan_skill_md)
+                self.assertNotIn("--root-model", plan_skill_md)
                 plan_settings = tomllib.loads((self.repo / "targets/claude-code/skills/review-plan/settings.toml").read_text(encoding="utf-8"))
-                self.assertEqual(plan_settings["agents"], ["opus-reviewer.md", "fable-reviewer.md", "followup-reviewer.md"])
+                self.assertEqual(plan_settings["agents"], ["opus-reviewer.md", "followup-reviewer.md"])
             if target == "antigravity":
                 self.assertTrue((self.dist / target / "agents/followup-reviewer.md").is_file())
+                plan_skill_md = (package / "SKILL.md").read_text(encoding="utf-8")
+                self.assertIn("未設定時の担当は Neon", plan_skill_md)
+                self.assertIn("--root-model", plan_skill_md)
             self.assertTrue((package / "assets/review-prompt.md").is_file())
             self.assertTrue((package / "assets/followup-prompt.md").is_file())
             self.assertFalse((self.dist / target / "rules/agent-skills.md").exists())
@@ -49,7 +53,7 @@ class DistributionCatalog(DistributionTestCase):
                           "new-run", "--product", target, "review-plan", "smoke", cwd=self.workspace, env=env)
             folder = Path(created.stdout.strip())
             self.assertEqual(folder.parent, self.repo / f"artifacts/review-plan/{target}")
-            expected_default = {"claude-code": ["opus"], "codex": ["astra"], "antigravity": ["carbon"]}[target]
+            expected_default = {"claude-code": ["opus"], "codex": ["astra"], "antigravity": ["neon"]}[target]
             self.assertEqual(json.loads((folder / "run.json").read_text(encoding="utf-8"))["reviewers"], expected_default)
             (folder / "requirements.md").write_text("R1: 配布する\n")
             (folder / "design.md").write_text("単体で準備する\n")
@@ -260,12 +264,12 @@ class DistributionCatalog(DistributionTestCase):
 
     def test_dist_excludes_retired_reviewers(self):
         retired = re.compile(
-            r"(?<![A-Za-z0-9_])(?:terra|gpt-6\.1-terra|terra-reviewer|gpt-6\.2|sol-reviewer|run_hydrogen)(?![A-Za-z0-9_])",
+            r"(?<![A-Za-z0-9_])(?:terra|gpt-6\.1-terra|terra-reviewer|gpt-6\.2|sol-reviewer|run_hydrogen|fable-reviewer|claude-fable-5-2|gemini-4-carbon)(?![A-Za-z0-9_])",
             re.IGNORECASE,
         )
-        # .py には旧 Root 系統判定（resolve_root_family）と旧設定移行（_LEGACY_PHASE_MIGRATE）の互換語として sol が残るため、
-        # スクリプト以外の配布物（SKILL.md / references / agents / yaml 等）で sol 単体の残存を禁止する。
-        retired_non_py = re.compile(r"(?<![A-Za-z0-9_])sol(?![A-Za-z0-9_])", re.IGNORECASE)
+        # .py には Root 系統判定（resolve_root_family / INPUT_EFFORT_TIERS）で sol・fable・carbon が残るため、
+        # スクリプト以外の配布物（SKILL.md / references / agents / yaml 等）で単体残存を禁止する。
+        retired_non_py = re.compile(r"(?<![A-Za-z0-9_])(?:sol|fable|carbon)(?![A-Za-z0-9_])", re.IGNORECASE)
         hits = []
         for path in sorted((ROOT / "dist").rglob("*")):
             rel = path.relative_to(ROOT).as_posix()
