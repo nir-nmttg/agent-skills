@@ -649,7 +649,7 @@ def check_claude(repo_root: Path, row: dict[str, str], entries: list[tuple[str, 
 
     all_providers = set(plan_providers) | set(changes_providers)
     needs_gpt = "codex" in all_providers
-    codex_users = "設定で GPT（Sol・Astra）を選んだレビュー"
+    codex_users = "設定で GPT（Astra）を選んだレビュー"
 
     git_path = shutil.which("git") or ""
     codex_path = (resolve_cli("codex") or "") if needs_gpt else ""

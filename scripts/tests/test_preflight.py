@@ -279,7 +279,7 @@ class PreflightTests(unittest.TestCase):
                 }))
                 output = self.check(product)
                 lowered = output.lower()
-                for name in ("neon", "opus", "sol"):
+                for name in ("carbon", "neon", "opus", "astra"):
                     self.assertIn(name, lowered)
                 self.assertNotIn("fable", lowered)
                 self.assertIn("対応: low/medium/high/xhigh", output)
@@ -288,7 +288,7 @@ class PreflightTests(unittest.TestCase):
                 elif product == "antigravity":
                     self.assertIn("opus (claude, claude-opus-5-5): ログイン済み", output)
                 elif product == "codex":
-                    self.assertIn("sol (agent, gpt-6.2-sol): Codex のサブエージェント一覧で sol-reviewer を確認", output)
+                    self.assertIn("astra (agent, gpt-6.3-astra): Codex のサブエージェント一覧で astra-reviewer を確認", output)
                     self.assertIn("opus (claude, claude-opus-5-5): ログイン済み", output)
 
     def test_antigravity_preflight_reports_a_same_name_source_conflict(self) -> None:
@@ -357,29 +357,29 @@ class PreflightTests(unittest.TestCase):
         for name in ("review-plan", "review-changes", "refactor-codebase"):
             self.assertIn(name, cond_line)
 
-        # plan のみに sol（Codex CLI 未ログイン）を選んだ場合は review-plan / refactor-codebase のみ codex-login 不足になる
+        # plan のみに astra（Codex CLI 未ログイン）を選んだ場合は review-plan / refactor-codebase のみ codex-login 不足になる
         config_path.write_text(
-            json.dumps({"version": 1, "plan": ["opus", "sol"], "changes": ["opus"]}),
+            json.dumps({"version": 1, "plan": ["opus", "astra"], "changes": ["opus"]}),
             encoding="utf-8",
         )
-        plan_sol_output = self.check("claude-code")
-        plan_sol_ready = next(line for line in plan_sol_output.splitlines() if line.startswith("- 確認した前提を満たす:"))
-        plan_sol_blocked = next(line for line in plan_sol_output.splitlines() if line.startswith("- 不足あり:"))
-        self.assertIn("review-changes", plan_sol_ready)
+        plan_astra_output = self.check("claude-code")
+        plan_astra_ready = next(line for line in plan_astra_output.splitlines() if line.startswith("- 確認した前提を満たす:"))
+        plan_astra_blocked = next(line for line in plan_astra_output.splitlines() if line.startswith("- 不足あり:"))
+        self.assertIn("review-changes", plan_astra_ready)
         for name in ("review-plan", "refactor-codebase"):
-            self.assertIn(f"{name}（codex-login）", plan_sol_blocked)
+            self.assertIn(f"{name}（codex-login）", plan_astra_blocked)
 
-        # changes のみに sol（Codex CLI 未ログイン）を選んだ場合は review-changes / refactor-codebase が codex-login 不足になる
+        # changes のみに astra（Codex CLI 未ログイン）を選んだ場合は review-changes / refactor-codebase が codex-login 不足になる
         config_path.write_text(
-            json.dumps({"version": 1, "plan": ["opus"], "changes": ["opus", "sol"]}),
+            json.dumps({"version": 1, "plan": ["opus"], "changes": ["opus", "astra"]}),
             encoding="utf-8",
         )
-        sol_output = self.check("claude-code")
-        sol_ready = next(line for line in sol_output.splitlines() if line.startswith("- 確認した前提を満たす:"))
-        sol_blocked = next(line for line in sol_output.splitlines() if line.startswith("- 不足あり:"))
-        self.assertIn("review-plan", sol_ready)
+        astra_output = self.check("claude-code")
+        astra_ready = next(line for line in astra_output.splitlines() if line.startswith("- 確認した前提を満たす:"))
+        astra_blocked = next(line for line in astra_output.splitlines() if line.startswith("- 不足あり:"))
+        self.assertIn("review-plan", astra_ready)
         for name in ("review-changes", "refactor-codebase"):
-            self.assertIn(f"{name}（codex-login）", sol_blocked)
+            self.assertIn(f"{name}（codex-login）", astra_blocked)
 
         config_path.write_text("{broken json", encoding="utf-8")
         broken_output = self.check("claude-code")
@@ -737,7 +737,7 @@ class PreflightTests(unittest.TestCase):
             json.dumps({
                 "version": 1,
                 "plan": ["astra", "opus", "carbon"],
-                "changes": ["sol", "opus", "neon"],
+                "changes": ["astra", "opus", "neon"],
             }),
             encoding="utf-8",
         )
@@ -774,11 +774,10 @@ class PreflightTests(unittest.TestCase):
             [
                 "**現在のレビュー担当**",
                 "設計: astra・opus・carbon",
-                "実装: sol・opus・neon",
-                "- astra (codex, gpt-6.2-astra): 未ログインまたは確認できません",
+                "実装: astra・opus・neon",
+                "- astra (codex, gpt-6.3-astra): 未ログインまたは確認できません",
                 "- opus (claude, claude-opus-5-5): ログイン済み",
                 "- carbon (agy, gemini-4-carbon): モデル一覧に掲載（対応: high）",
-                "- sol (codex, gpt-6.2-sol): 未ログインまたは確認できません",
                 "- neon (agy, gemini-4-neon): モデル一覧に掲載（対応: high）",
                 "実際の応答は configure-reviews で確認できます。",
             ],
@@ -805,7 +804,7 @@ class PreflightTests(unittest.TestCase):
         reviewer_lines = [line for line in buf_with_models.getvalue().splitlines() if line.startswith("- ")]
         self.assertEqual(
             [line.split(" ", 2)[1] for line in reviewer_lines],
-            ["astra", "opus", "carbon", "sol", "neon"],
+            ["astra", "opus", "carbon", "neon"],
         )
 
     def test_check_antigravity_parallelizes_models_and_skills_preserving_order_and_version_guard(self) -> None:
@@ -887,7 +886,7 @@ class PreflightTests(unittest.TestCase):
         config_path = self.home / ".config/agent-skills/reviews/claude-code.json"
         config_path.parent.mkdir(parents=True, exist_ok=True)
         config_path.write_text(
-            json.dumps({"version": 1, "plan": ["opus", "sol"], "changes": ["opus"]}),
+            json.dumps({"version": 1, "plan": ["opus", "astra"], "changes": ["opus"]}),
             encoding="utf-8",
         )
 
@@ -954,7 +953,7 @@ class PreflightTests(unittest.TestCase):
         config_path = self.home / ".config/agent-skills/reviews/claude-code.json"
         config_path.parent.mkdir(parents=True, exist_ok=True)
         config_path.write_text(
-            json.dumps({"version": 1, "plan": ["opus", "sol"], "changes": ["opus", "sol"]}),
+            json.dumps({"version": 1, "plan": ["opus", "astra"], "changes": ["opus", "astra"]}),
             encoding="utf-8",
         )
         local_bin = self.home / ".local/bin"
@@ -987,7 +986,7 @@ class PreflightTests(unittest.TestCase):
                 output = self.check("claude-code", extra_env)
                 self.assertIn(f"| ✅ | `codex` | {version} |", output)
                 self.assertIn(f"| ✅ | Codex のログイン | {status_text} |", output)
-                self.assertIn("- sol (codex, ", output)
+                self.assertIn("- astra (codex, ", output)
                 self.assertIn(": ログイン済み", output)
                 self.assertEqual(len(codex_login_count.read_text(encoding="utf-8").splitlines()), 1)
 

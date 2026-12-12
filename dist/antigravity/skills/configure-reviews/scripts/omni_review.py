@@ -15,7 +15,7 @@ if str(HERE) not in sys.path:
 from review_config import (
     PHASE_KINDS,
     candidates,
-    config_path,
+    load_normalized_config,
     native_reviewer,
     read_config,
     reset,
@@ -210,14 +210,11 @@ def main() -> None:
 
 def _existing_phases(product: str) -> dict[str, set[str]]:
     empty = {phase: set() for phase, _ in PHASE_KINDS}
-    path = config_path(product)
-    if not path.is_file():
-        return empty
     try:
-        raw = json.loads(path.read_text(encoding="utf-8"))
+        raw = load_normalized_config(product)
     except (OSError, ValueError):
         return empty
-    if not isinstance(raw, dict) or type(raw.get("version")) is not int or raw["version"] != 1:
+    if raw is None:
         return empty
     result: dict[str, set[str]] = {}
     for phase, kind in PHASE_KINDS:
@@ -226,16 +223,7 @@ def _existing_phases(product: str) -> dict[str, set[str]]:
         if not isinstance(team, list):
             result[phase] = set()
             continue
-        kept = {name for name in team if isinstance(name, str) and name in allowed}
-        existing_providers = {
-            review_providers.reviewer_model(name, product)[0]
-            for name in team
-            if isinstance(name, str) and name in review_providers.REVIEWER_SPECS
-        } - {"agent"}
-        for name in allowed:
-            if name not in kept and review_providers.reviewer_model(name, product)[0] in existing_providers:
-                kept.add(name)
-        result[phase] = kept
+        result[phase] = {name for name in team if isinstance(name, str) and name in allowed}
     return result
 
 

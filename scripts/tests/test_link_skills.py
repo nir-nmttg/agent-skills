@@ -818,14 +818,14 @@ class ProductLinkTests(unittest.TestCase):
         res_claude = self.run_linker("--claude", overrides=path_override)
         self.assertEqual(res_claude.returncode, 0, res_claude.stderr)
         self.assertIn("[reviews] claude-code", res_claude.stdout)
-        self.assertIn("configured  plan: opus・astra・carbon / changes: opus・sol・neon", res_claude.stdout)
+        self.assertIn("configured  plan: opus・astra・carbon / changes: opus・astra・neon", res_claude.stdout)
         claude_cfg = self.home / ".config/agent-skills/reviews/claude-code.json"
         self.assertEqual(
             json.loads(claude_cfg.read_text(encoding="utf-8")),
             {
                 "version": 1,
                 "plan": ["opus", "astra", "carbon"],
-                "changes": ["opus", "sol", "neon"],
+                "changes": ["opus", "astra", "neon"],
             },
         )
 
@@ -844,7 +844,7 @@ class ProductLinkTests(unittest.TestCase):
             {
                 "version": 1,
                 "plan": ["astra", "opus"],
-                "changes": ["sol", "opus"],
+                "changes": ["astra", "opus"],
             },
         )
 

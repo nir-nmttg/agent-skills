@@ -15,7 +15,7 @@ description: "動作・テスト・指示・文書の意味や構造（配置・
 
 ## Codex での実行
 
-未設定時の担当は Sol。`$configure-reviews` の実装用設定を使い、単発指定は `--team`（複数可）を渡す。
+未設定時の担当は Astra。`$configure-reviews` の実装用設定を使い、単発指定は `--team`（複数可）を渡す。
 
 `exec --prepare-only` で実行フォルダ作成と入力固定を 1 コマンドで行える。長文は対象 checkout 外の一時ファイル（`/tmp` 等）に用意して `--requirements-file <ファイル>` で渡せる。
 

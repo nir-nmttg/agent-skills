@@ -23,14 +23,15 @@ class DistributionCatalog(DistributionTestCase):
             self.assertEqual([entry.name for entry in skills.iterdir()], ["review-plan"])
             package = skills / "review-plan"
             if target == "codex":
-                for agent in ("astra-reviewer.toml", "sol-reviewer.toml", "followup-reviewer.toml"):
+                for agent in ("astra-reviewer.toml", "followup-reviewer.toml"):
                     self.assertTrue((self.dist / target / "agents" / agent).is_file())
-                self.assertFalse((self.dist / target / "agents/terra-reviewer.toml").exists())
+                for retired_agent in ("terra-reviewer.toml", "sol-reviewer.toml"):
+                    self.assertFalse((self.dist / target / "agents" / retired_agent).exists())
                 plan_skill_md = (package / "SKILL.md").read_text(encoding="utf-8")
                 self.assertIn("未設定時の担当は Astra", plan_skill_md)
                 self.assertIn("--root-model", plan_skill_md)
                 plan_settings = tomllib.loads((self.repo / "targets/codex/skills/review-plan/settings.toml").read_text(encoding="utf-8"))
-                self.assertEqual(plan_settings["agents"], ["astra-reviewer.toml", "sol-reviewer.toml", "followup-reviewer.toml"])
+                self.assertEqual(plan_settings["agents"], ["astra-reviewer.toml", "followup-reviewer.toml"])
             if target == "claude-code":
                 for agent in ("fable-reviewer.md", "opus-reviewer.md", "followup-reviewer.md"):
                     self.assertTrue((self.dist / target / "agents" / agent).is_file())
@@ -259,9 +260,12 @@ class DistributionCatalog(DistributionTestCase):
 
     def test_dist_excludes_retired_reviewers(self):
         retired = re.compile(
-            r"(?<![A-Za-z0-9_])(?:terra|gpt-6\.1-terra|terra-reviewer|run_hydrogen)(?![A-Za-z0-9_])",
+            r"(?<![A-Za-z0-9_])(?:terra|gpt-6\.1-terra|terra-reviewer|gpt-6\.2|sol-reviewer|run_hydrogen)(?![A-Za-z0-9_])",
             re.IGNORECASE,
         )
+        # .py には旧 Root 系統判定（resolve_root_family）と旧設定移行（_LEGACY_PHASE_MIGRATE）の互換語として sol が残るため、
+        # スクリプト以外の配布物（SKILL.md / references / agents / yaml 等）で sol 単体の残存を禁止する。
+        retired_non_py = re.compile(r"(?<![A-Za-z0-9_])sol(?![A-Za-z0-9_])", re.IGNORECASE)
         hits = []
         for path in sorted((ROOT / "dist").rglob("*")):
             rel = path.relative_to(ROOT).as_posix()
@@ -272,6 +276,8 @@ class DistributionCatalog(DistributionTestCase):
                 continue
             text = path.read_text(encoding="utf-8", errors="ignore")
             matches = retired.findall(text)
+            if path.suffix != ".py":
+                matches.extend(retired_non_py.findall(text))
             if matches:
                 hits.append(f"{rel}: {sorted(set(matches))}")
         self.assertEqual(hits, [], "配布物に廃止済みの担当・委任方式が残っています:\n" + "\n".join(hits))

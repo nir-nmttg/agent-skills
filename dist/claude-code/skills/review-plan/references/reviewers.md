@@ -3,7 +3,7 @@
 | 用途 | 未設定時 | 追加できる担当と経路 |
 | --- | --- | --- |
 | 設計 | Opus（Agent `opus-reviewer`） | Astra（Codex CLI）、Carbon（`agy` CLI） |
-| 実装 | Opus（Agent `opus-reviewer`） | Sol（Codex CLI）、Neon（`agy` CLI） |
+| 実装 | Opus（Agent `opus-reviewer`） | Astra（Codex CLI）、Neon（`agy` CLI） |
 
 設計レビューでは、Root が上位モデル（`Fable`・`Astra`・`Carbon`）のセッションで `--root-model` を渡すと、`opus` が自動で `fable`（Agent `fable-reviewer`）に切り替わる。
 
