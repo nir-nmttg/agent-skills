@@ -6,7 +6,7 @@
 
 | 担当 | 起動方法 | 結果の記録 |
 | --- | --- | --- |
-| Astra・Sol | 担当名 `<担当>` に対応するサブエージェント（`astra-reviewer` または `sol-reviewer`）に `<実行フォルダ>/prompt.md` の絶対パスを渡し、`reasoning_effort` を Root と同じ値にする（比較用の追加コードは `--reference` で全担当の入力に含める）。 | `agent-skills review record <実行フォルダ> <担当> [--answer-file <回答ファイル>] [--effort <level>]` で記録する（`--answer-file` 指定で保存と記録を 1 コマンド実行、または事前保存して省略可。失敗時は `--failed --reason "<理由>"`）。 |
+| Astra | サブエージェント `astra-reviewer` に `<実行フォルダ>/prompt.md` の絶対パスを渡し、`reasoning_effort` を Root と同じ値にする（比較用の追加コードは `--reference` で全担当の入力に含める）。 | `agent-skills review record <実行フォルダ> astra [--answer-file <回答ファイル>] [--effort <level>]` で記録する（`--answer-file` 指定で保存と記録を 1 コマンド実行、または事前保存して省略可。失敗時は `--failed --reason "<理由>"`）。 |
 | `root`（修正箇所の再レビュー） | サブエージェント `followup-reviewer`（親モデル継承・読み取り専用）に `<実行フォルダ>/prompt.md` の絶対パスを渡し、`reasoning_effort` を Root と同じ値にする。 | `agent-skills review record <実行フォルダ> root [--answer-file <回答ファイル>] [--effort <level>] [--model <Rootのモデル名>]` で記録する（`--answer-file` 指定で保存と記録を 1 コマンド実行、または事前保存して省略可。失敗時は `--failed --reason "<理由>"`）。 |
 | それ以外の担当 | `agent-skills review run <実行フォルダ> [--only <担当>] [--effort <level>] [--timeout <秒>]` を実行する（推論レベルは `CODEX_THREAD_ID` から自動取得、不可時は `--effort`）。 | `<実行フォルダ>/<担当>/answer.md` と `status.json` に自動保存される。 |
 

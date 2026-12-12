@@ -71,8 +71,7 @@ class DistributionAgents(DistributionTestCase):
             orig_providers
             .replace('_FABLE_MODEL = "claude-fable-5-2"', '_FABLE_MODEL = "claude-fable-5-3"')
             .replace('_OPUS_MODEL = "claude-opus-5-5"', '_OPUS_MODEL = "claude-opus-5-6"')
-            .replace('_ASTRA_MODEL = "gpt-6.2-astra"', '_ASTRA_MODEL = "gpt-6.3-astra"')
-            .replace('_SOL_MODEL = "gpt-6.2-sol"', '_SOL_MODEL = "gpt-6.3-sol"')
+            .replace('_ASTRA_MODEL = "gpt-6.3-astra"', '_ASTRA_MODEL = "gpt-6.4-astra"')
             .replace('"T3": EffortTarget(model, "high"),', '"T3": EffortTarget(model, "xhigh"),')
         )
         providers_file.write_text(updated_providers, encoding="utf-8")
@@ -81,7 +80,6 @@ class DistributionAgents(DistributionTestCase):
         self.assertIn("dist/claude-code/agents/fable-reviewer.md", review_diff.stdout)
         self.assertIn("dist/claude-code/agents/opus-reviewer.md", review_diff.stdout)
         self.assertIn("dist/codex/agents/astra-reviewer.toml", review_diff.stdout)
-        self.assertIn("dist/codex/agents/sol-reviewer.toml", review_diff.stdout)
         self.build("--write")
         self.build("--check")
         fable_dist = (self.dist / "claude-code/agents/fable-reviewer.md").read_text(encoding="utf-8")
@@ -89,11 +87,8 @@ class DistributionAgents(DistributionTestCase):
         opus_dist = (self.dist / "claude-code/agents/opus-reviewer.md").read_text(encoding="utf-8")
         self.assertIn("model: claude-opus-5-6\neffort: xhigh\n", opus_dist)
         astra_dist = tomllib.loads((self.dist / "codex/agents/astra-reviewer.toml").read_text(encoding="utf-8"))
-        self.assertEqual(astra_dist["model"], "gpt-6.3-astra")
+        self.assertEqual(astra_dist["model"], "gpt-6.4-astra")
         self.assertEqual(astra_dist["model_reasoning_effort"], "xhigh")
-        sol_dist = tomllib.loads((self.dist / "codex/agents/sol-reviewer.toml").read_text(encoding="utf-8"))
-        self.assertEqual(sol_dist["model"], "gpt-6.3-sol")
-        self.assertEqual(sol_dist["model_reasoning_effort"], "xhigh")
 
     def test_agent_sources_reject_handwritten_policy_keys_and_bad_descriptions(self):
         # Markdown ソースへの手書き 3 キー（引用付き含む）を拒否

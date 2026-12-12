@@ -18,7 +18,7 @@ flowchart TD
         設計レビューの指摘対応で修正箇所の再確認が必要な場合は followup-reviewer（Root 同モデル 1 体）でフォローアップレビューを行い、全体見直しが必要な場合は計画を作り直して再度並列レビューする。
         実装・検証では、条件に合う編集とテストを各製品のサブエージェントへ委任する。
         品質ゲートでは、Web UI 変更があれば verify-web-ui を通し、通過後または該当なしの場合に Root が実装レビューの要否と種別を判断する。
-        初回または全体見直しでは review-changes で Opus・Sol・Neon が不具合・回帰と設計整合を 1 回で並列レビューし、指摘修正・検証後に修正箇所の再確認が必要な場合は followup-reviewer（Root 同モデル 1 体）でフォローアップレビューを行い、Root が突合・判断する。
+        初回または全体見直しでは review-changes で Opus・Astra・Neon が不具合・回帰と設計整合を 1 回で並列レビューし、指摘修正・検証後に修正箇所の再確認が必要な場合は followup-reviewer（Root 同モデル 1 体）でフォローアップレビューを行い、Root が突合・判断する。
         再レビュー条件に該当しない場合や上限に達した場合は残った指摘を報告して区切り、依頼に応じてコミット・PR を作成し、report-in-japanese で完了報告する。
     }
 
@@ -57,7 +57,7 @@ flowchart TD
         ChangesRoute{"実装レビュー要否・種別（Root 判断）"}
         subgraph ChangesReview["実装・設計適合レビュー: review-changes（意味・構造が変わる差分 / 並列実行）"]
             CR1["Opus（Claude）"]
-            CR2["Sol（GPT）"]
+            CR2["Astra（GPT）"]
             CR3["Neon（Gemini）"]
         end
         ChangesFollowup["フォローアップレビュー: followup-reviewer（修正箇所の確認 / Root 同モデル 1 体）"]
@@ -97,7 +97,7 @@ flowchart TD
 | 設計・判断・進行（Root） | セッション選択モデル | セッション選択モデル | セッション選択モデル |
 | 探索・編集・確認の委任 | Haiku（`max`） | Luna（`max`） | カスタムサブエージェント（探索・確認 `flash` / 実装 `pro`） |
 | 設計レビュー（既定） | Opus（上位 Root 時は Fable） | Astra | Carbon |
-| 実装・設計適合レビュー（既定） | Opus | Sol | Neon |
+| 実装・設計適合レビュー（既定） | Opus | Astra | Neon |
 | フォローアップレビュー（修正箇所の確認） | Root 同モデル 1 体（`followup-reviewer`） | Root 同モデル 1 体（`followup-reviewer`） | Root 同モデル 1 体（`followup-reviewer`） |
 
 | レビュー方針 | 構成 | 設定・変更 |
@@ -111,7 +111,7 @@ flowchart TD
 通常レビューの推論レベルは、Root の系統と推論レベルを共通の内部ティア（`T1`〜`T6`）へ変換したうえで [scripts/review_providers.py](scripts/review_providers.py) の対応表から各担当ごとに決める（対応表の上限を超える場合は上限へ丸め、Carbon・Neon は `agy models` 欠損時に利用可能な既知モデルがあれば上位優先で代替する）。\
 外部 CLI のタイムアウトは内部ティアごとに一律とする（Carbon Root / Neon Root 列の `—` はセッションで選択できる推論レベルとして該当ティアへの入力がないことを表し、Neon Root 列は Carbon 以外の Gemini および Antigravity でのモデル未指定時にも適用する）。
 
-| 内部ティア | Codex・Claude Root | Carbon Root / Neon Root | Carbon / Neon Review | Fable・Opus Review | Astra・Sol Review | 外部 CLI タイムアウト |
+| 内部ティア | Codex・Claude Root | Carbon Root / Neon Root | Carbon / Neon Review | Fable・Opus Review | Astra Review | 外部 CLI タイムアウト |
 | :---: | :---: | :---: | :---: | :---: | :---: | :---: |
 | `T1` | `low` | `low` / `low` | `low` / `low` | `low` | `low` | 5 分 |
 | `T2` | `medium` | — / — | `medium` / `medium` | `medium` | `medium` | 10 分 |
@@ -168,7 +168,7 @@ bash scripts/update-skills.sh --claude   # または --codex / --antigravity
 
 | 前提 | 使う場面 |
 | --- | --- |
-| Astra・Sol・Luna を指定できるサブエージェント | Codex の通常レビュー（設計 Astra、実装 Sol）と探索・実装・確認の委任 |
+| Astra・Luna を指定できるサブエージェント | Codex の通常レビュー（設計・実装 Astra）と探索・実装・確認の委任 |
 | Google AI Ultra の個人アカウントでログイン済みの [`agy`](https://antigravity.google/docs/getting-started)（v1.5.24 で現行動作確認） | Antigravity の Neon・Carbon レビュー |
 | Opus・Fable を利用できる Claude Code | Claude Code の通常レビュー（設計・実装 Opus、Root 上位モデル時の設計 Fable） |
 | `perl`・Python 3 | Claude Code の Haiku への実装委任（`perl` は macOS 標準同梱） |

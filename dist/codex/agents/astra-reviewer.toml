@@ -1,6 +1,6 @@
 name = "astra-reviewer"
-description = "review-plan の読み取り専用レビューと configure-reviews の接続確認を担当する"
-model = "gpt-6.2-astra"
+description = "review-plan・review-changes の読み取り専用レビューと configure-reviews の接続確認を担当する"
+model = "gpt-6.3-astra"
 model_reasoning_effort = "high"
 sandbox_mode = "read-only"
 developer_instructions = """

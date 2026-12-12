@@ -7,7 +7,7 @@ allowed-tools: "Bash(python3 -I -S -B *configure-reviews/scripts/omni_review.py*
 
 # レビュー担当を設定する
 
-起動元の製品に、設計用（`Astra`・`Opus`・`Carbon` から選択）・実装用（`Sol`・`Opus`・`Neon` から選択）の担当を保存する。設定は別のリポジトリや新しいチャットにも適用され、`fable` は Root が上位モデルの `review-plan` 実行時に `opus` から自動切替される。なお、設定は次回 `link-skills.sh` / `update-skills` 実行時にログイン済み CLI で上書き再設定される。
+起動元の製品に、設計用（`Astra`・`Opus`・`Carbon` から選択）・実装用（`Astra`・`Opus`・`Neon` から選択）の担当を保存する。設定は別のリポジトリや新しいチャットにも適用され、`fable` は Root が上位モデルの `review-plan` 実行時に `opus` から自動切替される。なお、設定は次回 `link-skills.sh` / `update-skills` 実行時にログイン済み CLI で上書き再設定される。
 
 - **現在の設定確認**は `show` の結果を伝える。
 - **自動設定・再検出**は `auto` を実行する（実推論の応答確認は行わず、自製品既定は常に含み、判定不能な外部担当は既存有効設定を維持して注記する）。

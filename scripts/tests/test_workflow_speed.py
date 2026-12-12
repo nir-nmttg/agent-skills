@@ -431,7 +431,7 @@ class WorkflowSpeedTests(unittest.TestCase):
         agy_done_ts = self.base / "agy-models-done.txt"
         res = self.review(
             "exec", "--product", "antigravity", "review-changes", "full-metrics",
-            "--team", "neon", "--team", "sol", "--team", "opus",
+            "--team", "neon", "--team", "astra", "--team", "opus",
             "--requirements-file", str(req_file), "--uncommitted", "--effort", "high",
             env_extra={
                 "FAKE_AGY_MODELS_DELAY": "0.6",
@@ -461,9 +461,9 @@ class WorkflowSpeedTests(unittest.TestCase):
         self.assertEqual(by_rev["neon"]["thinking_tokens"], 10)
         self.assertEqual(by_rev["neon"]["output_chars"], len("carbon ok"))
         self.assertIn("elapsed_seconds", by_rev["neon"])
-        # sol: item.started + item.completed で二重計上されず 1 tool
-        self.assertEqual(by_rev["sol"]["tool_calls"], 1)
-        self.assertEqual(by_rev["sol"]["cache_read_tokens"], 80)
+        # astra: item.started + item.completed で二重計上されず 1 tool
+        self.assertEqual(by_rev["astra"]["tool_calls"], 1)
+        self.assertEqual(by_rev["astra"]["cache_read_tokens"], 80)
         # opus: turns=2 + snake_case トークン
         self.assertEqual(by_rev["opus"]["turns"], 2)
         self.assertEqual(by_rev["opus"]["thinking_tokens"], 15)
@@ -863,11 +863,11 @@ class WorkflowSpeedTests(unittest.TestCase):
         req_file = self.base / "req-sum.md"
         req_file.write_text("# 要件\nR1: summary 検証\n", encoding="utf-8")
 
-        # 1. exec 完了時の出力（外部 CLI + ネイティブ混在: claude-code で opus + neon + sol）
+        # 1. exec 完了時の出力（外部 CLI + ネイティブ混在: claude-code で opus + neon + astra）
         # neon で carbon/neon のうち中間欠損させて fallback_reason を発火させる
         exec_res = self.review(
             "exec", "--product", "claude-code", "review-changes", "sum-exec",
-            "--team", "opus", "--team", "neon", "--team", "sol",
+            "--team", "opus", "--team", "neon", "--team", "astra",
             "--requirements-file", str(req_file), "--uncommitted", "--effort", "medium",
             env_extra={"FAKE_AGY_MODELS_OUT": "gemini-4-neon-low\ngemini-4-neon-xhigh"},
         )
@@ -884,7 +884,7 @@ class WorkflowSpeedTests(unittest.TestCase):
         self.assertIn("effort_tier=T2", exec_res.stdout)
         self.assertIn("fallback_reason:", exec_res.stdout)
         self.assertIn(f"answer: {(rd / 'neon/answer.md').resolve()}", exec_res.stdout)
-        self.assertIn(f"answer: {(rd / 'sol/answer.md').resolve()}", exec_res.stdout)
+        self.assertIn(f"answer: {(rd / 'astra/answer.md').resolve()}", exec_res.stdout)
         self.assertIn(f"結果: {rd / 'status.json'}", exec_res.stdout)
 
         # 2. record 完了時の出力（全体 completed + 全担当詳細 + answer.md 絶対パス）
@@ -898,7 +898,7 @@ class WorkflowSpeedTests(unittest.TestCase):
         self.assertIn("opus: completed (claude-opus-5-5, effort=medium)", rec_res.stdout)
         self.assertIn(f"answer: {(rd / 'opus/answer.md').resolve()}", rec_res.stdout)
         self.assertIn(f"answer: {(rd / 'neon/answer.md').resolve()}", rec_res.stdout)
-        self.assertIn(f"answer: {(rd / 'sol/answer.md').resolve()}", rec_res.stdout)
+        self.assertIn(f"answer: {(rd / 'astra/answer.md').resolve()}", rec_res.stdout)
         self.assertTrue(rec_res.stdout.rstrip().endswith(f"結果: {rd / 'status.json'}"))
 
         # 3. run 完了時の unavailable（effective_effort 未適用）でも model / root_family / effort_tier / requested_effort が表示され、結果行が末尾

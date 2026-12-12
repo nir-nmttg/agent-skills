@@ -15,17 +15,20 @@ KINDS = {"review-plan": "plan", "review-changes": "changes"}
 PHASE_KINDS = tuple((phase, kind) for kind, phase in KINDS.items())
 DEFAULTS = {
     "claude-code": {"plan": "opus", "changes": "opus"},
-    "codex": {"plan": "astra", "changes": "sol"},
+    "codex": {"plan": "astra", "changes": "astra"},
     "antigravity": {"plan": "carbon", "changes": "neon"},
 }
 TEAMS = {
     "plan": ("astra", "opus", "carbon"),
-    "changes": ("sol", "opus", "neon"),
+    "changes": ("astra", "opus", "neon"),
 }
 UPPER_PLAN_MAP = {"opus": "fable"}
-_LEGACY_PLAN_MIGRATE = {"sol": "astra", "neon": "carbon", "fable": "opus"}
-OPTIONAL_RUN_REVIEWERS = {"plan": ("fable", "sol", "neon"), "changes": ()}
-EXCLUSIVE_GROUPS = (("neon", "carbon"), ("sol", "astra"), ("opus", "fable"))
+_LEGACY_PHASE_MIGRATE = {
+    "plan": {"sol": "astra", "neon": "carbon", "fable": "opus"},
+    "changes": {"sol": "astra"},
+}
+OPTIONAL_RUN_REVIEWERS = {"plan": ("fable", "neon"), "changes": ()}
+EXCLUSIVE_GROUPS = (("neon", "carbon"), ("opus", "fable"))
 
 
 def native_reviewer(product: str, phase: str) -> str:
@@ -150,9 +153,23 @@ def _validate_phase(product: str, kind: str, config: dict) -> list[str]:
 def _normalize_legacy_config(raw: dict) -> dict:
     """旧3区分や旧既定の保存済み設定を読み取り時に現行2区分へ正規化する。"""
     normalized = {key: value for key, value in raw.items() if key != "architecture"}
-    plan = normalized.get("plan")
-    if isinstance(plan, list) and all(isinstance(name, str) for name in plan):
-        normalized["plan"] = list(dict.fromkeys(_LEGACY_PLAN_MIGRATE.get(name, name) for name in plan))
+    for phase, mapping in _LEGACY_PHASE_MIGRATE.items():
+        team = normalized.get(phase)
+        if (
+            isinstance(team, list)
+            and all(isinstance(name, str) for name in team)
+            and any(name in mapping for name in team)
+        ):
+            mapped = [mapping.get(name, name) for name in team]
+            if len(team) == len(set(team)):
+                mapped = list(dict.fromkeys(mapped))
+            normalized[phase] = mapped
+    return normalized
+
+
+def load_normalized_config(product: str) -> dict | None:
+    """保存済み設定の形式検査と旧設定の正規化のみを行って返す（未作成時は None）。"""
+    _, normalized = _load_raw_config(product)
     return normalized
 
 

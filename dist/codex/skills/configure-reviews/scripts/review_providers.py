@@ -75,8 +75,7 @@ _CARBON_MODEL = "gemini-4-carbon"
 _NEON_MODEL = "gemini-4-neon"
 _FABLE_MODEL = "claude-fable-5-2"
 _OPUS_MODEL = "claude-opus-5-5"
-_ASTRA_MODEL = "gpt-6.2-astra"
-_SOL_MODEL = "gpt-6.2-sol"
+_ASTRA_MODEL = "gpt-6.3-astra"
 
 
 def _agy_effort_variants(base_model: str) -> tuple[EffortTarget, ...]:
@@ -176,7 +175,6 @@ REVIEWER_EFFORT_TABLE: dict[str, dict[str, EffortTarget]] = {
     "fable": _claude_effort_targets(_FABLE_MODEL),
     "opus": _claude_effort_targets(_OPUS_MODEL),
     "astra": _codex_effort_targets(_ASTRA_MODEL),
-    "sol": _codex_effort_targets(_SOL_MODEL),
 }
 
 REVIEWER_SPECS: dict[str, ReviewerSpec] = {
@@ -185,7 +183,6 @@ REVIEWER_SPECS: dict[str, ReviewerSpec] = {
     "fable": ReviewerSpec(base_model=_FABLE_MODEL, external_provider="claude", native_product="claude-code"),
     "opus": ReviewerSpec(base_model=_OPUS_MODEL, external_provider="claude", native_product="claude-code"),
     "astra": ReviewerSpec(base_model=_ASTRA_MODEL, external_provider="codex", native_product="codex"),
-    "sol": ReviewerSpec(base_model=_SOL_MODEL, external_provider="codex", native_product="codex"),
     FOLLOWUP_NATIVE_REVIEWER: ReviewerSpec(base_model=FOLLOWUP_NATIVE_REVIEWER, external_provider="agent"),
 }
 REVIEW_TIMEOUTS: dict[str, int] = {
