@@ -15,17 +15,6 @@ from _helpers import REPO_ROOT as ROOT, init_git_repo, run_cmd as run, setup_rev
 PYTHON = os.environ.get("PYTHON", sys.executable)
 
 
-OMNI_STUB = r'''import json, os
-from _real_config import *  # noqa: F401, F403
-
-def reviewers(product, kind):
-    saved = json.loads(os.environ.get("FAKE_REVIEWERS", "{}"))
-    if kind in saved:
-        return saved[kind]
-    return [native_reviewer(product, KINDS[kind])]
-'''
-
-
 PROVIDERS_STUB = r'''from __future__ import annotations
 import json, os
 from pathlib import Path
@@ -77,11 +66,9 @@ class CodexReviewRunnerTests(unittest.TestCase):
         self.script_dir = setup_review_checkout(
             self.skills,
             marker_text="agent-skills distribution root\n",
-            exclude=("review_config.py", "review_providers.py"),
+            exclude=("review_providers.py",),
         )
-        shutil.copy2(ROOT / "scripts/review_config.py", self.script_dir / "_real_config.py")
         shutil.copy2(ROOT / "scripts/review_providers.py", self.script_dir / "_real_providers.py")
-        (self.script_dir / "review_config.py").write_text(OMNI_STUB, encoding="utf-8")
         (self.script_dir / "review_providers.py").write_text(PROVIDERS_STUB, encoding="utf-8")
         self.runner = self.script_dir / "review.py"
 
@@ -93,12 +80,24 @@ class CodexReviewRunnerTests(unittest.TestCase):
         (self.repo / "src/sample.py").write_text("value = 2\n", encoding="utf-8")
 
         self.env = os.environ.copy()
+        self.config_home = self.base / "xdg-config"
+        self.config_home.mkdir()
         self.env.update({
             "FAKE_EFFORT": "high",
-            "FAKE_REVIEWERS": "{}",
             "HOME": str(self.base / "home"),
+            "XDG_CONFIG_HOME": str(self.config_home),
         })
         Path(self.env["HOME"]).mkdir()
+
+    def write_config(self, *, plan=None, changes=None):
+        path = self.config_home / "agent-skills/reviews/codex.json"
+        path.parent.mkdir(parents=True, exist_ok=True)
+        config = {
+            "version": 1,
+            "plan": ["astra"] if plan is None else list(plan),
+            "changes": ["astra"] if changes is None else list(changes),
+        }
+        path.write_text(json.dumps(config), encoding="utf-8")
 
     def new_run(self, kind, slug, *extra):
         result = run(PYTHON, "-I", "-S", "-B", self.runner, "new-run", "--product", "codex", kind, slug, *extra,
@@ -186,12 +185,12 @@ class CodexReviewRunnerTests(unittest.TestCase):
         self.assertEqual(override.returncode, 2)
 
     def test_mixed_team_merges_external_cli_run_and_native_agent_record(self):
-        self.env["FAKE_REVIEWERS"] = json.dumps({"review-changes": ["astra", "opus", "neon"]})
+        self.write_config(changes=["astra", "opus", "neon"])
         run_dir = self.prepare_changes("mixed")
         self.assertEqual(json.loads((run_dir / "run.json").read_text(encoding="utf-8"))["reviewers"], ["astra", "opus", "neon"])
 
         # 保存設定が変わっても準備済みチームは固定される。外部担当のみ run で実行する。
-        self.env["FAKE_REVIEWERS"] = json.dumps({"review-changes": ["astra"]})
+        self.write_config(changes=["astra"])
         failing = dict(self.env, FAKE_FAIL_REVIEWERS="neon")
         result = self.review(run_dir, env=failing, check=False)
         self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
@@ -250,6 +249,13 @@ class CodexReviewRunnerTests(unittest.TestCase):
         self.assertEqual(rejected_native_outside.returncode, 2)
         self.assertIn("固定済み一覧", rejected_native_outside.stderr)
         self.assertFalse((ext_only / "status.json").exists())
+
+        partial = self.review(ext_only, "--only", "opus", check=False)
+        self.assertEqual(partial.returncode, 1, partial.stdout + partial.stderr)
+        partial_status = json.loads((ext_only / "status.json").read_text(encoding="utf-8"))
+        self.assertEqual(partial_status["status"], "incomplete")
+        self.assertEqual({row["reviewer"]: row["status"] for row in partial_status["results"]},
+                         {"opus": "completed", "neon": "pending"})
 
     def test_followup_generates_design_diff_and_fix_diff_with_followup_prompt(self):
         # 設計レビューの followup: 担当は root に固定され、design.diff と followup-prompt.md が入る
@@ -323,7 +329,7 @@ class CodexReviewRunnerTests(unittest.TestCase):
         self.assertIn("--model", rejected_model.stderr)
 
     def test_non_codex_reviewers_also_require_root_effort_and_persist_results(self):
-        self.env["FAKE_REVIEWERS"] = json.dumps({"review-changes": ["opus", "neon"]})
+        self.write_config(changes=["opus", "neon"])
         run_dir = self.prepare_changes("external-effort")
         without_effort = dict(self.env, FAKE_EFFORT="")
         rejected = self.review(run_dir, env=without_effort, check=False)
@@ -406,7 +412,7 @@ class CodexReviewRunnerTests(unittest.TestCase):
 
     def test_plan_keeps_opus_on_upper_root_and_rejects_retired_reviewers(self):
         # 1. 上位モデル Root でも保存済み plan の opus はそのまま維持される
-        self.env["FAKE_REVIEWERS"] = json.dumps({"review-plan": ["astra", "opus", "neon"]})
+        self.write_config(plan=["astra", "opus", "neon"])
         kept = self.new_run("review-plan", "codex-upper-all", "--root-model", "gpt-6.3-astra")
         self.assertEqual(json.loads((kept / "run.json").read_text(encoding="utf-8"))["reviewers"], ["astra", "opus", "neon"])
 

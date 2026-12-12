@@ -13,13 +13,12 @@ HERE = Path(__file__).resolve().parent
 if str(HERE) not in sys.path:
     sys.path.insert(0, str(HERE))
 from review_config import (
-    PHASE_KINDS,
+    PHASES,
     candidates,
-    load_saved_config,
-    native_reviewer,
     read_config,
     reset,
     save,
+    saved_reviewers,
 )
 import review_providers
 from safe_env import PRODUCTS, resolve_product, resolve_skills_root
@@ -28,71 +27,60 @@ from safe_env import PRODUCTS, resolve_product, resolve_skills_root
 def auto_configure(product: str) -> dict:
     if product not in PRODUCTS:
         raise ValueError("未対応の製品です")
-    phase_specs = tuple(
-        (phase, kind, native_reviewer(product, phase))
-        for phase, kind in PHASE_KINDS
-    )
-    phase_candidates = {phase: candidates(product, kind) for phase, kind, _ in phase_specs}
-    externals = list(dict.fromkeys(
-        name
-        for phase, _, native in phase_specs
-        for name in phase_candidates[phase]
-        if name != native
-    ))
+    default, *externals = candidates(product)
 
-    outcomes: dict[str, tuple[str, str]] = {}
-    if externals:
-        try:
-            outcomes = review_providers.probe_login_states(externals, product)
-        except Exception as error:
-            outcomes = {name: ("indeterminate", str(error)) for name in externals}
+    try:
+        outcomes = review_providers.probe_login_states(externals, product)
+    except Exception as error:
+        outcomes = {name: ("indeterminate", str(error)) for name in externals}
 
-    existing = _existing_phases(product)
-
-    selected: dict[str, list[str]] = {}
-    kept_indeterminate: set[str] = set()
-    for phase, _, native in phase_specs:
-        team: list[str] = []
-        for name in phase_candidates[phase]:
-            if name == native:
-                team.append(name)
-                continue
-            state, _ = outcomes[name]
-            if state == "logged_in":
-                team.append(name)
-            elif state == "indeterminate" and name in existing[phase]:
-                team.append(name)
-                kept_indeterminate.add(name)
-        selected[phase] = team
-
+    existing = saved_reviewers(product)
+    selected = {phase: [default] for phase in PHASES}
     for name in externals:
         state, reason = outcomes[name]
-        if state != "indeterminate":
-            continue
-        if name in kept_indeterminate:
+        if state == "logged_in":
+            phases = PHASES
+        elif state == "indeterminate":
+            phases = tuple(phase for phase in PHASES if name in existing[phase])
+            action = "確認できないため既存設定を維持しました" if phases else "確認できなかったため除外しました"
             print(
-                f"注: {name} のログイン状態を確認できないため既存設定を維持しました（{reason}）。再検出は configure-reviews の auto を実行してください。",
+                f"注: {name} のログイン状態を{action}（{reason}）。再検出は configure-reviews の auto を実行してください。",
                 file=sys.stderr,
             )
         else:
-            print(
-                f"注: {name} のログイン状態を確認できなかったため除外しました（{reason}）。再検出は configure-reviews の auto を実行してください。",
-                file=sys.stderr,
-            )
+            continue
+        for phase in phases:
+            selected[phase].append(name)
 
     save(product, selected["plan"], selected["changes"])
     return read_config(product)
+
+
+def _probe_prompt_text(product: str = "") -> str:
+    candidates_paths = [HERE.parent / "assets" / "probe.md"]
+    try:
+        root = resolve_skills_root(HERE)
+    except ValueError:
+        root = HERE.parent
+    candidates_paths.append(root / "skills" / "configure-reviews" / "assets" / "probe.md")
+    if product:
+        candidates_paths.append(root / "dist" / product / "skills" / "configure-reviews" / "assets" / "probe.md")
+    for prod in PRODUCTS:
+        if prod != product:
+            candidates_paths.append(root / "dist" / prod / "skills" / "configure-reviews" / "assets" / "probe.md")
+    for candidate in candidates_paths:
+        if candidate.is_file() and not candidate.is_symlink():
+            return candidate.read_text(encoding="utf-8")
+    raise ValueError("probe.md が見つかりません")
 
 
 def probe_reviewers(product: str, raw_effort: str | None, root_model: str | None = None) -> None:
     effort = review_providers.resolve_requested_effort(product, raw_effort)
     if not effort:
         raise ValueError("現在の Root の推論レベルを --effort で指定してください")
-    phases = {phase: candidates(product, kind) for phase, kind in PHASE_KINDS}
-    names = list(dict.fromkeys(name for phase, _ in PHASE_KINDS for name in phases[phase]))
+    names = candidates(product)
     prompt = _probe_prompt_text(product)
-    routes = {name: review_providers.reviewer_model(name, product) for name in names}
-    providers = {provider for provider, _ in routes.values()}
+    providers = {review_providers.reviewer_model(name, product)[0] for name in names}
     cli_providers = sorted(providers & {"claude", "codex"})
     agy_command = review_providers.resolve_agy() if "agy" in providers else None
 
@@ -176,7 +164,7 @@ def probe_reviewers(product: str, raw_effort: str | None, root_model: str | None
 
         with ThreadPoolExecutor(max_workers=len(names)) as pool:
             for result in pool.map(check, names):
-                result["phases"] = [phase for phase, group in phases.items() if result["reviewer"] in group]
+                result["phases"] = list(PHASES)
                 print(json.dumps(result, ensure_ascii=False), flush=True)
 
 
@@ -206,43 +194,6 @@ def main() -> None:
         print(json.dumps(auto_configure(product), ensure_ascii=False))
         return
     print(json.dumps(read_config(product), ensure_ascii=False))
-
-
-def _existing_phases(product: str) -> dict[str, set[str]]:
-    empty = {phase: set() for phase, _ in PHASE_KINDS}
-    try:
-        raw = load_saved_config(product)
-    except (OSError, ValueError):
-        return empty
-    if raw is None:
-        return empty
-    result: dict[str, set[str]] = {}
-    for phase, kind in PHASE_KINDS:
-        allowed = candidates(product, kind)
-        team = raw.get(phase)
-        if not isinstance(team, list):
-            result[phase] = set()
-            continue
-        result[phase] = {name for name in team if isinstance(name, str) and name in allowed}
-    return result
-
-
-def _probe_prompt_text(product: str = "") -> str:
-    candidates_paths = [HERE.parent / "assets" / "probe.md"]
-    try:
-        root = resolve_skills_root(HERE)
-    except ValueError:
-        root = HERE.parent
-    candidates_paths.append(root / "skills" / "configure-reviews" / "assets" / "probe.md")
-    if product:
-        candidates_paths.append(root / "dist" / product / "skills" / "configure-reviews" / "assets" / "probe.md")
-    for prod in PRODUCTS:
-        if prod != product:
-            candidates_paths.append(root / "dist" / prod / "skills" / "configure-reviews" / "assets" / "probe.md")
-    for candidate in candidates_paths:
-        if candidate.is_file() and not candidate.is_symlink():
-            return candidate.read_text(encoding="utf-8")
-    raise ValueError("probe.md が見つかりません")
 
 
 if __name__ == "__main__":

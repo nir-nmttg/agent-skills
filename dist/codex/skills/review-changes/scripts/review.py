@@ -131,10 +131,10 @@ def resolve_kind(kind: str) -> str:
     return valid_kind(KIND_ALIASES.get(kind, kind))
 
 
-def validate_roster(product: str, kind: str, roster: list[str], *, allow_root: bool = False) -> list[str]:
+def validate_roster(product: str, roster: list[str], *, allow_root: bool = False) -> list[str]:
     if allow_root and roster == [FOLLOWUP_NATIVE_REVIEWER]:
         return [FOLLOWUP_NATIVE_REVIEWER]
-    allowed = candidates(product, kind)
+    allowed = candidates(product)
     if (
         not isinstance(roster, list)
         or not roster
@@ -154,7 +154,6 @@ def run_path(path: str | Path, product: str | None = None, kind: str | None = No
 def frozen_roster(run: Path, info: dict) -> list[str]:
     roster = validate_roster(
         info["product"],
-        info["kind"],
         info.get("reviewers"),
         allow_root=bool(info.get("followup_of")),
     )
@@ -751,6 +750,18 @@ def run_reviews(args: argparse.Namespace, *, resolved_effort: str | None = None)
         return run_selected(args, run, _load_run_info(run), resolved_effort=resolved_effort)
 
 
+def _split_review_targets(product: str, targets: list[str]) -> tuple[list[str], list[str]]:
+    native = []
+    cli = []
+    for name in targets:
+        provider, _ = reviewer_model(name, product)
+        if provider == "agent":
+            native.append(name)
+        else:
+            cli.append(name)
+    return native, cli
+
+
 def run_selected(
     args: argparse.Namespace,
     run: Path,
@@ -767,8 +778,7 @@ def run_selected(
         raise ValueError("担当は固定済み一覧の " + "・".join(team) + " から選んでください（担当を変える場合は new-run --team を使ってください）")
 
     targets = requested or team
-    native_selected = [name for name in targets if reviewer_model(name, product)[0] == "agent"]
-    cli_selected = [name for name in targets if reviewer_model(name, product)[0] != "agent"]
+    native_selected, cli_selected = _split_review_targets(product, targets)
     if (requested and native_selected) or not cli_selected:
         names = "・".join(native_selected or targets)
         if native_selected == [FOLLOWUP_NATIVE_REVIEWER] or targets == [FOLLOWUP_NATIVE_REVIEWER]:
@@ -779,7 +789,7 @@ def run_selected(
 
     with lock_file(run / "status.lock", blocking=True):
         results = load_status_results(run, team, digest)
-        cli_all = [name for name in team if reviewer_model(name, product)[0] != "agent"]
+        _, cli_all = _split_review_targets(product, team)
         pending_cli = [name for name in cli_selected if results[name]["status"] not in ("completed", "excluded")]
         effort = resolved_effort if resolved_effort is not None else resolve_requested_effort(product, args.effort)
         if pending_cli and not effort:
@@ -1023,8 +1033,7 @@ def exec_review(args: argparse.Namespace) -> int:
     if requested_only and not set(requested_only) <= set(roster):
         raise ValueError("担当は " + "・".join(roster) + " から選んでください")
     targets = requested_only or roster
-    native_targets = [name for name in targets if reviewer_model(name, product)[0] == "agent"]
-    cli_targets = [name for name in targets if reviewer_model(name, product)[0] != "agent"]
+    native_targets, cli_targets = _split_review_targets(product, targets)
     will_run_cli = not args.prepare_only and bool(cli_targets)
     if not args.prepare_only and requested_only and native_targets:
         names = "・".join(native_targets)
@@ -1105,9 +1114,9 @@ def _resolve_run_setup(
         followup_depth = int(previous_info.get("followup_depth", 0)) + 1
         roster = select_followup_roster(previous, previous_info, team)
     elif team:
-        roster = validate_roster(product, kind, list(dict.fromkeys(team)))
+        roster = validate_roster(product, list(dict.fromkeys(team)))
     else:
-        roster = validate_roster(product, kind, reviewers(product, kind))
+        roster = validate_roster(product, reviewers(product, kind))
     return previous, previous_info, followup_depth, roster
 
 
