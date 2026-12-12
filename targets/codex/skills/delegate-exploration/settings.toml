@@ -1,4 +1,3 @@
-description = "複数ファイルにまたがる定義・呼び出し元・既存パターン・影響範囲の広い探索で原則起動し、GPT-6 Luna（max）に任せて結論と根拠の場所を受け取る。"
 short_description = "[--cd <dir>] <調査内容> Luna に広いコード検索を任せる"
 default_prompt = "$delegate-exploration を使って、この処理の定義と呼び出し元を調べてください。"
 agents = ["luna-explorer.toml"]

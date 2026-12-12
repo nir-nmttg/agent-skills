@@ -1,3 +1,3 @@
-antigravity	antigravity	-	.gemini	config/skills	-	.gemini	config/agents	-	.gemini	config/rules	link
-claude-code	claude	CLAUDE_CONFIG_DIR	.claude	skills	CLAUDE_CONFIG_DIR	.claude	agents	CLAUDE_CONFIG_DIR	.claude	rules	link
-codex	codex	-	.agents	skills	CODEX_HOME	.codex	agents	CODEX_HOME	.codex	AGENTS.md	marker
+antigravity	antigravity	-	.gemini	config/skills	-	.gemini	config/agents
+claude-code	claude	CLAUDE_CONFIG_DIR	.claude	skills	CLAUDE_CONFIG_DIR	.claude	agents
+codex	codex	-	.agents	skills	CODEX_HOME	.codex	agents

@@ -1,6 +1,6 @@
 ---
 name: delegate-implementation
-description: "計画確定後や複数ファイル・並行可能なコード・文書の編集で原則起動し、要件と確認方法が決まった変更を GPT-6 Luna（max）に任せる。単発の clean 編集は直接、並行・隔離は Git worktree で進める。"
+description: "要件・範囲・確認方法が決まった、まとまった実装や文書編集を委任し、差分を確認する。"
 ---
 
 # 実装を委任する

@@ -31,7 +31,6 @@ class ProductLinkTests(unittest.TestCase):
         for name in (
             "link-skills.sh",
             "dist-common.sh",
-            "configure-rules.py",
             "update-skills.sh",
             "agent-skills",
             "agent-skills-dispatch.py",
@@ -234,20 +233,22 @@ class ProductLinkTests(unittest.TestCase):
         self.assertFalse((self.home / ".agents/skills").exists())
 
     def test_multiple_product_options_are_rejected_before_installing(self) -> None:
-        result = self.run_linker("--claude", "--codex", "--rules")
+        result = self.run_linker("--claude", "--codex")
         self.assertEqual(result.returncode, 2)
         self.assertFalse(self.claude_config.exists())
         self.assertFalse(self.codex_home.exists())
 
-    def test_rules_option_rejects_a_conflicting_product_alias(self) -> None:
-        targets = self.root / "dist/targets.tsv"
-        targets.write_text(targets.read_text().replace("codex\tcodex\t-", "codex\trules\t-"))
+    def test_rules_option_is_retired_before_any_files_change(self) -> None:
+        personal_agents = self.codex_home / "AGENTS.md"
+        self.codex_home.mkdir(parents=True)
+        personal_agents.write_text("# 個人設定\n<!-- agent-skills:start -->\nold block\n<!-- agent-skills:end -->\n", encoding="utf-8")
 
-        result = self.run_linker("--claude", "--rules")
-        self.assertNotEqual(result.returncode, 0)
-        self.assertIn("導入オプションと重複", result.stderr)
+        result = self.run_linker("--codex", "--rules")
+        self.assertEqual(result.returncode, 2)
+        self.assertIn("--rules は廃止されました", result.stderr)
+        self.assertEqual(personal_agents.read_text(encoding="utf-8"), "# 個人設定\n<!-- agent-skills:start -->\nold block\n<!-- agent-skills:end -->\n")
         self.assertFalse(self.claude_config.exists())
-        self.assertFalse(self.codex_home.exists())
+        self.assertFalse((self.home / ".agents/skills").exists())
 
     def test_removed_context_option_is_rejected_and_normal_install_ignores_invalid_user_config(self) -> None:
         self.codex_home.mkdir()
@@ -382,33 +383,14 @@ class ProductLinkTests(unittest.TestCase):
         self.assertFalse((self.root / "dist/codex/skills").exists())
 
     def test_switching_unlinks_previous_product_even_when_sparse_checkout_omits_it(self) -> None:
-        self.write(
-            "dist/targets.tsv",
-            "claude-code\tclaude\tCLAUDE_CONFIG_DIR\t.claude\tskills\tCLAUDE_CONFIG_DIR\t.claude\tagents\tCLAUDE_CONFIG_DIR\t.claude\trules\tlink\n"
-            "codex\tcodex\t-\t.agents\tskills\tCODEX_HOME\t.codex\tagents\tCODEX_HOME\t.codex\tAGENTS.md\tmarker\n"
-            "antigravity\tantigravity\t-\t.gemini\tconfig/skills\t-\t.gemini\tconfig/agents\t-\t.gemini\tconfig/rules\tlink\n",
-        )
-        self.write("dist/claude-code/rules/agent-skills.md", "# Claude ルール\n")
-        self.file_list("claude-code", [
-            "skills/review-changes/SKILL.md", "skills/delegate-exploration/SKILL.md",
-            "skills/suggest-next-step/SKILL.md", "agents/haiku-explorer.md", "agents/opus-reviewer.md",
-            "rules/agent-skills.md",
-        ])
-        self.write("dist/codex/rules/agent-skills.md", "# Codex ルール\n")
-        self.file_list("codex", [
-            "skills/list-github-todos/SKILL.md", "skills/suggest-next-step/SKILL.md",
-            "agents/luna-explorer.toml", "rules/agent-skills.md",
-        ])
-        self.git("add", "-A")
-        self.git("commit", "-qm", "add rules for sparse unlink test")
-
         self.codex_home.mkdir(parents=True, exist_ok=True)
         codex_agents = self.codex_home / "AGENTS.md"
-        codex_agents.write_text("# 個人メモ\n", encoding="utf-8")
-        self.assertEqual(self.run_linker("--codex", "--rules").returncode, 0)
-        self.assertIn("<!-- agent-skills:start -->", codex_agents.read_text(encoding="utf-8"))
+        original_agents = "# 個人設定\n\n<!-- agent-skills:start -->\nold managed block\n<!-- agent-skills:end -->\n"
+        codex_agents.write_text(original_agents, encoding="utf-8")
+        self.assertEqual(self.run_linker("--codex").returncode, 0)
+        self.assertEqual(codex_agents.read_text(encoding="utf-8"), original_agents)
 
-        # dist/codex が sparse checkout で未展開でも、--claude へ切り替えると Codex リンク・マーカー区間を解除する
+        # dist/codex が sparse checkout で未展開でも skills・agents リンクは解除し、AGENTS.md は変更しない。
         self.git("sparse-checkout", "init", "--cone")
         self.git("sparse-checkout", "set", "scripts", "dist/claude-code")
         self.assertFalse((self.root / "dist/codex").exists())
@@ -418,8 +400,7 @@ class ProductLinkTests(unittest.TestCase):
         self.link_is(self.claude_config / "skills/review-changes", self.root / "dist/claude-code/skills/review-changes")
         self.assertFalse((self.home / ".agents/skills/list-github-todos").is_symlink())
         self.assertFalse((self.codex_home / "agents/luna-explorer.toml").is_symlink())
-        self.assertEqual(codex_agents.read_text(encoding="utf-8"), "# 個人メモ\n\n")
-        self.assertIn("マーカー区間を除去しました", switched.stdout)
+        self.assertEqual(codex_agents.read_text(encoding="utf-8"), original_agents)
 
     def test_link_failure_reports_error_and_same_command_can_finish(self) -> None:
         bin_dir = self.base / "fail-bin"
@@ -509,6 +490,11 @@ class ProductLinkTests(unittest.TestCase):
         claude_text = '{"autoCompactWindow": 1000000}\n'
         codex.write_text(codex_text)
         claude.write_text(claude_text)
+        agents = self.codex_home / "AGENTS.md"
+        dotfile = self.base / "personal.md"
+        personal = b"keep\r\n<!-- agent-skills:start -->\r\nold\r\n<!-- agent-skills:end -->\r\n"
+        dotfile.write_bytes(personal)
+        agents.symlink_to(dotfile)
 
         for bad_args in ([], ["--all"]):
             rejected = subprocess.run(
@@ -523,6 +509,9 @@ class ProductLinkTests(unittest.TestCase):
             env=self.env(), capture_output=True, text=True,
         )
         self.assertEqual(codex_update.returncode, 0, codex_update.stdout + codex_update.stderr)
+        self.assertIn("旧ルールの解除", codex_update.stdout)
+        self.link_is(agents, dotfile)
+        self.assertEqual(dotfile.read_bytes(), personal)
         self.link_is(self.home / ".agents/skills/list-github-todos", self.root / "dist/codex/skills/list-github-todos")
         self.assertFalse((self.home / ".gemini/config/skills").exists())
         self.assertEqual(codex.read_text(), codex_text)
@@ -533,6 +522,9 @@ class ProductLinkTests(unittest.TestCase):
             env=self.env(), capture_output=True, text=True,
         )
         self.assertEqual(ag_update.returncode, 0, ag_update.stdout + ag_update.stderr)
+        self.assertIn("旧ルールの解除", ag_update.stdout)
+        self.link_is(agents, dotfile)
+        self.assertEqual(dotfile.read_bytes(), personal)
         self.link_is(self.home / ".gemini/config/skills/review-changes", self.root / "dist/antigravity/skills/review-changes")
         self.assertFalse((self.home / ".agents/skills/list-github-todos").exists())
         self.assertIn("unlinked  list-github-todos", ag_update.stdout)
@@ -554,245 +546,73 @@ class ProductLinkTests(unittest.TestCase):
         self.assertEqual(list(shared_skills.iterdir()), [])
         self.assertFalse(self.claude_config.joinpath("agents").exists())
 
-    def test_rules_linking_and_codex_marker_sync_and_removal_preserve_existing_files(self) -> None:
-        self.write(
-            "dist/targets.tsv",
-            "claude-code\tclaude\tCLAUDE_CONFIG_DIR\t.claude\tskills\tCLAUDE_CONFIG_DIR\t.claude\tagents\tCLAUDE_CONFIG_DIR\t.claude\trules\tlink\n"
-            "codex\tcodex\t-\t.agents\tskills\tCODEX_HOME\t.codex\tagents\tCODEX_HOME\t.codex\tAGENTS.md\tmarker\n"
-            "antigravity\tantigravity\t-\t.gemini\tconfig/skills\t-\t.gemini\tconfig/agents\t-\t.gemini\tconfig/rules\tlink\n",
-        )
-        for product, base_files in (
-            ("claude-code", ["skills/review-changes/SKILL.md", "skills/delegate-exploration/SKILL.md",
-                             "skills/suggest-next-step/SKILL.md", "agents/haiku-explorer.md", "agents/opus-reviewer.md"]),
-            ("codex", ["skills/list-github-todos/SKILL.md", "skills/suggest-next-step/SKILL.md", "agents/luna-explorer.toml"]),
-            ("antigravity", ["skills/review-changes/SKILL.md", "skills/suggest-next-step/SKILL.md"]),
-        ):
-            self.write(f"dist/{product}/rules/agent-skills.md", "# ルール v1\n")
-            self.file_list(product, [*base_files, "rules/agent-skills.md"])
-        self.git("add", "-A")
-        self.git("commit", "-qm", "add rules distribution")
+    def test_clean_install_does_not_add_global_instructions(self) -> None:
+        for product in ("--codex", "--claude", "--antigravity"):
+            result = self.run_linker(product)
+            self.assertEqual(result.returncode, 0, result.stderr)
+            self.assertNotIn("旧ルール", result.stderr)
+            self.assertFalse(os.path.lexists(self.codex_home / "AGENTS.md"))
+            self.assertFalse(os.path.lexists(self.claude_config / "rules"))
+            self.assertFalse(os.path.lexists(self.home / ".gemini/config/rules"))
 
-        # 既存の ~/.codex/AGENTS.md がある場合、--rules なしでは上書きしない
+    def test_personal_codex_agents_and_markers_are_untouched_when_selected_or_switched(self) -> None:
         self.codex_home.mkdir(parents=True, exist_ok=True)
         codex_agents = self.codex_home / "AGENTS.md"
-        codex_agents.write_text("# 個人ルール\n\n独自設定。\n", encoding="utf-8")
-
-        claude_res = self.run_linker("--claude")
-        self.assertEqual(claude_res.returncode, 0, claude_res.stderr)
-        self.link_is(self.claude_config / "rules/agent-skills.md", self.root / "dist/claude-code/rules/agent-skills.md")
-
-        codex_no_rules = self.run_linker("--codex")
-        self.assertEqual(codex_no_rules.returncode, 0, codex_no_rules.stderr)
-        self.assertEqual(codex_agents.read_text(encoding="utf-8"), "# 個人ルール\n\n独自設定。\n")
-        self.assertIn("--rules", codex_no_rules.stderr)
-        self.assertFalse((self.claude_config / "rules/agent-skills.md").exists())
-
-        # --rules を付けると既存部分を保ってマーカー区間だけを追記・冪等更新する
-        synced = self.run_linker("--codex", "--rules")
-        self.assertEqual(synced.returncode, 0, synced.stderr)
-        after_v1 = codex_agents.read_text(encoding="utf-8")
-        self.assertIn("# 個人ルール\n\n独自設定。\n", after_v1)
-        self.assertIn("<!-- agent-skills:start -->\n# ルール v1\n<!-- agent-skills:end -->\n", after_v1)
-
-        self.write("dist/codex/rules/agent-skills.md", "# ルール v2\n")
-        self.git("add", "dist/codex/rules/agent-skills.md")
-        self.git("commit", "-qm", "update rule")
-        updated = self.run_linker("--codex", "--rules")
-        self.assertEqual(updated.returncode, 0, updated.stderr)
-        after_v2 = codex_agents.read_text(encoding="utf-8")
-        self.assertIn("# 個人ルール\n\n独自設定。\n", after_v2)
-        self.assertIn("# ルール v2", after_v2)
-        self.assertNotIn("# ルール v1", after_v2)
-
-        # 他製品へ切り替えるとマーカー区間だけが厳格に除去され、区間外の既存記述・空行・コードブロック内サンプルを壊さない
-        switched_ag = self.run_linker("--antigravity")
-        self.assertEqual(switched_ag.returncode, 0, switched_ag.stderr)
-        self.link_is(self.home / ".gemini/config/rules/agent-skills.md", self.root / "dist/antigravity/rules/agent-skills.md")
-        self.assertEqual(codex_agents.read_text(encoding="utf-8"), "# 個人ルール\n\n独自設定。\n\n")
-        self.assertIn("マーカー区間を除去しました", switched_ag.stdout)
-
-        # コードブロック内のマーカー例・4スペース字下げ閉じフェンス・1行インラインコードを誤認しない
-        fenced_orig = (
-            "# 個人メモ\n\n```foo``` の説明\n\n```markdown\n    ```\n"
-            "<!-- agent-skills:start -->\nサンプル\n<!-- agent-skills:end -->\n```\n\n"
+        original = (
+            "# 個人ルール\n\n"
+            "<!-- agent-skills:start -->\n"
+            "古い管理ブロック\n"
+            "<!-- agent-skills:end -->\n"
+            "末尾の個人メモ\n"
         )
-        codex_agents.write_text(fenced_orig, encoding="utf-8")
-        fenced = self.run_linker("--codex", "--rules")
-        self.assertEqual(fenced.returncode, 0, fenced.stderr)
-        fenced_text = codex_agents.read_text(encoding="utf-8")
-        self.assertIn("```foo``` の説明", fenced_text)
-        self.assertIn("```markdown\n    ```\n<!-- agent-skills:start -->\nサンプル\n<!-- agent-skills:end -->\n```", fenced_text)
-        self.assertTrue(fenced_text.endswith("\n<!-- agent-skills:start -->\n# ルール v2\n<!-- agent-skills:end -->\n"))
-        fenced_again = self.run_linker("--codex", "--rules")
-        self.assertEqual(fenced_again.returncode, 0, fenced_again.stderr)
-        self.assertEqual(codex_agents.read_text(encoding="utf-8"), fenced_text)
-        self.assertEqual(self.run_linker("--claude").returncode, 0)
-        self.assertEqual(codex_agents.read_text(encoding="utf-8"), fenced_orig)
+        codex_agents.write_text(original, encoding="utf-8")
 
-        # E2E では CRLF の 2 往復冪等性と「空になっても AGENTS.md を削除しない」挙動を link-skills.sh 経由で検証する
-        for original_bytes, expected_after_remove, verify_second_round in (
-            (b"# CRLF\r\n\r\nline\r\n", b"# CRLF\r\n\r\nline\r\n\r\n", True),
-            (b"", b"", False),
-        ):
-            codex_agents.write_bytes(original_bytes)
-            self.assertEqual(self.run_linker("--codex", "--rules").returncode, 0)
-            merged_bytes = codex_agents.read_bytes()
-            if b"\r\n" in original_bytes:
-                self.assertTrue(merged_bytes.startswith(b"# CRLF\r\n\r\nline\r\n\r\n<!-- agent-skills:start -->\r\n"))
-            self.assertEqual(self.run_linker("--claude").returncode, 0)
-            self.assertTrue(codex_agents.is_file(), "空になっても AGENTS.md は削除しない")
-            self.assertEqual(codex_agents.read_bytes(), expected_after_remove)
-            if verify_second_round:
-                self.assertEqual(self.run_linker("--codex", "--rules").returncode, 0)
-                self.assertEqual(self.run_linker("--claude").returncode, 0)
-                self.assertEqual(codex_agents.read_bytes(), expected_after_remove)
-
-        # マーカー区間の後ろにも個人記述がある場合は、マーカー区間だけ除去し後ろを壊さない
-        codex_agents.write_text("# 先頭\n\n<!-- agent-skills:start -->\n# ルール v2\n<!-- agent-skills:end -->\n# 末尾メモ\n", encoding="utf-8")
-        self.assertEqual(self.run_linker("--claude").returncode, 0)
-        self.assertEqual(codex_agents.read_text(encoding="utf-8"), "# 先頭\n\n# 末尾メモ\n")
-
-        # 読み取り専用でマーカー 0 件なら他製品切替は無害通過、マーカーありまたは破損マーカーなら事前停止する
-        codex_agents.write_text("# 読み取り専用メモ\n", encoding="utf-8")
-        codex_agents.chmod(0o444)
-        self.assertEqual(self.run_linker("--codex").returncode, 0)
-        self.assertEqual(self.run_linker("--claude").returncode, 0)
-        self.assertEqual(codex_agents.read_text(encoding="utf-8"), "# 読み取り専用メモ\n")
-
-        # 読み取り専用チェック（--codex --rules は変更有無に関わらずエラー）
-        self.assertNotEqual(self.run_linker("--codex", "--rules").returncode, 0)
-        codex_agents.chmod(0o644)
-
-        # 読み取り専用＋マーカーありで他製品へ切り替えようとすると、リンク変更前に停止する
-        self.assertEqual(self.run_linker("--codex", "--rules").returncode, 0)
-        codex_agents.chmod(0o444)
-        blocked_ro = self.run_linker("--antigravity")
-        self.assertNotEqual(blocked_ro.returncode, 0)
-        self.assertFalse((self.home / ".gemini/config/skills/review-changes").exists())
-        self.link_is(self.home / ".agents/skills/list-github-todos", self.root / "dist/codex/skills/list-github-todos")
-        codex_agents.chmod(0o644)
-
-        # 破損マーカーがある状態で他製品へ切り替えようとすると、リンク変更前に停止する
-        codex_agents.write_text("# broken\n<!-- agent-skills:start -->\n", encoding="utf-8")
-        blocked_broken = self.run_linker("--antigravity")
-        self.assertNotEqual(blocked_broken.returncode, 0)
-        self.assertFalse((self.home / ".gemini/config/skills/review-changes").exists())
+        selected = self.run_linker("--codex")
+        self.assertEqual(selected.returncode, 0, selected.stderr)
+        self.assertIn("旧ルールの解除", selected.stderr)
+        self.assertEqual(codex_agents.read_text(encoding="utf-8"), original)
         self.link_is(self.home / ".agents/skills/list-github-todos", self.root / "dist/codex/skills/list-github-todos")
 
-        # 未作成の ~/.codex/AGENTS.md は通常リンクでシンボリックリンクされ、他製品切替で削除される
-        codex_agents.unlink()
-        fresh = self.run_linker("--codex")
-        self.assertEqual(fresh.returncode, 0, fresh.stderr)
-        self.link_is(codex_agents, self.root / "dist/codex/rules/agent-skills.md")
-        self.assertEqual(self.run_linker("--claude").returncode, 0)
-        self.assertFalse(codex_agents.is_symlink())
+        switched = self.run_linker("--antigravity")
+        self.assertEqual(switched.returncode, 0, switched.stderr)
+        self.assertEqual(codex_agents.read_text(encoding="utf-8"), original)
+        self.assertTrue((self.home / ".gemini/config/skills/review-changes").is_symlink())
+        broken = b"keep\r\n<!-- agent-skills:start -->\r\npartial\r\n"
+        codex_agents.write_bytes(broken)
+        result = self.run_linker("--codex")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn("旧ルールの解除", result.stderr)
+        self.assertEqual(codex_agents.read_bytes(), broken)
+        codex_agents.write_text("# 個人設定\n", encoding="utf-8")
+        again = self.run_linker("--codex")
+        self.assertEqual(again.returncode, 0, again.stderr)
+        self.assertNotIn("旧ルール", again.stderr)
+        self.assertEqual(codex_agents.read_text(), "# 個人設定\n")
 
-        # ユーザー管理 symlink（dotfiles 等）がある状態で --rules を付けると symlink を保持したまま実体を更新し、他製品切替でマーカーだけ除去する
-        foreign = self.base / "foreign-agents.md"
-        foreign.write_text("custom\n", encoding="utf-8")
-        codex_agents.symlink_to(foreign)
-        synced = self.run_linker("--codex", "--rules")
-        self.assertEqual(synced.returncode, 0, synced.stderr)
-        self.link_is(codex_agents, foreign)
-        self.assertIn("<!-- agent-skills:start -->", foreign.read_text(encoding="utf-8"))
-        self.assertEqual(self.run_linker("--claude").returncode, 0)
-        self.link_is(codex_agents, foreign)
-        self.assertNotIn("<!-- agent-skills:start -->", foreign.read_text(encoding="utf-8"))
+    def test_legacy_rule_links_remain_untouched_when_products_change(self) -> None:
+        legacy_codex = self.codex_home / "AGENTS.md"
+        legacy_codex.parent.mkdir(parents=True, exist_ok=True)
+        legacy_codex_target = self.root / "dist/codex/rules/agent-skills.md"
+        legacy_codex.symlink_to(legacy_codex_target)
 
-        # ~/.codex/AGENTS.md がディレクトリの場合は Codex 自身は事前検査で止まるが、他製品切替は管理外として妨げない
-        codex_agents.unlink()
-        codex_agents.mkdir()
-        shutil.rmtree(self.home / ".agents", ignore_errors=True)
-        dir_err = self.run_linker("--codex", "--rules")
-        self.assertNotEqual(dir_err.returncode, 0)
-        self.assertFalse((self.home / ".agents/skills/list-github-todos").exists())
-        claude_with_codex_dir = self.run_linker("--claude")
-        self.assertEqual(claude_with_codex_dir.returncode, 0, claude_with_codex_dir.stderr)
-        self.assertTrue(codex_agents.is_dir())
+        legacy_claude = self.claude_config / "rules/agent-skills.md"
+        legacy_claude.parent.mkdir(parents=True, exist_ok=True)
+        legacy_claude_target = self.root / "dist/claude-code/rules/agent-skills.md"
+        legacy_claude.symlink_to(legacy_claude_target)
 
-    def test_configure_rules_status_modes(self) -> None:
-        script = self.root / "scripts/configure-rules.py"
-        src = self.write("dist/codex/rules/agent-skills.md", "# ルール v1\n")
-        dest = self.codex_home / "AGENTS.md"
-        self.codex_home.mkdir(parents=True, exist_ok=True)
+        legacy_antigravity = self.home / ".gemini/config/rules/agent-skills.md"
+        legacy_antigravity.parent.mkdir(parents=True, exist_ok=True)
+        legacy_antigravity_target = self.root / "dist/antigravity/rules/agent-skills.md"
+        legacy_antigravity.symlink_to(legacy_antigravity_target)
 
-        def run_status(s: Path = src, d: Path = dest) -> subprocess.CompletedProcess[str]:
-            return subprocess.run(
-                [sys.executable, "-I", "-S", "-B", str(script), "--status", str(s), str(d)],
-                check=False, capture_output=True, text=True,
-            )
-
-        self.assertEqual(run_status().stdout.strip(), "missing")
-
-        dest.symlink_to(src)
-        self.assertEqual(run_status().stdout.strip(), "linked")
-
-        dest.unlink()
-        other = self.base / "other.md"
-        other.write_text("other\n", encoding="utf-8")
-        dest.symlink_to(other)
-        self.assertEqual(run_status().stdout.strip(), "outdated")
-
-        dest.unlink()
-        dest.symlink_to(self.base / "missing-target.md")
-        self.assertEqual(run_status().stdout.strip(), "other-link")
-
-        dest.unlink()
-        dest.mkdir()
-        self.assertEqual(run_status().stdout.strip(), "not-regular")
-        dest.rmdir()
-
-        dest.write_text("# user only\n", encoding="utf-8")
-        self.assertEqual(run_status().stdout.strip(), "outdated")
-
-        subprocess.run([sys.executable, "-I", "-S", "-B", str(script), str(src), str(dest)], check=True)
-        self.assertEqual(run_status().stdout.strip(), "synced")
-        # 読み取り専用でも --status は終了コード 0 で synced を返す
-        dest.chmod(0o444)
-        res_ro = run_status()
-        self.assertEqual(res_ro.returncode, 0)
-        self.assertEqual(res_ro.stdout.strip(), "synced")
-        dest.chmod(0o644)
-
-        dest.write_text("<!-- agent-skills:start -->\n# stale\n<!-- agent-skills:end -->\n", encoding="utf-8")
-        self.assertEqual(run_status().stdout.strip(), "outdated")
-
-        dest.write_text("<!-- agent-skills:end -->\n<!-- agent-skills:start -->\n", encoding="utf-8")
-        self.assertEqual(run_status().stdout.strip(), "invalid")
-
-        # 循環 symlink は unreadable で終了コード 0
-        dest.unlink()
-        loop_b = self.codex_home / "loop_b.md"
-        dest.symlink_to(loop_b)
-        loop_b.symlink_to(dest)
-        res_loop = run_status()
-        self.assertEqual(res_loop.returncode, 0)
-        self.assertEqual(res_loop.stdout.strip(), "unreadable")
-
-        # source 不在時は非ゼロ
-        res_bad_src = run_status(s=self.base / "no-such-source.md")
-        self.assertNotEqual(res_bad_src.returncode, 0)
-
-        # 全 4 パターン（CRLF・末尾空行・単一行・空ファイル）のバイト完全保持と 2 往復冪等性を直接検証する
-        dest.unlink()
-        for original_bytes, expected_after_remove in (
-            (b"# CRLF\r\n\r\nline\r\n", b"# CRLF\r\n\r\nline\r\n\r\n"),
-            (b"# Keep blank\n\n", b"# Keep blank\n\n"),
-            (b"single line\n", b"single line\n\n"),
-            (b"", b""),
-        ):
-            dest.write_bytes(original_bytes)
-            subprocess.run([sys.executable, "-I", "-S", "-B", str(script), str(src), str(dest)], check=True)
-            merged_bytes = dest.read_bytes()
-            if b"\r\n" in original_bytes:
-                self.assertTrue(merged_bytes.startswith(b"# CRLF\r\n\r\nline\r\n\r\n<!-- agent-skills:start -->\r\n"))
-            subprocess.run([sys.executable, "-I", "-S", "-B", str(script), "--remove", str(dest)], check=True)
-            self.assertTrue(dest.is_file(), "空になっても AGENTS.md は削除しない")
-            self.assertEqual(dest.read_bytes(), expected_after_remove)
-            # 2 往復目でも空行が増えず同一バイト列を保つこと
-            subprocess.run([sys.executable, "-I", "-S", "-B", str(script), str(src), str(dest)], check=True)
-            subprocess.run([sys.executable, "-I", "-S", "-B", str(script), "--remove", str(dest)], check=True)
-            self.assertEqual(dest.read_bytes(), expected_after_remove)
+        for product in ("--codex", "--claude", "--antigravity"):
+            with self.subTest(product=product):
+                result = self.run_linker(product)
+                self.assertEqual(result.returncode, 0, result.stderr)
+                self.assertEqual(result.stderr.count("旧ルールの解除"), 3)
+                self.link_is(legacy_codex, legacy_codex_target)
+                self.link_is(legacy_claude, legacy_claude_target)
+                self.link_is(legacy_antigravity, legacy_antigravity_target)
 
     def test_link_skills_auto_configures_reviews_from_logged_in_clis_and_survives_failures(self) -> None:
         for name in ("review_config.py", "omni_review.py", "review_providers.py", "agy_client.py"):

@@ -3,7 +3,6 @@ agents/followup-reviewer.toml
 agents/luna-checker.toml
 agents/luna-explorer.toml
 agents/luna-implementer.toml
-rules/agent-skills.md
 skills/align-architecture/SKILL.md
 skills/align-architecture/agents/openai.yaml
 skills/align-architecture/references/refactoring.md
@@ -11,7 +10,6 @@ skills/check-skills/SKILL.md
 skills/check-skills/agents/openai.yaml
 skills/check-skills/scripts/agy_client.py
 skills/check-skills/scripts/check_skills.py
-skills/check-skills/scripts/configure-rules.py
 skills/check-skills/scripts/dist_catalog.py
 skills/check-skills/scripts/review_config.py
 skills/check-skills/scripts/review_providers.py

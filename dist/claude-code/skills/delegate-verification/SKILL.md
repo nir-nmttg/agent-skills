@@ -1,6 +1,6 @@
 ---
 name: delegate-verification
-description: "テスト全体・複数検査・ビルド・CI の長い出力や失敗の切り分けで原則起動し、Haiku 5.5 に確認を任せて成否・場所・原因の見立てを受け取る。"
+description: "テスト全体・複数の検査・ビルド・長い CI ログの調査を委任し、成否と失敗原因を確認する。"
 argument-hint: "[--cd <リポジトリ>] [実行するコマンドや範囲]"
 allowed-tools: "Bash(git status*), Bash(git diff*), Read, Grep, Glob"
 ---

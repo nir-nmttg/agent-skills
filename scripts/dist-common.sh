@@ -61,13 +61,12 @@ dist_is_tracked() {
 }
 
 # dist_targets <targets.tsv> <callback>
-# callback の引数: id alias skills_env skills_default skills_subdir agents_env agents_default agents_subdir [rules_env rules_default rules_subdir rules_mode]
+# callback の引数: id alias skills_env skills_default skills_subdir agents_env agents_default agents_subdir
 dist_targets() {
-  local file=$1 callback=$2 raw_line id alias se sd ss ae ad ass re rd rs rm extra count=0
+  local file=$1 callback=$2 raw_line id alias se sd ss ae ad ass extra count=0
   local seen_ids=$'\n' seen_aliases=$'\n'
   local env_re='^[A-Z][A-Z0-9_]*_(HOME|CONFIG_DIR)$'
   local path_re='^\.?[a-z][a-z0-9-]*(/\.?[a-z][a-z0-9-]*)*$'
-  local rules_subdir_re='^\.?[A-Za-z0-9][A-Za-z0-9_.-]*(/\.?[A-Za-z0-9][A-Za-z0-9_.-]*)*$'
   while IFS= read -r raw_line || [[ -n $raw_line ]]; do
     [[ -n $raw_line ]] || continue
     if [[ $raw_line == *$'\r'* ]]; then
@@ -78,22 +77,15 @@ dist_targets() {
       echo "エラー: $file に空の列があります。" >&2
       return 1
     fi
-    IFS=$'\t' read -r id alias se sd ss ae ad ass re rd rs rm extra <<< "$raw_line"
+    IFS=$'\t' read -r id alias se sd ss ae ad ass extra <<< "$raw_line"
     [[ -z $extra ]] || { echo "エラー: $file の列数が不正です。" >&2; return 1; }
-    re=${re:--}; rd=${rd:--}; rs=${rs:--}; rm=${rm:--}
     dist_safe_id "$id" && dist_safe_id "$alias" &&
       [[ $se == - || $se =~ $env_re ]] &&
       [[ $ae == - || $ae =~ $env_re ]] &&
-      [[ $re == - || $re =~ $env_re ]] &&
       [[ $sd =~ $path_re ]] &&
       [[ $ss =~ $path_re ]] &&
       [[ $ad =~ $path_re ]] &&
-      [[ $ass =~ $path_re ]] &&
-      { [[ $rm == - ]] || {
-        [[ $rm == link || $rm == marker ]] &&
-        [[ $rd =~ $path_re ]] &&
-        [[ $rs =~ $rules_subdir_re ]]
-      }; } || {
+      [[ $ass =~ $path_re ]] || {
         echo "エラー: $file に不正な target 設定があります。" >&2
         return 1
       }
@@ -104,13 +96,13 @@ dist_targets() {
     seen_ids+="${id}"$'\n'
     seen_aliases+="${alias}"$'\n'
     count=$((count + 1))
-    "$callback" "$id" "$alias" "$se" "$sd" "$ss" "$ae" "$ad" "$ass" "$re" "$rd" "$rs" "$rm" || return 1
+    "$callback" "$id" "$alias" "$se" "$sd" "$ss" "$ae" "$ad" "$ass" || return 1
   done < "$file"
   (( count > 0 )) || { echo "エラー: $file に配布先がありません。" >&2; return 1; }
 }
 
 # dist_find_target <targets.tsv> <alias>
-# 結果は DIST_ID / DIST_ALIAS / DIST_SKILLS_* / DIST_AGENTS_* / DIST_RULES_* に設定する。
+# 結果は DIST_ID / DIST_ALIAS / DIST_SKILLS_* / DIST_AGENTS_* に設定する。
 dist_find_target() {
   dist_lookup_target "$1" "$2" alias
 }
@@ -129,7 +121,6 @@ dist_capture_target() {
   [[ $candidate == "$wanted" ]] || return 0
   DIST_ID=$1 DIST_ALIAS=$2 DIST_SKILLS_ENV=$3 DIST_SKILLS_DEFAULT=$4 DIST_SKILLS_SUBDIR=$5
   DIST_AGENTS_ENV=$6 DIST_AGENTS_DEFAULT=$7 DIST_AGENTS_SUBDIR=$8
-  DIST_RULES_ENV=${9:--} DIST_RULES_DEFAULT=${10:--} DIST_RULES_SUBDIR=${11:--} DIST_RULES_MODE=${12:--}
   DIST_FOUND=true
 }
 
@@ -146,7 +137,7 @@ dist_destination() {
 }
 
 # 製品を丸ごと展開しているかを一度確認する。依存関係と内容の照合は build --check の担当。
-# 標準出力はリンクする入口（製品、skills/agents/rules、名前の3列）。異常時は呼び出し元が破棄する。
+# 標準出力はリンクする入口（製品、skills/agents、名前の3列）。異常時は呼び出し元が破棄する。
 dist_package_ready() {
   local root=$1 id=$2 base="$1/dist/$2" manifest="$1/dist/$2/files.txt"
   local files path name folder found=false
@@ -158,7 +149,7 @@ dist_package_ready() {
   files=$(LC_ALL=C sort "$manifest") || return 1
   local actual
   actual=$(cd -P "$base" && {
-    for folder in skills agents rules; do
+    for folder in skills agents; do
       if [[ -e $folder || -L $folder ]]; then find "$folder" ! -type d -print || exit 1; fi
     done
   } | LC_ALL=C sort) || return 1
@@ -186,10 +177,6 @@ dist_package_ready() {
         name=${path#agents/}
         dist_safe_id "$name" || return 1
         printf '%s\tagents\t%s\n' "$id" "$name" || return 1 ;;
-      rules/*)
-        name=${path#rules/}
-        dist_safe_id "$name" || return 1
-        printf '%s\trules\t%s\n' "$id" "$name" || return 1 ;;
       skills/*/*) ;;
       *) echo "不正な配布パス: $path" >&2; return 1 ;;
     esac
@@ -207,9 +194,6 @@ dist_preflight_script() {
   else
     entry="check.sh"
     required=(check.sh check_skills.py safe_env.py dist_catalog.py agy_client.py review_config.py omni_review.py review_providers.py)
-  fi
-  if (dist_find_target_id "$root/dist/targets.tsv" "$id" 2>/dev/null && [[ ${DIST_RULES_MODE:-} == marker ]]); then
-    required+=(configure-rules.py)
   fi
   if [[ $(cd -P "$root/$unit" 2>/dev/null && pwd) != "$root/$unit" ]]; then
     echo "導入確認に使える実ディレクトリがありません: $unit" >&2; return 1

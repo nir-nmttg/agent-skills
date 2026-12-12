@@ -1,6 +1,6 @@
 ---
 name: delegate-verification
-description: "テスト全体・複数検査・ビルド・CI の長い出力や失敗の切り分けで原則起動し、delegate-checker サブエージェントに検証を任せる。"
+description: "テスト全体・複数の検査・ビルド・長い CI ログの調査を委任し、成否と失敗原因を確認する。"
 ---
 
 # 確認を委任する

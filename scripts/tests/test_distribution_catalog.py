@@ -84,12 +84,13 @@ class DistributionCatalog(DistributionTestCase):
             metadata = tomllib.loads((self.repo / "skills" / name / "definition.md").read_text().split("+++\n", 2)[1])
             manual = metadata["invocation"] == "manual"
             found[target, name] = not manual
-            if target == "claude-code":
+            if target in ("claude-code", "antigravity"):
                 self.assertEqual("disable-model-invocation: true" in skill.read_text().split("---\n", 2)[1], manual)
             if target == "codex":
                 config = (skill.parent / "agents/openai.yaml").read_text()
                 self.assertIn("$" + name, config)
-                self.assertEqual("policy:\n  allow_implicit_invocation: false" in config, manual)
+                implicit = "false" if manual else "true"
+                self.assertIn(f"policy:\n  allow_implicit_invocation: {implicit}", config)
         self.assertEqual(listed, found)
         cfg_settings = tomllib.loads((self.repo / "targets/claude-code/skills/configure-reviews/settings.toml").read_text(encoding="utf-8"))
         self.assertEqual(cfg_settings["agents"], ["opus-reviewer.md"])

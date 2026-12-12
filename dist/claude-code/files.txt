@@ -3,7 +3,6 @@ agents/haiku-checker.md
 agents/haiku-explorer.md
 agents/haiku-implementer.md
 agents/opus-reviewer.md
-rules/agent-skills.md
 skills/align-architecture/SKILL.md
 skills/align-architecture/references/refactoring.md
 skills/check-skills/SKILL.md
