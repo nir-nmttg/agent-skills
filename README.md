@@ -67,44 +67,43 @@ flowchart TD
 
 ## 導入後の開発フロー例
 
-> 商品の詳細から一覧に戻ったとき、「在庫あり」で絞り込んだ 3 ページ目をもう一度見たい。
-
-Root が 6 つのスキルを組み合わせ、設計と実装をそれぞれ 3 モデルで並列レビューする例を示す。\
-実際に使うスキルは作業内容と各スキルの `description` に応じて Root が選び、レビュー担当は設定によって変わる。
+依頼を受けた Root は、調査結果をもとに設計をまとめ、実装と検証を進め、変更内容と確認結果を報告する。\
+下図では 6 つのスキルを組み合わせ、設計案と実装後の差分をそれぞれ 3 モデルで並列レビューする。\
+実際に使うスキルは作業内容に応じて Root が選び、レビュー担当は設定によって変わる。
 
 ```mermaid
 flowchart TD
-    accTitle: 商品一覧の表示を復元する開発フロー例
+    accTitle: 依頼から結果報告までの開発フロー例
     accDescr {
-        探索担当が原因を調べ、Root が絞り込み条件とページ番号を URL に残す案を作る。
-        Opus・Astra・Neon が並列に設計をレビューし、Root が条件変更時の仕様を決める。
-        実装とテストを委任し、Root がブラウザで詳細から戻る操作と条件変更を試す。
+        探索担当が既存の実装と変更の影響範囲を調べ、Root が設計案を作る。
+        Opus・Astra・Neon が並列に設計をレビューし、Root が指摘を検討して実装方針を決める。
+        Root は実装とテストを委任し、ブラウザで画面の動作を確かめる。
         3 モデルが統合差分をレビューし、実装方針を見直す場合は実装と検証に戻る。
         問題がなければ Root が結果を報告する。
     }
 
     subgraph Design["① 調査・設計"]
-        Start(["依頼：元の一覧に戻りたい"])
-        Explore["delegate-exploration<br/>条件が消える原因を調査"]
-        Plan["Root が設計案を作成<br/>条件とページを URL に保存"]
+        Start(["Root が依頼内容を確認"])
+        Explore["delegate-exploration<br/>既存の実装と影響範囲を調査"]
+        Plan["Root が調査結果をもとに<br/>設計案を作成"]
         PlanGate["review-plan<br/>設計を並列レビュー"]
         P1["Opus（Claude）"]
         P2["Astra（GPT）"]
         P3["Neon（Gemini）"]
-        Decide["Root が指摘を反映<br/>条件変更時は先頭ページへ"]
+        Decide["Root が指摘を検討し<br/>実装方針を決定"]
         Start --> Explore --> Plan
         Plan --> PlanGate --> P1 & P2 & P3
         P1 & P2 & P3 --> Decide
     end
 
     subgraph Build["② 実装・検証"]
-        Implement["delegate-implementation<br/>改修とテスト追加を委任"]
+        Implement["delegate-implementation<br/>実装とテスト追加を委任"]
         Test["delegate-verification<br/>統合後のテストを委任"]
         Implement --> Test
     end
 
     subgraph Check["③ 最終確認"]
-        UI["verify-web-ui<br/>戻る操作と条件変更を確認"]
+        UI["verify-web-ui<br/>ブラウザで画面の動作を確認"]
         DiffGate["review-changes<br/>統合差分を並列レビュー"]
         C1["Opus（Claude）"]
         C2["Astra（GPT）"]
@@ -117,11 +116,8 @@ flowchart TD
     Decide --> Implement
     Test --> UI
     Judge -- "実装方針を見直す" --> Implement
-    Judge -- "問題なし" --> Done(["Root が結果を報告<br/>戻ると元の 3 ページ目<br/>条件を変えると 1 ページ目"])
+    Judge -- "問題なし" --> Done(["Root が変更内容と<br/>確認結果を報告"])
 ```
-
-設計レビューで「絞り込みを変えて結果が 1 ページに減ったら？」という指摘が出た。\
-そこで Root は「詳細から戻るときは元のページを復元する」「条件を変えたときは先頭に戻す」の両方を仕様とテストに加えた。
 
 ## 導入と更新
 
