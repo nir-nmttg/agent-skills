@@ -12,28 +12,19 @@ if str(HERE) not in sys.path:
 from safe_env import PRODUCTS, write_json_atomic, xdg_dir
 
 KINDS = {"review-plan": "plan", "review-changes": "changes"}
-PHASE_KINDS = tuple((phase, kind) for kind, phase in KINDS.items())
+PHASES = tuple(KINDS.values())
 _DEFAULT_REVIEWER = {
     "claude-code": "opus",
     "codex": "astra",
     "antigravity": "neon",
 }
-_COMMON_TEAM = ("astra", "opus", "neon")
-DEFAULTS = {
-    product: {phase: reviewer for phase, _ in PHASE_KINDS}
-    for product, reviewer in _DEFAULT_REVIEWER.items()
-}
-TEAMS = {phase: _COMMON_TEAM for phase, _ in PHASE_KINDS}
-_EXPECTED_CONFIG_KEYS = frozenset({"version", *(phase for phase, _ in PHASE_KINDS)})
+_REVIEWERS = ("astra", "opus", "neon")
+_EXPECTED_CONFIG_KEYS = frozenset({"version", *PHASES})
 
 
-def native_reviewer(product: str, phase: str) -> str:
-    return DEFAULTS[product][phase]
-
-
-def candidates(product: str, kind: str) -> list[str]:
-    phase = KINDS[kind]
-    return list(dict.fromkeys((native_reviewer(product, phase), *TEAMS[phase])))
+def candidates(product: str) -> list[str]:
+    """設計・実装共通の候補を、製品の既定担当を先頭にして返す。"""
+    return list(dict.fromkeys((_DEFAULT_REVIEWER[product], *_REVIEWERS)))
 
 
 def config_path(product: str) -> Path:
@@ -44,15 +35,15 @@ def config_path(product: str) -> Path:
 
 def validate(product: str, config: object) -> dict:
     checked = _check_format(config)
-    for _, kind in PHASE_KINDS:
-        _validate_phase(product, kind, checked)
+    for phase in PHASES:
+        _validate_phase(product, phase, checked)
     return checked
 
 
 def read_config(product: str) -> dict:
     path, raw = _load_raw_config(product)
     if raw is None:
-        return {"version": 1, **{phase: [DEFAULTS[product][phase]] for phase, _ in PHASE_KINDS}}
+        return {"version": 1, **{phase: [_DEFAULT_REVIEWER[product]] for phase in PHASES}}
     try:
         return validate(product, raw)
     except ValueError as error:
@@ -63,11 +54,28 @@ def reviewers(product: str, kind: str) -> list[str]:
     phase = KINDS[kind]
     path, raw = _load_raw_config(product)
     if raw is None:
-        return [native_reviewer(product, phase)]
+        return [_DEFAULT_REVIEWER[product]]
     try:
-        return _validate_phase(product, kind, raw)
+        return _validate_phase(product, phase, raw)
     except ValueError as error:
         raise _config_error(path, error) from error
+
+
+def saved_reviewers(product: str) -> dict[str, set[str]]:
+    """判定不能時の維持対象として、保存内容から有効な担当名だけを返す。"""
+    saved = {phase: set() for phase in PHASES}
+    try:
+        _, config = _load_raw_config(product)
+    except (OSError, ValueError):
+        return saved
+    if config is None:
+        return saved
+
+    for phase in PHASES:
+        team = config.get(phase)
+        if isinstance(team, list):
+            saved[phase] = {name for name in team if isinstance(name, str) and name in _REVIEWERS}
+    return saved
 
 
 def save(product: str, plan: list[str], changes: list[str]) -> None:
@@ -101,10 +109,9 @@ def _check_format(config: object) -> dict:
     return config
 
 
-def _validate_phase(product: str, kind: str, config: dict) -> list[str]:
-    phase = KINDS[kind]
+def _validate_phase(product: str, phase: str, config: dict) -> list[str]:
     team = config.get(phase)
-    allowed = candidates(product, kind)
+    allowed = candidates(product)
     if not isinstance(team, list) or not team or not all(isinstance(name, str) for name in team):
         raise ValueError(f"{phase} のレビュー担当が不正です（候補: {', '.join(allowed)}）")
     invalid = [name for name in team if name not in allowed]
@@ -115,12 +122,6 @@ def _validate_phase(product: str, kind: str, config: dict) -> list[str]:
     if len(team) != len(set(team)):
         raise ValueError(f"{phase} のレビュー担当が重複しています")
     return list(team)
-
-
-def load_saved_config(product: str) -> dict | None:
-    """保存済み設定の形式検査のみを行って返す（未作成時は None）。"""
-    _, raw = _load_raw_config(product)
-    return raw
 
 
 def _load_raw_config(product: str) -> tuple[Path, dict | None]:

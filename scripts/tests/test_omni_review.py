@@ -36,18 +36,29 @@ class OmniSetup(unittest.TestCase):
             "CODEX_THREAD_ID": "",
         }
 
-    def cli(self, product, script, *args, ok=True):
-        entry = ROOT / "dist" / product / "skills" / NAME / "scripts" / script
+    def cli(self, product, *args, ok=True):
+        entry = ROOT / "dist" / product / "skills" / NAME / "scripts/omni_review.py"
         command = subprocess.run([sys.executable, "-I", "-S", "-B", entry, *args],
                                  env=self.env, cwd=self.work, text=True, capture_output=True)
         if ok:
             self.assertEqual(command.returncode, 0, command.stderr)
         else:
             self.assertNotEqual(command.returncode, 0)
-        return command.stdout.strip()
+        return command
 
-    def config(self, product, action, *args, **kwargs):
-        return self.cli(product, "omni_review.py", action, "--product", product, *args, **kwargs)
+    def config(self, product, action, *args, ok=True):
+        return self.cli(product, action, "--product", product, *args, ok=ok).stdout.strip()
+
+    def phase_reviewers(self, phase):
+        kind = f"review-{phase}"
+        script_dir = ROOT / "dist/codex/skills" / kind / "scripts"
+        return subprocess.run(
+            [sys.executable, "-I", "-S", "-B", "-c",
+             "import json, sys; sys.path.insert(0, sys.argv[1]); import review_config; "
+             "print(json.dumps(review_config.reviewers('codex', sys.argv[2])))",
+             str(script_dir), kind],
+            env=self.env, cwd=self.work, text=True, capture_output=True,
+        )
 
     def test_persist_change_cancel_and_reset_for_one_product(self):
         for product, team in (
@@ -78,53 +89,18 @@ class OmniSetup(unittest.TestCase):
                 self.config(product, "save", "--plan", default_reviewer, "--changes", retired, ok=False)
         self.assertEqual(json.loads(self.config("claude-code", "show"))["plan"], ["opus"])
         path = self.root / "config/agent-skills/reviews/codex.json"
-        # 旧3区分（architecture キー入り）や旧担当（carbon・fable・sol）を含む設定はエラー（再設定案内）になる
-        claude_cfg_path = self.root / "config/agent-skills/reviews/claude-code.json"
-        claude_cfg_path.parent.mkdir(parents=True, exist_ok=True)
-        for bad_cfg in (
-            {"version": 1, "plan": ["opus"], "architecture": ["opus"], "changes": ["opus"]},
-            {"version": 1, "plan": ["opus", "carbon"], "changes": ["opus", "neon"]},
-            {"version": 1, "plan": ["opus", "fable"], "changes": ["opus"]},
-            {"version": 1, "plan": ["opus"], "changes": ["opus", "sol"]},
-            {"version": 1, "plan": ["opus"], "diff": ["opus", "neon"]},
-        ):
-            claude_cfg_path.write_text(json.dumps(bad_cfg), encoding="utf-8")
-            legacy_err = subprocess.run(
-                [sys.executable, "-I", "-S", "-B", ROOT / "dist/claude-code/skills" / NAME / "scripts/omni_review.py",
-                 "show", "--product", "claude-code"],
-                env=self.env, cwd=self.work, text=True, capture_output=True,
-            )
-            self.assertNotEqual(legacy_err.returncode, 0, bad_cfg)
-            self.assertIn("scripts/link-skills.sh", legacy_err.stderr, bad_cfg)
-        # 重複を含む設定は重複エラーになる
-        for dup_cfg in (
-            {"version": 1, "plan": ["opus"], "changes": ["opus", "opus"]},
-            {"version": 1, "plan": ["opus", "opus"], "changes": ["opus"]},
-        ):
-            claude_cfg_path.write_text(json.dumps(dup_cfg), encoding="utf-8")
-            dup_err = subprocess.run(
-                [sys.executable, "-I", "-S", "-B", ROOT / "dist/claude-code/skills" / NAME / "scripts/omni_review.py",
-                 "show", "--product", "claude-code"],
-                env=self.env, cwd=self.work, text=True, capture_output=True,
-            )
-            self.assertNotEqual(dup_err.returncode, 0, dup_cfg)
-            self.assertIn("重複しています", dup_err.stderr, dup_cfg)
-        self.config("claude-code", "reset")
-        # 廃止担当（carbon）が changes に残った設定は show・review-changes でエラーになりつつ review-plan は止めず、save で復旧できる
-        path.write_text(
-            json.dumps({"version": 1, "plan": ["astra", "neon"], "changes": ["astra", "carbon"]}),
-            encoding="utf-8",
-        )
-        self.config("codex", "show", ok=False)
-        codex_plan_ok = subprocess.run(
-            [sys.executable, "-I", "-S", "-B", "-c",
-             "import json, sys; sys.path.insert(0, sys.argv[1]); import review_config; "
-             "print(json.dumps(review_config.reviewers('codex', 'review-plan')))",
-             str(ROOT / "dist/codex/skills/review-plan/scripts")],
-            env=self.env, cwd=self.work, text=True, capture_output=True,
-        )
-        self.assertEqual(codex_plan_ok.returncode, 0, codex_plan_ok.stderr)
-        self.assertEqual(json.loads(codex_plan_ok.stdout), ["astra", "neon"])
+        # show は両工程を検証し、個別参照は対象工程だけを検証する
+        for invalid_phase, valid_phase in (("plan", "changes"), ("changes", "plan")):
+            with self.subTest(invalid_phase=invalid_phase):
+                config = {"version": 1, invalid_phase: ["astra", "carbon"], valid_phase: ["astra", "neon"]}
+                path.write_text(json.dumps(config), encoding="utf-8")
+                self.config("codex", "show", ok=False)
+                valid = self.phase_reviewers(valid_phase)
+                self.assertEqual(valid.returncode, 0, valid.stderr)
+                self.assertEqual(json.loads(valid.stdout), ["astra", "neon"])
+                invalid = self.phase_reviewers(invalid_phase)
+                self.assertNotEqual(invalid.returncode, 0)
+                self.assertIn(f"{invalid_phase} のレビュー担当が不正", invalid.stderr)
         self.config("codex", "save", "--plan", "astra", "opus", "--changes", "astra", "opus")
         self.assertEqual(json.loads(self.config("codex", "show"))["plan"], ["astra", "opus"])
         self.assertEqual(json.loads(self.config("codex", "show"))["changes"], ["astra", "opus"])
@@ -137,9 +113,29 @@ class OmniSetup(unittest.TestCase):
         # AGENT_SKILLS_PRODUCT による --product 省略
         self.env["AGENT_SKILLS_PRODUCT"] = "codex"
         try:
-            self.assertEqual(json.loads(self.cli("codex", "omni_review.py", "show"))["plan"], ["astra"])
+            self.assertEqual(json.loads(self.cli("codex", "show").stdout)["plan"], ["astra"])
         finally:
             self.env.pop("AGENT_SKILLS_PRODUCT", None)
+
+    def test_show_reports_obsolete_and_duplicate_settings(self):
+        path = self.root / "config/agent-skills/reviews/claude-code.json"
+        path.parent.mkdir(parents=True, exist_ok=True)
+        reset_hint = "scripts/link-skills.sh"
+        for config, expected in (
+            ({"version": 1, "plan": ["opus"], "architecture": ["opus"], "changes": ["opus"]}, reset_hint),
+            ({"version": 1, "plan": ["opus", "carbon"], "changes": ["opus", "neon"]}, reset_hint),
+            ({"version": 1, "plan": ["opus", "fable"], "changes": ["opus"]}, reset_hint),
+            ({"version": 1, "plan": ["opus"], "changes": ["opus", "sol"]}, reset_hint),
+            ({"version": 1, "plan": ["opus"], "diff": ["opus", "neon"]}, reset_hint),
+            ({"version": 1, "plan": ["opus"], "changes": ["opus", "opus"]}, "重複しています"),
+            ({"version": 1, "plan": ["opus", "opus"], "changes": ["opus"]}, "重複しています"),
+        ):
+            with self.subTest(config=config):
+                path.write_text(json.dumps(config), encoding="utf-8")
+                result = self.cli("claude-code", "show", "--product", "claude-code", ok=False)
+                self.assertIn(expected, result.stderr)
+        self.config("claude-code", "reset")
+        self.assertFalse(path.exists())
 
     def test_claude_diff_and_fix_include_selected_sources(self):
         project = self.root / "project"
@@ -643,59 +639,41 @@ class OmniSetup(unittest.TestCase):
             {"version": 1, "plan": ["astra"], "changes": ["astra"]},
         )
 
-        # 5) シグナル終了などの判定不能は、既存 JSON からフェーズ別に有効な担当を維持し stderr に注記する
-        write_executable(
-            claude,
-            f"#!{sys.executable}\nimport os, signal\nos.kill(os.getpid(), signal.SIGTERM)\n",
-        )
-        write_executable(
-            agy,
-            f"#!{sys.executable}\nimport os, signal\nos.kill(os.getpid(), signal.SIGTERM)\n",
-        )
-        write_executable(
-            codex,
-            f"#!{sys.executable}\nimport os, signal\nos.kill(os.getpid(), signal.SIGTERM)\n",
-        )
-        codex_cfg.write_text(
-            json.dumps({"version": 1, "plan": ["astra", "opus"], "changes": ["astra", "opus"]}),
-            encoding="utf-8",
-        )
-        entry = ROOT / "dist/codex/skills/configure-reviews/scripts/omni_review.py"
-        kept_plan = subprocess.run([sys.executable, "-I", "-S", "-B", entry, "auto", "--product", "codex"],
-                                   env=self.env, cwd=self.work, text=True, capture_output=True)
-        self.assertEqual(kept_plan.returncode, 0, kept_plan.stderr)
-        self.assertEqual(
-            json.loads(kept_plan.stdout),
-            {"version": 1, "plan": ["astra", "opus"], "changes": ["astra", "opus"]},
-        )
-        self.assertIn("既存設定を維持", kept_plan.stderr)
-
-        # 5b) Claude Code の changes 側のみ astra を含む設定で外部 codex が判定不能でも changes 側のみ astra を維持する
-        claude_cfg = self.root / "config/agent-skills/reviews/claude-code.json"
-        claude_cfg.write_text(json.dumps({"version": 1, "plan": ["opus"], "changes": ["opus", "astra"]}), encoding="utf-8")
-        kept_claude = subprocess.run(
-            [sys.executable, "-I", "-S", "-B", entry, "auto", "--product", "claude-code"],
-            env=self.env, cwd=self.work, text=True, capture_output=True,
-        )
-        self.assertEqual(kept_claude.returncode, 0, kept_claude.stderr)
-        self.assertEqual(
-            json.loads(kept_claude.stdout),
-            {"version": 1, "plan": ["opus"], "changes": ["opus", "astra"]},
-        )
-        self.assertIn("既存設定を維持", kept_claude.stderr)
-
-        self.config("codex", "reset")
-        excluded = subprocess.run([sys.executable, "-I", "-S", "-B", entry, "auto", "--product", "codex"],
-                                  env=self.env, cwd=self.work, text=True, capture_output=True)
-        self.assertEqual(excluded.returncode, 0, excluded.stderr)
-        self.assertEqual(json.loads(excluded.stdout)["plan"], ["astra"])
-        self.assertEqual(json.loads(excluded.stdout)["changes"], ["astra"])
-        self.assertIn("除外しました", excluded.stderr)
+        # 5) 判定不能な担当は工程ごとに有効な既存設定を維持し、復旧結果を保存する
+        for executable in (claude, agy, codex):
+            write_executable(
+                executable,
+                f"#!{sys.executable}\nimport os, signal\nos.kill(os.getpid(), signal.SIGTERM)\n",
+            )
+        existing = {"version": 1, "plan": ["astra", "opus"], "changes": ["astra", "opus"]}
+        changes_only = {"version": 1, "plan": ["opus"], "changes": ["opus", "astra"]}
+        defaults = {"version": 1, "plan": ["astra"], "changes": ["astra"]}
+        mixed = {"version": 1, "plan": ["astra", "opus", "carbon", 7], "changes": ["astra", "neon", "sol", None]}
+        for product, saved, expected, notice in (
+            ("codex", existing, existing, "既存設定を維持"),
+            ("claude-code", changes_only, changes_only, "既存設定を維持"),
+            ("codex", "{", defaults, "除外しました"),
+            ("codex", {"version": 1, "plan": ["astra", "opus"], "diff": ["astra"]}, defaults, "除外しました"),
+            ("codex", mixed, {"version": 1, "plan": ["astra", "opus"], "changes": ["astra", "neon"]}, "既存設定を維持"),
+            ("codex", None, defaults, "除外しました"),
+        ):
+            with self.subTest(product=product, saved=saved):
+                path = self.root / f"config/agent-skills/reviews/{product}.json"
+                if saved is None:
+                    self.config(product, "reset")
+                else:
+                    path.write_text(saved if isinstance(saved, str) else json.dumps(saved), encoding="utf-8")
+                # 共通スクリプトの配置先と --product が異なる場合も確認する。
+                result = self.cli("codex", "auto", "--product", product)
+                self.assertEqual(json.loads(result.stdout), expected)
+                self.assertEqual(json.loads(path.read_text(encoding="utf-8")), expected)
+                self.assertIn(notice, result.stderr)
 
         # 6) PATH に含まれるワークスペース配下のローカル CLI ラッパーも解決できる
         self.config("claude-code", "reset")
         write_executable(self.work / "codex", f"#!{sys.executable}\nraise SystemExit(0)\n")
         local_env = {**self.env, "PATH": str(self.work) + os.pathsep + str(self.bin)}
+        entry = ROOT / "dist/codex/skills/configure-reviews/scripts/omni_review.py"
         local_res = subprocess.run([sys.executable, "-B", entry, "auto", "--product", "claude-code"],
                                    env=local_env, cwd=self.work, text=True, capture_output=True)
         self.assertEqual(local_res.returncode, 0, local_res.stderr)
