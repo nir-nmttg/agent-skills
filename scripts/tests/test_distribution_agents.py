@@ -69,7 +69,6 @@ class DistributionAgents(DistributionTestCase):
         orig_providers = providers_file.read_text(encoding="utf-8")
         updated_providers = (
             orig_providers
-            .replace('_FABLE_MODEL = "claude-fable-5-2"', '_FABLE_MODEL = "claude-fable-5-3"')
             .replace('_OPUS_MODEL = "claude-opus-5-5"', '_OPUS_MODEL = "claude-opus-5-6"')
             .replace('_ASTRA_MODEL = "gpt-6.3-astra"', '_ASTRA_MODEL = "gpt-6.4-astra"')
             .replace('"T3": EffortTarget(model, "high"),', '"T3": EffortTarget(model, "xhigh"),')
@@ -77,13 +76,10 @@ class DistributionAgents(DistributionTestCase):
         providers_file.write_text(updated_providers, encoding="utf-8")
         review_diff = self.build("--check", check=False)
         self.assertNotEqual(review_diff.returncode, 0)
-        self.assertIn("dist/claude-code/agents/fable-reviewer.md", review_diff.stdout)
         self.assertIn("dist/claude-code/agents/opus-reviewer.md", review_diff.stdout)
         self.assertIn("dist/codex/agents/astra-reviewer.toml", review_diff.stdout)
         self.build("--write")
         self.build("--check")
-        fable_dist = (self.dist / "claude-code/agents/fable-reviewer.md").read_text(encoding="utf-8")
-        self.assertIn("model: claude-fable-5-3\neffort: xhigh\n", fable_dist)
         opus_dist = (self.dist / "claude-code/agents/opus-reviewer.md").read_text(encoding="utf-8")
         self.assertIn("model: claude-opus-5-6\neffort: xhigh\n", opus_dist)
         astra_dist = tomllib.loads((self.dist / "codex/agents/astra-reviewer.toml").read_text(encoding="utf-8"))
@@ -178,9 +174,8 @@ class DistributionAgents(DistributionTestCase):
                 'agent = "haiku-explorer"',
             ),
             # root_mapped の不正 reviewer / 製品不一致 / 不正 default_tier
-            orig_policy.replace('reviewer = "fable"', 'reviewer = "unknown"'),
             orig_policy.replace('reviewer = "opus"', 'reviewer = "unknown"'),
-            orig_policy.replace('reviewer = "opus"', 'reviewer = "carbon"'),
+            orig_policy.replace('reviewer = "opus"', 'reviewer = "neon"'),
             orig_policy.replace('reviewer = "astra"', 'reviewer = "opus"'),
             orig_policy.replace('default_tier = "T3"', 'default_tier = "T4"'),
             orig_policy.replace('default_tier = "T3"', 'default_tier = "T9"'),

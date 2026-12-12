@@ -15,7 +15,7 @@ if str(HERE) not in sys.path:
 from review_config import (
     PHASE_KINDS,
     candidates,
-    load_normalized_config,
+    load_saved_config,
     native_reviewer,
     read_config,
     reset,
@@ -211,7 +211,7 @@ def main() -> None:
 def _existing_phases(product: str) -> dict[str, set[str]]:
     empty = {phase: set() for phase, _ in PHASE_KINDS}
     try:
-        raw = load_normalized_config(product)
+        raw = load_saved_config(product)
     except (OSError, ValueError):
         return empty
     if raw is None:

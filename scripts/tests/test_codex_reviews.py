@@ -404,28 +404,19 @@ class CodexReviewRunnerTests(unittest.TestCase):
         self.assertEqual(migrated["results"][0]["root_family"], "codex")
         self.assertEqual(migrated["results"][0]["effort_tier"], "T3")
 
-    def test_plan_upper_root_model_promotion_and_exclusive_pair_on_codex(self):
-        # 1. Root が上位モデルのときは保存済み plan の opus のみを fable へ自動昇格する
-        self.env["FAKE_REVIEWERS"] = json.dumps({"review-plan": ["astra", "opus", "carbon"]})
-        promoted = self.new_run("review-plan", "codex-upper-all", "--root-model", "gpt-6.3-astra")
-        self.assertEqual(json.loads((promoted / "run.json").read_text(encoding="utf-8"))["reviewers"], ["astra", "fable", "carbon"])
+    def test_plan_keeps_opus_on_upper_root_and_rejects_retired_reviewers(self):
+        # 1. 上位モデル Root でも保存済み plan の opus はそのまま維持される
+        self.env["FAKE_REVIEWERS"] = json.dumps({"review-plan": ["astra", "opus", "neon"]})
+        kept = self.new_run("review-plan", "codex-upper-all", "--root-model", "gpt-6.3-astra")
+        self.assertEqual(json.loads((kept / "run.json").read_text(encoding="utf-8"))["reviewers"], ["astra", "opus", "neon"])
 
-        # 2. 保存済みに含まれない他社は追加されない
-        self.env["FAKE_REVIEWERS"] = json.dumps({"review-plan": ["astra"]})
-        single_promoted = self.new_run("review-plan", "codex-upper-single", "--root-model", "gpt-6.3-astra")
-        self.assertEqual(json.loads((single_promoted / "run.json").read_text(encoding="utf-8"))["reviewers"], ["astra"])
-
-        # 3. 通常モデル Root では opus のまま維持される（astra・carbon は常に上位モデル）
-        self.env["FAKE_REVIEWERS"] = json.dumps({"review-plan": ["astra", "opus", "carbon"]})
-        normal = self.new_run("review-plan", "codex-normal", "--root-model", "gpt-6.2-sol")
-        self.assertEqual(json.loads((normal / "run.json").read_text(encoding="utf-8"))["reviewers"], ["astra", "opus", "carbon"])
-
-        # 4. 同社の通常・上位モデル同時指定は排他エラーになる
-        both = run(PYTHON, "-I", "-S", "-B", self.runner, "new-run", "--product", "codex",
-                   "review-plan", "codex-both", "--team", "astra", "--team", "opus", "--team", "fable",
-                   cwd=self.repo, env=self.env, check=False)
-        self.assertEqual(both.returncode, 2)
-        self.assertIn("opus と fable は同時に指定できません", both.stderr)
+        # 2. 廃止済みの fable / carbon は --team 指定でも拒否される
+        for retired in ("fable", "carbon"):
+            res = run(PYTHON, "-I", "-S", "-B", self.runner, "new-run", "--product", "codex",
+                      "review-plan", f"codex-retired-{retired}", "--team", "astra", "--team", retired,
+                      cwd=self.repo, env=self.env, check=False)
+            self.assertEqual(res.returncode, 2)
+            self.assertIn("許可された候補と一致しません", res.stderr)
 
 
 if __name__ == "__main__":

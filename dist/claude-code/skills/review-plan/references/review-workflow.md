@@ -6,7 +6,7 @@
 
 | 担当 | 起動方法 | 結果の記録 |
 | --- | --- | --- |
-| Fable・Opus | 担当名 `<担当>` に対応する Agent の `subagent_type`（`fable-reviewer`・`opus-reviewer`）を指定し、`prompt.md` の絶対パスを渡す。`model` は省略し、`effort` は親に合わせる（空・`auto` は `high`、`ultra` は `max`）。 | `python3 -I -S -B "${CLAUDE_SKILL_DIR}/scripts/review.py" record <実行フォルダ> <担当> --answer-file - --effort "${CLAUDE_EFFORT}"`（標準入力 `-` または `--answer-file <ファイル>` で保存と `status.json` 記録を 1 コマンド実行。先に `<実行フォルダ>/<担当>/answer.md` へ保存して `--answer-file` 省略も可。失敗時は `--failed --reason "<理由>"`）。 |
+| Opus | Agent の `subagent_type` に `opus-reviewer` を指定し、`prompt.md` の絶対パスを渡す。`model` は省略し、`effort` は親に合わせる（空・`auto` は `high`、`ultra` は `max`）。 | `python3 -I -S -B "${CLAUDE_SKILL_DIR}/scripts/review.py" record <実行フォルダ> opus --answer-file - --effort "${CLAUDE_EFFORT}"`（標準入力 `-` または `--answer-file <ファイル>` で保存と `status.json` 記録を 1 コマンド実行。先に `<実行フォルダ>/opus/answer.md` へ保存して `--answer-file` 省略も可。失敗時は `--failed --reason "<理由>"`）。 |
 | `root`（修正箇所の再レビュー） | Agent の `subagent_type` に `followup-reviewer`（親モデル継承・読み取り専用）を指定し、`prompt.md` の絶対パスを渡す。`model` は省略し、`effort` は親に合わせる（空・`auto` は `high`）。 | `python3 -I -S -B "${CLAUDE_SKILL_DIR}/scripts/review.py" record <実行フォルダ> root --answer-file - --effort "${CLAUDE_EFFORT}" [--model <Rootのモデル名>]`（標準入力 `-` または `--answer-file <ファイル>` で保存と記録を 1 コマンド実行。事前保存して省略も可。失敗時は `--failed --reason "<理由>"`）。 |
 | それ以外の担当 | `python3 -I -S -B "${CLAUDE_SKILL_DIR}/scripts/review.py" run <実行フォルダ> --effort "${CLAUDE_EFFORT}" [--timeout <秒>]`（単独指定時は `--only <担当>`）を実行する。 | `<実行フォルダ>/<担当>/answer.md` と `status.json` に自動保存される。 |
 
