@@ -19,7 +19,7 @@ flowchart TD
         実装・検証では、条件に合う編集とテストを各製品のサブエージェントへ委任する。
         品質ゲートでは、Web UI 変更があれば verify-web-ui を通し、通過後または該当なしの場合に Root が実装レビューの要否と種別を判断する。
         初回または全体見直しでは review-changes で Opus・Astra・Neon が不具合・回帰と設計整合を 1 回で並列レビューし、指摘修正・検証後に修正箇所の再確認が必要な場合は followup-reviewer（Root 同モデル 1 体）でフォローアップレビューを行い、Root が突合・判断する。
-        再レビュー条件に該当しない場合や上限に達した場合は残った指摘を報告して区切り、依頼に応じてコミット・PR を作成し、report-in-japanese で完了報告する。
+        再レビュー条件に該当しない場合や上限に達した場合は残った指摘を報告して区切り、依頼に応じてコミット・PR を作成して完了報告する。
     }
 
     Start(["依頼を受け取る"])
@@ -74,7 +74,7 @@ flowchart TD
     end
 
     Commit["コミット / PR（依頼時）"]
-    Done(["完了報告: report-in-japanese"])
+    Done(["完了報告"])
 
     Start --> Explore
     Plan -- "該当なし" --> Impl
@@ -286,7 +286,6 @@ git sparse-checkout add '/.agent-skills-root' '/.gitignore' '/scripts/' '/dist/t
 | delegate-verification | [Claude Code](dist/claude-code/skills/delegate-verification/SKILL.md)・[Codex](dist/codex/skills/delegate-verification/SKILL.md)・[Antigravity](dist/antigravity/skills/delegate-verification/SKILL.md) | テスト・lint・ビルド・CI 出力の確認を任せる | テストの実行や長い失敗ログの切り分け |
 | verify-web-ui | [Claude Code](dist/claude-code/skills/verify-web-ui/SKILL.md)・[Codex](dist/codex/skills/verify-web-ui/SKILL.md)・[Antigravity](dist/antigravity/skills/verify-web-ui/SKILL.md) | ブラウザで画面の表示や操作を確かめる | Web アプリの表示・遷移・入力が変わるとき |
 | review-changes | [Claude Code](dist/claude-code/skills/review-changes/SKILL.md)・[Codex](dist/codex/skills/review-changes/SKILL.md)・[Antigravity](dist/antigravity/skills/review-changes/SKILL.md) | 設定した担当が差分を独立して読み、不具合・回帰や既存設計との整合を確認する | 動作・説明の意味や構造が変わる変更の完了報告・コミット・PR の前 |
-| report-in-japanese | [Claude Code](dist/claude-code/skills/report-in-japanese/SKILL.md)・[Codex](dist/codex/skills/report-in-japanese/SKILL.md)・[Antigravity](dist/antigravity/skills/report-in-japanese/SKILL.md) | 前提・変更前後・確認結果を自然な日本語で伝える | 報告・進捗・質問・完了説明を書くとき |
 
 ## アクティブスキル
 

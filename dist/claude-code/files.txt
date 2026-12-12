@@ -48,7 +48,6 @@ skills/rename-files/scripts/rename-files.py
 skills/rename-files/scripts/repo-root.sh
 skills/reorder-declarations/SKILL.md
 skills/reorder-declarations/references/refactoring.md
-skills/report-in-japanese/SKILL.md
 skills/restructure-code/SKILL.md
 skills/restructure-code/references/refactoring.md
 skills/review-changes/SKILL.md
