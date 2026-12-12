@@ -129,7 +129,7 @@ warn_legacy_rules() {
   dest=$(dist_destination "$2" "$3" "$4") || return 0
   if [[ -L $dest && $(readlink "$dest") == */dist/"$id"/rules/agent-skills.md ]] ||
      { [[ $id == codex && -f $dest && -r $dest ]] && grep -qF '<!-- agent-skills:' "$dest" 2>/dev/null; }; then
-    echo "注: $dest に旧ルールが残っている可能性があります。README の「旧ルールの解除」を確認してください。" >&2
+    echo "注: $dest に旧版の配布リンクまたは agent-skills マーカーを検出しました。ファイルは変更していません。旧ルールの解除が必要か確認してください。" >&2
   fi
 }
 warn_legacy_rules claude-code CLAUDE_CONFIG_DIR .claude rules/agent-skills.md
