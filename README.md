@@ -65,69 +65,98 @@ flowchart TD
 
 </details>
 
-## 導入と更新
+## 導入後の開発フロー例
 
-### 導入する
+> 商品の詳細から一覧に戻ったとき、「在庫あり」で絞り込んだ 3 ページ目をもう一度見たい。
 
-メイン checkout（`git worktree` ではない作業ツリー）のルートで、利用する 1 製品を指定して実行する。\
-導入・更新時にグローバルやプロジェクトの指示ファイルは変更しない。\
-旧版を使っていた場合は、更新前に [旧ルールの解除](#旧ルールの解除) を確認する。
+Root が 6 つのスキルを組み合わせ、設計と実装をそれぞれ 3 モデルで並列レビューする例を示す。\
+実際に使うスキルは作業内容と各スキルの `description` に応じて Root が選び、レビュー担当は設定によって変わる。
 
-| 導入先 | コマンド |
-| --- | --- |
-| Claude Code | `scripts/link-skills.sh --claude` |
-| Codex | `scripts/link-skills.sh --codex` |
-| Antigravity | `scripts/link-skills.sh --antigravity` |
+```mermaid
+flowchart TD
+    accTitle: 商品一覧の表示を復元する開発フロー例
+    accDescr {
+        探索担当が原因を調べ、Root が絞り込み条件とページ番号を URL に残す案を作る。
+        Opus・Astra・Neon が並列に設計をレビューし、Root が条件変更時の仕様を決める。
+        実装とテストを委任し、Root がブラウザで詳細から戻る操作と条件変更を試す。
+        3 モデルが統合差分をレビューし、実装方針を見直す場合は実装と検証に戻る。
+        問題がなければ Root が結果を報告する。
+    }
 
-- 排他 1 環境リンク方式のため、別の製品を指定すると他製品の自管理リンク・不要な自管理 CLI は自動解除される。
-- Antigravity・Codex では専用 CLI を `~/.local/bin/agent-skills` へ配置する。\
-  `PATH` に `~/.local/bin` がない場合は、非対話シェルからも使えるよう `~/.zshenv` 等へ `export PATH="$HOME/.local/bin:$PATH"` を追加する。
-- 導入完了時にログイン済みの外部 CLI を自動検出して並列レビュー構成を保存する。\
-  導入直後は下の `check-skills` で導入状態と前提を確認する。
+    subgraph Design["① 調査・設計"]
+        Start(["依頼：元の一覧に戻りたい"])
+        Explore["delegate-exploration<br/>条件が消える原因を調査"]
+        Plan["Root が設計案を作成<br/>条件とページを URL に保存"]
+        PlanGate["review-plan<br/>設計を並列レビュー"]
+        P1["Opus（Claude）"]
+        P2["Astra（GPT）"]
+        P3["Neon（Gemini）"]
+        Decide["Root が指摘を反映<br/>条件変更時は先頭ページへ"]
+        Start --> Explore --> Plan
+        Plan --> PlanGate --> P1 & P2 & P3
+        P1 & P2 & P3 --> Decide
+    end
 
-### 旧ルールの解除
+    subgraph Build["② 実装・検証"]
+        Implement["delegate-implementation<br/>改修とテスト追加を委任"]
+        Test["delegate-verification<br/>統合後のテストを委任"]
+        Implement --> Test
+    end
 
-旧版の発動ルールを使っていた場合は、次の場所を確認する。\
-通常の更新では旧リンクが切れることがあり、Codex の既存ファイルに書き込まれた指示は引き続き有効になる。\
-`--rules` は廃止した。
+    subgraph Check["③ 最終確認"]
+        UI["verify-web-ui<br/>戻る操作と条件変更を確認"]
+        DiffGate["review-changes<br/>統合差分を並列レビュー"]
+        C1["Opus（Claude）"]
+        C2["Astra（GPT）"]
+        C3["Neon（Gemini）"]
+        Judge{"Root が指摘を判断"}
+        UI --> DiffGate --> C1 & C2 & C3
+        C1 & C2 & C3 --> Judge
+    end
 
-| 製品 | 旧配置 | 旧リンクの参照先（導入元の checkout からの相対パス） |
-| --- | --- | --- |
-| Claude Code | `${CLAUDE_CONFIG_DIR:-$HOME/.claude}/rules/agent-skills.md` | `dist/claude-code/rules/agent-skills.md` |
-| Codex | `${CODEX_HOME:-$HOME/.codex}/AGENTS.md` | `dist/codex/rules/agent-skills.md` |
-| Antigravity | `~/.gemini/config/rules/agent-skills.md` | `dist/antigravity/rules/agent-skills.md` |
-
-1. 対象ごとに新しい退避先を用意し、リンクは `readlink` で参照先を記録し、通常ファイルは `cp -p` でコピーする。\
-   解除済みの場所はそのままにする。
-2. リンク切れも含め、表に示した導入元の配布ファイルを直接指すと確認できたリンクだけを外し、配布ファイル自体は変更しない。\
-   Codex の `AGENTS.md` が個人の dotfiles へのリンクなら、リンクは残す。\
-   自分が管理する通常ファイルだと確認できた場合だけ、管理元で実体を退避し、次の手順を適用する。
-3. Codex の通常ファイルでは、コードブロック外の単独行に `<!-- agent-skills:start -->` と `<!-- agent-skills:end -->` がこの順で 1 組あるか確認する。\
-   最後に同期した版が不明なら `git log --diff-filter=AM --oneline -- dist/codex/rules/agent-skills.md` で履歴を探し、`git show <コミット>:dist/codex/rules/agent-skills.md` で内容を確認する。\
-   前後の空行と改行コード（LF・CRLF）の違いを除いて旧配布物と一致する場合だけ、両端を含む区間を取り除き、ほかの本文・改行・権限を保つ。\
-   空になってもファイルは残し、マーカーの破損、個人の追記、由来が不明な場合は変更しない。
-4. 退避した内容と差分を照合し、旧ルールが残っていないことを確かめて新しいセッションを開く。\
-   旧リンクやマーカーを残すと、更新・再リンク時に引き続き解除案内が表示される。\
-   復旧する場合は退避したファイルを戻すか、旧版に戻した上で記録した参照先にリンクを張り直す。
-
-### 確認・更新する
-
-| やりたいこと | Claude Code | Codex | Antigravity |
-| --- | --- | --- | --- |
-| 導入状態と前提を確認する | `/check-skills` | `$check-skills` | `/check-skills` |
-| 導入済みのスキルを更新する | `/update-skills` | `$update-skills` | `/update-skills` |
-
-ターミナルから最新版取り込み・再リンク・導入確認をまとめて行う場合は、既定ブランチのメイン checkout で次を実行する。
-
-```bash
-bash scripts/update-skills.sh --claude   # または --codex / --antigravity
+    Decide --> Implement
+    Test --> UI
+    Judge -- "実装方針を見直す" --> Implement
+    Judge -- "問題なし" --> Done(["Root が結果を報告<br/>戻ると元の 3 ページ目<br/>条件を変えると 1 ページ目"])
 ```
 
-- 進行中の作業（委任・レビュー・一括整備）を終えてから更新する。\
-  更新・再リンク時にレビュー担当はログイン済み CLI に合わせて再設定される。
-- 再リンク後に反映されない場合は、新しいセッションを開始するかアプリを再起動する（Antigravity CLI のスキル一覧は `/skills reload` でも更新可）。
+設計レビューで「絞り込みを変えて結果が 1 ページに減ったら？」という指摘が出た。\
+そこで Root は「詳細から戻るときは元のページを復元する」「条件を変えたときは先頭に戻す」の両方を仕様とテストに加えた。
 
-### 詳細・環境別の設定
+## 導入と更新
+
+**使う製品を 1 つ選ぶ。**\
+別の製品に切り替えると、以前の製品用に作成したリンクと不要な専用 CLI は自動で解除される。
+
+| 製品 | 導入（ターミナル） | 導入後の確認 | 更新 |
+| --- | --- | --- | --- |
+| Claude Code | `scripts/link-skills.sh --claude` | `/check-skills` | `/update-skills` |
+| Codex | `scripts/link-skills.sh --codex` | `$check-skills` | `$update-skills` |
+| Antigravity | `scripts/link-skills.sh --antigravity` | `/check-skills` | `/update-skills` |
+
+- **初回**は、リポジトリのルートで導入コマンドを実行し、新しいチャットで `check-skills` を呼び出す。
+- **更新時**は、進行中の委任・レビュー・一括整備を終えてから、チャットで `update-skills` を呼び出す。\
+  最新版の取り込み、再リンク、導入確認までをまとめて行う。
+
+導入・更新時には、ログイン済みの外部 CLI に応じてレビュー担当を自動設定する。\
+グローバルやプロジェクトの指示ファイルは変更しない。
+
+<details>
+<summary>ターミナルでの更新とトラブル対処</summary>
+
+既定ブランチのメイン checkout で、導入時と同じ製品を指定する。
+
+```bash
+bash scripts/update-skills.sh --codex  # Claude Code は --claude、Antigravity は --antigravity
+```
+
+| 症状 | 対処 |
+| --- | --- |
+| スキルが表示されない | 新しいセッションを開くか、アプリを再起動する。Antigravity CLI では `/skills reload` も使える |
+| Codex・Antigravity で `agent-skills` が見つからない | 導入時の警告に表示されたディレクトリを `PATH` に追加する。既定の配置で zsh を使う場合は `~/.zshenv` に `export PATH="$HOME/.local/bin:$PATH"` を追加する |
+| Antigravity が別のスキルを読む | ホーム全体をワークスペースに含めると `~/.agents/skills/` が優先されるため、対象プロジェクトだけを開く |
+
+</details>
 
 <details>
 <summary>使う機能ごとの前提を確認する</summary>
@@ -159,71 +188,35 @@ bash scripts/update-skills.sh --claude   # または --codex / --antigravity
 <details>
 <summary>リンク先・環境変数・導入オプション</summary>
 
-既定のリンク先は次のとおり。
+#### リンク先と同名ファイルの扱い
 
-| 環境 | スキル | サブエージェント | 専用 CLI |
-| --- | --- | --- | --- |
-| Claude Code | `~/.claude/skills/` | `~/.claude/agents/` | 不使用（`allowed-tools` を維持） |
-| Codex | `~/.agents/skills/` | `~/.codex/agents/` | `~/.local/bin/agent-skills` → `<リポジトリ>/scripts/agent-skills` |
-| Antigravity | `~/.gemini/config/skills/` | `~/.gemini/config/agents/` | `~/.local/bin/agent-skills` → `<リポジトリ>/scripts/agent-skills` |
-
-- **環境変数**：`CLAUDE_CONFIG_DIR`（Claude Code 配置先）、`CODEX_HOME`（Codex のエージェント配置先）、`AGENT_SKILLS_BIN_DIR`（専用 CLI 入口）、`XDG_CONFIG_HOME`（専用 CLI・レビュー設定の配置先）、`XDG_CACHE_HOME`（`agy` モデル一覧キャッシュ配置先）、`XDG_DATA_HOME`（旧ランタイム配置先）、`XDG_STATE_HOME`（`--backup-replace` の退避先）。
-- **導入オプション**：非既定ブランチ・未コミット変更・worktree からの実行は警告付きで続行する。\
-  既存の管理外ファイルやリンクを退避して置き換える場合は `--backup-replace` を付ける。
-- **保護動作**：既存の同名ファイルや管理外のリンクは上書きせず `skip` する（ただし `~/.local/bin/agent-skills` に管理外のファイルや別リンクがある場合は `--backup-replace` なしでは導入全体を停止する）。\
-  自動検出時に判定不能だったレビュー担当は既存の有効設定があれば維持する。\
-  ホームディレクトリ（`~`）を Antigravity のワークスペースに含めると `~/.agents/skills/` 配下が優先読み込みされるため注意する。
-
-</details>
-
-<details>
-<summary>専用 CLI の常時許可（Antigravity・Codex）とロールバック手順</summary>
-
-Antigravity・Codex ではホスト実行スクリプトを専用 CLI `agent-skills <サブコマンド>` で呼ぶ。\
-サブコマンド単位のプレフィックス許可（Antigravity は `command(agent-skills <サブコマンド>)`、Codex は `prefix_rule(pattern=["agent-skills", "<サブコマンド>"], decision="allow")`）を設定すると承認待ちを減らせる。
-
-| サブコマンド | 主な副作用・外部起動 | 常時許可の目安 |
+| 製品 | スキル | サブエージェント |
 | --- | --- | --- |
-| `agent-skills review` | `artifacts/review-*/` 記録、`run` / `exec` 時に外部 CLI（`agy`・`codex`・`claude`）を起動（`exec --prepare-only` で事前確認可） | 推奨 |
-| `agent-skills configure-reviews` | レビュー設定 JSON の読取・保存・復帰、外部 CLI のログイン・疎通確認 | 推奨 |
-| `agent-skills worktree` | `artifacts/delegate-implementation/` 配下の worktree 操作（Codex 専用） | 推奨 |
-| `agent-skills check-skills` | 読み取り専用の導入・リンク・CLI 診断 | 推奨 |
-| `agent-skills list-github-todos` | `gh api graphql` の読み取り | 任意 |
-| `agent-skills git-pr-state` | `git`・`gh pr view` の読み取り | 任意 |
-| `agent-skills update-skills` | メイン checkout の `git fetch` / `merge --ff-only` と再同期 | **常時許可しない（個別承認）** |
-| `agent-skills rename-run` | `artifacts/rename-files/` 配下に実行フォルダを作成 | 個別承認推奨 |
+| Claude Code | `~/.claude/skills/` | `~/.claude/agents/` |
+| Codex | `~/.agents/skills/` | `~/.codex/agents/` |
+| Antigravity | `~/.gemini/config/skills/` | `~/.gemini/config/agents/` |
 
-旧バージョンへ戻す場合は、checkout を戻したあとに自管理の専用 CLI リンクと設定を確認して解除し、戻した版の `scripts/link-skills.sh --<製品>`で再導入して `agent-skills version` と `check-skills` で起動・同期状態を確認する。\
-管理外の同名実ファイルや別 checkout のリンクを誤って消さないよう、リンク先が対象 checkout の `scripts/agent-skills` または旧ランタイム `runtime/current/bin/agent-skills` であることを確認して解除した場合のみ `cli.json` を削除する。\
-`--backup-replace` で既存ファイルを退避していた場合は `${XDG_STATE_HOME:-$HOME/.local/state}/agent-skills/backup/` から必要に応じて復元し、レビュー担当の構成変更を含む場合は旧版の `configure-reviews` で再設定する。
+Codex・Antigravity では `~/.local/bin/agent-skills` からこのリポジトリの `scripts/agent-skills` にリンクする。\
+リンク先を保つため、導入には追加の worktree を避け、メイン checkout を使う。
 
-```bash
-# 1. リンク先が対象 checkout（または旧ランタイム）を指すときだけ解除し、cli.json と旧 current を削除する
-checkout_root=$(pwd -P)
-bin_dir="${AGENT_SKILLS_BIN_DIR:-$HOME/.local/bin}"
-case "${XDG_CONFIG_HOME:-}" in /*) cfg_dir="$XDG_CONFIG_HOME" ;; *) cfg_dir="$HOME/.config" ;; esac
-data_dir="${XDG_DATA_HOME:-$HOME/.local/share}"
-cli="${bin_dir%/}/agent-skills"
-rt="${data_dir%/}/agent-skills/runtime"
-if [ -L "$cli" ]; then
-  target=$(readlink "$cli")
-  if [ "$target" = "$checkout_root/scripts/agent-skills" ] || [ "$target" = "$rt/current/bin/agent-skills" ]; then
-    rm "$cli"
-    rm -f "${cfg_dir%/}/agent-skills/cli.json"
-    [ "$target" = "$rt/current/bin/agent-skills" ] && [ -d "$rt" ] && [ ! -L "$rt" ] && [ -L "$rt/current" ] && rm "$rt/current"
-  else
-    echo "skip: 対象外のリンクを保持します（以降の手順は確認後に実行してください）: $cli -> $target"
-  fi
-fi
+- 既存の同名ファイルや管理外のリンクは保持する。\
+  専用 CLI の入口で競合した場合は導入を停止し、それ以外は該当項目をスキップする。\
+  退避して置き換える場合だけ、導入コマンドに `--backup-replace` を付ける。
+- 非既定ブランチ・未コミット変更・追加の worktree からの導入は警告付きで続行する。
+- レビュー担当を自動判定できない場合は、既存の有効な設定を維持する。
 
-# 2. 戻した版のリンカーで対象製品を再導入し、check-skills で状態を確認する
-scripts/link-skills.sh --antigravity   # Codex は --codex / Claude は --claude
-```
+#### 環境変数
 
-</details>
+| 環境変数 | 変更する場所 |
+| --- | --- |
+| `CLAUDE_CONFIG_DIR` | Claude Code のスキル・サブエージェント |
+| `CODEX_HOME` | Codex のサブエージェント |
+| `AGENT_SKILLS_BIN_DIR` | 専用 CLI の入口 |
+| `XDG_CONFIG_HOME` | 専用 CLI とレビューの設定 |
+| `XDG_CACHE_HOME` | `agy` のモデル一覧キャッシュ |
+| `XDG_STATE_HOME` | `--backup-replace` の退避先 |
 
-<details>
-<summary>一部だけチェックアウトしている場合（sparse checkout）</summary>
+#### 一部だけチェックアウトしている場合（sparse checkout）
 
 導入前に利用する 1 製品の配布物を展開する。
 
@@ -238,6 +231,41 @@ non-cone 形式ではルートの管理ファイルも指定する（Codex の�
 ```bash
 git sparse-checkout add '/.agent-skills-root' '/.gitignore' '/scripts/' '/dist/targets.tsv' '/dist/cli-targets.txt' '/dist/codex/'
 ```
+
+</details>
+
+<details>
+<summary>専用 CLI の実行許可と復旧（Codex・Antigravity）</summary>
+
+#### 実行許可を設定する
+
+サブコマンドごとに許可を設定すると、承認待ちを減らせる。
+
+| 製品 | 許可するコマンドの指定方法 |
+| --- | --- |
+| Codex | `prefix_rule(pattern=["agent-skills", "<サブコマンド>"], decision="allow")` |
+| Antigravity | `command(agent-skills <サブコマンド>)` |
+
+| サブコマンド | 主な副作用・外部起動 | 常時許可の目安 |
+| --- | --- | --- |
+| `agent-skills review` | `artifacts/review-*/` 記録、`run` / `exec` 時に外部 CLI（`agy`・`codex`・`claude`）を起動（`exec --prepare-only` で事前確認可） | 推奨 |
+| `agent-skills configure-reviews` | レビュー設定 JSON の読取・保存・復帰、外部 CLI のログイン・疎通確認 | 推奨 |
+| `agent-skills worktree` | `artifacts/delegate-implementation/` 配下の worktree 操作（Codex 専用） | 推奨 |
+| `agent-skills check-skills` | 読み取り専用の導入・リンク・CLI 診断 | 推奨 |
+| `agent-skills list-github-todos` | `gh api graphql` の読み取り | 任意 |
+| `agent-skills git-pr-state` | `git`・`gh pr view` の読み取り | 任意 |
+| `agent-skills update-skills` | メイン checkout の `git fetch` / `merge --ff-only` と再同期 | **常時許可しない（個別承認）** |
+| `agent-skills rename-run` | `artifacts/rename-files/` 配下に実行フォルダを作成 | 個別承認推奨 |
+
+#### 旧バージョンに戻す
+
+1. checkout を戻し、専用 CLI のリンク先を `readlink "${AGENT_SKILLS_BIN_DIR:-$HOME/.local/bin}/agent-skills"` で確認する。
+2. 対象 checkout の `scripts/agent-skills` または旧ランタイムの `${XDG_DATA_HOME:-$HOME/.local/share}/agent-skills/runtime/current/bin/agent-skills` を指す場合だけ、入口のリンクを外す。\
+   解除した場合だけ `~/.config/agent-skills/cli.json`（`XDG_CONFIG_HOME` が絶対パスならその配下の `agent-skills/cli.json`）を削除する。\
+   旧ランタイムを使っていた場合は `runtime` が実ディレクトリで `current` がリンクのときだけ、そのリンクを外す。\
+   管理外のファイルや別の checkout を指すリンクは変更せず、ここで止める。
+3. 戻した版の導入コマンドを実行し、`agent-skills version` と `check-skills` で確認する。\
+   必要に応じて `${XDG_STATE_HOME:-$HOME/.local/state}/agent-skills/backup/` から退避したファイルを復元し、`configure-reviews` でレビュー担当を再設定する。
 
 </details>
 
