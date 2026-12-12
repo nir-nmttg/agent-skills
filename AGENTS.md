@@ -13,6 +13,7 @@ Claude Code・Codex・Antigravity 向けの汎用スキルを管理する。特�
 | サブエージェントのモデル・推論レベル | `targets/agent-policies.toml` | `dist/<製品>/agents/`・`dist/<製品>/skills/*/SKILL.md` へ注入 |
 | パッシブスキル発動ルール | `rules/passive-skills.md` | `dist/<製品>/rules/agent-skills.md` |
 
+- `rules/passive-skills.md` には frontmatter を書かず、Antigravity 向けの `dist/antigravity/rules/agent-skills.md` には `build-skills.py` が `trigger: always_on` frontmatter を自動付与する。
 - `definition.md` の先頭を `+++` で囲み、TOML で `name`、`description`、`invocation`（`auto` / `manual`）を書く。共通原稿にはそのスキルに共通の判断を一度だけ書く。製品別の実行章を使う場合だけ `{{execution}}` を末尾の独立した行に一つ置く。
 - `targets/<製品>/skills/<名前>/execution.md` の先頭見出しは `targets/<製品>/target.toml` の `display_name` に合わせた `## <display_name> での実行` に統一する。Codex・Antigravity のホスト実行コマンドは専用 CLI `agent-skills <サブコマンド>` に統一し（`check-skills`・`update-skills` の `PATH` 未解決時フォールバックと非ホストの `scripts/rename-files.py` を除く）、スキル相対スクリプト参照は `scripts/<ファイル名>` に統一して `<このスキル>`・`<review.py>`・`$SKILL_DIR`・`./scripts/` などの修飾付き表記を使わない。リファレンス参照は全環境で Markdown リンク `[ラベル](references/<ファイル名>.md)` に統一し、バッククォート参照を使わない。委任エージェントのモデル・推論レベル識別子は直書きせず、`{{agent_model:<agent>}}` / `{{agent_effort:<agent>}}` で参照する。
 - ホスト（サンドボックス外）実行が必要なコマンドは `host_commands = ["scripts/..."]` で宣言する（共通は `definition.md`、製品固有のみ `settings.toml`、重複禁止）。`targets/<製品>/target.toml` に `host_execution_note`（`{commands}` を含む 1 行）が定義されている製品だけ、生成時に実行章の末尾へ自動追記する。`cli_host_commands = true` を設定した製品（Antigravity・Codex）では、`scripts/cli_manifest.py` の定義を通じて `agent-skills <サブコマンド>` 表記へ自動変換し、対象製品一覧を `dist/cli-targets.txt` へ生成する。

@@ -169,18 +169,37 @@ class Distribution(DistributionTestCase):
         self.assertIn("{{execution}}", no_exec_res.stderr)
         no_exec_def.write_text(orig_no_exec)
 
-        # 7. rules/passive-skills.md の自動検証（存在しないスキル・単一語スキル・auto 漏れを拒否）
-        for target in ("claude-code", "codex", "antigravity"):
-            self.assertTrue((self.dist / target / "rules/agent-skills.md").is_file())
+        # 7. rules/passive-skills.md の自動検証（配布内容・frontmatter 二重付与防止・存在しないスキル・単一語スキル・auto 漏れを拒否）
         rules_file = self.repo / "rules/passive-skills.md"
-        orig_rules = rules_file.read_text()
+        orig_rules = rules_file.read_text(encoding="utf-8")
+        orig_rules_bytes = rules_file.read_bytes()
+        ag_rules = (self.dist / "antigravity/rules/agent-skills.md").read_text(encoding="utf-8")
+        self.assertEqual(ag_rules, "---\ntrigger: always_on\n---\n\n" + orig_rules)
+        for target in ("claude-code", "codex"):
+            dist_rules_bytes = (self.dist / target / "rules/agent-skills.md").read_bytes()
+            self.assertEqual(dist_rules_bytes, orig_rules_bytes)
+            self.assertNotIn(b"trigger: always_on", dist_rules_bytes)
+        for header in (
+            "---\ntrigger: always_on\n---\n\n",
+            "---  \ntrigger: always_on\n---\n\n",
+            '+++\ntrigger = "always_on"\n+++\n\n',
+        ):
+            rules_file.write_text(header + orig_rules, encoding="utf-8")
+            bad_fm = self._assert_build_fails_leaving_dist_untouched("--write")
+            self.assertIn("frontmatter", bad_fm.stderr)
+            for target in ("antigravity", "claude-code", "codex"):
+                bad_target = self.build("--check", "--target", target, check=False)
+                self.assertNotEqual(bad_target.returncode, 0, f"{target}: {header!r}")
+                self.assertIn("frontmatter", bad_target.stderr)
         rules_file.write_text(orig_rules + "\n- `list-github-todos`\n")
         self.assertNotEqual(self.build("--check", check=False).returncode, 0)
         rules_file.write_text(orig_rules + "\n- `demo`\n")
         self.assertNotEqual(self.build("--check", check=False).returncode, 0)
-        rules_file.write_text(orig_rules.replace("`review-plan`", "設計レビュー"))
-        self.assertNotEqual(self.build("--check", check=False).returncode, 0)
-        rules_file.write_text(orig_rules)
+        rules_file.write_text(orig_rules.replace("`review-plan`", "設計レビュー", 1))
+        missing_plan = self.build("--check", "--strict", check=False)
+        self.assertNotEqual(missing_plan.returncode, 0)
+        self.assertIn("review-plan", missing_plan.stderr)
+        rules_file.write_text(orig_rules, encoding="utf-8")
 
     def test_cli_manifest_and_runtime_import_validation(self):
         manifest_file = self.repo / "scripts/cli_manifest.py"

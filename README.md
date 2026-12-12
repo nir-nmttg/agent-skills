@@ -156,6 +156,7 @@ bash scripts/update-skills.sh --claude   # または --codex / --antigravity
 
 - 進行中の作業（委任・レビュー・一括整備）を終えてから更新する。\
   更新・再リンク時にレビュー担当はログイン済み CLI に合わせて再設定される。
+- Codex で既存の `~/.codex/AGENTS.md` へマーカー同期している場合は、`update-skills` 実行後に `scripts/link-skills.sh --codex --rules` を再実行してルール更新を反映する（`scripts/update-skills.sh` 自体は `--rules` に非対応）。
 - 再リンク後に反映されない場合は、新しいセッションを開始するかアプリを再起動する（Antigravity CLI のスキル一覧は `/skills reload` でも更新可）。
 
 ### 詳細・環境別の設定
@@ -280,10 +281,10 @@ git sparse-checkout add '/.agent-skills-root' '/.gitignore' '/scripts/' '/dist/t
 
 | スキル | エージェント | できること | 使う場面 |
 | --- | --- | --- | --- |
-| delegate-exploration | [Claude Code](dist/claude-code/skills/delegate-exploration/SKILL.md)・[Codex](dist/codex/skills/delegate-exploration/SKILL.md)・[Antigravity](dist/antigravity/skills/delegate-exploration/SKILL.md) | 定義・呼び出し元・既存パターンの広い探索を任せる | 検索範囲や調査対象が広いとき |
+| delegate-exploration | [Claude Code](dist/claude-code/skills/delegate-exploration/SKILL.md)・[Codex](dist/codex/skills/delegate-exploration/SKILL.md)・[Antigravity](dist/antigravity/skills/delegate-exploration/SKILL.md) | 定義・呼び出し元・既存パターンの広い探索を任せる | 複数ファイル・広範囲の調査（原則委任） |
 | review-plan | [Claude Code](dist/claude-code/skills/review-plan/SKILL.md)・[Codex](dist/codex/skills/review-plan/SKILL.md)・[Antigravity](dist/antigravity/skills/review-plan/SKILL.md) | 設定した担当が設計案を独立して読み、要件・前提・確認方法に抜けや誤りがないか確認する | 選択肢や前提判断を含む計画の提示前・実装前 |
-| delegate-implementation | [Claude Code](dist/claude-code/skills/delegate-implementation/SKILL.md)・[Codex](dist/codex/skills/delegate-implementation/SKILL.md)・[Antigravity](dist/antigravity/skills/delegate-implementation/SKILL.md) | コードや文書の編集をサブエージェントに任せる | 変更範囲と確認方法が決まった編集 |
-| delegate-verification | [Claude Code](dist/claude-code/skills/delegate-verification/SKILL.md)・[Codex](dist/codex/skills/delegate-verification/SKILL.md)・[Antigravity](dist/antigravity/skills/delegate-verification/SKILL.md) | テスト・lint・ビルド・CI 出力の確認を任せる | テストの実行や長い失敗ログの切り分け |
+| delegate-implementation | [Claude Code](dist/claude-code/skills/delegate-implementation/SKILL.md)・[Codex](dist/codex/skills/delegate-implementation/SKILL.md)・[Antigravity](dist/antigravity/skills/delegate-implementation/SKILL.md) | コードや文書の編集をサブエージェントに任せる | 計画確定後や複数ファイル・並行可能な編集（原則委任） |
+| delegate-verification | [Claude Code](dist/claude-code/skills/delegate-verification/SKILL.md)・[Codex](dist/codex/skills/delegate-verification/SKILL.md)・[Antigravity](dist/antigravity/skills/delegate-verification/SKILL.md) | テスト・lint・ビルド・CI 出力の確認を任せる | テスト全体・複数検査・長い失敗ログの確認（原則委任） |
 | verify-web-ui | [Claude Code](dist/claude-code/skills/verify-web-ui/SKILL.md)・[Codex](dist/codex/skills/verify-web-ui/SKILL.md)・[Antigravity](dist/antigravity/skills/verify-web-ui/SKILL.md) | ブラウザで画面の表示や操作を確かめる | Web アプリの表示・遷移・入力が変わるとき |
 | review-changes | [Claude Code](dist/claude-code/skills/review-changes/SKILL.md)・[Codex](dist/codex/skills/review-changes/SKILL.md)・[Antigravity](dist/antigravity/skills/review-changes/SKILL.md) | 設定した担当が差分を独立して読み、不具合・回帰や既存設計との整合を確認する | 動作・説明の意味や構造が変わる変更の完了報告・コミット・PR の前 |
 

@@ -1,2 +1,2 @@
-description = "要件・変更範囲・確認方法が決まった実装や文書編集を、delegate-implementer サブエージェントに任せる。独立した変更は worktree ごとに並行して進める。"
+description = "計画確定後や複数ファイル・並行可能な実装・文書編集で原則起動し、要件と確認方法が決まった変更を delegate-implementer サブエージェントへ委任する。"
 agents = ["delegate-implementer.md"]
