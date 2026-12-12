@@ -1,4 +1,4 @@
-description = "テスト・型チェック・lint・ビルドや CI の長い出力を GPT-6 Luna（max）に確認させ、成否、失敗箇所、原因の見立てを受け取る。検証や失敗の切り分けに使う。"
+description = "テスト全体・複数検査・ビルド・CI の長い出力や失敗の切り分けで原則起動し、GPT-6 Luna（max）に確認させて成否・失敗箇所・原因の見立てを受け取る。"
 short_description = "[--cd <dir>] [確認内容] Luna にテストや CI ログ確認を任せる"
 default_prompt = "$delegate-verification を使って、関連するテストを実行し失敗があれば切り分けてください。"
 agents = ["luna-checker.toml"]

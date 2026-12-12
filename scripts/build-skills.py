@@ -794,6 +794,10 @@ def render_rules(target, all_auto_skills, output, *, strict=False):
     if not source.is_file() or source.is_symlink():
         raise ValueError(f"共通ルール原稿がありません: {source}")
     content = source.read_text(encoding="utf-8")
+    stripped_lines = content.lstrip("\ufeff").splitlines()
+    first_line = stripped_lines[0].strip() if stripped_lines else ""
+    if first_line in {"---", "+++"}:
+        raise ValueError(f"{source}: 共通ルール原稿に frontmatter は書けません")
     mentioned = set(re.findall(r"`([a-z0-9]+(?:-[a-z0-9]+)*)`", content))
     unknown = mentioned - all_auto_skills
     if unknown:
@@ -809,7 +813,14 @@ def render_rules(target, all_auto_skills, output, *, strict=False):
         )
     if "include_skills" in target:
         return
-    copy_file(source, output / "rules/agent-skills.md")
+    dest = output / "rules/agent-skills.md"
+    if target["format"] == "antigravity":
+        _validate_source_and_dest(source, dest)
+        dest.parent.mkdir(parents=True, exist_ok=True)
+        dest.write_text("---\ntrigger: always_on\n---\n\n" + content, encoding="utf-8")
+        dest.chmod(0o755 if source.stat().st_mode & 0o111 else 0o644)
+    else:
+        copy_file(source, dest)
 
 
 def render(target, output, target_policies, *, strict=False):

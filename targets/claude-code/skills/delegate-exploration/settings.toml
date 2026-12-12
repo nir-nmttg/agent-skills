@@ -1,4 +1,4 @@
-description = "定義・呼び出し元・影響範囲を広く調べるときに、読み取り探索を Haiku 5.5 に任せ、結論と根拠の場所を受け取る。"
+description = "複数ファイルにまたがる定義・呼び出し元・影響範囲の広い探索で原則起動し、読み取り探索を Haiku 5.5 に任せて結論と根拠の場所を受け取る。"
 argument-hint = "[--cd <リポジトリ>] <調べてほしいこと>"
 allowed-tools = "Read, Grep, Glob"
 agents = ["haiku-explorer.md"]

@@ -1,2 +1,2 @@
-description = "定義・利用箇所・既存パターンを広く調べるとき、delegate-explorer サブエージェントに読み取り専用で探索を任せる。"
+description = "複数ファイルにまたがる定義・利用箇所・既存パターン・影響範囲の広い探索で原則起動し、delegate-explorer サブエージェントに読み取り専用で任せる。"
 agents = ["delegate-explorer.md"]
