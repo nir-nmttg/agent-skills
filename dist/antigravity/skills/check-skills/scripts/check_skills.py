@@ -1,10 +1,9 @@
 #!/usr/bin/env python3
-"""導入済み製品のスキル配布・リンク・レビュー担当・専用 CLI 状態を読み取り専用で診断する（Python 3.9 互換）。"""
+"""スキルの配布物・リンク・レビュー担当・専用 CLI の状態を診断する（Python 3.9 互換）。設定やリンクは変更しない。agy のモデル一覧キャッシュを更新する場合がある。"""
 from __future__ import annotations
 
 import argparse
 from concurrent.futures import ThreadPoolExecutor
-from contextlib import ExitStack
 import json
 import os
 from pathlib import Path
@@ -14,7 +13,6 @@ import shlex
 import shutil
 import subprocess
 import sys
-from tempfile import TemporaryDirectory
 
 HERE = Path(__file__).resolve().parent
 if (HERE / "dist_catalog.py").is_symlink():
@@ -30,7 +28,7 @@ from dist_catalog import (
     resolve_bin_dir,
     resolve_destination,
 )
-from review_config import read_config
+from review_config import KINDS, read_config
 from review_providers import (
     agy_known_targets,
     agy_reachable_models,
@@ -40,6 +38,7 @@ from review_providers import (
     reviewer_model,
 )
 from safe_env import PRODUCTS, clean_child_env, cli_config_path, resolve_cli, resolve_skills_root
+
 
 def detect_product_from_path() -> str | None:
     # dist/<product>/skills/check-skills/scripts/check_skills.py
@@ -98,6 +97,50 @@ def link_status(dest: Path, source: Path, *, linked_label: str = "✅ リンク�
     return "未リンク"
 
 
+def _collect_review_diagnostics(
+    product: str,
+    routes: dict[str, tuple[str, str]],
+    *,
+    agy_models_result: tuple[str, bytes, str] | None,
+    cli_login_states: dict[str, str] | None,
+) -> tuple[dict[str, str], set[str], str]:
+    """失敗も照会済みとして扱い、未確認の CLI だけを並列で調べる。"""
+    providers = {provider for provider, _ in routes.values()}
+    checks = dict(cli_login_states or {})
+    pending = sorted((providers & {"codex", "claude"}) - checks.keys())
+    available: set[str] = set()
+    agy_error = ""
+    if "agy" in providers and agy_models_result is not None:
+        state, models_out, models_error = agy_models_result
+        if state == "ok":
+            available = parse_agy_model_list(models_out)
+        else:
+            agy_error = models_error
+    needs_agy_fetch = "agy" in providers and agy_models_result is None
+
+    workers = len(pending) + int(needs_agy_fetch)
+    if not workers:
+        return checks, available, agy_error
+
+    with ThreadPoolExecutor(max_workers=workers) as pool:
+        logins = {provider: pool.submit(cli_login_state, provider) for provider in pending}
+        models = None
+        if needs_agy_fetch:
+            models = pool.submit(
+                get_agy_availability_with_meta,
+                resolve_agy(),
+                list(routes),
+                batch=None,
+                product=product,
+                force_refresh=True,
+            )
+        for provider, future in logins.items():
+            checks[provider] = future.result()[0]
+        if models is not None:
+            available, agy_error, _ = models.result()
+    return checks, available, agy_error
+
+
 def print_review_diagnostics(
     product: str,
     *,
@@ -114,59 +157,20 @@ def print_review_diagnostics(
             return
     print("設計: " + "・".join(config["plan"]))
     print("実装: " + "・".join(config["changes"]))
-    names = list(dict.fromkeys(config["plan"] + config["changes"]))
+    names = dict.fromkeys(config["plan"] + config["changes"])
     routes = {name: reviewer_model(name, product) for name in names}
-    providers = {provider for provider, _ in routes.values()}
     login_map = {
         "not_installed": "CLI が見つかりません",
         "logged_in": "ログイン済み",
         "needs_login": "未ログインまたは確認できません",
         "unknown": "ログイン状態を確認できません",
     }
-    cli_providers = sorted(providers & {"codex", "claude"})
-    checks: dict[str, str] = {}
-    if cli_login_states:
-        for provider in cli_providers:
-            if provider in cli_login_states:
-                checks[provider] = login_map[cli_login_states[provider]]
-    pending_cli_providers = [provider for provider in cli_providers if provider not in checks]
-    available: set[str] = set()
-    agy_error = ""
-    if "agy" in providers and agy_models_result is not None:
-        state, models_out, models_error = agy_models_result
-        if state == "ok":
-            available = parse_agy_model_list(models_out)
-        else:
-            agy_error = models_error
-    needs_agy_fetch = "agy" in providers and agy_models_result is None
-
-    if pending_cli_providers or needs_agy_fetch:
-        with ExitStack() as stack:
-            agy_dir: Path | None = None
-            if needs_agy_fetch:
-                agy_dir = Path(stack.enter_context(TemporaryDirectory(prefix="preflight-models-")))
-            workers = len(pending_cli_providers) + (1 if needs_agy_fetch else 0)
-            with ThreadPoolExecutor(max_workers=workers) as pool:
-                cli_futures = {
-                    provider: pool.submit(cli_login_state, provider)
-                    for provider in pending_cli_providers
-                }
-                agy_future = (
-                    pool.submit(
-                        get_agy_availability_with_meta,
-                        resolve_agy(),
-                        names,
-                        agy_dir,
-                        product,
-                        force_refresh=True,
-                    )
-                    if needs_agy_fetch and agy_dir is not None
-                    else None
-                )
-                for provider in pending_cli_providers:
-                    checks[provider] = login_map[cli_futures[provider].result()[0]]
-                if agy_future is not None:
-                    available, agy_error, _ = agy_future.result()
+    checks, available, agy_error = _collect_review_diagnostics(
+        product,
+        routes,
+        agy_models_result=agy_models_result,
+        cli_login_states=cli_login_states,
+    )
     for name, (provider, model) in routes.items():
         if provider == "agy":
             reachable = agy_reachable_models(name)
@@ -189,7 +193,7 @@ def print_review_diagnostics(
             else:
                 state = f"Codex のサブエージェント一覧で {name}-reviewer を確認"
         else:
-            state = checks[provider]
+            state = login_map[checks[provider]]
         print(f"- {name} ({provider}, {model}): {state}")
     print("実際の応答は configure-reviews で確認できます。")
 
@@ -345,6 +349,7 @@ def check_antigravity(repo_root: Path, row: dict[str, str], entries: list[tuple[
     else:
         print(f"Git: ✅ `{git_path}`\n")
 
+    skills_dir = repo_root / "dist" / row["id"] / "skills"
     skill_names = [name for kind, name in entries if kind == "skills"]
     agy = resolve_agy()
     adopted_map: dict[str, str] | None = None
@@ -352,7 +357,6 @@ def check_antigravity(repo_root: Path, row: dict[str, str], entries: list[tuple[
     model_list: str | None = None
     agy_models_result: tuple[str, bytes, str] | None = None
     if agy:
-        skills_dir = repo_root / "dist" / row["id"] / "skills"
         with ThreadPoolExecutor(max_workers=2) as pool:
             models_future = pool.submit(query_agy_models, agy, timeout=120, force_refresh=True)
             skills_future = pool.submit(query_antigravity_skills, agy, skills_dir, skill_names)
@@ -365,17 +369,14 @@ def check_antigravity(repo_root: Path, row: dict[str, str], entries: list[tuple[
     if adopted_map is not None:
         print("| スキル | 既定位置のリンク | Antigravity の採用状態 |")
         print("| --- | --- | --- |")
-        for name in skill_names:
-            src = repo_root / "dist" / row["id"] / "skills" / name
-            lstat = link_status(skills_link / name, src, linked_label="✅ 配布先へリンク済み")
-            print(f"| {name} | {lstat} | {adopted_map.get(name, '未確認')} |")
     else:
         print("| スキル | 既定位置のリンク |")
         print("| --- | --- |")
-        for name in skill_names:
-            src = repo_root / "dist" / row["id"] / "skills" / name
-            lstat = link_status(skills_link / name, src, linked_label="✅ 配布先へリンク済み")
-            print(f"| {name} | {lstat} |")
+    for name in skill_names:
+        src = skills_dir / name
+        lstat = link_status(skills_link / name, src, linked_label="✅ 配布先へリンク済み")
+        adopted_status = f" | {adopted_map.get(name, '未確認')}" if adopted_map is not None else ""
+        print(f"| {name} | {lstat}{adopted_status} |")
 
     agent_names = [name for kind, name in entries if kind == "agents"]
     if agent_names:
@@ -541,6 +542,29 @@ def _claude_gh_login_status() -> tuple[bool, str]:
     return False, ""
 
 
+# タプルの順に不足項目を表示する。スキル自身のリンクは個別に判定する。
+_CLAUDE_SKILL_NEEDS = {
+    "delegate-exploration": ("agents-link",),
+    "delegate-implementation": ("git", "python3", "perl", "agents-link"),
+    "delegate-verification": ("git", "agents-link"),
+    "review-plan": ("python3", "agents-link", "review-settings"),
+    "review-changes": ("python3", "git", "agents-link", "review-settings"),
+    "refactor-codebase": ("git", "python3", "agents-link", "review-settings"),
+    "configure-reviews": ("python3",),
+    "list-github-todos": ("gh", "gh-login"),
+    "rename-files": ("python3",),
+    "suggest-next-step": ("git",),
+    "update-skills": ("git",),
+}
+
+
+def _claude_skill_needs(name: str, providers: set[str]) -> tuple[str, ...]:
+    needs = _CLAUDE_SKILL_NEEDS.get(name, ())
+    if "codex" in providers:
+        return (*needs, "codex", "codex-login")
+    return needs
+
+
 def check_claude(repo_root: Path, row: dict[str, str], entries: list[tuple[str, str]]) -> int:
     skills_dir = repo_root / "dist" / row["id"] / "skills"
     agents_src = repo_root / "dist" / row["id"] / "agents"
@@ -563,20 +587,15 @@ def check_claude(repo_root: Path, row: dict[str, str], entries: list[tuple[str, 
         if state != "ok" and fix:
             fixes.append(f"- **{item}**: {fix}")
 
-    plan_providers: list[str] = []
-    changes_providers: list[str] = []
-    review_cfg: dict | None = None
-    review_cfg_ok = False
     try:
         review_cfg = read_config("claude-code")
-        plan_providers = list(dict.fromkeys(reviewer_model(n, "claude-code")[0] for n in review_cfg["plan"]))
-        changes_providers = list(dict.fromkeys(reviewer_model(n, "claude-code")[0] for n in review_cfg["changes"]))
-        review_cfg_ok = bool(plan_providers and changes_providers)
+        providers_by_skill = {
+            skill: {reviewer_model(name, "claude-code")[0] for name in review_cfg[phase]}
+            for skill, phase in KINDS.items()
+        }
     except (ValueError, OSError, KeyError):
         review_cfg = None
-        review_cfg_ok = False
-
-    if not review_cfg_ok:
+        providers_by_skill = {}
         add(
             "review-settings",
             "ng",
@@ -586,7 +605,8 @@ def check_claude(repo_root: Path, row: dict[str, str], entries: list[tuple[str, 
             f"`/configure-reviews` で再設定する（初期化する場合のみ `python3 -I -S -B \"{HERE / 'omni_review.py'}\" reset --product claude-code` を実行する）",
         )
 
-    all_providers = set(plan_providers) | set(changes_providers)
+    all_providers = set().union(*providers_by_skill.values())
+    providers_by_skill["refactor-codebase"] = all_providers
     needs_gpt = "codex" in all_providers
     codex_users = "設定で GPT（Astra）を選んだレビュー"
 
@@ -769,47 +789,6 @@ def check_claude(repo_root: Path, row: dict[str, str], entries: list[tuple[str, 
                 f"新規リンクは追跡済みの定義が対象。`git status` で対象を確認し、意図した定義を追跡した後に `{repo_root / 'scripts/link-skills.sh'} --{link_alias}`{link_note} で反映する",
             )
 
-    def selected_providers_for(name: str) -> list[str]:
-        if name == "review-plan":
-            return plan_providers
-        if name == "review-changes":
-            return changes_providers
-        if name == "refactor-codebase":
-            return list(dict.fromkeys(plan_providers + changes_providers))
-        return []
-
-    def skill_needs(name: str) -> list[str]:
-        if name in ("review-plan", "review-changes"):
-            selected = selected_providers_for(name)
-            needs = ["python3", "agents-link"] if name == "review-plan" else ["python3", "git", "agents-link"]
-            if "codex" in selected:
-                needs.extend(["codex", "codex-login"])
-            if not selected:
-                needs.append("review-settings")
-            return needs
-        if name == "delegate-implementation":
-            return ["git", "python3", "perl", "agents-link"]
-        if name == "delegate-verification":
-            return ["git", "agents-link"]
-        if name == "delegate-exploration":
-            return ["agents-link"]
-        if name == "configure-reviews":
-            return ["python3"]
-        if name == "refactor-codebase":
-            needs = ["git", "python3", "agents-link"]
-            if "codex" in selected_providers_for(name):
-                needs.extend(["codex", "codex-login"])
-            if not (plan_providers and changes_providers):
-                needs.append("review-settings")
-            return needs
-        if name == "list-github-todos":
-            return ["gh", "gh-login"]
-        if name == "rename-files":
-            return ["python3"]
-        if name in ("suggest-next-step", "update-skills"):
-            return ["git"]
-        return []
-
     ready: list[str] = []
     blocked: list[str] = []
     conditional: list[str] = []
@@ -827,12 +806,11 @@ def check_claude(repo_root: Path, row: dict[str, str], entries: list[tuple[str, 
             if is_tracked(skill / "SKILL.md"):
                 unlinked_skills.append(name)
                 record_missing_link(dest)
-        for need in skill_needs(name):
-            if need in missing_set:
-                lack.append(need)
+        providers = providers_by_skill.get(name, set())
+        lack.extend(need for need in _claude_skill_needs(name, providers) if need in missing_set)
         if lack:
             blocked.append(f"{name}（{' '.join(lack)}）")
-        elif "agy" in selected_providers_for(name):
+        elif "agy" in providers:
             conditional.append(f"{name}（上の担当別モデル診断を参照）")
         else:
             ready.append(name)
