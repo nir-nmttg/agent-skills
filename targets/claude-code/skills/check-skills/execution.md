@@ -1,6 +1,6 @@
 ## Claude Code での実行
 
-読み取り専用の確認結果は shell expansion でスキル使用前に表示する。
+導入状態の確認結果は shell expansion でスキル使用前に表示する。設定やリンクは変更しない。`agy models` の照会時にモデル一覧のキャッシュを更新する場合がある。
 
 !`bash "${CLAUDE_SKILL_DIR}/scripts/check.sh" 2>&1`
 

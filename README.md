@@ -134,7 +134,8 @@ flowchart TD
 | Codex | `scripts/link-skills.sh --codex` | `$check-skills` | `$update-skills` |
 | Antigravity | `scripts/link-skills.sh --antigravity` | `/check-skills` | `/update-skills` |
 
-- **初回**は、リポジトリのルートで導入コマンドを実行し、新しいチャットで `check-skills` を呼び出す。
+- **初回**は、リポジトリのルートで導入コマンドを実行し、新しいチャットで `check-skills` を呼び出す。\
+  リンクやレビュー担当の設定、必要な外部 CLI のログイン状態やモデル一覧を確認できる。
 - **更新時**は、進行中の委任・レビュー・一括整備を終えてから、チャットで `update-skills` を呼び出す。\
   最新版の取り込み、再リンク、導入確認までをまとめて行う。
 - **切り替え時**は、委任・レビュー・一括整備を終えてから、今使っている製品で `switch-skills` を呼び出す。\
@@ -145,6 +146,9 @@ flowchart TD
 導入・更新時には、レビュー担当を製品ごとに `${XDG_CONFIG_HOME:-~/.config}/agent-skills/reviews/<製品>.json` へ自動保存する。\
 `switch-skills` は切り替え先に保存済みの設定を維持し、設定ファイルがない場合のみ自動設定する。\
 グローバルやプロジェクトの指示ファイルは変更しない。
+
+`check-skills` と `configure-reviews` の `auto` はモデルに推論を依頼しない。\
+担当が実際に応答するかを確かめるには、`configure-reviews` で接続確認（`probe`）を依頼する。
 
 <details>
 <summary>ターミナルでの更新とトラブル対処</summary>
@@ -260,7 +264,7 @@ git sparse-checkout add '/.agent-skills-root' '/.gitignore' '/scripts/' '/dist/t
 | `agent-skills review` | `artifacts/review-*/` 記録、`run` / `exec` 時に外部 CLI（`agy`・`codex`・`claude`）を起動（`exec --prepare-only` で事前確認可） | 推奨 |
 | `agent-skills configure-reviews` | レビュー設定 JSON の読取・保存・復帰、外部 CLI のログイン・疎通確認 | 推奨 |
 | `agent-skills worktree` | `artifacts/delegate-implementation/` 配下の worktree 操作（Codex 専用） | 推奨 |
-| `agent-skills check-skills` | 読み取り専用の導入・リンク・CLI 診断 | 推奨 |
+| `agent-skills check-skills` | 配布物とリンクの診断、外部 CLI でのログイン状態やモデル一覧の照会（`agy models` のキャッシュを更新する場合がある） | 推奨 |
 | `agent-skills list-github-todos` | `gh api graphql` の読み取り | 任意 |
 | `agent-skills git-pr-state` | `git`・`gh pr view` の読み取り | 任意 |
 | `agent-skills update-skills` | メイン checkout の `git fetch` / `merge --ff-only` と再同期 | **常時許可しない（個別承認）** |
