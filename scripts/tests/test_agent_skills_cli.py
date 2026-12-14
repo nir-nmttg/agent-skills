@@ -141,6 +141,112 @@ class AgentSkillsCliIntegrationTests(unittest.TestCase):
         direct_res = run_cmd(cli, "list-github-todos", env=env, check=True)
         self.assertIn("DIRECT_EDIT_REFLECTED", direct_res.stdout)
 
+    def test_switch_skills_round_trip_from_public_links_and_cli(self) -> None:
+        env = self._base_env()
+        self._link("--claude", env=env, check=True)
+        claude = self.home / ".claude/skills/switch-skills"
+        codex = self.home / ".agents/skills/switch-skills"
+        agy = self.home / ".gemini/config/skills/switch-skills"
+        cli = self.bin_dir / "agent-skills"
+        config = self.home / ".config/agent-skills"
+        saved = config / "reviews/claude-code.json"
+        custom = '{"version":1,"plan":["opus"],"changes":["opus"]}\n'
+        saved.write_text(custom)
+        temp_link = config / "cli.json.tmp"
+        temp_link.symlink_to(saved)
+        external = self.base / "external/dist/claude-code/skills/personal"
+        external.mkdir(parents=True)
+        personal = claude.parent / "personal"
+        personal.symlink_to(external)
+        same = run_cmd("bash", claude / "scripts/switch.sh", "claude", env=env, check=True)
+        self.assertIn("変更はありません", same.stdout)
+        self.assertFalse(cli.is_symlink())
+
+        cli.symlink_to(self.base / "missing/scripts/agent-skills")
+        conflict = run_cmd("bash", claude / "scripts/switch.sh", "codex", env=env)
+        self.assertEqual(conflict.returncode, 1)
+        self.assertIn("管理元を確認できません", conflict.stderr)
+        self.assertTrue(claude.is_symlink())
+        self.assertTrue(cli.is_symlink())
+        cli.unlink()
+
+        first = run_cmd("bash", claude / "scripts/switch.sh", "codex", env=env, cwd=self.home, check=True)
+        self.assertIn("Codex 配布スキルの基本確認", first.stdout)
+        self.assertTrue((config / "reviews/codex.json").is_file())
+        self.assertTrue(temp_link.is_symlink())
+        self.assertEqual(saved.read_text(), custom)
+        self.assertTrue(codex.is_symlink())
+        self.assertFalse(claude.is_symlink())
+        self.assertEqual(personal.resolve(), external)
+        self.assertTrue((self.home / ".codex/agents/astra-reviewer.toml").is_symlink())
+        self.assertFalse((self.home / ".claude/agents/opus-reviewer.md").is_symlink())
+        same = run_cmd(cli, "switch-skills", "codex", env=env, check=True)
+        self.assertIn("変更はありません", same.stdout)
+
+        second = run_cmd(cli, "switch-skills", "antigravity", env=env, check=True)
+        self.assertIn("Antigravity スキルの基本確認", second.stdout)
+        self.assertTrue(agy.is_symlink())
+        self.assertFalse(codex.is_symlink())
+        self.assertEqual(json.loads((config / "cli.json").read_text())["installed_product"], "antigravity")
+
+        # sparse checkout 同様、CLI が配布側のスクリプトを実行する場合も確認する。
+        shutil.rmtree(self.checkout / "skills/switch-skills")
+        last = run_cmd(cli, "switch-skills", "claude", env=env, check=True)
+        self.assertIn("確認した前提を満たす", last.stdout)
+        self.assertEqual(saved.read_text(), custom)
+        self.assertTrue(claude.is_symlink())
+        self.assertFalse(agy.is_symlink())
+        self.assertFalse(cli.is_symlink())
+        self.assertFalse((config / "cli.json").exists())
+        self._link("--claude", env=env, check=True)
+        self.assertNotEqual(saved.read_text(), custom)
+
+    def test_switch_skills_rejects_invalid_input_and_conflicts_before_changes(self) -> None:
+        env = self._base_env()
+        self._link("--codex", env=env, check=True)
+        cli = self.bin_dir / "agent-skills"
+        config = self.home / ".config/agent-skills/cli.json"
+        before = config.read_bytes()
+        for args in ((), ("unknown",), ("--backup-replace",), ("claude", "codex")):
+            result = run_cmd(cli, "switch-skills", *args, env=env)
+            self.assertEqual(result.returncode, 2, result)
+        foreign = self.home / ".gemini/config/agents/delegate-checker.md"
+        foreign.parent.mkdir(parents=True, exist_ok=True)
+        foreign.write_text("keep")
+        conflict = run_cmd(cli, "switch-skills", "antigravity", env=env)
+        self.assertEqual(conflict.returncode, 1)
+        self.assertIn(str(foreign), conflict.stderr)
+        self.assertEqual(foreign.read_text(), "keep")
+        self.assertFalse((self.home / ".gemini/config/skills/switch-skills").is_symlink())
+
+        blocked = self.home / ".gemini/config/skills"
+        blocked.write_text("keep")
+        result = run_cmd(cli, "switch-skills", "antigravity", env=env)
+        self.assertEqual(result.returncode, 1)
+        self.assertIn(str(blocked), result.stderr)
+        self.assertEqual(blocked.read_text(), "keep")
+
+        # 配布目録と実ファイルはそろっていても、未追跡のチェッカーは実行しない。
+        checker = "dist/claude-code/skills/check-skills/scripts/check.sh"
+        run_cmd("git", "rm", "--cached", checker, cwd=self.checkout, env=env, check=True)
+        failed = run_cmd(cli, "switch-skills", "claude", env=env)
+        self.assertEqual(failed.returncode, 1)
+        self.assertIn(checker, failed.stderr)
+        self.assertEqual(config.read_bytes(), before)
+        self.assertTrue(cli.is_symlink())
+        self.assertTrue((self.home / ".agents/skills/switch-skills").is_symlink())
+
+    def test_switch_skills_requires_cli_targets_before_leaving_claude(self) -> None:
+        env = self._base_env()
+        self._link("--claude", env=env, check=True)
+        switch = self.home / ".claude/skills/switch-skills/scripts/switch.sh"
+        (self.checkout / "dist/cli-targets.txt").unlink()
+        failed = run_cmd("bash", switch, "codex", env=env)
+        self.assertEqual(failed.returncode, 1)
+        self.assertIn("cli-targets.txt", failed.stderr)
+        self.assertTrue(switch.is_file())
+        self.assertFalse((self.bin_dir / "agent-skills").is_symlink())
+
     def test_claude_switch_deactivates_cli_and_cleans_legacy_runtime(self) -> None:
         env = self._base_env()
         # 旧スナップショット残骸を配置しておく
@@ -415,7 +521,7 @@ class AgentSkillsCliIntegrationTests(unittest.TestCase):
         manifest = load_script_module("cli_manifest_test", self.checkout / "scripts/cli_manifest.py")
         commands = manifest.command_map()
         cli_map = manifest.cli_commands_map()
-        self.assertEqual(len(manifest.COMMANDS), 8)
+        self.assertEqual(len(manifest.COMMANDS), 9)
         self.assertEqual(set(commands), {
             "review",
             "configure-reviews",
@@ -423,6 +529,7 @@ class AgentSkillsCliIntegrationTests(unittest.TestCase):
             "check-skills",
             "list-github-todos",
             "git-pr-state",
+            "switch-skills",
             "update-skills",
             "rename-run",
         })

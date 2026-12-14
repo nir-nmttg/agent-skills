@@ -1,0 +1,6 @@
+interface:
+  short_description: "[claude|codex|antigravity] スキルのリンク先を切り替えて導入状態を確認する"
+  default_prompt: "$switch-skills でスキルの切り替え先を選ばせてください。"
+
+policy:
+  allow_implicit_invocation: false
