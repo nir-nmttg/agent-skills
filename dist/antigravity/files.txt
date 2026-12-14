@@ -73,6 +73,9 @@ skills/suggest-next-step/SKILL.md
 skills/suggest-next-step/references/development-rebuild.md
 skills/suggest-next-step/references/pr-merge.md
 skills/suggest-next-step/scripts/git-pr-state.sh
+skills/switch-skills/SKILL.md
+skills/switch-skills/scripts/repo-root.sh
+skills/switch-skills/scripts/switch.sh
 skills/sync-docs/SKILL.md
 skills/sync-docs/references/refactoring.md
 skills/update-skills/SKILL.md

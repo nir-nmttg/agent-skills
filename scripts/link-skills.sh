@@ -2,16 +2,17 @@
 # 生成済みの製品を 1 製品排他でリンクする。生成・依存解決は保守側で済ませる。
 set -euo pipefail
 
-usage='使い方: scripts/link-skills.sh --claude | --codex | --antigravity | --登録別名 [--backup-replace]'
+usage='使い方: scripts/link-skills.sh --claude | --codex | --antigravity | --登録別名 [--backup-replace | --switch]'
 if (( $# == 1 )) && [[ $1 == -h || $1 == --help ]]; then echo "$usage"; exit 0; fi
 usage_error() { echo "$usage" >&2; exit 2; }
-selection= backup_replace=false
+selection= backup_replace=false switching=false
 for option in "$@"; do
   case $option in
     --rules)
       echo 'エラー: --rules は廃止されました。グローバル指示ファイルの導入・同期には対応していません。' >&2
       exit 2 ;;
     --backup-replace) $backup_replace && usage_error; backup_replace=true ;;
+    --switch) $switching && usage_error; switching=true ;;
     --allow-dirty|--takeover-runtime) ;; # 後方互換のため受理（既定で許可）
     --help) usage_error ;;
     --?*) [[ -z $selection ]] || usage_error; selection=${option#--} ;;
@@ -19,6 +20,7 @@ for option in "$@"; do
   esac
 done
 [[ -z $selection || $selection == all ]] && usage_error
+if $switching && $backup_replace; then usage_error; fi
 
 root=$(cd -P "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)
 lib="$root/scripts/dist-common.sh"
@@ -47,6 +49,7 @@ fi
 resolve_physical_path() {
   local target=$1 suffix=""
   while [[ ! -d $target ]]; do
+    if $switching && [[ -e $target || -L $target ]]; then return 1; fi
     local base=${target##*/}
     suffix="/$base$suffix"
     local parent=${target%/*}
@@ -55,6 +58,7 @@ resolve_physical_path() {
   done
   local phys
   phys=$(cd -P "$target" 2>/dev/null && pwd) || return 1
+  if $switching && [[ ! -w $phys ]]; then return 1; fi
   printf '%s%s' "${phys%/}" "$suffix"
 }
 
@@ -146,14 +150,42 @@ is_self_managed_entry_link() {
   local link_path=$1 current_target
   [[ -L $link_path ]] || return 1
   current_target=$(readlink "$link_path") || return 1
+  if $switching; then
+    [[ $current_target == "$runtime_root/current/bin/agent-skills" && -n $runtime_root ]] ||
+      [[ $current_target == /*/scripts/agent-skills && -f ${current_target%/scripts/agent-skills}/.agent-skills-root ]]
+    return
+  fi
   # 新形式（checkout/scripts/agent-skills）と旧形式（runtime/current/bin/agent-skills）の双方を自管理とみなす
   [[ $current_target == */scripts/agent-skills || $current_target == */current/bin/agent-skills ]]
 }
 
 is_self_managed_dist_link() {
-  local current=$1 id=$2 kind=$3 name=$4
-  [[ $current == "$root/dist/$id/$kind/$name" || $current == */dist/$id/$kind/$name ]]
+  local current=$1 suffix="/dist/$2/$3/$4"
+  [[ $current == *"$suffix" ]] || return 1
+  if $switching; then
+    [[ $current == /* && -f ${current%"$suffix"}/.agent-skills-root ]]
+  fi
 }
+
+# 切り替え時は、旧製品を解除した後に未導入の項目が残らないよう先に照合する。
+if $switching; then
+  dist_cli_targets "$root" >/dev/null || { echo 'dist/cli-targets.txt を確認してください。' >&2; exit 1; }
+  checker=$(dist_preflight_script "$root" "$selected_id")
+  ensure_python
+  while IFS=$'\t' read -r product kind name; do
+    case $kind in
+      skills) dest="${selected_phys_paths[0]}/$name" ;;
+      agents) dest="${selected_phys_paths[1]}/$name" ;;
+    esac
+    if [[ -L $dest ]] && is_self_managed_dist_link "$(readlink "$dest")" "$product" "$kind" "$name"; then
+      continue
+    fi
+    if [[ -e $dest || -L $dest ]]; then
+      echo "エラー: $dest は管理外です。切り替えを中止しました。" >&2
+      exit 1
+    fi
+  done < "$plan"
+fi
 
 if $DIST_TRACKED; then
   default_branch=$(dist_default_branch_offline "$root")
@@ -183,18 +215,15 @@ if [[ -n $selected_cli_id ]]; then
   [[ -n $bin_dir ]] || { echo 'エラー: 専用 CLI 入口リンクの配置先を解決できません。' >&2; exit 1; }
   [[ -n $cli_cfg ]] || { echo 'エラー: 専用 CLI 設定ファイルの配置先を解決できません。' >&2; exit 1; }
   entry_link="$bin_dir/agent-skills"
-  if [[ -L $entry_link ]]; then
-    if ! is_self_managed_entry_link "$entry_link"; then
-      if ! $backup_replace; then
-        echo "エラー: $entry_link は別の場所へのリンクです（$(readlink "$entry_link")）。衝突を避けるため停止しました（退避して上書きする場合は --backup-replace を指定してください）。" >&2
-        exit 1
-      fi
-    fi
-  elif [[ -e $entry_link ]]; then
-    if ! $backup_replace; then
+  if ! $backup_replace && [[ -e $entry_link || -L $entry_link ]] && ! is_self_managed_entry_link "$entry_link"; then
+    if $switching; then
+      echo "エラー: $entry_link の管理元を確認できません。既存の項目を保持して切り替えを中止しました。" >&2
+    elif [[ -L $entry_link ]]; then
+      echo "エラー: $entry_link は別の場所へのリンクです（$(readlink "$entry_link")）。衝突を避けるため停止しました（退避して上書きする場合は --backup-replace を指定してください）。" >&2
+    else
       echo "エラー: $entry_link に既存のファイルまたはディレクトリがあります。衝突を避けるため停止しました（退避して上書きする場合は --backup-replace を指定してください）。" >&2
-      exit 1
     fi
+    exit 1
   fi
   ensure_python || exit 1
 fi
@@ -203,14 +232,13 @@ fi
 if [[ -n $selected_cli_id ]]; then
   bash_bin=$(command -v bash || echo /bin/bash)
   mkdir -p "$(dirname "$cli_cfg")" "$bin_dir"
-  PYTHONSAFEPATH=1 "$py_bin" -B -c '
-import json, os, sys
-from pathlib import Path
-cfg_path, prod, py_bin, sh_bin = Path(sys.argv[1]), sys.argv[2], sys.argv[3], sys.argv[4]
-tmp = cfg_path.with_name(cfg_path.name + ".tmp")
-tmp.write_text(json.dumps({"installed_product": prod, "python_bin": py_bin, "bash_bin": sh_bin}, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
-os.replace(tmp, cfg_path)
-' "$cli_cfg" "$selected_cli_id" "$py_bin" "$bash_bin"
+  "$py_bin" -I -B -c '
+import sys
+sys.path.insert(0, sys.argv[1])
+from safe_env import write_json_atomic
+cfg_path, prod, py_bin, sh_bin = sys.argv[2:]
+write_json_atomic(cfg_path, {"installed_product": prod, "python_bin": py_bin, "bash_bin": sh_bin})
+' "$root/scripts" "$cli_cfg" "$selected_cli_id" "$py_bin" "$bash_bin"
 
   entry_action="linked"
   if [[ -L $entry_link ]]; then
@@ -260,6 +288,10 @@ link_one() {
       ln -s "$source" "$directory/" || return 1
       echo "added   $name"
       return 0
+    fi
+    if $switching; then
+      echo "エラー: $dest が競合したため旧製品のリンクを維持します。" >&2
+      return 1
     fi
     if [[ -L $dest ]]; then
       echo "skip $name: 別の場所へのリンクを保持します（${current}）" >&2
@@ -415,4 +447,18 @@ print(f"plan: {p} / changes: {c}" if (p or c) else "設定済み")
   fi
 }
 
-[[ -z $selected_id ]] || configure_reviews_auto "$selected_id"
+review_cfg="${cli_cfg%/*}/reviews/$selected_id.json"
+if $switching && [[ -n $cli_cfg && ( -e $review_cfg || -L $review_cfg ) ]]; then
+  echo "[reviews] $selected_id の設定を維持しました。"
+else
+  configure_reviews_auto "$selected_id"
+fi
+
+if $switching; then
+  echo "リンクを $selected_id に切り替えました。導入状態を確認します。"
+  if [[ $checker == *.py ]]; then
+    PYTHONSAFEPATH=1 "$py_bin" -B -- "$checker" </dev/null
+  else
+    "${AGENT_SKILLS_BASH:-bash}" "$checker" </dev/null
+  fi
+fi

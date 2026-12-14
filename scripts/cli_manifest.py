@@ -72,6 +72,13 @@ COMMANDS: tuple[CommandSpec, ...] = (
         description="現在の Git・PR 状態を読み取り専用で取得する",
     ),
     CommandSpec(
+        name="switch-skills",
+        scope="any",
+        rel_path="skills/switch-skills/scripts/switch.sh",
+        pass_product_env=True,
+        description="指定した製品にスキルとサブエージェントのリンクを切り替え導入状態を確認する",
+    ),
+    CommandSpec(
         name="update-skills",
         scope="product",
         rel_path="skills/update-skills/scripts/update.sh",
