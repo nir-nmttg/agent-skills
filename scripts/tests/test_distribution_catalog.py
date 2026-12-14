@@ -15,13 +15,13 @@ class DistributionCatalog(DistributionTestCase):
     def test_plan_review_packages_the_runner_for_each_client(self):
         for target in ("claude-code", "codex", "antigravity"):
             profile = self.repo / "targets" / target / "target.toml"
-            profile.write_text('include_skills = ["review-plan"]\n' + profile.read_text())
+            profile.write_text('include_skills = ["review-implementation-approach"]\n' + profile.read_text())
         self.build("--write")
         env = {**os.environ, "XDG_CONFIG_HOME": str(self.workspace / "config")}
         for target in ("claude-code", "codex", "antigravity"):
             skills = self.dist / target / "skills"
-            self.assertEqual([entry.name for entry in skills.iterdir()], ["review-plan"])
-            package = skills / "review-plan"
+            self.assertEqual([entry.name for entry in skills.iterdir()], ["review-implementation-approach"])
+            package = skills / "review-implementation-approach"
             if target == "codex":
                 for agent in ("astra-reviewer.toml", "followup-reviewer.toml"):
                     self.assertTrue((self.dist / target / "agents" / agent).is_file())
@@ -30,7 +30,7 @@ class DistributionCatalog(DistributionTestCase):
                 plan_skill_md = (package / "SKILL.md").read_text(encoding="utf-8")
                 self.assertIn("未設定時の担当は Astra", plan_skill_md)
                 self.assertNotIn("--root-model", plan_skill_md)
-                plan_settings = tomllib.loads((self.repo / "targets/codex/skills/review-plan/settings.toml").read_text(encoding="utf-8"))
+                plan_settings = tomllib.loads((self.repo / "targets/codex/skills/review-implementation-approach/settings.toml").read_text(encoding="utf-8"))
                 self.assertEqual(plan_settings["agents"], ["astra-reviewer.toml", "followup-reviewer.toml"])
             if target == "claude-code":
                 for agent in ("opus-reviewer.md", "followup-reviewer.md"):
@@ -39,7 +39,7 @@ class DistributionCatalog(DistributionTestCase):
                 plan_skill_md = (package / "SKILL.md").read_text(encoding="utf-8")
                 self.assertIn("未設定時の担当は Opus", plan_skill_md)
                 self.assertNotIn("--root-model", plan_skill_md)
-                plan_settings = tomllib.loads((self.repo / "targets/claude-code/skills/review-plan/settings.toml").read_text(encoding="utf-8"))
+                plan_settings = tomllib.loads((self.repo / "targets/claude-code/skills/review-implementation-approach/settings.toml").read_text(encoding="utf-8"))
                 self.assertEqual(plan_settings["agents"], ["opus-reviewer.md", "followup-reviewer.md"])
             if target == "antigravity":
                 self.assertTrue((self.dist / target / "agents/followup-reviewer.md").is_file())
@@ -50,9 +50,9 @@ class DistributionCatalog(DistributionTestCase):
             self.assertTrue((package / "assets/followup-prompt.md").is_file())
             self.assertFalse((self.dist / target / "rules/agent-skills.md").exists())
             created = run(sys.executable, "-I", "-S", "-B", package / "scripts/review.py",
-                          "new-run", "--product", target, "review-plan", "smoke", cwd=self.workspace, env=env)
+                          "new-run", "--product", target, "review-implementation-approach", "smoke", cwd=self.workspace, env=env)
             folder = Path(created.stdout.strip())
-            self.assertEqual(folder.parent, self.repo / f"artifacts/review-plan/{target}")
+            self.assertEqual(folder.parent, self.repo / f"artifacts/review-implementation-approach/{target}")
             expected_default = {"claude-code": ["opus"], "codex": ["astra"], "antigravity": ["neon"]}[target]
             self.assertEqual(json.loads((folder / "run.json").read_text(encoding="utf-8"))["reviewers"], expected_default)
             (folder / "requirements.md").write_text("R1: 配布する\n")

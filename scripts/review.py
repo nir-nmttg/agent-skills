@@ -58,10 +58,13 @@ from safe_env import (
 
 KINDS = tuple(REVIEW_CONFIG_KINDS)
 KIND_ALIASES = {phase: kind for kind, phase in REVIEW_CONFIG_KINDS.items()}
-KIND_CHOICES = (*KIND_ALIASES, *KINDS)
+PLAN_KIND = KIND_ALIASES["plan"]
+CHANGES_KIND = KIND_ALIASES["changes"]
+LEGACY_KINDS = {"review-plan": PLAN_KIND, "review-changes": CHANGES_KIND}
+KIND_CHOICES = (*KIND_ALIASES, *KINDS, *LEGACY_KINDS)
 MAX_FOLLOWUP_DEPTH = {
-    "review-plan": 3,
-    "review-changes": 1,
+    PLAN_KIND: 3,
+    CHANGES_KIND: 1,
 }
 MAX_MATERIAL_FILE_BYTES = 5_000_000
 PROMPT_SUMMARY_MAX_ENTRIES = 80
@@ -73,19 +76,19 @@ INLINE_NATIVE_MAX_LINE_CHARS = 1800
 ARTIFACTS = skills_checkout() / "artifacts"
 
 INITIAL_TEMPLATES = {
-    "review-plan": {
+    PLAN_KIND: {
         "requirements.md": "# 要件\n\nR1: \n",
         "design.md": "# 設計\n\n",
     },
-    "review-changes": {
+    CHANGES_KIND: {
         "requirements.md": "# 依頼と受け入れ条件\n\nR1: \n",
     },
 }
 FIXES_TEMPLATE = "# 対応した指摘と修正内容\n\n- \n"
 
 REQUIRED_INPUTS = {
-    "review-plan": ("requirements.md", "design.md"),
-    "review-changes": ("requirements.md",),
+    PLAN_KIND: ("requirements.md", "design.md"),
+    CHANGES_KIND: ("requirements.md",),
 }
 MANDATORY_DIFF_KEYS = frozenset({"design.diff", "diff.patch", "fix-diff.patch", "staged-diff.patch"})
 _EXEC_INPUT_FIELDS = (
@@ -122,9 +125,9 @@ def valid_product(product: str) -> str:
 
 
 def valid_kind(kind: str) -> str:
-    if kind not in KINDS:
+    if not isinstance(kind, str) or (kind not in KINDS and kind not in LEGACY_KINDS):
         raise ValueError(f"対象外のスキルです: {kind}")
-    return kind
+    return LEGACY_KINDS.get(kind, kind)
 
 
 def resolve_kind(kind: str) -> str:
@@ -526,7 +529,7 @@ def prepare(args: argparse.Namespace) -> None:
     prep_started = time.monotonic()
     run, info = run_path(args.run_dir)
     product = info["product"]
-    kind = info["kind"]
+    kind = valid_kind(info["kind"])
     roster = frozen_roster(run, info)
     if info.get("prompt_sha256"):
         _reset_if_forced(run, args)
@@ -555,7 +558,7 @@ def prepare(args: argparse.Namespace) -> None:
     omitted_sources: list[str] = []
     numstat: dict[str, tuple[str, str]] = {}
     split_info: dict[str, dict] = {}
-    if kind == "review-plan":
+    if kind == PLAN_KIND:
         repo, candidate_tree, changed_paths, scope, diff_metadata = prepare_plan_review(
             source, args, materials, is_followup=is_followup, previous_path=previous_path
         )
@@ -572,7 +575,7 @@ def prepare(args: argparse.Namespace) -> None:
 
     excluded_generated: list[dict] = list(diff_metadata.get("excluded_generated") or [])
     diff_summary_for_prompt = ""
-    if kind != "review-plan":
+    if kind != PLAN_KIND:
         diff_summary_for_prompt = build_diff_summary_text(
             changed_paths,
             numstat,
@@ -599,10 +602,10 @@ def prepare(args: argparse.Namespace) -> None:
     write_materials(run, encoded_materials)
 
     base_metadata: dict = {
-        "kind": kind,
+        "kind": info["kind"],
         "followup": is_followup,
         "scope": scope,
-        "candidate_files": changed_paths if kind != "review-plan" else [],
+        "candidate_files": changed_paths if kind != PLAN_KIND else [],
         "materials": material_entries,
     }
     if omitted_sources:
@@ -623,7 +626,7 @@ def prepare(args: argparse.Namespace) -> None:
 
     _warn_prompt_limits(product, roster, prompt)
 
-    if kind == "review-plan":
+    if kind == PLAN_KIND:
         diff_bytes = len(encoded_materials.get("design.diff", b""))
     else:
         diff_key_for_size = "fix-diff.patch" if is_followup else "diff.patch"
@@ -1139,7 +1142,7 @@ def _create_run_dir(
         max_depth = MAX_FOLLOWUP_DEPTH[kind]
         if followup_depth > max_depth:
             print(
-                f"注: {kind} の再レビュー目安（最大 {max_depth} 回）を超えて継続します（{followup_depth} 回目）。",
+                f"注: {kind} の再レビューの目安（{max_depth} 回）を超えて継続します（{followup_depth} 回目）。",
                 file=sys.stderr,
             )
 
@@ -1513,7 +1516,7 @@ def _print_prepare_summary(
     print(f"資材: {run / 'materials'} ({material_count} 件, inline={'on' if inline_mode else 'off'}, {prepare_seconds:.2f}s)")
     print(f"担当: {'・'.join(info['reviewers'])}")
     print(f"範囲: {scope}")
-    if kind != "review-plan":
+    if kind != PLAN_KIND:
         preview = ", ".join(changed_paths[:10]) + (f" ... (+{len(changed_paths) - 10}件)" if len(changed_paths) > 10 else "")
         extra = f", 自動除外生成物 {excluded_generated_count} 件" if excluded_generated_count else ""
         print(f"対象: {len(changed_paths)} ファイル ({diff_bytes:,}B{extra}): {preview}")
@@ -1587,7 +1590,7 @@ def _add_new_run_args(parser: argparse.ArgumentParser) -> None:
         "kind",
         choices=KIND_CHOICES,
         metavar="{plan,changes}",
-        help="レビュー種別（plan: 設計レビュー / changes: 実装レビュー。互換表記 review-plan / review-changes も可）",
+        help="レビュー種別（plan: 設計レビュー / changes: 実装レビュー。新旧のスキル名も指定可）",
     )
     parser.add_argument("slug")
     parser.add_argument("--team", action="append", help="今回の担当を明示する（複数回指定可）")
@@ -1616,10 +1619,12 @@ def _load_run_info(run: Path, product: str | None = None, kind: str | None = Non
         raise ValueError(f"実行フォルダではありません: {run}")
     info = json.loads(info_file.read_text(encoding="utf-8"))
     run_product = valid_product(info.get("product", ""))
-    run_kind = valid_kind(info.get("kind", ""))
+    # 改名前の記録は元の保存場所で検証し、種別の比較だけ現行名に揃える。
+    run_kind = info.get("kind", "")
+    current_kind = valid_kind(run_kind)
     if product and run_product != product:
         raise ValueError(f"製品が一致しません: {run_product}")
-    if kind and run_kind != kind:
+    if kind and current_kind != kind:
         raise ValueError(f"スキルが一致しません: {run_kind}")
     expected = (ARTIFACTS / run_kind / run_product).resolve()
     if run.parent != expected:

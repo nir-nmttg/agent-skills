@@ -123,6 +123,6 @@ def setup_review_checkout(
     (skills_root / ".agent-skills-root").write_text(marker_text, encoding="utf-8")
     scripts_dir = skills_root / "scripts"
     copy_review_scripts(scripts_dir, exclude=exclude, extra=extra)
-    for kind in ("review-plan", "review-changes"):
+    for kind in ("review-implementation-approach", "review-code-changes"):
         shutil.copytree(REPO_ROOT / "skills" / kind / "assets", skills_root / "skills" / kind / "assets")
     return scripts_dir

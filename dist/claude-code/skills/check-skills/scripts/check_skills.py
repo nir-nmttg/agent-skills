@@ -544,11 +544,11 @@ def _claude_gh_login_status() -> tuple[bool, str]:
 
 # タプルの順に不足項目を表示する。スキル自身のリンクは個別に判定する。
 _CLAUDE_SKILL_NEEDS = {
-    "delegate-exploration": ("agents-link",),
+    "delegate-codebase-exploration": ("agents-link",),
     "delegate-implementation": ("git", "python3", "perl", "agents-link"),
-    "delegate-verification": ("git", "agents-link"),
-    "review-plan": ("python3", "agents-link", "review-settings"),
-    "review-changes": ("python3", "git", "agents-link", "review-settings"),
+    "delegate-automated-checks": ("git", "agents-link"),
+    "review-implementation-approach": ("python3", "agents-link", "review-settings"),
+    "review-code-changes": ("python3", "git", "agents-link", "review-settings"),
     "refactor-codebase": ("git", "python3", "agents-link", "review-settings"),
     "configure-reviews": ("python3",),
     "list-github-todos": ("gh", "gh-login"),
@@ -601,7 +601,7 @@ def check_claude(repo_root: Path, row: dict[str, str], entries: list[tuple[str, 
             "ng",
             "クロスレビュー担当の設定",
             "読み取れません",
-            "review-plan, review-changes, refactor-codebase",
+            "review-implementation-approach, review-code-changes, refactor-codebase",
             f"`/configure-reviews` で再設定する（初期化する場合のみ `python3 -I -S -B \"{HERE / 'omni_review.py'}\" reset --product claude-code` を実行する）",
         )
 
@@ -686,14 +686,14 @@ def check_claude(repo_root: Path, row: dict[str, str], entries: list[tuple[str, 
             add("perl", "ng", "`perl`", "見つかりません", "delegate-implementation", "`brew install perl`（macOS には標準で入っている）")
 
         if gh_path:
-            add("gh", "ok", "`gh`", gh_ver or gh_path, "list-github-todos, suggest-next-step, delegate-verification")
+            add("gh", "ok", "`gh`", gh_ver or gh_path, "list-github-todos, suggest-next-step, delegate-automated-checks")
         else:
             add(
                 "gh",
                 "ng",
                 "`gh`",
                 "見つかりません",
-                "list-github-todos, suggest-next-step, delegate-verification",
+                "list-github-todos, suggest-next-step, delegate-automated-checks",
                 "`brew install gh` のあと `gh auth login`",
             )
 
@@ -732,7 +732,7 @@ def check_claude(repo_root: Path, row: dict[str, str], entries: list[tuple[str, 
                     "ok",
                     "GitHub（gh）のログイン",
                     f"@{user}" if user else "",
-                    "list-github-todos, suggest-next-step, delegate-verification",
+                    "list-github-todos, suggest-next-step, delegate-automated-checks",
                 )
             else:
                 add(
@@ -740,11 +740,11 @@ def check_claude(repo_root: Path, row: dict[str, str], entries: list[tuple[str, 
                     "ng",
                     "GitHub（gh）のログイン",
                     "未ログイン",
-                    "list-github-todos, suggest-next-step, delegate-verification",
+                    "list-github-todos, suggest-next-step, delegate-automated-checks",
                     "`gh auth login`",
                 )
 
-    agent_users = "delegate-exploration, delegate-implementation, delegate-verification, review-plan, review-changes, refactor-codebase"
+    agent_users = "delegate-codebase-exploration, delegate-implementation, delegate-automated-checks, review-implementation-approach, review-code-changes, refactor-codebase"
     occupied_links: list[Path] = []
     can_link = False
 

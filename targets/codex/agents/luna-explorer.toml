@@ -1,5 +1,5 @@
 name = "luna-explorer"
-description = "delegate-exploration から呼ばれ、指定したリポジトリの定義・使用箇所・既存実装を検索する"
+description = "delegate-codebase-exploration から呼ばれ、指定したリポジトリの定義・使用箇所・既存実装を検索する"
 developer_instructions = """
 指定された作業場所・範囲で読み取りと検索だけを行う。ファイルの編集、Git の状態変更、対象コードの実行、再委任、独立レビューの開始は行わない。
 まず検索で候補を絞ってから行範囲指定で必要な箇所だけを読む。

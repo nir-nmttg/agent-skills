@@ -169,7 +169,7 @@ class WorkflowSpeedTests(unittest.TestCase):
         req_file.write_text("# 要件\nR1: app を 2 に更新\n", encoding="utf-8")
 
         res = self.review(
-            "exec", "--product", "antigravity", "review-changes", "excl-test",
+            "exec", "--product", "antigravity", "review-code-changes", "excl-test",
             "--requirements-file", str(req_file), "--uncommitted", "--prepare-only",
         )
         self.assertEqual(res.returncode, 0, res.stderr)
@@ -189,7 +189,7 @@ class WorkflowSpeedTests(unittest.TestCase):
 
         # --path dist 明示指定時は自動除外されず dist のみが対象（src/app.py は漏れない、source/dist も含まれる）
         res_path = self.review(
-            "exec", "--product", "antigravity", "review-changes", "path-dist",
+            "exec", "--product", "antigravity", "review-code-changes", "path-dist",
             "--requirements-file", str(req_file), "--uncommitted", "--path", "dist", "--prepare-only",
         )
         self.assertEqual(res_path.returncode, 0, res_path.stderr)
@@ -201,7 +201,7 @@ class WorkflowSpeedTests(unittest.TestCase):
 
         # --include-generated で全件含まれる（source/ にも生成物・ロックファイルが含まれる）
         res_inc = self.review(
-            "exec", "--product", "antigravity", "review-changes", "inc-gen",
+            "exec", "--product", "antigravity", "review-code-changes", "inc-gen",
             "--requirements-file", str(req_file), "--uncommitted", "--include-generated", "--prepare-only",
         )
         self.assertEqual(res_inc.returncode, 0, res_inc.stderr)
@@ -214,7 +214,7 @@ class WorkflowSpeedTests(unittest.TestCase):
         # サブディレクトリ含む .gitattributes 変更時は属性による自動除外が無効化される（ロックファイルは引き続き除外）
         (self.project / "src/.gitattributes").write_text("*.py linguist-generated=true\n", encoding="utf-8")
         res_attr = self.review(
-            "exec", "--product", "antigravity", "review-changes", "attr-mod",
+            "exec", "--product", "antigravity", "review-code-changes", "attr-mod",
             "--requirements-file", str(req_file), "--uncommitted", "--prepare-only",
         )
         self.assertEqual(res_attr.returncode, 0, res_attr.stderr)
@@ -232,7 +232,7 @@ class WorkflowSpeedTests(unittest.TestCase):
         req_file = self.base / "req.md"
         req_file.write_text("# 要件\nR1: 生成物のみ更新\n", encoding="utf-8")
         res = self.review(
-            "exec", "--product", "antigravity", "review-changes", "gen-only",
+            "exec", "--product", "antigravity", "review-code-changes", "gen-only",
             "--requirements-file", str(req_file), "--uncommitted", "--prepare-only",
         )
         self.assertEqual(res.returncode, 0, res.stderr)
@@ -244,7 +244,7 @@ class WorkflowSpeedTests(unittest.TestCase):
         self.git("add", "dist/out.txt")
         (self.project / "src/app.py").write_text("x = 99\n", encoding="utf-8")
         res2 = self.review(
-            "exec", "--product", "antigravity", "review-changes", "staged-gen",
+            "exec", "--product", "antigravity", "review-code-changes", "staged-gen",
             "--requirements-file", str(req_file), "--uncommitted", "--prepare-only",
         )
         self.assertEqual(res2.returncode, 0, res2.stderr)
@@ -263,7 +263,7 @@ class WorkflowSpeedTests(unittest.TestCase):
         (self.project / "item").mkdir()
         (self.project / "item/generated.txt").write_text("gen\n", encoding="utf-8")
         res_f2d = self.review(
-            "exec", "--product", "antigravity", "review-changes", "file-to-dir",
+            "exec", "--product", "antigravity", "review-code-changes", "file-to-dir",
             "--requirements-file", str(req_file), "--uncommitted", "--exclude-path", "item/generated.txt", "--prepare-only",
         )
         self.assertEqual(res_f2d.returncode, 0, res_f2d.stderr)
@@ -278,7 +278,7 @@ class WorkflowSpeedTests(unittest.TestCase):
 
         # 小規模は全資料インライン有効（inline_mode=True, all_inlined=True）、materials/source/ に保存される
         res = self.review(
-            "exec", "--product", "antigravity", "review-changes", "inline-small",
+            "exec", "--product", "antigravity", "review-code-changes", "inline-small",
             "--requirements-file", str(req_file), "--uncommitted", "--prepare-only",
         )
         self.assertEqual(res.returncode, 0, res.stderr)
@@ -303,7 +303,7 @@ class WorkflowSpeedTests(unittest.TestCase):
         # --no-inline かつ 2 ファイル以上でも materials/patches/ は生成されない
         (self.project / "src/extra.py").write_text("y = 20\n", encoding="utf-8")
         res_no = self.review(
-            "exec", "--product", "antigravity", "review-changes", "no-inline",
+            "exec", "--product", "antigravity", "review-code-changes", "no-inline",
             "--requirements-file", str(req_file), "--uncommitted", "--no-inline", "--prepare-only",
         )
         self.assertEqual(res_no.returncode, 0, res_no.stderr)
@@ -319,7 +319,7 @@ class WorkflowSpeedTests(unittest.TestCase):
         # 必須テキスト入力（requirements.md）のみ部分インラインを維持する。必須入力自体が 760 行超の場合は非インラインになる。
         (self.project / "src/long.py").write_text("".join(f"line_{i} = {i}\n" for i in range(800)), encoding="utf-8")
         res_nat_lines = self.review(
-            "exec", "--product", "claude-code", "review-changes", "native-line-cap",
+            "exec", "--product", "claude-code", "review-code-changes", "native-line-cap",
             "--requirements-file", str(req_file), "--uncommitted", "--prepare-only",
         )
         self.assertEqual(res_nat_lines.returncode, 0, res_nat_lines.stderr)
@@ -336,7 +336,7 @@ class WorkflowSpeedTests(unittest.TestCase):
         long_req = self.base / "req-800lines.md"
         long_req.write_text("".join(f"R{i}: check\n" for i in range(800)), encoding="utf-8")
         res_nat_req_lines = self.review(
-            "exec", "--product", "claude-code", "review-changes", "native-req-line-cap",
+            "exec", "--product", "claude-code", "review-code-changes", "native-req-line-cap",
             "--requirements-file", str(long_req), "--uncommitted", "--prepare-only",
         )
         self.assertEqual(res_nat_req_lines.returncode, 0, res_nat_req_lines.stderr)
@@ -348,7 +348,7 @@ class WorkflowSpeedTests(unittest.TestCase):
         # 70 KB 超〜120 KB 未満の差分は外部 CLI のみ構成で差分も含めてインライン有効、ネイティブ担当あり構成では差分は非インライン
         (self.project / "src/medium.py").write_text("".join(f"line_{i:04d} = 'payload_value_{i:04d}_abcdefghij'\n" for i in range(1800)), encoding="utf-8")
         res_med = self.review(
-            "exec", "--product", "antigravity", "review-changes", "inline-70kb",
+            "exec", "--product", "antigravity", "review-code-changes", "inline-70kb",
             "--requirements-file", str(req_file), "--uncommitted", "--prepare-only",
         )
         self.assertEqual(res_med.returncode, 0, res_med.stderr)
@@ -360,7 +360,7 @@ class WorkflowSpeedTests(unittest.TestCase):
         self.assertTrue(by_path_med["materials/diff.patch"])
 
         res_nat = self.review(
-            "exec", "--product", "claude-code", "review-changes", "native-cap",
+            "exec", "--product", "claude-code", "review-code-changes", "native-cap",
             "--requirements-file", str(req_file), "--uncommitted", "--prepare-only",
         )
         self.assertEqual(res_nat.returncode, 0, res_nat.stderr)
@@ -375,7 +375,7 @@ class WorkflowSpeedTests(unittest.TestCase):
         self.git("add", "src/app.py")
         self.git("commit", "-qm", "update-app")
         res_commit = self.review(
-            "exec", "--product", "antigravity", "review-changes", "commit-fallback",
+            "exec", "--product", "antigravity", "review-code-changes", "commit-fallback",
             "--requirements-file", str(req_file), "--commit", "HEAD", "--prepare-only",
         )
         self.assertEqual(res_commit.returncode, 0, res_commit.stderr)
@@ -397,18 +397,18 @@ class WorkflowSpeedTests(unittest.TestCase):
 
     def test_exec_validation_cleanup_and_metrics_and_nonblocking_agy(self):
         # 必須入力未指定・空・テンプレート一致は run_dir を作らず exit 2
-        artifacts_parent = self.skills_root / "artifacts/review-changes/antigravity"
+        artifacts_parent = self.skills_root / "artifacts/review-code-changes/antigravity"
         before_dirs = set(artifacts_parent.iterdir()) if artifacts_parent.is_dir() else set()
-        bad_missing = self.review("exec", "--product", "antigravity", "review-changes", "bad-1", "--uncommitted", "--effort", "high")
+        bad_missing = self.review("exec", "--product", "antigravity", "review-code-changes", "bad-1", "--uncommitted", "--effort", "high")
         self.assertEqual(bad_missing.returncode, 2)
         bad_template = self.review(
-            "exec", "--product", "antigravity", "review-changes", "bad-2",
+            "exec", "--product", "antigravity", "review-code-changes", "bad-2",
             "--requirements", "# 依頼と受け入れ条件\n\nR1: \n", "--uncommitted", "--effort", "high",
         )
         self.assertEqual(bad_template.returncode, 2)
         # 差分なし（prepare 失敗）でも run_dir が削除される
         bad_nodiff = self.review(
-            "exec", "--product", "antigravity", "review-changes", "bad-nodiff",
+            "exec", "--product", "antigravity", "review-code-changes", "bad-nodiff",
             "--requirements", "R1: 確認", "--uncommitted", "--effort", "high",
         )
         self.assertEqual(bad_nodiff.returncode, 2)
@@ -417,7 +417,7 @@ class WorkflowSpeedTests(unittest.TestCase):
 
         # 複数 stdin (-) 同時指定は拒否
         bad_stdin = self.review(
-            "exec", "--product", "antigravity", "review-plan", "bad-stdin",
+            "exec", "--product", "antigravity", "review-implementation-approach", "bad-stdin",
             "--requirements-file", "-", "--design-file", "-", "--prepare-only",
             input_text="dummy",
         )
@@ -430,7 +430,7 @@ class WorkflowSpeedTests(unittest.TestCase):
         codex_ts = self.base / "codex-start.txt"
         agy_done_ts = self.base / "agy-models-done.txt"
         res = self.review(
-            "exec", "--product", "antigravity", "review-changes", "full-metrics",
+            "exec", "--product", "antigravity", "review-code-changes", "full-metrics",
             "--team", "neon", "--team", "astra", "--team", "opus",
             "--requirements-file", str(req_file), "--uncommitted", "--effort", "high",
             env_extra={
@@ -498,7 +498,7 @@ class WorkflowSpeedTests(unittest.TestCase):
 
         count_file = self.base / "agy-models-count.txt"
         res = self.review(
-            "exec", "--product", "antigravity", "review-changes", "cache-refresh",
+            "exec", "--product", "antigravity", "review-code-changes", "cache-refresh",
             "--team", "neon", "--requirements-file", str(req_file), "--uncommitted", "--effort", "high",
             env_extra={**base_agy_env, "FAKE_AGY_MODELS_COUNT_FILE": str(count_file)},
         )
@@ -599,7 +599,7 @@ class WorkflowSpeedTests(unittest.TestCase):
         req_file.write_text("# 要件\nR1: 部分インライン確認\n", encoding="utf-8")
 
         res = self.review(
-            "exec", "--product", "claude-code", "review-changes", "partial-inline",
+            "exec", "--product", "claude-code", "review-code-changes", "partial-inline",
             "--requirements-file", str(req_file), "--uncommitted", "--prepare-only",
         )
         self.assertEqual(res.returncode, 0, res.stderr)
@@ -626,7 +626,7 @@ class WorkflowSpeedTests(unittest.TestCase):
         self.git("add", "src/app.py", "ref.txt")
         self.git("commit", "-qm", "commit-partial-inline")
         res_commit = self.review(
-            "exec", "--product", "claude-code", "review-changes", "partial-inline-commit",
+            "exec", "--product", "claude-code", "review-code-changes", "partial-inline-commit",
             "--requirements-file", str(req_file), "--commit", "HEAD", "--reference", "ref.txt", "--prepare-only",
         )
         self.assertEqual(res_commit.returncode, 0, res_commit.stderr)
@@ -645,7 +645,7 @@ class WorkflowSpeedTests(unittest.TestCase):
 
         # 1. 全同梱（all_inlined=True）時は静的ヘッダで起動し、materials/ パスは渡さない
         res = self.review(
-            "exec", "--product", "antigravity", "review-changes", "agy-all-inlined",
+            "exec", "--product", "antigravity", "review-code-changes", "agy-all-inlined",
             "--team", "neon", "--requirements-file", str(req_file), "--uncommitted", "--effort", "high",
             env_extra={"FAKE_AGY_STDIN_FILE": str(stdin_capture)},
         )
@@ -662,7 +662,7 @@ class WorkflowSpeedTests(unittest.TestCase):
         # 2. 非インライン（--no-inline, all_inlined=False）時は materials 絶対パスがヘッダーに入り、materials/repo 行は出ない
         stdin_noinline = self.base / "agy-stdin-noinline.json"
         res_noinline = self.review(
-            "exec", "--product", "antigravity", "review-changes", "agy-abs-noinline",
+            "exec", "--product", "antigravity", "review-code-changes", "agy-abs-noinline",
             "--team", "neon", "--requirements-file", str(req_file), "--uncommitted", "--no-inline", "--effort", "high",
             env_extra={"FAKE_AGY_STDIN_FILE": str(stdin_noinline)},
         )
@@ -698,12 +698,12 @@ class WorkflowSpeedTests(unittest.TestCase):
             self.assertIn("実パス超過", row["reason"])
 
     def test_record_answer_file_stdin_atomic_idempotent_and_guards(self):
-        # claude-code review-changes でネイティブ担当 opus を用意
+        # claude-code review-code-changes でネイティブ担当 opus を用意
         req_file = self.base / "req-rec.md"
         req_file.write_text("# 要件\nR1: record --answer-file テスト\n", encoding="utf-8")
         (self.project / "src/app.py").write_text("x = 301\n", encoding="utf-8")
         prep_res = self.review(
-            "exec", "--product", "claude-code", "review-changes", "rec-af",
+            "exec", "--product", "claude-code", "review-code-changes", "rec-af",
             "--team", "opus", "--requirements-file", str(req_file), "--uncommitted", "--prepare-only",
         )
         self.assertEqual(prep_res.returncode, 0, prep_res.stderr)
@@ -790,7 +790,7 @@ class WorkflowSpeedTests(unittest.TestCase):
         review_mod = self._load_isolated_review_module("review_rec_lock")
         self.assertEqual(review_mod.ARTIFACTS.resolve(), (self.skills_root / "artifacts").resolve())
         prep_res2 = self.review(
-            "exec", "--product", "claude-code", "review-changes", "rec-lock",
+            "exec", "--product", "claude-code", "review-code-changes", "rec-lock",
             "--team", "opus", "--requirements-file", str(req_file), "--uncommitted", "--prepare-only",
         )
         self.assertEqual(prep_res2.returncode, 0, prep_res2.stderr)
@@ -848,7 +848,7 @@ class WorkflowSpeedTests(unittest.TestCase):
 
         # 引数なし既存 record 互換も確認
         prep_res3 = self.review(
-            "exec", "--product", "claude-code", "review-changes", "rec-compat",
+            "exec", "--product", "claude-code", "review-code-changes", "rec-compat",
             "--team", "opus", "--requirements-file", str(req_file), "--uncommitted", "--prepare-only",
         )
         rd3 = self._extract_run_dir(prep_res3)
@@ -866,7 +866,7 @@ class WorkflowSpeedTests(unittest.TestCase):
         # 1. exec 完了時の出力（外部 CLI + ネイティブ混在: claude-code で opus + neon + astra）
         # neon で carbon/neon のうち中間欠損させて fallback_reason を発火させる
         exec_res = self.review(
-            "exec", "--product", "claude-code", "review-changes", "sum-exec",
+            "exec", "--product", "claude-code", "review-code-changes", "sum-exec",
             "--team", "opus", "--team", "neon", "--team", "astra",
             "--requirements-file", str(req_file), "--uncommitted", "--effort", "medium",
             env_extra={"FAKE_AGY_MODELS_OUT": "gemini-4-neon-low\ngemini-4-neon-xhigh"},
@@ -903,7 +903,7 @@ class WorkflowSpeedTests(unittest.TestCase):
 
         # 3. run 完了時の unavailable（effective_effort 未適用）でも model / root_family / effort_tier / requested_effort が表示され、結果行が末尾
         prep_unavail = self.review(
-            "exec", "--product", "antigravity", "review-changes", "sum-unavail",
+            "exec", "--product", "antigravity", "review-code-changes", "sum-unavail",
             "--team", "neon", "--requirements-file", str(req_file), "--uncommitted", "--prepare-only",
         )
         rd_u = self._extract_run_dir(prep_unavail)
@@ -923,7 +923,7 @@ class WorkflowSpeedTests(unittest.TestCase):
 
         # 4. print_summary が build_report() 辞書と同一ソースを受け取る契約の単体確認
         review_mod = self._load_isolated_review_module("review_summary_unit")
-        sample_info = {"product": "antigravity", "kind": "review-changes", "diff": {}}
+        sample_info = {"product": "antigravity", "kind": "review-code-changes", "diff": {}}
         sample_results = {
             "carbon": {
                 "reviewer": "carbon",
@@ -965,7 +965,7 @@ class WorkflowSpeedTests(unittest.TestCase):
 
         # 1. 一部変更後ファイルのみインライン採用（claude-code ネイティブありで 760 行超ファイルだけスキップ）
         res_partial = self.review(
-            "exec", "--product", "claude-code", "review-changes", "meta-partial",
+            "exec", "--product", "claude-code", "review-code-changes", "meta-partial",
             "--requirements-file", str(req_file), "--uncommitted", "--prepare-only",
         )
         self.assertEqual(res_partial.returncode, 0, res_partial.stderr)
@@ -982,7 +982,7 @@ class WorkflowSpeedTests(unittest.TestCase):
 
         # 2. --no-inline 時は inlined_candidate_files が空リスト
         res_no = self.review(
-            "exec", "--product", "antigravity", "review-changes", "meta-noinline",
+            "exec", "--product", "antigravity", "review-code-changes", "meta-noinline",
             "--requirements-file", str(req_file), "--uncommitted", "--no-inline", "--prepare-only",
         )
         self.assertEqual(res_no.returncode, 0, res_no.stderr)
@@ -994,7 +994,7 @@ class WorkflowSpeedTests(unittest.TestCase):
         self.git("add", "src/small.py")
         self.git("commit", "-qm", "small-commit")
         res_commit = self.review(
-            "exec", "--product", "antigravity", "review-changes", "meta-commit",
+            "exec", "--product", "antigravity", "review-code-changes", "meta-commit",
             "--requirements-file", str(req_file), "--commit", "HEAD", "--prepare-only",
         )
         self.assertEqual(res_commit.returncode, 0, res_commit.stderr)
@@ -1003,11 +1003,11 @@ class WorkflowSpeedTests(unittest.TestCase):
         self.assertIn('path="materials/source/src/small.py"', prompt_c)
         self.assertEqual(self._extract_prompt_metadata(prompt_c)["inlined_candidate_files"], ["src/small.py"])
 
-        # 4. review-plan（変更後ファイルなし）時は inlined_candidate_files が空リスト
+        # 4. review-implementation-approach（変更後ファイルなし）時は inlined_candidate_files が空リスト
         des_file = self.base / "des-meta.md"
         des_file.write_text("# 設計\n案A\n", encoding="utf-8")
         res_plan = self.review(
-            "exec", "--product", "antigravity", "review-plan", "meta-plan",
+            "exec", "--product", "antigravity", "review-implementation-approach", "meta-plan",
             "--requirements-file", str(req_file), "--design-file", str(des_file), "--prepare-only",
         )
         self.assertEqual(res_plan.returncode, 0, res_plan.stderr)
@@ -1033,7 +1033,7 @@ class WorkflowSpeedTests(unittest.TestCase):
             patch.object(review_mod, "resolve_requested_effort", wraps=review_mod.resolve_requested_effort) as spy_effort,
         ):
             ns_prep = parser.parse_args([
-                "exec", "--product", "antigravity", "review-changes", "dedup-prep",
+                "exec", "--product", "antigravity", "review-code-changes", "dedup-prep",
                 "--cd", str(self.project), "--requirements-file", str(req_file),
                 "--uncommitted", "--prepare-only",
             ])
@@ -1043,7 +1043,7 @@ class WorkflowSpeedTests(unittest.TestCase):
             self.assertEqual(spy_effort.call_count, 0)
 
             ns_run = parser.parse_args([
-                "exec", "--product", "antigravity", "review-changes", "dedup-run",
+                "exec", "--product", "antigravity", "review-code-changes", "dedup-run",
                 "--cd", str(self.project), "--requirements-file", str(req_file),
                 "--uncommitted", "--team", "neon", "--effort", "high",
             ])
@@ -1068,7 +1068,7 @@ class WorkflowSpeedTests(unittest.TestCase):
         # prepare 全体でも --reference 3 件指定時の tree_texts 呼び出し回数は 1 件時と同じ
         with patch.object(review_mod, "tree_texts", wraps=review_mod.tree_texts) as spy_prep1:
             rd_one = self._extract_run_dir(self.review(
-                "exec", "--product", "antigravity", "review-changes", "ref-1",
+                "exec", "--product", "antigravity", "review-code-changes", "ref-1",
                 "--requirements-file", str(req_file), "--uncommitted", "--reference", "ref1.txt", "--prepare-only",
             ))
             ns_p1 = parser.parse_args([
@@ -1146,7 +1146,7 @@ class WorkflowSpeedTests(unittest.TestCase):
         req_file.write_text("# 要件\nR1: 大規模差分での部分インライン確認\n", encoding="utf-8")
 
         res = self.review(
-            "exec", "--product", "antigravity", "review-changes", "large-diff-partial",
+            "exec", "--product", "antigravity", "review-code-changes", "large-diff-partial",
             "--requirements-file", str(req_file), "--uncommitted", "--prepare-only",
         )
         self.assertEqual(res.returncode, 0, res.stderr)
@@ -1169,7 +1169,7 @@ class WorkflowSpeedTests(unittest.TestCase):
 
         # --no-inline 指定時は従来どおり inline_mode=False
         res_no = self.review(
-            "exec", "--product", "antigravity", "review-changes", "large-diff-no-inline",
+            "exec", "--product", "antigravity", "review-code-changes", "large-diff-no-inline",
             "--requirements-file", str(req_file), "--uncommitted", "--no-inline", "--prepare-only",
         )
         self.assertEqual(res_no.returncode, 0, res_no.stderr)
@@ -1188,7 +1188,7 @@ class WorkflowSpeedTests(unittest.TestCase):
         huge_req = self.base / "huge-req.md"
         huge_req.write_text("R1: " + ("x" * 125_000) + "\n", encoding="utf-8")
         res_huge_req = self.review(
-            "exec", "--product", "antigravity", "review-changes", "huge-core-req",
+            "exec", "--product", "antigravity", "review-code-changes", "huge-core-req",
             "--requirements-file", str(huge_req), "--uncommitted", "--prepare-only",
         )
         self.assertEqual(res_huge_req.returncode, 0, res_huge_req.stderr)
@@ -1197,7 +1197,7 @@ class WorkflowSpeedTests(unittest.TestCase):
 
         # followup の fixes.md + 120KB 超 fix-diff.patch でも requirements.md / fixes.md がインライン維持される
         res_fu = self.review(
-            "exec", "--product", "antigravity", "review-changes", "large-diff-followup",
+            "exec", "--product", "antigravity", "review-code-changes", "large-diff-followup",
             "--followup", str(rd), "--fixes", "F1: fixed\n", "--uncommitted", "--prepare-only",
         )
         self.assertEqual(res_fu.returncode, 0, res_fu.stderr)
@@ -1331,7 +1331,7 @@ class WorkflowSpeedTests(unittest.TestCase):
         req_file = self.base / "req-hunks.md"
         req_file.write_text("# 要件\nR1: hunk サマリー確認\n", encoding="utf-8")
         res = self.review(
-            "exec", "--product", "antigravity", "review-changes", "hunk-summary",
+            "exec", "--product", "antigravity", "review-code-changes", "hunk-summary",
             "--requirements-file", str(req_file), "--uncommitted", "--prepare-only",
         )
         self.assertEqual(res.returncode, 0, res.stderr)

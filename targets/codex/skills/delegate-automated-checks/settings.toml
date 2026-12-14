@@ -1,0 +1,3 @@
+short_description = "[--cd <dir>] [確認内容] Luna にテストや CI ログ確認を任せる"
+default_prompt = "$delegate-automated-checks を使って、関連するテストを実行し失敗があれば切り分けてください。"
+agents = ["luna-checker.toml"]

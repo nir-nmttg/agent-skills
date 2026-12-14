@@ -105,7 +105,7 @@ class CodexReviewRunnerTests(unittest.TestCase):
         return Path(result.stdout.strip())
 
     def prepare_changes(self, slug="changes", new_args=(), prep_args=("--uncommitted",)):
-        run_dir = self.new_run("review-changes", slug, *new_args)
+        run_dir = self.new_run("review-code-changes", slug, *new_args)
         (run_dir / "requirements.md").write_text("R1: value should be handled safely.\n", encoding="utf-8")
         run(PYTHON, "-I", "-S", "-B", self.runner, "prepare", run_dir, "--cd", self.repo, *prep_args,
             cwd=self.repo, env=self.env)
@@ -120,22 +120,50 @@ class CodexReviewRunnerTests(unittest.TestCase):
                    cwd=self.repo, env=env or self.env, check=check, input_text=input_text)
 
     def test_saved_defaults_are_astra_for_plan_and_changes(self):
-        plan_dir = self.new_run("review-plan", "default-plan")
-        self.assertEqual(plan_dir.parent, self.skills / "artifacts/review-plan/codex")
+        plan_dir = self.new_run("review-implementation-approach", "default-plan")
+        self.assertEqual(plan_dir.parent, self.skills / "artifacts/review-implementation-approach/codex")
         self.assertEqual(json.loads((plan_dir / "run.json").read_text(encoding="utf-8"))["reviewers"], ["astra"])
 
-        upper_plan_dir = self.new_run("review-plan", "upper-plan", "--root-model", "gpt-6.3-astra")
+        upper_plan_dir = self.new_run("review-implementation-approach", "upper-plan", "--root-model", "gpt-6.3-astra")
         self.assertEqual(json.loads((upper_plan_dir / "run.json").read_text(encoding="utf-8"))["reviewers"], ["astra"])
 
         diff_dir = self.prepare_changes("default-diff")
-        self.assertEqual(diff_dir.parent, self.skills / "artifacts/review-changes/codex")
+        self.assertEqual(diff_dir.parent, self.skills / "artifacts/review-code-changes/codex")
         self.assertEqual(json.loads((diff_dir / "run.json").read_text(encoding="utf-8"))["reviewers"], ["astra"])
 
         # 退役した sol の単発指定は設計・実装とも拒否される
-        for kind in ("review-plan", "review-changes"):
+        for kind in ("review-implementation-approach", "review-code-changes"):
             retired = run(PYTHON, "-I", "-S", "-B", self.runner, "new-run", "--product", "codex",
                           kind, f"retired-{kind}", "--team", "sol", cwd=self.repo, env=self.env, check=False)
             self.assertEqual(retired.returncode, 2)
+
+    def test_renamed_reviews_accept_old_cli_names_and_follow_up_old_runs(self):
+        for phase, old, current in (
+            ("plan", "review-plan", "review-implementation-approach"),
+            ("changes", "review-changes", "review-code-changes"),
+        ):
+            with self.subTest(phase=phase):
+                initial = self.new_run(old, "compatible")
+                parent = self.skills / "artifacts" / current / "codex"
+                self.assertEqual(initial.parent, parent)
+                info = json.loads((initial / "run.json").read_text())
+                self.assertEqual(info["kind"], current)
+
+                # 改名前の保存場所・種別を再現して、入力の固定と再レビューを行う。
+                previous = self.skills / "artifacts" / old / "codex" / initial.name
+                previous.parent.mkdir(parents=True)
+                initial.rename(previous)
+                info["kind"] = old
+                (previous / "run.json").write_text(json.dumps(info))
+                (previous / "requirements.md").write_text("R1: 初版\n", encoding="utf-8")
+                if phase == "plan":
+                    (previous / "design.md").write_text("設計案\n", encoding="utf-8")
+                run(PYTHON, "-I", "-S", "-B", self.runner, "prepare", previous, "--cd", self.repo,
+                    cwd=self.repo, env=self.env)
+                self.assertEqual(json.loads((previous / "run.json").read_text())["kind"], old)
+                followup = self.new_run(phase, "compatible-r1", "--followup", previous)
+                self.assertEqual(followup.parent, parent)
+                self.assertEqual(json.loads((followup / "run.json").read_text())["followup_of"], str(previous))
 
     def test_native_reviewers_are_rejected_by_run_and_recorded_via_record(self):
         run_dir = self.prepare_changes("native-only", new_args=("--team", "astra"))
@@ -178,7 +206,7 @@ class CodexReviewRunnerTests(unittest.TestCase):
         self.assertEqual(self.record(run_dir, "astra", "--answer", str(run_dir / "astra/answer.md"), check=False).returncode, 2)
 
         # prepare --team は廃止されており拒否される
-        fixed_run = self.new_run("review-changes", "fixed-prepare", "--team", "astra")
+        fixed_run = self.new_run("review-code-changes", "fixed-prepare", "--team", "astra")
         (fixed_run / "requirements.md").write_text("R1: 固定担当\n", encoding="utf-8")
         override = run(PYTHON, "-I", "-S", "-B", self.runner, "prepare", fixed_run, "--cd", self.repo,
                        "--uncommitted", "--team", "opus", cwd=self.repo, env=self.env, check=False)
@@ -259,17 +287,17 @@ class CodexReviewRunnerTests(unittest.TestCase):
 
     def test_followup_generates_design_diff_and_fix_diff_with_followup_prompt(self):
         # 設計レビューの followup: 担当は root に固定され、design.diff と followup-prompt.md が入る
-        plan = self.new_run("review-plan", "plan-1")
+        plan = self.new_run("review-implementation-approach", "plan-1")
         (plan / "requirements.md").write_text("R1: 安全性\n", encoding="utf-8")
         (plan / "design.md").write_text("案A: 初版\n", encoding="utf-8")
         run(PYTHON, "-I", "-S", "-B", self.runner, "prepare", plan, "--cd", self.repo, cwd=self.repo, env=self.env)
         rejected_followup_team = run(
-            PYTHON, "-I", "-S", "-B", self.runner, "new-run", "--product", "codex", "review-plan", "plan-r1-bad",
+            PYTHON, "-I", "-S", "-B", self.runner, "new-run", "--product", "codex", "review-implementation-approach", "plan-r1-bad",
             "--followup", plan, "--team", "astra", cwd=self.repo, env=self.env, check=False,
         )
         self.assertEqual(rejected_followup_team.returncode, 2)
         self.assertIn("root", rejected_followup_team.stderr)
-        plan_r2 = self.new_run("review-plan", "plan-r1", "--followup", plan)
+        plan_r2 = self.new_run("review-implementation-approach", "plan-r1", "--followup", plan)
         self.assertEqual(json.loads((plan_r2 / "run.json").read_text(encoding="utf-8"))["reviewers"], ["root"])
         (plan_r2 / "design.md").write_text("案A: 修正版\n", encoding="utf-8")
         (plan_r2 / "fixes.md").write_text("F1: 境界条件を追加\n", encoding="utf-8")
@@ -282,7 +310,7 @@ class CodexReviewRunnerTests(unittest.TestCase):
         # 前回の run.json と status.json の担当一覧が食い違う場合は followup 作成を拒否する
         (plan / "status.json").write_text(json.dumps({"reviewers": ["opus"], "results": []}), encoding="utf-8")
         mismatched_prev = run(
-            PYTHON, "-I", "-S", "-B", self.runner, "new-run", "--product", "codex", "review-plan", "plan-r2-bad",
+            PYTHON, "-I", "-S", "-B", self.runner, "new-run", "--product", "codex", "review-implementation-approach", "plan-r2-bad",
             "--followup", plan, cwd=self.repo, env=self.env, check=False,
         )
         self.assertEqual(mismatched_prev.returncode, 2)
@@ -291,7 +319,7 @@ class CodexReviewRunnerTests(unittest.TestCase):
         # 実装レビューの followup: --team 省略時は既定で root（Root 同モデルサブエージェント）になり record で記録できる
         first = self.prepare_changes("impl-1")
         (self.repo / "src/sample.py").write_text("value = 3\n", encoding="utf-8")
-        fix_run = self.new_run("review-changes", "impl-r1", "--followup", first)
+        fix_run = self.new_run("review-code-changes", "impl-r1", "--followup", first)
         self.assertEqual(json.loads((fix_run / "run.json").read_text(encoding="utf-8"))["reviewers"], ["root"])
         (fix_run / "fixes.md").write_text("F1: value を 3 に修正\n", encoding="utf-8")
         run(PYTHON, "-I", "-S", "-B", self.runner, "prepare", fix_run, "--cd", self.repo, cwd=self.repo, env=self.env)
@@ -357,7 +385,7 @@ class CodexReviewRunnerTests(unittest.TestCase):
         self.assertIn("準備済みの資材が変更されています", tampered.stderr)
 
         # 2. 更新前の超過 completed (neon) を含む旧 run に record で完了昇格させない
-        legacy = self.new_run("review-changes", "legacy-oversize", "--team", "astra", "--team", "neon")
+        legacy = self.new_run("review-code-changes", "legacy-oversize", "--team", "astra", "--team", "neon")
         big_prompt = "x" * 170_000 + "\n"
         digest = hashlib.sha256(big_prompt.encode("utf-8")).hexdigest()
         (legacy / "prompt.md").write_text(big_prompt, encoding="utf-8")
@@ -366,7 +394,7 @@ class CodexReviewRunnerTests(unittest.TestCase):
         (legacy / "run.json").write_text(json.dumps(info), encoding="utf-8")
         (legacy / "status.json").write_text(json.dumps({
             "product": "codex",
-            "kind": "review-changes",
+            "kind": "review-code-changes",
             "reviewers": ["astra", "neon"],
             "prompt_sha256": digest,
             "status": "incomplete",
@@ -383,7 +411,7 @@ class CodexReviewRunnerTests(unittest.TestCase):
         self.assertEqual(json.loads((legacy / "status.json").read_text(encoding="utf-8"))["status"], "incomplete")
 
         # 3. 正常サイズの旧版 completed 行（effort_tier / root_family 欠損）を読み込みスキップして完了できる
-        legacy_ok = self.new_run("review-changes", "legacy-ok", "--team", "astra", "--team", "neon")
+        legacy_ok = self.new_run("review-code-changes", "legacy-ok", "--team", "astra", "--team", "neon")
         small_prompt = "x" * 100 + "\n"
         small_digest = hashlib.sha256(small_prompt.encode("utf-8")).hexdigest()
         (legacy_ok / "prompt.md").write_text(small_prompt, encoding="utf-8")
@@ -392,7 +420,7 @@ class CodexReviewRunnerTests(unittest.TestCase):
         (legacy_ok / "run.json").write_text(json.dumps(ok_info), encoding="utf-8")
         (legacy_ok / "status.json").write_text(json.dumps({
             "product": "codex",
-            "kind": "review-changes",
+            "kind": "review-code-changes",
             "reviewers": ["astra", "neon"],
             "prompt_sha256": small_digest,
             "status": "incomplete",
@@ -413,13 +441,13 @@ class CodexReviewRunnerTests(unittest.TestCase):
     def test_plan_keeps_opus_on_upper_root_and_rejects_retired_reviewers(self):
         # 1. 上位モデル Root でも保存済み plan の opus はそのまま維持される
         self.write_config(plan=["astra", "opus", "neon"])
-        kept = self.new_run("review-plan", "codex-upper-all", "--root-model", "gpt-6.3-astra")
+        kept = self.new_run("review-implementation-approach", "codex-upper-all", "--root-model", "gpt-6.3-astra")
         self.assertEqual(json.loads((kept / "run.json").read_text(encoding="utf-8"))["reviewers"], ["astra", "opus", "neon"])
 
         # 2. 廃止済みの fable / carbon は --team 指定でも拒否される
         for retired in ("fable", "carbon"):
             res = run(PYTHON, "-I", "-S", "-B", self.runner, "new-run", "--product", "codex",
-                      "review-plan", f"codex-retired-{retired}", "--team", "astra", "--team", retired,
+                      "review-implementation-approach", f"codex-retired-{retired}", "--team", "astra", "--team", retired,
                       cwd=self.repo, env=self.env, check=False)
             self.assertEqual(res.returncode, 2)
             self.assertIn("許可された候補と一致しません", res.stderr)

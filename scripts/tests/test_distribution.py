@@ -137,10 +137,10 @@ class Distribution(DistributionTestCase):
 
         # 6. host_execution_note の自動差し込み（Codex / Antigravity は CLI 変換）と重複・不在・パストラバーサル拒否
         for target in ("codex", "antigravity"):
-            review_skill = (self.dist / target / "skills/review-changes/SKILL.md").read_text()
+            review_skill = (self.dist / target / "skills/review-code-changes/SKILL.md").read_text()
             self.assertIn("サンドボックス外（ホスト）で実行する", review_skill)
             self.assertIn("`agent-skills review`", review_skill)
-        claude_review = (self.dist / "claude-code/skills/review-changes/SKILL.md").read_text()
+        claude_review = (self.dist / "claude-code/skills/review-code-changes/SKILL.md").read_text()
         self.assertNotIn("サンドボックス外（ホスト）で実行する", claude_review)
         ag_delegate = (self.dist / "antigravity/skills/delegate-implementation/SKILL.md").read_text()
         self.assertIn('Workspace: "branch"', ag_delegate)
@@ -150,7 +150,7 @@ class Distribution(DistributionTestCase):
         self.assertIn("`agent-skills worktree`", codex_delegate)
 
         # host_commands の負の検証（重複・存在しないスクリプト・パストラバーサル・{{execution}} なし）
-        impl_settings = self.repo / "targets/antigravity/skills/review-changes/settings.toml"
+        impl_settings = self.repo / "targets/antigravity/skills/review-code-changes/settings.toml"
         orig_impl_settings = impl_settings.read_text()
         for snippet, expected_err in (
             ('\nhost_commands = ["scripts/review.py"]\n', "重複する host_commands"),
@@ -186,7 +186,7 @@ class Distribution(DistributionTestCase):
                 self.assertIn(f"name: {meta['name']}\n", header)
                 self.assertIn("description: " + json.dumps(meta["description"], ensure_ascii=False) + "\n", header)
 
-        settings = self.repo / "targets/codex/skills/review-plan/settings.toml"
+        settings = self.repo / "targets/codex/skills/review-implementation-approach/settings.toml"
         settings.write_text('description = "別の説明"\n' + settings.read_text())
         result = self._assert_build_fails_leaving_dist_untouched("--write")
         self.assertIn("description", result.stderr)
@@ -204,24 +204,24 @@ class Distribution(DistributionTestCase):
                 1,
             ),
             orig_manifest.replace(
-                'rel_path="skills/review-changes/scripts/review.py",',
+                'rel_path="skills/review-code-changes/scripts/review.py",',
                 'rel_path="scripts/review.py",',
                 1,
             ),
             orig_manifest.replace(
-                'rel_path="skills/review-changes/scripts/review.py",',
-                'rel_path="skills/review-changes/scripts/../scripts/review.py",',
+                'rel_path="skills/review-code-changes/scripts/review.py",',
+                'rel_path="skills/review-code-changes/scripts/../scripts/review.py",',
                 1,
             ),
             orig_manifest.replace(
-                'rel_path="skills/review-changes/scripts/review.py",',
-                'rel_path="skills/review-changes/scripts/review.rb",',
+                'rel_path="skills/review-code-changes/scripts/review.py",',
+                'rel_path="skills/review-code-changes/scripts/review.rb",',
                 1,
             ),
             orig_manifest.replace('scope="codex",', 'scope="unknown-product",', 1),
             orig_manifest.replace(
-                'rel_path="skills/review-changes/scripts/review.py",',
-                'rel_path="skills/review-changes/scripts/missing.py",',
+                'rel_path="skills/review-code-changes/scripts/review.py",',
+                'rel_path="skills/review-code-changes/scripts/missing.py",',
                 1,
             ),
         )
