@@ -121,7 +121,7 @@ class PreflightTests(unittest.TestCase):
         return self.codex_home / "agents"
 
     def _install_claude_review_skills(self) -> None:
-        extra = ("review-plan", "review-changes", "refactor-codebase", "configure-reviews")
+        extra = ("review-implementation-approach", "review-code-changes", "refactor-codebase", "configure-reviews")
         skills_base = self._skills_destination("claude-code")
         manifest = self.repo / "dist/claude-code/files.txt"
         rows = manifest.read_text(encoding="utf-8").splitlines()
@@ -344,7 +344,7 @@ class PreflightTests(unittest.TestCase):
         self._install_claude_review_skills()
         output = self.check("claude-code")
         ready = self._summary_line(output, "確認した前提を満たす")
-        for name in ("review-plan", "review-changes", "refactor-codebase"):
+        for name in ("review-implementation-approach", "review-code-changes", "refactor-codebase"):
             self.assertIn(name, ready)
         self.assertIn("設計: opus\n実装: opus", output)
         self.assertNotIn("クロスレビュー担当の設定", output)
@@ -359,7 +359,7 @@ class PreflightTests(unittest.TestCase):
                 blocked = self._summary_line(output, "不足あり")
                 self.assertIn("configure-reviews", self._summary_line(output, "確認した前提を満たす"))
                 self.assertNotIn("configure-reviews", blocked)
-                for name in ("review-plan", "review-changes", "refactor-codebase"):
+                for name in ("review-implementation-approach", "review-code-changes", "refactor-codebase"):
                     self.assertIn(f"{name}（review-settings）", blocked)
 
     def test_claude_review_skills_follow_their_selected_providers(self) -> None:
@@ -369,12 +369,12 @@ class PreflightTests(unittest.TestCase):
         conditional = self._summary_line(output, "条件付き")
         self.assertIn("configure-reviews", self._summary_line(output, "確認した前提を満たす"))
         self.assertNotIn("configure-reviews", conditional)
-        for name in ("review-plan", "review-changes", "refactor-codebase"):
+        for name in ("review-implementation-approach", "review-code-changes", "refactor-codebase"):
             self.assertIn(name, conditional)
 
         for plan, changes, ready_skill, blocked_skill in (
-            (["opus", "astra"], ["opus"], "review-changes", "review-plan"),
-            (["opus"], ["opus", "astra"], "review-plan", "review-changes"),
+            (["opus", "astra"], ["opus"], "review-code-changes", "review-implementation-approach"),
+            (["opus"], ["opus", "astra"], "review-implementation-approach", "review-code-changes"),
         ):
             with self.subTest(plan=plan, changes=changes):
                 self._write_review_config("claude-code", plan=plan, changes=changes)
@@ -404,16 +404,16 @@ class PreflightTests(unittest.TestCase):
         self.assertLess(output.index("- opus ("), output.index("- astra ("))
         self.assertLess(output.index("- astra ("), output.index("- neon ("))
         conditional = self._summary_line(output, "条件付き")
-        self.assertIn("review-changes", conditional)
+        self.assertIn("review-code-changes", conditional)
         self.assertNotIn("refactor-codebase", conditional)
         self.assertIn("refactor-codebase（codex-login）", self._summary_line(output, "不足あり"))
 
-        (self._skills_destination("claude-code") / "review-plan").unlink()
+        (self._skills_destination("claude-code") / "review-implementation-approach").unlink()
         (self._agents_destination("claude-code") / "checker.md").unlink()
         output = self.check("claude-code")
         blocked = self._summary_line(output, "不足あり")
-        self.assertIn("review-plan（links agents-link codex-login）", blocked)
-        self.assertIn("review-changes（agents-link）", blocked)
+        self.assertIn("review-implementation-approach（links agents-link codex-login）", blocked)
+        self.assertIn("review-code-changes（agents-link）", blocked)
         self.assertIn("refactor-codebase（agents-link codex-login）", blocked)
 
     def test_macos_apple_xcrun_git_shim_emits_warning_across_all_products(self) -> None:
@@ -888,9 +888,9 @@ class PreflightTests(unittest.TestCase):
         output = self.check("claude-code", {"PATH": counted_path})
         self.assertEqual(len(py_count_file.read_text(encoding="utf-8").splitlines()), 2)
         self.assertIn("| ✅ | `python3` | Python 3.", output)
-        self.assertIn("review-changes", self._summary_line(output, "確認した前提を満たす"))
+        self.assertIn("review-code-changes", self._summary_line(output, "確認した前提を満たす"))
         blocked = self._summary_line(output, "不足あり")
-        self.assertIn("review-plan（codex-login）", blocked)
+        self.assertIn("review-implementation-approach（codex-login）", blocked)
         self.assertIn("refactor-codebase（codex-login）", blocked)
 
         # 設定ファイル破損時も python3 は 2 回起動のままで review-settings 不足を検出する
@@ -900,8 +900,8 @@ class PreflightTests(unittest.TestCase):
         self.assertEqual(len(py_count_file.read_text(encoding="utf-8").splitlines()), 2)
         self.assertIn("| ✅ | `python3` | Python 3.", broken_output)
         broken_blocked = self._summary_line(broken_output, "不足あり")
-        self.assertIn("review-plan（review-settings）", broken_blocked)
-        self.assertIn("review-changes（review-settings）", broken_blocked)
+        self.assertIn("review-implementation-approach（review-settings）", broken_blocked)
+        self.assertIn("review-code-changes（review-settings）", broken_blocked)
 
         # AGENT_SKILLS_PYTHON のコマンド名指定が PATH の python3 より優先される
         alt_py_bin = self.base / "alt-py-bin"

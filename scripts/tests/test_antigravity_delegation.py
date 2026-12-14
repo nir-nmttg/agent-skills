@@ -25,14 +25,14 @@ class AntigravityDelegation(unittest.TestCase):
 
     def test_shared_scripts_and_antigravity_agents_are_unified(self):
         expected_ag_agents = {
-            "delegate-exploration": ["delegate-explorer.md"],
+            "delegate-codebase-exploration": ["delegate-explorer.md"],
             "delegate-implementation": ["delegate-implementer.md"],
-            "delegate-verification": ["delegate-checker.md"],
+            "delegate-automated-checks": ["delegate-checker.md"],
         }
         impl_meta = tomllib.loads((ROOT / "skills/delegate-implementation/definition.md").read_text().split("+++\n", 2)[1])
         self.assertNotIn("shared_scripts", impl_meta)
         self.assertNotIn("host_commands", impl_meta)
-        self.assertIn("review-changes", impl_meta["requires"])
+        self.assertIn("review-code-changes", impl_meta["requires"])
         for target in ("claude-code", "codex"):
             impl_settings = tomllib.loads((ROOT / f"targets/{target}/skills/delegate-implementation/settings.toml").read_text())
             self.assertTrue({"git_state.py", "worktree.py"}.issubset(set(impl_settings["shared_scripts"])))
@@ -86,9 +86,9 @@ class AntigravityDelegation(unittest.TestCase):
             self.assertIn("mainAgent: false\n", dist_frontmatter)
 
         for skill, agent_name, expected_ws, expected_tier in (
-            ("delegate-exploration", "delegate-explorer", "inherit", "flash"),
+            ("delegate-codebase-exploration", "delegate-explorer", "inherit", "flash"),
             ("delegate-implementation", "delegate-implementer", "branch", "pro"),
-            ("delegate-verification", "delegate-checker", "inherit", "flash"),
+            ("delegate-automated-checks", "delegate-checker", "inherit", "flash"),
         ):
             src_doc = (ROOT / f"targets/antigravity/skills/{skill}/execution.md").read_text(encoding="utf-8")
             self.assertTrue(src_doc.startswith("## Antigravity での実行\n"))
@@ -120,36 +120,38 @@ class AntigravityDelegation(unittest.TestCase):
         self.assertIn("破棄すると決めた場合", implementation)
         self.assertNotIn("agent-skills worktree", implementation)
 
-        verification = (ROOT / "targets/antigravity/skills/delegate-verification/execution.md").read_text(encoding="utf-8")
-        self.assertIn("git status --short", verification)
+        verification = (ROOT / "targets/antigravity/skills/delegate-automated-checks/execution.md").read_text(encoding="utf-8")
         self.assertNotIn("agent-skills changes", verification)
         self.assertIn("/tmp", verification)
         self.assertNotIn("$TMPDIR", verification)
         checker = (ROOT / "targets/antigravity/agents/delegate-checker.md").read_text(encoding="utf-8")
         self.assertNotIn("$TMPDIR", checker)
 
-        refactor = (ROOT / "targets/antigravity/skills/refactor-codebase/execution.md").read_text(encoding="utf-8")
-        self.assertTrue(refactor.startswith("## Antigravity での実行\n"))
-        self.assertIn("delegate-implementation", refactor)
-        self.assertNotIn("agent-skills hydrogen", refactor)
-        self.assertNotIn("references/hydrogen.md", refactor)
-
     def test_delegation_wording_and_apply_cleanup_across_products(self):
-        old_phrases = ("短い修正も含めて", "短い編集や短いテストも含めて", "単体テスト1件から")
-        for skill in ("delegate-implementation", "delegate-verification", "delegate-exploration", "refactor-codebase"):
-            for filename in ("settings.toml", "execution.md"):
-                path = ROOT / f"targets/antigravity/skills/{skill}/{filename}"
-                if not path.exists():
-                    continue
-                content = path.read_text(encoding="utf-8")
-                for phrase in old_phrases:
-                    self.assertNotIn(phrase, content, f"{path} に旧文言が残っています: {phrase}")
+        refactor = (ROOT / "skills/refactor-codebase/definition.md").read_text(encoding="utf-8")
+        required = tomllib.loads(refactor.split("+++\n", 2)[1])["requires"]
+        delegates = ("delegate-codebase-exploration", "delegate-implementation", "delegate-automated-checks")
+        dependencies = (*delegates, "review-implementation-approach", "review-code-changes")
+        self.assertTrue(set(dependencies).issubset(required))
+        for product in ("antigravity", "claude-code", "codex"):
+            skills = ROOT / "dist" / product / "skills"
+            checks = (skills / "delegate-automated-checks/SKILL.md").read_text(encoding="utf-8")
+            self.assertIn("単発の短い確認は Root", checks)
+            self.assertIn("指定コマンドも [種類ごとの条件](references/checks.md) に従い", checks)
+            self.assertIn("git status --short", checks)
+            browser = (skills / "verify-ui-in-browser/SKILL.md").read_text(encoding="utf-8")
+            self.assertIn("停止・再起動する必要があれば事前にユーザーに確認する", browser)
+            workflow = (skills / "refactor-codebase/SKILL.md").read_text(encoding="utf-8")
+            for name in dependencies:
+                self.assertIn(f"`{name}`", workflow)
 
-        verify_exec = (ROOT / "targets/antigravity/skills/delegate-verification/execution.md").read_text(encoding="utf-8")
-        self.assertIn("短い出力で成否が分かる確認は Root", verify_exec)
-        refactor_exec = (ROOT / "targets/antigravity/skills/refactor-codebase/execution.md").read_text(encoding="utf-8")
-        self.assertIn("review-changes", refactor_exec)
-        self.assertNotIn("agent-skills workflow", refactor_exec)
+        ag_skills = ROOT / "dist/antigravity/skills"
+        for skill in (*delegates, "refactor-codebase"):
+            path = ag_skills / skill / "SKILL.md"
+            content = path.read_text(encoding="utf-8")
+            for phrase in ("短い修正も含めて", "短い編集や短いテストも含めて", "単体テスト1件から",
+                           "agent-skills hydrogen", "references/hydrogen.md", "agent-skills workflow"):
+                self.assertNotIn(phrase, content, path)
 
         expected_apply = {
             "claude-code": '"${CLAUDE_SKILL_DIR}/scripts/worktree.py" apply <実行フォルダ>',

@@ -4,14 +4,13 @@ Claude Code・Codex・Antigravity に、役割分担と品質ゲートを組み�
 
 | 特徴 | 内容 |
 | --- | --- |
-| **3 製品共通のスキル** | Claude Code・Codex・Antigravity の Root が各スキルの `description` をもとに自動選択する |
+| **3 製品共通のスキル** | Claude Code・Codex・Antigravity で同じ名前のスキルを使える |
 | **分業と品質確認** | 広い調査や実装、検証を委任でき、設計レビューや画面確認も個別に使える |
 | **複数モデルの並列レビュー** | 製品の既定担当と追加担当が同じ入力を独立してレビューする |
 
 ## スキルの選び方
 
 Root は依頼や作業状況に応じて、[パッシブスキル](#パッシブスキル)を個別に選ぶ。\
-自動選択されないこともあり、使わなかったスキルを完了前に一括で呼び出す処理はない。\
 確実に使いたいときは Claude Code・Antigravity で `/スキル名`、Codex で `$スキル名` を指定する。
 
 ```mermaid
@@ -22,17 +21,17 @@ flowchart TD
         図の各分岐は組み合わせて利用できる。
     }
     Root["Root（Claude / GPT / Gemini）"] --> Direct["直接作業"]
-    Root --> Explore["探索を委任<br/>delegate-exploration"]
-    Root --> Plan["設計レビュー<br/>review-plan"]
+    Root --> Explore["探索を委任<br/>delegate-codebase-exploration"]
+    Root --> Plan["設計レビュー<br/>review-implementation-approach"]
     Root --> Implement["実装を委任<br/>delegate-implementation"]
-    Root --> Verify["検証を委任<br/>delegate-verification"]
-    Root --> UI["画面確認<br/>verify-web-ui"]
-    Root --> Review["差分レビュー<br/>review-changes"]
+    Root --> Verify["検証を委任<br/>delegate-automated-checks"]
+    Root --> UI["画面確認<br/>verify-ui-in-browser"]
+    Root --> Review["差分レビュー<br/>review-code-changes"]
 ```
 
 選択したスキルでは、その手順と完了条件に従う。\
 例えば実装を委任した場合は、ユーザーが明示的に省略した場合を除き、統合した差分をレビューする。\
-修正箇所の再確認は Root と同じモデル・推論レベルの `followup-reviewer` 1 体が担当し、要否・上限は [再レビューの要否と範囲](references/review-followup.md) に従う。
+修正箇所の再確認は Root と同じモデル・推論レベルの `followup-reviewer` 1 体が担当し、要否・回数の目安は [再レビューの要否と範囲](references/review-followup.md) に従う。
 
 | 役割 | Claude Code | Codex | Antigravity |
 | --- | --- | --- | --- |
@@ -82,15 +81,15 @@ flowchart TD
         探索担当が既存の実装と変更の影響範囲を調べ、Root が設計案を作る。
         Opus・Astra・Neon が並列に設計をレビューし、Root が指摘を検討して実装方針を決める。
         Root は実装とテストを委任し、ブラウザで画面の動作を確かめる。
-        3 モデルが統合差分をレビューし、実装方針を見直す場合は実装と検証に戻る。
+        3 モデルが統合差分をレビューし、実装方針を見直す場合は設計に戻る。
         問題がなければ Root が結果を報告する。
     }
 
     subgraph Design["① 調査・設計"]
         Start(["Root が依頼内容を確認"])
-        Explore["delegate-exploration<br/>既存の実装と影響範囲を調査"]
+        Explore["delegate-codebase-exploration<br/>既存の実装と影響範囲を調査"]
         Plan["Root が調査結果をもとに<br/>設計案を作成"]
-        PlanGate["review-plan<br/>設計を並列レビュー"]
+        PlanGate["review-implementation-approach<br/>設計を並列レビュー"]
         P1["Opus（Claude）"]
         P2["Astra（GPT）"]
         P3["Neon（Gemini）"]
@@ -102,13 +101,13 @@ flowchart TD
 
     subgraph Build["② 実装・検証"]
         Implement["delegate-implementation<br/>実装とテスト追加を委任"]
-        Test["delegate-verification<br/>統合後のテストを委任"]
+        Test["delegate-automated-checks<br/>統合後のテストを委任"]
         Implement --> Test
     end
 
     subgraph Check["③ 最終確認"]
-        UI["verify-web-ui<br/>ブラウザで画面の動作を確認"]
-        DiffGate["review-changes<br/>統合差分を並列レビュー"]
+        UI["verify-ui-in-browser<br/>ブラウザで画面の動作を確認"]
+        DiffGate["review-code-changes<br/>統合差分を並列レビュー"]
         C1["Opus（Claude）"]
         C2["Astra（GPT）"]
         C3["Neon（Gemini）"]
@@ -119,7 +118,7 @@ flowchart TD
 
     Decide --> Implement
     Test --> UI
-    Judge -- "実装方針を見直す" --> Implement
+    Judge -- "実装方針を見直す" --> Plan
     Judge -- "問題なし" --> Done(["Root が変更内容と<br/>確認結果を報告"])
 ```
 
@@ -188,7 +187,7 @@ bash scripts/update-skills.sh --codex  # Claude Code は --claude、Antigravity 
 | Python 3.11 以降 | 原稿からの配布物生成・照合、description チェック、テスト実行 |
 | Python 3.9 以降 | `rename-files`、`switch-skills`、専用 CLI（`agent-skills`）の配置・実行・診断 |
 | `gh` のログイン | `list-github-todos`、`suggest-next-step` の PR 確認、CI ログ確認 |
-| 操作可能なブラウザ（Antigravity CLI は Chrome） | `verify-web-ui` |
+| 操作可能なブラウザ（Antigravity CLI は Chrome） | `verify-ui-in-browser` |
 | macOS・Linux（WSL を含む）、並行委任用の Git 作業ツリー | `delegate-implementation` の worktree 補助 |
 | `git sparse-checkout check-rules` | sparse checkout 環境での単独更新 |
 
@@ -291,12 +290,12 @@ git sparse-checkout add '/.agent-skills-root' '/.gitignore' '/scripts/' '/dist/t
 
 | スキル | エージェント | できること | 使う場面 |
 | --- | --- | --- | --- |
-| delegate-exploration | [Claude Code](dist/claude-code/skills/delegate-exploration/SKILL.md)・[Codex](dist/codex/skills/delegate-exploration/SKILL.md)・[Antigravity](dist/antigravity/skills/delegate-exploration/SKILL.md) | 定義・呼び出し元・既存パターンの広い探索を任せる | 複数ファイル・広範囲の調査 |
-| review-plan | [Claude Code](dist/claude-code/skills/review-plan/SKILL.md)・[Codex](dist/codex/skills/review-plan/SKILL.md)・[Antigravity](dist/antigravity/skills/review-plan/SKILL.md) | 設定した担当が設計案を独立して読み、要件・前提・確認方法に抜けや誤りがないか確認する | 選択肢や前提判断を含む計画の提示前・実装前 |
+| delegate-codebase-exploration | [Claude Code](dist/claude-code/skills/delegate-codebase-exploration/SKILL.md)・[Codex](dist/codex/skills/delegate-codebase-exploration/SKILL.md)・[Antigravity](dist/antigravity/skills/delegate-codebase-exploration/SKILL.md) | 定義・呼び出し元・既存パターンの広い探索を任せる | 複数ファイル・広範囲の調査 |
+| review-implementation-approach | [Claude Code](dist/claude-code/skills/review-implementation-approach/SKILL.md)・[Codex](dist/codex/skills/review-implementation-approach/SKILL.md)・[Antigravity](dist/antigravity/skills/review-implementation-approach/SKILL.md) | 設定した担当が実装方針を独立して読み、要件・前提・確認方法に抜けや誤りがないか確認する | 設計判断を伴う提案・実装の前 |
 | delegate-implementation | [Claude Code](dist/claude-code/skills/delegate-implementation/SKILL.md)・[Codex](dist/codex/skills/delegate-implementation/SKILL.md)・[Antigravity](dist/antigravity/skills/delegate-implementation/SKILL.md) | コードや文書の編集をサブエージェントに任せる | 要件・範囲・確認方法が決まったまとまった編集 |
-| delegate-verification | [Claude Code](dist/claude-code/skills/delegate-verification/SKILL.md)・[Codex](dist/codex/skills/delegate-verification/SKILL.md)・[Antigravity](dist/antigravity/skills/delegate-verification/SKILL.md) | テスト・lint・ビルド・CI 出力の確認を任せる | テスト全体・複数検査・長い失敗ログの確認 |
-| verify-web-ui | [Claude Code](dist/claude-code/skills/verify-web-ui/SKILL.md)・[Codex](dist/codex/skills/verify-web-ui/SKILL.md)・[Antigravity](dist/antigravity/skills/verify-web-ui/SKILL.md) | ブラウザで画面の表示や操作を確かめる | Web アプリの表示・遷移・入力が変わるとき |
-| review-changes | [Claude Code](dist/claude-code/skills/review-changes/SKILL.md)・[Codex](dist/codex/skills/review-changes/SKILL.md)・[Antigravity](dist/antigravity/skills/review-changes/SKILL.md) | 設定した担当が差分を独立して読み、不具合・回帰や既存設計との整合を確認する | 動作・説明の意味や構造が変わる変更の完了報告・コミット・PR の前 |
+| delegate-automated-checks | [Claude Code](dist/claude-code/skills/delegate-automated-checks/SKILL.md)・[Codex](dist/codex/skills/delegate-automated-checks/SKILL.md)・[Antigravity](dist/antigravity/skills/delegate-automated-checks/SKILL.md) | テスト・lint・ビルド・CI 出力の確認を任せる | テスト全体・複数検査・長い失敗ログの確認 |
+| verify-ui-in-browser | [Claude Code](dist/claude-code/skills/verify-ui-in-browser/SKILL.md)・[Codex](dist/codex/skills/verify-ui-in-browser/SKILL.md)・[Antigravity](dist/antigravity/skills/verify-ui-in-browser/SKILL.md) | ブラウザで画面の表示や操作を確かめる | Web アプリの表示・遷移・入力が変わるとき |
+| review-code-changes | [Claude Code](dist/claude-code/skills/review-code-changes/SKILL.md)・[Codex](dist/codex/skills/review-code-changes/SKILL.md)・[Antigravity](dist/antigravity/skills/review-code-changes/SKILL.md) | 設定した担当が差分を独立して読み、不具合・回帰や既存設計との整合を確認する | 動作・説明の意味や構造が変わる変更の完了報告・コミット・PR の前 |
 
 ## アクティブスキル
 
@@ -306,7 +305,7 @@ git sparse-checkout add '/.agent-skills-root' '/.gitignore' '/scripts/' '/dist/t
 
 | 工程 | スキル | エージェント | できること |
 | --- | --- | --- | --- |
-| 1〜6 | refactor-codebase | [Claude Code](dist/claude-code/skills/refactor-codebase/SKILL.md)・[Codex](dist/codex/skills/refactor-codebase/SKILL.md)・[Antigravity](dist/antigravity/skills/refactor-codebase/SKILL.md) | 6 工程を順に実施し、検証・レビュー・コミットを記録する |
+| 1〜6 | refactor-codebase | [Claude Code](dist/claude-code/skills/refactor-codebase/SKILL.md)・[Codex](dist/codex/skills/refactor-codebase/SKILL.md)・[Antigravity](dist/antigravity/skills/refactor-codebase/SKILL.md) | 6 工程を順に実施し、変更前後の検証と差分レビューの結果を報告する |
 | 1 | align-architecture | [Claude Code](dist/claude-code/skills/align-architecture/SKILL.md)・[Codex](dist/codex/skills/align-architecture/SKILL.md)・[Antigravity](dist/antigravity/skills/align-architecture/SKILL.md) | 既存の設計方針から外れた責務や依存を直す |
 | 2 | simplify-code | [Claude Code](dist/claude-code/skills/simplify-code/SKILL.md)・[Codex](dist/codex/skills/simplify-code/SKILL.md)・[Antigravity](dist/antigravity/skills/simplify-code/SKILL.md) | 過剰な抽象化や未使用コードを取り除く |
 | 3 | restructure-code | [Claude Code](dist/claude-code/skills/restructure-code/SKILL.md)・[Codex](dist/codex/skills/restructure-code/SKILL.md)・[Antigravity](dist/antigravity/skills/restructure-code/SKILL.md) | 責務の混在や重複を整理する |

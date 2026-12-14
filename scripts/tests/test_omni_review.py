@@ -50,7 +50,7 @@ class OmniSetup(unittest.TestCase):
         return self.cli(product, action, "--product", product, *args, ok=ok).stdout.strip()
 
     def phase_reviewers(self, phase):
-        kind = f"review-{phase}"
+        kind = {"plan": "review-implementation-approach", "changes": "review-code-changes"}[phase]
         script_dir = ROOT / "dist/codex/skills" / kind / "scripts"
         return subprocess.run(
             [sys.executable, "-I", "-S", "-B", "-c",
@@ -140,7 +140,7 @@ class OmniSetup(unittest.TestCase):
     def test_claude_diff_and_fix_include_selected_sources(self):
         project = self.root / "project"
         env = {**os.environ, "XDG_CONFIG_HOME": self.env["XDG_CONFIG_HOME"]}
-        review = ROOT / "dist/claude-code/skills/review-changes/scripts/review.py"
+        review = ROOT / "dist/claude-code/skills/review-code-changes/scripts/review.py"
 
         def run(*args):
             result = subprocess.run(args, cwd=project, env=env, capture_output=True, text=True)
@@ -149,7 +149,7 @@ class OmniSetup(unittest.TestCase):
 
         def start(slug, *options):
             output = run(sys.executable, "-I", "-S", "-B", str(review),
-                         "new-run", "--product", "claude-code", "review-changes", slug, *options)
+                         "new-run", "--product", "claude-code", "review-code-changes", slug, *options)
             folder = Path(output.strip())
             self.addCleanup(lambda p=folder: shutil.rmtree(p, ignore_errors=True))
             return folder
@@ -176,7 +176,7 @@ class OmniSetup(unittest.TestCase):
         self.config("claude-code", "save", "--plan", "astra", "--changes", "neon", "astra")
         rejected_team = subprocess.run(
             [sys.executable, "-I", "-S", "-B", str(review),
-             "new-run", "--product", "claude-code", "review-changes", "fix-bad", "--followup", str(initial), "--team", "opus"],
+             "new-run", "--product", "claude-code", "review-code-changes", "fix-bad", "--followup", str(initial), "--team", "opus"],
             cwd=project, env=env, capture_output=True, text=True,
         )
         self.assertEqual(rejected_team.returncode, 2)
@@ -206,7 +206,7 @@ class OmniSetup(unittest.TestCase):
 
     def test_claude_mixed_team_combines_external_run_and_native_record(self):
         project = self.root / "project-mixed"
-        review = ROOT / "dist/claude-code/skills/review-changes/scripts/review.py"
+        review = ROOT / "dist/claude-code/skills/review-code-changes/scripts/review.py"
         write_executable(
             self.bin / "codex",
             f"#!{sys.executable}\nimport json, pathlib, sys\n"
@@ -225,7 +225,7 @@ class OmniSetup(unittest.TestCase):
         (project / "a.py").write_text("x = 1\n")
         self.config("claude-code", "save", "--plan", "opus", "--changes", "opus", "astra")
         folder = Path(run(sys.executable, "-I", "-S", "-B", str(review),
-                          "new-run", "--product", "claude-code", "review-changes", "mixed").strip())
+                          "new-run", "--product", "claude-code", "review-code-changes", "mixed").strip())
         self.addCleanup(lambda p=folder: shutil.rmtree(p, ignore_errors=True))
         (folder / "requirements.md").write_text("R1: 混合チーム確認\n")
         run(sys.executable, "-I", "-S", "-B", str(review), "prepare", str(folder),

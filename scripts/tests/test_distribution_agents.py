@@ -37,11 +37,11 @@ class DistributionAgents(DistributionTestCase):
         self.assertNotEqual(diff.returncode, 0)
         for rel in (
             "dist/claude-code/agents/haiku-explorer.md",
-            "dist/claude-code/skills/delegate-exploration/SKILL.md",
+            "dist/claude-code/skills/delegate-codebase-exploration/SKILL.md",
             "dist/codex/agents/luna-explorer.toml",
-            "dist/codex/skills/delegate-exploration/SKILL.md",
+            "dist/codex/skills/delegate-codebase-exploration/SKILL.md",
             "dist/antigravity/agents/delegate-explorer.md",
-            "dist/antigravity/skills/delegate-exploration/SKILL.md",
+            "dist/antigravity/skills/delegate-codebase-exploration/SKILL.md",
         ):
             self.assertIn(rel, diff.stdout)
         self.build("--write")
@@ -49,18 +49,18 @@ class DistributionAgents(DistributionTestCase):
 
         claude_agent = (self.dist / "claude-code/agents/haiku-explorer.md").read_text(encoding="utf-8")
         self.assertIn("model: claude-haiku-5-6\neffort: high\n", claude_agent)
-        claude_skill = (self.dist / "claude-code/skills/delegate-exploration/SKILL.md").read_text(encoding="utf-8")
-        self.assertIn("Haiku 5.5 / high を使うため", claude_skill)
+        claude_skill = (self.dist / "claude-code/skills/delegate-codebase-exploration/SKILL.md").read_text(encoding="utf-8")
+        self.assertIn("`claude-haiku-5-6` / `high`", claude_skill)
 
         codex_agent = tomllib.loads((self.dist / "codex/agents/luna-explorer.toml").read_text(encoding="utf-8"))
         self.assertEqual(codex_agent["model"], "gpt-6.1-luna")
         self.assertEqual(codex_agent["model_reasoning_effort"], "high")
-        codex_skill = (self.dist / "codex/skills/delegate-exploration/SKILL.md").read_text(encoding="utf-8")
+        codex_skill = (self.dist / "codex/skills/delegate-codebase-exploration/SKILL.md").read_text(encoding="utf-8")
         self.assertIn("モデル `gpt-6.1-luna` と推論レベル `high`", codex_skill)
 
         ag_agent = (self.dist / "antigravity/agents/delegate-explorer.md").read_text(encoding="utf-8")
         self.assertIn("model: flash_lite\n", ag_agent)
-        ag_skill = (self.dist / "antigravity/skills/delegate-exploration/SKILL.md").read_text(encoding="utf-8")
+        ag_skill = (self.dist / "antigravity/skills/delegate-codebase-exploration/SKILL.md").read_text(encoding="utf-8")
         self.assertIn("定義の `flash_lite` を使うため `Model` 引数は省略する", ag_skill)
         self.assertIn('`research` サブエージェント（`Model: "flash"`）', ag_skill)
 
@@ -202,7 +202,7 @@ class DistributionAgents(DistributionTestCase):
         missing_agent.write_bytes(missing_backup)
 
     def test_agent_placeholders_and_isolated_target_build(self):
-        codex_exec = self.repo / "targets/codex/skills/delegate-exploration/execution.md"
+        codex_exec = self.repo / "targets/codex/skills/delegate-codebase-exploration/execution.md"
         orig_codex_exec = codex_exec.read_text(encoding="utf-8")
         # 他製品エージェント・別スキルエージェント・誤記プレースホルダ
         for bad_snippet in (
@@ -215,26 +215,26 @@ class DistributionAgents(DistributionTestCase):
         codex_exec.write_text(orig_codex_exec, encoding="utf-8")
 
         # inherit や effort=None へのプレースホルダ拒否
-        codex_review_exec = self.repo / "targets/codex/skills/review-plan/execution.md"
+        codex_review_exec = self.repo / "targets/codex/skills/review-implementation-approach/execution.md"
         orig_review_exec = codex_review_exec.read_text(encoding="utf-8")
         codex_review_exec.write_text(orig_review_exec + "\n{{agent_model:followup-reviewer}}\n", encoding="utf-8")
         self._assert_build_fails_leaving_dist_untouched("--write")
         codex_review_exec.write_text(orig_review_exec, encoding="utf-8")
 
-        ag_exec = self.repo / "targets/antigravity/skills/delegate-exploration/execution.md"
+        ag_exec = self.repo / "targets/antigravity/skills/delegate-codebase-exploration/execution.md"
         orig_ag_exec = ag_exec.read_text(encoding="utf-8")
         ag_exec.write_text(orig_ag_exec + "\n{{agent_effort:delegate-explorer}}\n", encoding="utf-8")
         self._assert_build_fails_leaving_dist_untouched("--write")
         ag_exec.write_text(orig_ag_exec, encoding="utf-8")
 
         # 他ファイル（definition.md / settings.toml / agents）への未展開・漏出拒否
-        defn = self.repo / "skills/delegate-exploration/definition.md"
+        defn = self.repo / "skills/delegate-codebase-exploration/definition.md"
         orig_defn = defn.read_text(encoding="utf-8")
         defn.write_text(orig_defn.replace("{{execution}}", "{{agent_model:haiku-explorer}}\n\n{{execution}}"), encoding="utf-8")
         self._assert_build_fails_leaving_dist_untouched("--write")
         defn.write_text(orig_defn, encoding="utf-8")
 
-        settings = self.repo / "targets/codex/skills/delegate-exploration/settings.toml"
+        settings = self.repo / "targets/codex/skills/delegate-codebase-exploration/settings.toml"
         orig_settings = settings.read_text(encoding="utf-8")
         settings.write_text(orig_settings.replace('short_description = "', 'short_description = "{{agent_model:luna-explorer}} '), encoding="utf-8")
         self._assert_build_fails_leaving_dist_untouched("--write")
@@ -265,14 +265,14 @@ class DistributionAgents(DistributionTestCase):
             orig_ag_agent.decode("utf-8").replace("subagent: true\n", "? model\nsubagent: true\n").encode("utf-8"),
             orig_ag_agent.decode("utf-8").replace("\n", "\r\n").encode("utf-8"),
             orig_ag_agent.decode("utf-8").replace(
-                "description: delegate-verification から呼ばれ、指定範囲のテストやログを確認し、失敗箇所と原因の見立てを返す",
+                "description: delegate-automated-checks から呼ばれ、指定範囲のテストやログを確認し、失敗箇所と原因の見立てを返す",
                 'description: "閉じ忘れの説明',
             ).encode("utf-8"),
             orig_ag_agent.decode("utf-8").replace("subagent: true\n", "").encode("utf-8"),
             orig_ag_agent.decode("utf-8").replace("mainAgent: false\n", "mainAgent: false\nmainAgent: true\n").encode("utf-8"),
             orig_ag_agent.decode("utf-8").replace("subagent: true\n", '"\\u0065ffort": low\nsubagent: true\n').encode("utf-8"),
             orig_ag_agent.decode("utf-8").replace(
-                "description: delegate-verification から呼ばれ、指定範囲のテストやログを確認し、失敗箇所と原因の見立てを返す",
+                "description: delegate-automated-checks から呼ばれ、指定範囲のテストやログを確認し、失敗箇所と原因の見立てを返す",
                 "description: # コメントのみ",
             ).encode("utf-8"),
             orig_ag_agent.decode("utf-8").replace("subagent: true\n", "subagent: true  \n").encode("utf-8"),
@@ -306,7 +306,7 @@ class DistributionAgents(DistributionTestCase):
             'alias = "minimal-tool"\n'
             'display_name = "Minimal Tool"\n'
             'format = "agent-skills"\n'
-            'include_skills = ["verify-web-ui"]\n'
+            'include_skills = ["verify-ui-in-browser"]\n'
             '\n'
             '[skills]\n'
             'default = ".minimal"\n'
@@ -317,11 +317,11 @@ class DistributionAgents(DistributionTestCase):
             'subdir = "agents"\n',
             encoding="utf-8",
         )
-        minimal_exec = no_agent_dir / "skills/verify-web-ui/execution.md"
+        minimal_exec = no_agent_dir / "skills/verify-ui-in-browser/execution.md"
         minimal_exec.parent.mkdir(parents=True)
         minimal_exec.write_text("## Minimal Tool での実行\n\n開発環境のブラウザで確認する。\n", encoding="utf-8")
         self.build("--write", "--target", "minimal-tool")
-        self.assertTrue((self.dist / "minimal-tool/skills/verify-web-ui/SKILL.md").is_file())
+        self.assertTrue((self.dist / "minimal-tool/skills/verify-ui-in-browser/SKILL.md").is_file())
         self.assertFalse((self.dist / "minimal-tool/agents").exists())
         shutil.rmtree(no_agent_dir)
         shutil.rmtree(self.dist / "minimal-tool")
@@ -329,7 +329,7 @@ class DistributionAgents(DistributionTestCase):
         self.build("--check")
 
     def test_build_default_warns_on_style_and_strict_fails(self):
-        exec_md = self.repo / "targets/antigravity/skills/review-plan/execution.md"
+        exec_md = self.repo / "targets/antigravity/skills/review-implementation-approach/execution.md"
         exec_md.write_text(
             exec_md.read_text(encoding="utf-8") + "\n```bash\nagent-skills review help && echo ok\n```\n",
             encoding="utf-8",

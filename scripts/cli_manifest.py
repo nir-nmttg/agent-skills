@@ -32,7 +32,7 @@ COMMANDS: tuple[CommandSpec, ...] = (
         name="review",
         scope="any",
         # 実体はルート共用 scripts/review.py（sparse checkout 時は配布先を参照）
-        rel_path="skills/review-changes/scripts/review.py",
+        rel_path="skills/review-code-changes/scripts/review.py",
         pass_product_env=True,
         description="設計（plan）・実装（changes）レビューの準備・実行・記録を行う",
     ),

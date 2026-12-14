@@ -1,3 +1,0 @@
-short_description = "[--cd <dir>] <調査内容> Luna に広いコード検索を任せる"
-default_prompt = "$delegate-exploration を使って、この処理の定義と呼び出し元を調べてください。"
-agents = ["luna-explorer.toml"]

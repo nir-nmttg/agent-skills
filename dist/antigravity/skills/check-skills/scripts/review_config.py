@@ -11,7 +11,7 @@ if str(HERE) not in sys.path:
     sys.path.insert(0, str(HERE))
 from safe_env import PRODUCTS, write_json_atomic, xdg_dir
 
-KINDS = {"review-plan": "plan", "review-changes": "changes"}
+KINDS = {"review-implementation-approach": "plan", "review-code-changes": "changes"}
 PHASES = tuple(KINDS.values())
 _DEFAULT_REVIEWER = {
     "claude-code": "opus",
