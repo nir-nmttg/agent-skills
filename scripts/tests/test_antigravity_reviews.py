@@ -597,7 +597,8 @@ class AntigravityReviews(unittest.TestCase):
             attempt.mkdir(exist_ok=True)
             ws = self.base / f"ws-{label}"
             ws.mkdir(exist_ok=True)
-            return providers.invoke_agy(str(stub), "gemini-4-carbon-high", "review body", ws, attempt)
+            with mock.patch.dict(os.environ, self.env, clear=False):
+                return providers.invoke_agy(str(stub), "gemini-4-carbon-high", "review body", ws, attempt)
 
         # 1. denied_actions 非空（最優先・stderr 付与）
         ok, reason = run_case(
@@ -647,7 +648,8 @@ class AntigravityReviews(unittest.TestCase):
         stub_ok.chmod(0o755)
         attempt_ok = self.base / "attempt-read-ok"
         attempt_ok.mkdir(exist_ok=True)
-        ok, reason = providers.invoke_agy(str(stub_ok), "gemini-4-carbon-high", "review body", mat_dir.parent, attempt_ok, materials_dir=mat_dir)
+        with mock.patch.dict(os.environ, self.env, clear=False):
+            ok, reason = providers.invoke_agy(str(stub_ok), "gemini-4-carbon-high", "review body", mat_dir.parent, attempt_ok, materials_dir=mat_dir)
         self.assertTrue(ok, reason)
 
         stub_write = self.base / "agy-write-deny"
@@ -666,7 +668,8 @@ class AntigravityReviews(unittest.TestCase):
         stub_write.chmod(0o755)
         attempt_w = self.base / "attempt-write-deny"
         attempt_w.mkdir(exist_ok=True)
-        ok, reason = providers.invoke_agy(str(stub_write), "gemini-4-carbon-high", "review body", mat_dir.parent, attempt_w, materials_dir=mat_dir)
+        with mock.patch.dict(os.environ, self.env, clear=False):
+            ok, reason = providers.invoke_agy(str(stub_write), "gemini-4-carbon-high", "review body", mat_dir.parent, attempt_w, materials_dir=mat_dir)
         self.assertFalse(ok)
         self.assertIn("write_file", reason)
 
@@ -764,7 +767,8 @@ class AntigravityReviews(unittest.TestCase):
         stub_quote.chmod(0o755)
         attempt_q = self.base / "attempt-quote-ok"
         attempt_q.mkdir(exist_ok=True)
-        ok, reason = providers.invoke_agy(str(stub_quote), "gemini-4-carbon-high", "review body", mat_dir.parent, attempt_q, materials_dir=mat_dir)
+        with mock.patch.dict(os.environ, self.env, clear=False):
+            ok, reason = providers.invoke_agy(str(stub_quote), "gemini-4-carbon-high", "review body", mat_dir.parent, attempt_q, materials_dir=mat_dir)
         self.assertTrue(ok, reason)
 
     def test_oversized_prompt_fails_before_launch_for_agy_and_codex_and_tampered_materials_are_rejected(self):
@@ -885,7 +889,8 @@ class AntigravityReviews(unittest.TestCase):
         (ws_sp / "materials").mkdir()
         att_sp = self.base / "agy-att-sp"
         att_sp.mkdir()
-        ok, reason = providers.invoke_agy(str(step_err_stub), "gemini-4-carbon-high", "p", ws_sp, att_sp, materials_dir=ws_sp / "materials")
+        with mock.patch.dict(os.environ, self.env, clear=False):
+            ok, reason = providers.invoke_agy(str(step_err_stub), "gemini-4-carbon-high", "p", ws_sp, att_sp, materials_dir=ws_sp / "materials")
         self.assertFalse(ok)
         self.assertIn("ツール権限エラー", reason)
 
@@ -900,7 +905,8 @@ class AntigravityReviews(unittest.TestCase):
         dict_deny_stub.chmod(0o755)
         att_dd = self.base / "agy-att-dd"
         att_dd.mkdir()
-        ok, reason = providers.invoke_agy(str(dict_deny_stub), "gemini-4-carbon-high", "p", ws_sp, att_dd, materials_dir=ws_sp / "materials")
+        with mock.patch.dict(os.environ, self.env, clear=False):
+            ok, reason = providers.invoke_agy(str(dict_deny_stub), "gemini-4-carbon-high", "p", ws_sp, att_dd, materials_dir=ws_sp / "materials")
         self.assertFalse(ok)
         self.assertIn("denied_actions", reason)
 
@@ -1719,6 +1725,159 @@ class AntigravityReviews(unittest.TestCase):
                 cwd=self.project, env=self.env,
             )
             self.assertIn("{plan,changes}", help_res.stdout)
+
+    def test_invoke_agy_isolates_global_customizations_and_skips_non_model_retry(self):
+        providers = self._load_providers("rp_isolation_test")
+        inspect_file = self.base / "agy-inspect.json"
+        stub = self.base / "agy-inspect-stub"
+        stub.write_text(
+            f"#!{sys.executable}\n"
+            "import json, os, pathlib, sys\n"
+            "args = sys.argv[1:]\n"
+            "if args == ['models']:\n"
+            "    print(os.environ.get('FAKE_AGY_MODELS', ''))\n"
+            "    raise SystemExit(0)\n"
+            "model = args[args.index('--model') + 1]\n"
+            "settings = json.loads(args[args.index('--settings') + 1])\n"
+            "cwd = pathlib.Path.cwd()\n"
+            "manifests = {}\n"
+            "dot = cwd / '.agents'\n"
+            "if dot.is_dir():\n"
+            "    for p in sorted(dot.glob('*.json')):\n"
+            "        manifests[p.name] = json.loads(p.read_text(encoding='utf-8'))\n"
+            f"pathlib.Path({json.dumps(str(inspect_file))}).write_text(\n"
+            "    json.dumps({\n"
+            "        'cwd': str(cwd),\n"
+            "        'settings': settings,\n"
+            "        'ceiling': os.environ.get('GIT_CEILING_DIRECTORIES'),\n"
+            "        'git_dir': os.environ.get('GIT_DIR'),\n"
+            "        'manifests': manifests,\n"
+            "    }, ensure_ascii=False),\n"
+            "    encoding='utf-8',\n"
+            ")\n"
+            "sys.stdin.read()\n"
+            "mode = os.environ.get('FAKE_AGY_MODE', 'ok')\n"
+            "if mode == 'perm_deny_with_model_word':\n"
+            "    print(json.dumps({'event': 'init', 'init': {'model': model}}))\n"
+            "    print(json.dumps({'event': 'result', 'result': {'status': 'SUCCESS', 'response': '', 'denied_actions': [{'action': 'read_file', 'display_name': '/Users/u/model-skill/SKILL.md'}]}}))\n"
+            "    raise SystemExit(0)\n"
+            "if mode == 'unknown_model' and model == 'gemini-4-neon-high':\n"
+            "    sys.stderr.write('Error: unknown model gemini-4-neon-high\\n')\n"
+            "    raise SystemExit(1)\n"
+            "print(json.dumps({'event': 'init', 'init': {'model': model}}))\n"
+            "print(json.dumps({'event': 'result', 'result': {'status': 'SUCCESS', 'response': 'isolated ok'}}))\n",
+            encoding="utf-8",
+        )
+        stub.chmod(0o755)
+
+        # 1. 空 HOME では .agents を生成せず、allowNonWorkspaceAccess=False・allow=[]・GIT_CEILING_DIRECTORIES を設定する
+        ws_empty = self.base / "ws-empty-home"
+        ws_empty.mkdir()
+        att_empty = self.base / "att-empty-home"
+        att_empty.mkdir()
+        env_with_git = {**self.env, "GIT_DIR": "/tmp/leaked-git-dir"}
+        with mock.patch.dict(os.environ, env_with_git, clear=False):
+            ok, reason = providers.invoke_agy(str(stub), "gemini-4-neon-high", "review body", ws_empty, att_empty, allow_read=True)
+        self.assertTrue(ok, reason)
+        self.assertFalse((ws_empty / ".agents").exists())
+        captured = json.loads(inspect_file.read_text(encoding="utf-8"))
+        self.assertEqual(captured["cwd"], str(ws_empty.resolve()))
+        self.assertEqual(captured["ceiling"], str(ws_empty.resolve().parent))
+        self.assertIsNone(captured["git_dir"])
+        self.assertIs(captured["settings"]["allowNonWorkspaceAccess"], False)
+        self.assertEqual(captured["settings"]["permissions"]["allow"], [])
+        self.assertEqual(captured["settings"]["permissions"]["ask"], [])
+        self.assertEqual(captured["manifests"], {})
+
+        # 2. グローバルの skills / agents / plugins（symlink 含む）が .agents/*.json の exclude に出力される
+        real_codex_skill = self.skills / "dist/codex/skills/review-code-changes"
+        real_codex_skill.mkdir(parents=True, exist_ok=True)
+        (self.home / ".agents/skills").mkdir(parents=True)
+        (self.home / ".agents/skills/review-code-changes").symlink_to(real_codex_skill)
+        (self.home / ".agents/skills/.DS_Store").write_text("", encoding="utf-8")
+        (self.home / ".agent/skills/alt-dot-skill").mkdir(parents=True)
+        (self.home / ".gemini/config/skills/agy-global-skill").mkdir(parents=True)
+        (self.home / ".gemini/config/agents").mkdir(parents=True)
+        (self.home / ".gemini/config/agents/delegate-explorer.md").write_text("---\nname: delegate-explorer\n---\n", encoding="utf-8")
+        (self.home / ".gemini/antigravity-cli/plugins/demo-plugin").mkdir(parents=True)
+
+        ws_pop = self.base / "ws-populated-home"
+        ws_pop.mkdir()
+        att_pop = self.base / "att-populated-home"
+        att_pop.mkdir()
+        with mock.patch.dict(os.environ, self.env, clear=False):
+            ok, reason = providers.invoke_agy(str(stub), "gemini-4-neon-high", "review body", ws_pop, att_pop, allow_read=True)
+        self.assertTrue(ok, reason)
+        captured_pop = json.loads(inspect_file.read_text(encoding="utf-8"))
+        self.assertEqual(
+            captured_pop["manifests"]["skills.json"],
+            {"exclude": ["agy-global-skill", "alt-dot-skill", "review-code-changes"]},
+        )
+        self.assertEqual(
+            captured_pop["manifests"]["agents.json"],
+            {"exclude": ["delegate-explorer", "delegate-explorer.md"]},
+        )
+        self.assertEqual(
+            captured_pop["manifests"]["plugins.json"],
+            {"exclude": ["demo-plugin"]},
+        )
+
+        # 3. .agents が symlink の場合やグローバルディレクトリ列挙で PermissionError が起きた場合は Fail-closed で失敗する
+        ws_sym = self.base / "ws-symlink-dot-agents"
+        ws_sym.mkdir()
+        outside_dir = self.base / "outside-dot-agents"
+        outside_dir.mkdir()
+        (ws_sym / ".agents").symlink_to(outside_dir)
+        att_sym = self.base / "att-symlink"
+        att_sym.mkdir()
+        with mock.patch.dict(os.environ, self.env, clear=False):
+            ok, reason = providers.invoke_agy(str(stub), "gemini-4-neon-high", "review body", ws_sym, att_sym, allow_read=True)
+        self.assertFalse(ok)
+        self.assertIn("一時除外設定の準備に失敗しました", reason)
+        self.assertEqual(list(outside_dir.iterdir()), [])
+
+        with mock.patch.dict(os.environ, self.env, clear=False):
+            with mock.patch("os.listdir", side_effect=PermissionError("denied")):
+                ok_perm, reason_perm = providers.invoke_agy(str(stub), "gemini-4-neon-high", "review body", ws_pop, att_pop, allow_read=True)
+        self.assertFalse(ok_perm)
+        self.assertIn("一時除外設定の準備に失敗しました", reason_perm)
+
+        # 4. モデルエラー判定: 権限拒否・タイムアウト・準備失敗に model が含まれても再試行せず、実モデルエラーのみ再試行する
+        self.assertFalse(providers._is_agy_model_error("Command '['agy', '--model', 'gemini-4-neon-high']' timed out after 5 seconds"))
+        self.assertFalse(providers._is_agy_model_error("agy でツール権限が拒否されました (denied_actions: read_file(/Users/u/model/SKILL.md))"))
+        self.assertFalse(providers._is_agy_model_error("agy の一時除外設定の準備に失敗しました: /tmp/model"))
+        self.assertTrue(providers._is_agy_model_error("指定モデル gemini-4-neon-high の実行を確認できませんでした: ['other']"))
+        self.assertTrue(providers._is_agy_model_error("agy が有効な応答を返しませんでした (exit=1, status=None): Error: unknown model"))
+
+        run_dir = self.base / "retry-guard-run"
+        run_dir.mkdir()
+        with mock.patch.dict(
+            os.environ,
+            {**self.env, "FAKE_AGY_MODE": "perm_deny_with_model_word", "FAKE_AGY_MODELS": "gemini-4-neon-low"},
+            clear=False,
+        ):
+            with mock.patch.object(providers, "resolve_cli", return_value=str(stub)):
+                with mock.patch.object(providers, "_retry_agy_on_model_error") as retry_spy:
+                    row_perm = providers.invoke(
+                        "neon", "body", "high", run_dir, {"gemini-4-neon-high"}, "",
+                        product="antigravity", root_model="gemini-4-neon-high",
+                    )
+                self.assertEqual(row_perm["status"], "failed")
+                self.assertEqual(retry_spy.call_count, 0)
+
+        with mock.patch.dict(
+            os.environ,
+            {**self.env, "FAKE_AGY_MODE": "unknown_model", "FAKE_AGY_MODELS": "gemini-4-neon-low"},
+            clear=False,
+        ):
+            with mock.patch.object(providers, "resolve_cli", return_value=str(stub)):
+                row_retry = providers.invoke(
+                    "neon", "body", "high", run_dir, {"gemini-4-neon-high"}, "",
+                    product="antigravity", root_model="gemini-4-neon-high",
+                )
+            self.assertEqual(row_retry["status"], "completed")
+            self.assertEqual(row_retry["model"], "gemini-4-neon-low")
+            self.assertIn("キャッシュ再取得", row_retry["fallback_reason"])
 
 
 if __name__ == "__main__":

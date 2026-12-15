@@ -186,16 +186,24 @@ CODEX_MAX_PROMPT_CHARS = 1_000_000
 CLAUDE_MAX_PROMPT_BYTES = 2_000_000
 AGY_ALLOWED_TOOLS = frozenset({"read_file", "view_file", "grep_search", "find_by_name", "list_dir"})
 CODEX_ALLOWED_ITEM_TYPES = frozenset({"agent_message", "reasoning", "command_execution"})
+_AGY_GLOBAL_CUSTOMIZATION_PARENTS = (
+    ".agents",
+    ".agent",
+    ".gemini/config",
+    ".gemini",
+    ".gemini/antigravity-cli",
+)
+_AGY_CUSTOMIZATION_KINDS = ("skills", "agents", "plugins")
 AGY_WORKER_HEADER = (
     "[AGENT_SKILLS_WORKER_MODE]\n"
     "あなたは親エージェントから起動された読み取り専用のレビュー担当です。以下の制約を最優先で厳守してください。\n"
     "- プロンプト本文に `<inlined-materials-...>` で同梱済みの資料はツールで読み直さず、未同梱資料（`inlined: false`）の確認が必要な場合のみカレントディレクトリ配下の materials/ を読み取り・検索ツールで確認して回答すること。\n"
-    "- グローバル設定配下の SKILL.md やルールの read_file、ファイルの作成・編集・削除、コマンド実行、外部通信、スキル発動は一切行わないこと。\n"
+    "- グローバル設定配下の SKILL.md やルールの read_file、ファイルの作成・編集・削除、コマンド実行、外部通信、スキル発動、サブエージェント起動は一切行わないこと。\n"
 )
 AGY_STATIC_WORKER_HEADER = (
     "[AGENT_SKILLS_WORKER_MODE]\n"
     "あなたは親エージェントから起動された読み取り専用の静的レビュー担当です。以下の制約を最優先で厳守してください。\n"
-    "- システム一覧にある SKILL.md やルールの read_file を含め、一切のツール呼び出し・ファイル参照・コマンド実行・スキル発動を行わず、このプロンプト本文のみに基づいて回答すること。\n"
+    "- システム一覧にある SKILL.md やルールの read_file を含め、一切のツール呼び出し・ファイル参照・コマンド実行・スキル発動・サブエージェント起動を行わず、このプロンプト本文のみに基づいて回答すること。\n"
 )
 AGY_TRUNCATED_RE = re.compile(r"<truncated\s+\d+\s+bytes>", re.I)
 
@@ -469,6 +477,34 @@ def check_prompt_limit(
     return None
 
 
+def _collect_agy_global_exclusions(home: Path) -> dict[str, list[str]]:
+    excluded: dict[str, list[str]] = {}
+    for kind in _AGY_CUSTOMIZATION_KINDS:
+        names: set[str] = set()
+        for rel_parent in _AGY_GLOBAL_CUSTOMIZATION_PARENTS:
+            try:
+                entries = os.listdir(home / rel_parent / kind)
+            except (FileNotFoundError, NotADirectoryError):
+                continue
+            for name in entries:
+                if not name or name.startswith("."):
+                    continue
+                names.add(name)
+                if kind == "agents" and name.endswith(".md") and len(name) > 3:
+                    names.add(name[:-3])
+        if names:
+            excluded[kind] = sorted(names)
+    return excluded
+
+
+def _is_agy_model_error(reason: str) -> bool:
+    if reason.startswith("指定モデル "):
+        return True
+    if reason.startswith("agy が有効な応答を返しませんでした"):
+        return "モデル" in reason or "model" in reason.lower()
+    return False
+
+
 def invoke_agy(
     command: str,
     model: str,
@@ -486,17 +522,34 @@ def invoke_agy(
         deny = ["read_file(*)", *deny]
     settings = json.dumps({
         "agentMode": "plan",
+        "allowNonWorkspaceAccess": False,
         "toolPermission": "proceed-in-sandbox" if effective_allow_read else "strict",
-        "permissions": {"deny": deny},
+        "permissions": {"allow": [], "ask": [], "deny": deny},
     })
     payload = agy_request_payload(prompt, allow_read=effective_allow_read, materials_dir=materials_dir)
     if len(payload) > AGY_MAX_PROMPT_BYTES:
         return False, _agy_prompt_limit_message(len(payload))
+    try:
+        workspace_resolved = workspace.resolve()
+        excluded = _collect_agy_global_exclusions(Path.home())
+        if excluded:
+            dot_agents = workspace_resolved / ".agents"
+            if dot_agents.is_symlink():
+                return False, "agy の一時除外設定の準備に失敗しました: .agents にシンボリックリンクは使用できません"
+            dot_agents.mkdir(exist_ok=True)
+            for kind, names in excluded.items():
+                (dot_agents / f"{kind}.json").write_text(
+                    json.dumps({"exclude": names}, ensure_ascii=False),
+                    encoding="utf-8",
+                )
+    except OSError as error:
+        return False, f"agy の一時除外設定の準備に失敗しました: {error}"
     args = [command, "--input-format", "stream-json", "--output-format", "stream-json",
             "--sandbox", "--disable-slash-commands", "--settings", settings, "--model", model]
+    env = clean_child_env({"GIT_CEILING_DIRECTORIES": str(workspace_resolved.parent)}, strip_git=True)
     try:
         result = subprocess.run(
-            args, cwd=workspace, env=clean_child_env(), input=payload, capture_output=True, timeout=timeout
+            args, cwd=workspace_resolved, env=env, input=payload, capture_output=True, timeout=timeout
         )
     except subprocess.TimeoutExpired as error:
         return False, failure_detail(str(error), error.stderr or b"")
@@ -805,7 +858,7 @@ def invoke(
                 materials_dir=agy_materials,
                 timeout=effective_timeout,
             )
-            if not success and ("モデル" in reason or "model" in reason.lower()):
+            if not success and _is_agy_model_error(reason):
                 success, reason, final_target = _retry_agy_on_model_error(
                     command=command,
                     reviewer=name,
