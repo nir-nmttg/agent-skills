@@ -52,13 +52,13 @@ flowchart TD
 <details>
 <summary>推論レベルとタイムアウトの決まり方</summary>
 
-通常レビューの推論レベルは、Root の系統と推論レベルを共通の内部ティア（`T1`〜`T6`）へ変換したうえで [scripts/review_providers.py](scripts/review_providers.py) の対応表から各担当ごとに決める（対応表の上限を超える場合は上限へ丸め、Neon は `agy models` 欠損時に利用可能な既知モデルがあれば上位優先で代替する）。\
+通常レビューの推論レベルは、Root の系統と推論レベルを共通の内部ティア（`T1`〜`T6`）へ変換したうえで [scripts/review_providers.py](scripts/review_providers.py) の対応表から各担当ごとに決める（対応表の範囲を超える場合は下限・上限へ丸め、Neon は `agy models` 欠損時に利用可能な既知モデルがあれば上位優先で代替する）。\
 外部 CLI のタイムアウトは内部ティアごとに一律とする（Carbon Root / Neon Root 列の `—` はセッションで選択できる推論レベルとして該当ティアへの入力がないことを表し、Neon Root 列は Carbon 以外の Gemini および Antigravity でのモデル未指定時にも適用する）。
 
 | 内部ティア | Codex・Claude Root | Carbon Root / Neon Root | Neon Review | Opus Review | Astra Review | 外部 CLI タイムアウト |
 | :---: | :---: | :---: | :---: | :---: | :---: | :---: |
-| `T1` | `low` | `low` / `low` | `low` | `low` | `low` | 5 分 |
-| `T2` | `medium` | — / — | `medium` | `medium` | `medium` | 10 分 |
+| `T1` | `low` | — / — | `low` | `low` | `low` | 5 分 |
+| `T2` | `medium` | `low` / `low` | `low` | `medium` | `medium` | 10 分 |
 | `T3` | `high` | `medium` / `medium` | `medium` | `high` | `high` | 15 分 |
 | `T4` | `xhigh` | — / `high` | `high` | `xhigh` | `xhigh` | 20 分 |
 | `T5` | `max` | `high` / `xhigh` | `xhigh` | `max` | `max` | 30 分 |

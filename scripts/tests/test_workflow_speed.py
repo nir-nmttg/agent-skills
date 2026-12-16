@@ -864,11 +864,11 @@ class WorkflowSpeedTests(unittest.TestCase):
         req_file.write_text("# 要件\nR1: summary 検証\n", encoding="utf-8")
 
         # 1. exec 完了時の出力（外部 CLI + ネイティブ混在: claude-code で opus + neon + astra）
-        # neon で carbon/neon のうち中間欠損させて fallback_reason を発火させる
+        # neon で中間欠損（gemini-4-neon-medium 不在）させて fallback_reason を発火させる
         exec_res = self.review(
             "exec", "--product", "claude-code", "review-code-changes", "sum-exec",
             "--team", "opus", "--team", "neon", "--team", "astra",
-            "--requirements-file", str(req_file), "--uncommitted", "--effort", "medium",
+            "--requirements-file", str(req_file), "--uncommitted", "--effort", "high",
             env_extra={"FAKE_AGY_MODELS_OUT": "gemini-4-neon-low\ngemini-4-neon-xhigh"},
         )
         self.assertEqual(exec_res.returncode, 0, exec_res.stderr + exec_res.stdout)
@@ -879,9 +879,9 @@ class WorkflowSpeedTests(unittest.TestCase):
         self.assertIn("状態: incomplete", exec_res.stdout)
         self.assertIn(f"prompt_sha256={info['prompt_sha256']}", exec_res.stdout)
         self.assertIn("opus: pending", exec_res.stdout)
-        self.assertIn("neon: completed (gemini-4-neon-xhigh, effort=medium→xhigh)", exec_res.stdout)
+        self.assertIn("neon: completed (gemini-4-neon-xhigh, effort=high→xhigh)", exec_res.stdout)
         self.assertIn("root_family=claude", exec_res.stdout)
-        self.assertIn("effort_tier=T2", exec_res.stdout)
+        self.assertIn("effort_tier=T3", exec_res.stdout)
         self.assertIn("fallback_reason:", exec_res.stdout)
         self.assertIn(f"answer: {(rd / 'neon/answer.md').resolve()}", exec_res.stdout)
         self.assertIn(f"answer: {(rd / 'astra/answer.md').resolve()}", exec_res.stdout)
@@ -889,13 +889,13 @@ class WorkflowSpeedTests(unittest.TestCase):
 
         # 2. record 完了時の出力（全体 completed + 全担当詳細 + answer.md 絶対パス）
         rec_res = self.review(
-            "record", str(rd), "opus", "--answer-file", "-", "--effort", "medium",
+            "record", str(rd), "opus", "--answer-file", "-", "--effort", "high",
             input_text="opus 完了回答\n",
         )
         self.assertEqual(rec_res.returncode, 0, rec_res.stderr + rec_res.stdout)
         self.assertIn("状態: completed", rec_res.stdout)
         self.assertIn(f"prompt_sha256={info['prompt_sha256']}", rec_res.stdout)
-        self.assertIn("opus: completed (claude-opus-5-5, effort=medium)", rec_res.stdout)
+        self.assertIn("opus: completed (claude-opus-5-5, effort=high)", rec_res.stdout)
         self.assertIn(f"answer: {(rd / 'opus/answer.md').resolve()}", rec_res.stdout)
         self.assertIn(f"answer: {(rd / 'neon/answer.md').resolve()}", rec_res.stdout)
         self.assertIn(f"answer: {(rd / 'astra/answer.md').resolve()}", rec_res.stdout)
