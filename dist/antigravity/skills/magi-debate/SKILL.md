@@ -1,0 +1,48 @@
+---
+name: magi-debate
+description: "Fable・Carbon・Astra の3モデルが複数の候補案を相互批評して投票・評決し、最終実装計画にまとめる。"
+disable-model-invocation: true
+---
+
+# 3 モデル合議で候補案を相互批評・評決する（MAGI Debate）
+
+Fable（`CASPER-3`）・Carbon（`BALTHASAR-2`）・Astra（`MELCHIOR-1`）の 3 ユニットに課題（`problem.md`）と複数候補案（`candidates.md`）を渡し、相互批評と多数決（`APPROVE` / `CONDITIONAL` / `REJECT` ＋推奨案選択）を行わせて最終計画をまとめる。**3 ユニットすべてが揃うことを必須（3/3 厳格）**とし、1 体でも欠ける場合は停止する。
+
+## 3 つの入口
+
+1. **直前の `magi-planning` からの引き継ぎ**: `--from-run <planning実行フォルダ>` を指定し、完了済み（3/3）の 3 案を匿名化（`候補案 A` / `B` / `C`）したうえでブラインド相互批評・投票を行う。`run.json` の `candidate_map`（どの案がどのユニット由来か）は資料・プロンプトに含めず、批評中は秘匿する。
+2. **手元の候補案の直接審判**: すでに比較対象がある場合、`problem.md` と `candidates.md` を作成して 1 ラウンドの相互批評・投票を実行する。
+3. **まだ候補案がないゼロベース依頼**: まず `magi-planning`（`planning` ラウンド）を実行して 3/3 完了させ、その結果を `--from-run` で引き継いで `debate` ラウンドを実行する。
+
+## 進め方
+
+1. **入力・前提確認（3/3 必須）**: 実行準備で推論を行わずに外部 CLI のログイン状態と `agy models` の Carbon 実在を確認し（Claude・Codex のモデル権限は実行時に検証）、欠損時は停止してログイン手順を案内する。`--from-run` 時は引き継ぎ元が 3/3 完了済みであることも検証する。
+2. **3 ユニット並列実行と欠損時の再試行**: 3 ユニットを並列起動し、失敗ユニットがあれば同じ実行フォルダで失敗分だけを再実行する。3/3 揃うまで評決を確定しない。
+3. **評決統合と実コード照合（このターンで停止）**: 3 ユニットの投票結果、`run.json` の `candidate_map`（引き継ぎ時）、実コードを照合し、次の 4 項目を提示して**このターンで停止する（コード変更には進まない）**。推奨案が 1:1:1 で割れた場合や過半数 `REJECT` の場合は、無理に 1 案へ決め打ちせず論点をユーザー確認事項として提示する。
+   - **評決集計（`APPROVE` / `CONDITIONAL` / `REJECT` と推奨案得票）**: ユニット別評決・推奨案・`candidate_map` 復元結果（引き継ぎ時）
+   - **各案への批評と採用条件**: 候補案ごとの強み・致命的欠陥・統合や修正に必要な条件
+   - **マイノリティレポート（少数派・反対票の根拠と採否）**: 少数派・反対・条件付き指摘の妥当性と採否根拠
+   - **最終実装計画と確認事項**: 採択案に基づく実装ステップ・検証計画・ユーザー確認事項
+
+## Antigravity での実行
+
+`astra`（Codex CLI）・`carbon`（`agy` CLI）・`fable`（Claude Code CLI）の 3 体を外部 CLI で並列実行する。`--effort <Rootの推論レベル>` と `--root-model <Rootのモデル名>` を必ず指定し、事前確認（3/3 必須）を通過した 3 ユニットの完了を必須とする。
+
+入口に応じて `exec` で作成・固定・3 CLI 並列実行を 1 コマンドで完走できる（ゼロベース時は先に `planning` で 3/3 完了フォルダを作り、下の `--from-run` へ渡す）。
+
+```bash
+agent-skills magi exec debate <slug> --from-run <planning実行フォルダ> [--cd <dir>] [--reference <参照ファイル>] --effort <Rootの推論レベル> --root-model <Rootのモデル名> [--timeout <秒>] [--prepare-only]
+agent-skills magi exec debate <slug> --problem '<課題と制約>' --candidates '<候補案一覧>' [--cd <dir>] [--reference <参照ファイル>] --effort <Rootの推論レベル> --root-model <Rootのモデル名> [--timeout <秒>] [--prepare-only]
+```
+
+段階実行（`new-run` 後に編集して `prepare`）・一部失敗時の再試行（同じ `<実行フォルダ>` へ `run`）は次を使う。
+
+```bash
+agent-skills magi new-run debate <slug> [--from-run <planning実行フォルダ>] --root-model <Rootのモデル名>
+agent-skills magi prepare <実行フォルダ> [--cd <dir>] [--reference <参照ファイル>] --effort <Rootの推論レベル> --root-model <Rootのモデル名>
+agent-skills magi run <実行フォルダ> [--only <ユニット>] --effort <Rootの推論レベル> --root-model <Rootのモデル名> [--timeout <秒>]
+```
+
+3/3 完了後、`astra/answer.md`・`carbon/answer.md`・`fable/answer.md`・（引き継ぎ時は `<実行フォルダ>/run.json` の `candidate_map`）を確認し、評決集計と実コード照合に基づく最終実装計画を返してこのターンで停止する。
+
+以下はネットワーク・認証・ホーム配下の設定・Git 一時領域へのアクセスが必要なため、サンドボックス外（ホスト）で実行する: `agent-skills magi`

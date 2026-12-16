@@ -1,0 +1,56 @@
+---
+name: magi-debate
+description: "Fable・Carbon・Astra の3モデルが複数の候補案を相互批評して投票・評決し、最終実装計画にまとめる。"
+disable-model-invocation: true
+argument-hint: "[--from-run <dir>] [--cd <dir>] [--reference <path> ...] [議題]"
+allowed-tools: "Bash(python3 -I -S -B *magi-debate/scripts/magi.py *), Read, Grep, Glob, Write(//**/artifacts/magi-debate/claude-code/**), Write(//**/artifacts/magi-planning/claude-code/**), Edit(//**/artifacts/magi-debate/claude-code/**), Edit(//**/artifacts/magi-planning/claude-code/**)"
+---
+
+# 3 モデル合議で候補案を相互批評・評決する（MAGI Debate）
+
+Fable（`CASPER-3`）・Carbon（`BALTHASAR-2`）・Astra（`MELCHIOR-1`）の 3 ユニットに課題（`problem.md`）と複数候補案（`candidates.md`）を渡し、相互批評と多数決（`APPROVE` / `CONDITIONAL` / `REJECT` ＋推奨案選択）を行わせて最終計画をまとめる。**3 ユニットすべてが揃うことを必須（3/3 厳格）**とし、1 体でも欠ける場合は停止する。
+
+## 3 つの入口
+
+1. **直前の `magi-planning` からの引き継ぎ**: `--from-run <planning実行フォルダ>` を指定し、完了済み（3/3）の 3 案を匿名化（`候補案 A` / `B` / `C`）したうえでブラインド相互批評・投票を行う。`run.json` の `candidate_map`（どの案がどのユニット由来か）は資料・プロンプトに含めず、批評中は秘匿する。
+2. **手元の候補案の直接審判**: すでに比較対象がある場合、`problem.md` と `candidates.md` を作成して 1 ラウンドの相互批評・投票を実行する。
+3. **まだ候補案がないゼロベース依頼**: まず `magi-planning`（`planning` ラウンド）を実行して 3/3 完了させ、その結果を `--from-run` で引き継いで `debate` ラウンドを実行する。
+
+## 進め方
+
+1. **入力・前提確認（3/3 必須）**: 実行準備で推論を行わずに外部 CLI のログイン状態と `agy models` の Carbon 実在を確認し（Claude・Codex のモデル権限は実行時に検証）、欠損時は停止してログイン手順を案内する。`--from-run` 時は引き継ぎ元が 3/3 完了済みであることも検証する。
+2. **3 ユニット並列実行と欠損時の再試行**: 3 ユニットを並列起動し、失敗ユニットがあれば同じ実行フォルダで失敗分だけを再実行する。3/3 揃うまで評決を確定しない。
+3. **評決統合と実コード照合（このターンで停止）**: 3 ユニットの投票結果、`run.json` の `candidate_map`（引き継ぎ時）、実コードを照合し、次の 4 項目を提示して**このターンで停止する（コード変更には進まない）**。推奨案が 1:1:1 で割れた場合や過半数 `REJECT` の場合は、無理に 1 案へ決め打ちせず論点をユーザー確認事項として提示する。
+   - **評決集計（`APPROVE` / `CONDITIONAL` / `REJECT` と推奨案得票）**: ユニット別評決・推奨案・`candidate_map` 復元結果（引き継ぎ時）
+   - **各案への批評と採用条件**: 候補案ごとの強み・致命的欠陥・統合や修正に必要な条件
+   - **マイノリティレポート（少数派・反対票の根拠と採否）**: 少数派・反対・条件付き指摘の妥当性と採否根拠
+   - **最終実装計画と確認事項**: 採択案に基づく実装ステップ・検証計画・ユーザー確認事項
+
+## Claude Code での実行
+
+`fable` は `fable-planner`（`claude-fable-5-2`、既定 `high`）、`astra` は Codex CLI、`carbon` は `agy` CLI で実行する。
+
+入口に応じて次のいずれかで入力を固定する（ゼロベース時は先に `planning` で 3/3 完了フォルダを作り、下の `--from-run` へ渡す）。
+
+```bash
+# 1. 直前の magi-planning からの引き継ぎ（3 案を匿名化）
+python3 -I -S -B "${CLAUDE_SKILL_DIR}/scripts/magi.py" exec --product claude-code debate <slug> --from-run <planning実行フォルダ> [--cd <dir>] [--reference <参照ファイル>] --effort "${CLAUDE_EFFORT}" --prepare-only
+
+# 2. 手元の候補案を直接審判（長文は --problem-file / --candidates-file または段階実行）
+python3 -I -S -B "${CLAUDE_SKILL_DIR}/scripts/magi.py" exec --product claude-code debate <slug> --problem '<課題と制約>' --candidates '<候補案一覧>' [--cd <dir>] [--reference <参照ファイル>] --effort "${CLAUDE_EFFORT}" --prepare-only
+
+# 3. 段階実行（単体時は new-run 後に problem.md / candidates.md を編集。--from-run 時は candidates.md を編集せず problem.md のみ確認・編集してから prepare）
+python3 -I -S -B "${CLAUDE_SKILL_DIR}/scripts/magi.py" new-run --product claude-code debate <slug> [--from-run <planning実行フォルダ>]
+python3 -I -S -B "${CLAUDE_SKILL_DIR}/scripts/magi.py" prepare <実行フォルダ> [--cd <dir>] [--reference <参照ファイル>] --effort "${CLAUDE_EFFORT}"
+```
+
+`prepare` の出力で各ユニットの `effective_effort` とプロンプトパスを確認し、同じターンで `fable-planner` と外部 CLI 2 体（`astra`・`carbon`）を並列起動する。
+- `fable`: Agent ツールの `subagent_type` に `fable-planner` を指定し、`model` 引数は省略し、`effort` には `prepare` が出力した `fable` の `effective_effort` を渡して `<実行フォルダ>/prompt-fable.md` の絶対パスを渡す（`candidate_map` や出自は渡さない）。
+- `astra`・`carbon`: 下の `run` を実行する（一部失敗時は未完了のみ再試行）。
+
+```bash
+python3 -I -S -B "${CLAUDE_SKILL_DIR}/scripts/magi.py" run <実行フォルダ> [--only <ユニット>] --effort "${CLAUDE_EFFORT}" [--timeout <秒>]
+python3 -I -S -B "${CLAUDE_SKILL_DIR}/scripts/magi.py" record <実行フォルダ> fable --answer-file - --effort "${CLAUDE_EFFORT}"
+```
+
+3/3 完了後、`astra/answer.md`・`carbon/answer.md`・（引き継ぎ時は `<実行フォルダ>/run.json` の `candidate_map`）を確認して評決を集計し、実コードと照合した統合計画を返してこのターンで停止する。

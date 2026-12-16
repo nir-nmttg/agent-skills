@@ -138,7 +138,7 @@ class DistributionCatalog(DistributionTestCase):
 
     def test_antigravity_packages_all_skills_in_open_skill_format(self):
         packages = sorted((self.dist / "antigravity/skills").glob("*/SKILL.md"))
-        self.assertEqual(len(packages), 20)
+        self.assertEqual(len(packages), 22)
         manual = 0
         for package in packages:
             meta = tomllib.loads((self.repo / "skills" / package.parent.name / "definition.md").read_text().split("+++\n", 2)[1])
@@ -149,7 +149,7 @@ class DistributionCatalog(DistributionTestCase):
             self.assertEqual(is_manual, meta["invocation"] == "manual")
             manual += is_manual
             self.assertFalse((package.parent / "agents/openai.yaml").exists())
-        self.assertEqual(manual, 14)
+        self.assertEqual(manual, 16)
 
     def test_rename_preview_from_public_links(self):
         target = self.workspace / "テスト 資料"
@@ -264,25 +264,59 @@ class DistributionCatalog(DistributionTestCase):
         self.build("--check")
 
     def test_dist_excludes_retired_reviewers(self):
-        retired = re.compile(
-            r"(?<![A-Za-z0-9_])(?:terra|gpt-6\.1-terra|terra-reviewer|gpt-6\.2|sol-reviewer|run_hydrogen|fable-reviewer|claude-fable-5-2|gemini-4-carbon)(?![A-Za-z0-9_])",
+        always_retired = re.compile(
+            r"(?<![A-Za-z0-9_])(?:terra|gpt-6\.1-terra|terra-reviewer|gpt-6\.2|sol-reviewer|run_hydrogen|fable-reviewer)(?![A-Za-z0-9_])",
+            re.IGNORECASE,
+        )
+        always_retired_non_py = re.compile(r"(?<![A-Za-z0-9_])sol(?![A-Za-z0-9_])", re.IGNORECASE)
+        magi_allowed_models = re.compile(
+            r"(?<![A-Za-z0-9_])(?:claude-fable-5-2|gemini-4-carbon)(?![A-Za-z0-9_])",
             re.IGNORECASE,
         )
         # .py には Root 系統判定（resolve_root_family / INPUT_EFFORT_TIERS）で sol・fable・carbon が残るため、
         # スクリプト以外の配布物（SKILL.md / references / agents / yaml 等）で単体残存を禁止する。
-        retired_non_py = re.compile(r"(?<![A-Za-z0-9_])(?:sol|fable|carbon)(?![A-Za-z0-9_])", re.IGNORECASE)
+        # MAGI スキル（magi-planning / magi-debate / fable-planner.md）に限り fable・carbon・各モデル ID を許可する。
+        magi_allowed_non_py = re.compile(r"(?<![A-Za-z0-9_])(?:fable|carbon)(?![A-Za-z0-9_])", re.IGNORECASE)
+
+        def is_magi_path(rel: str) -> bool:
+            if rel == "dist/claude-code/agents/fable-planner.md":
+                return True
+            return bool(re.fullmatch(r"dist/[^/]+/skills/magi-(?:planning|debate)(?:/.*)?", rel))
+
+        def is_magi_files_txt_line(line: str) -> bool:
+            return (
+                line == "agents/fable-planner.md"
+                or line.startswith("skills/magi-planning/")
+                or line.startswith("skills/magi-debate/")
+            )
+
         hits = []
         for path in sorted((ROOT / "dist").rglob("*")):
             rel = path.relative_to(ROOT).as_posix()
-            path_matches = retired.findall(rel)
+            path_matches = always_retired.findall(rel)
+            if not is_magi_path(rel):
+                path_matches.extend(magi_allowed_models.findall(rel))
             if path_matches:
                 hits.append(f"{rel} (path): {sorted(set(path_matches))}")
             if not path.is_file():
                 continue
             text = path.read_text(encoding="utf-8", errors="ignore")
-            matches = retired.findall(text)
+            if re.fullmatch(r"dist/[^/]+/files\.txt", rel):
+                for line_no, line in enumerate(text.splitlines(), start=1):
+                    line_matches = always_retired.findall(line) + always_retired_non_py.findall(line)
+                    if not is_magi_files_txt_line(line):
+                        line_matches.extend(magi_allowed_models.findall(line))
+                        line_matches.extend(magi_allowed_non_py.findall(line))
+                    if line_matches:
+                        hits.append(f"{rel}:{line_no}: {sorted(set(line_matches))}")
+                continue
+            matches = always_retired.findall(text)
             if path.suffix != ".py":
-                matches.extend(retired_non_py.findall(text))
+                matches.extend(always_retired_non_py.findall(text))
+            if not is_magi_path(rel):
+                matches.extend(magi_allowed_models.findall(text))
+                if path.suffix != ".py":
+                    matches.extend(magi_allowed_non_py.findall(text))
             if matches:
                 hits.append(f"{rel}: {sorted(set(matches))}")
         self.assertEqual(hits, [], "配布物に廃止済みの担当・委任方式が残っています:\n" + "\n".join(hits))
