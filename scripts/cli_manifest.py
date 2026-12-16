@@ -92,6 +92,13 @@ COMMANDS: tuple[CommandSpec, ...] = (
         pass_product_env=False,
         description="rename-files 用の実行フォルダを新規作成する",
     ),
+    CommandSpec(
+        name="magi",
+        scope="any",
+        rel_path="skills/magi-planning/scripts/magi.py",
+        pass_product_env=True,
+        description="Fable・Carbon・Astra の3モデル並列で計画立案・相互批評・多数決を行う",
+    ),
 )
 
 

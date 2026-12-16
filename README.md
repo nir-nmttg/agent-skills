@@ -184,6 +184,7 @@ bash scripts/update-skills.sh --codex  # Claude Code は --claude、Antigravity 
 | 前提 | 使う場面 |
 | --- | --- |
 | 追加担当の CLI・認証（Claude Code CLI / Codex CLI / `agy`） | 複数モデル並列レビューの接続確認と実行 |
+| 3 経路（Claude Code CLI / Codex CLI / `agy`）すべての認証と `agy` 上の Carbon モデル（Claude Code・Codex では自社分のみネイティブサブエージェントを併用） | `magi-planning`・`magi-debate` の 3 モデル合議 |
 | Python 3.11 以降 | 原稿からの配布物生成・照合、description チェック、テスト実行 |
 | Python 3.9 以降 | `rename-files`、`switch-skills`、専用 CLI（`agent-skills`）の配置・実行・診断 |
 | `gh` のログイン | `list-github-todos`、`suggest-next-step` の PR 確認、CI ログ確認 |
@@ -261,6 +262,7 @@ git sparse-checkout add '/.agent-skills-root' '/.gitignore' '/scripts/' '/dist/t
 | サブコマンド | 主な副作用・外部起動 | 常時許可の目安 |
 | --- | --- | --- |
 | `agent-skills review` | `artifacts/review-*/` 記録、`run` / `exec` 時に外部 CLI（`agy`・`codex`・`claude`）を起動（`exec --prepare-only` で事前確認可） | 推奨 |
+| `agent-skills magi` | `artifacts/magi-*/` 記録、`prepare` / `exec --prepare-only` 時に外部 CLI 認証と `agy models` を照会（`agy models` のキャッシュを更新する場合がある）、`run` / `exec` 時に外部 CLI（`agy`・`codex`・`claude`）を起動 | 推奨 |
 | `agent-skills configure-reviews` | レビュー設定 JSON の読取・保存・復帰、外部 CLI のログイン・疎通確認 | 推奨 |
 | `agent-skills worktree` | `artifacts/delegate-implementation/` 配下の worktree 操作（Codex 専用） | 推奨 |
 | `agent-skills check-skills` | 配布物とリンクの診断、外部 CLI でのログイン状態やモデル一覧の照会（`agy models` のキャッシュを更新する場合がある） | 推奨 |
@@ -333,6 +335,8 @@ git sparse-checkout add '/.agent-skills-root' '/.gitignore' '/scripts/' '/dist/t
 | --- | --- | --- |
 | suggest-next-step | [Claude Code](dist/claude-code/skills/suggest-next-step/SKILL.md)・[Codex](dist/codex/skills/suggest-next-step/SKILL.md)・[Antigravity](dist/antigravity/skills/suggest-next-step/SKILL.md) | 進捗から次の作業を一つ提案する |
 | list-github-todos | [Claude Code](dist/claude-code/skills/list-github-todos/SKILL.md)・[Codex](dist/codex/skills/list-github-todos/SKILL.md)・[Antigravity](dist/antigravity/skills/list-github-todos/SKILL.md) | 自分が対応する GitHub の Issue・PR・メンションを一覧にする |
+| magi-planning | [Claude Code](dist/claude-code/skills/magi-planning/SKILL.md)・[Codex](dist/codex/skills/magi-planning/SKILL.md)・[Antigravity](dist/antigravity/skills/magi-planning/SKILL.md) | Fable・Carbon・Astra の 3 モデルで独立に実装計画を立案し、合意・分岐・少数意見を統合して返す |
+| magi-debate | [Claude Code](dist/claude-code/skills/magi-debate/SKILL.md)・[Codex](dist/codex/skills/magi-debate/SKILL.md)・[Antigravity](dist/antigravity/skills/magi-debate/SKILL.md) | Fable・Carbon・Astra の 3 モデルで複数の候補案を相互批評・投票し、最終実装計画にまとめる |
 
 ### 雑務系
 

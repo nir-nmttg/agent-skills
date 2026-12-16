@@ -1,0 +1,6 @@
+interface:
+  short_description: "[--from-run <dir>] [--cd <dir>] 3モデルで候補案を相互批評・評決する"
+  default_prompt: "$magi-debate を使って、Fable・Carbon・Astra の3モデル並列で候補案を相互批評し評決してください。"
+
+policy:
+  allow_implicit_invocation: false

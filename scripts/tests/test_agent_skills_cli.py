@@ -521,7 +521,7 @@ class AgentSkillsCliIntegrationTests(unittest.TestCase):
         manifest = load_script_module("cli_manifest_test", self.checkout / "scripts/cli_manifest.py")
         commands = manifest.command_map()
         cli_map = manifest.cli_commands_map()
-        self.assertEqual(len(manifest.COMMANDS), 9)
+        self.assertEqual(len(manifest.COMMANDS), 10)
         self.assertEqual(set(commands), {
             "review",
             "configure-reviews",
@@ -532,6 +532,7 @@ class AgentSkillsCliIntegrationTests(unittest.TestCase):
             "switch-skills",
             "update-skills",
             "rename-run",
+            "magi",
         })
         self.assertEqual(commands["review"].script_ref, "scripts/review.py")
         self.assertEqual(commands["review"].interpreter, "python")
