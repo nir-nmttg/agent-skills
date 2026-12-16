@@ -1677,10 +1677,14 @@ class AntigravityReviews(unittest.TestCase):
             self.assertEqual(info["kind"], expected_kind)
 
         # 2. exec --prepare-only でも plan / changes を受理し正規の保存先・kind で生成する
+        plan_req = self.base / "alias-plan-req.md"
+        plan_req.write_text("R1: 設計確認\n", encoding="utf-8")
+        plan_des = self.base / "alias-plan-design.md"
+        plan_des.write_text("案A\n", encoding="utf-8")
         exec_plan = run(
             sys.executable, "-I", "-S", "-B", self.runner, "exec",
             "--product", "antigravity", "plan", "exec-short-plan",
-            "--requirements", "R1: 設計確認", "--design", "案A",
+            "--requirements-file", plan_req, "--design-file", plan_des,
             "--cd", self.project, "--prepare-only",
             cwd=self.project, env=self.env,
         )
@@ -1689,10 +1693,12 @@ class AntigravityReviews(unittest.TestCase):
         self.assertEqual(json.loads((plan_dir / "run.json").read_text(encoding="utf-8"))["kind"], "review-implementation-approach")
 
         (self.project / "README.md").write_text("# changed\n", encoding="utf-8")
+        changes_req = self.base / "alias-changes-req.md"
+        changes_req.write_text("R1: 差分確認\n", encoding="utf-8")
         exec_changes = run(
             sys.executable, "-I", "-S", "-B", self.runner, "exec",
             "--product", "antigravity", "changes", "exec-short-changes",
-            "--requirements", "R1: 差分確認", "--uncommitted",
+            "--requirements-file", changes_req, "--uncommitted",
             "--cd", self.project, "--prepare-only",
             cwd=self.project, env=self.env,
         )
@@ -1701,10 +1707,14 @@ class AntigravityReviews(unittest.TestCase):
         self.assertEqual(json.loads((changes_dir / "run.json").read_text(encoding="utf-8"))["kind"], "review-code-changes")
 
         # 3. exec --prepare-only で旧名も受理し、run.json の短縮種別は読み込み時に拒否する
+        compat_req = self.base / "alias-compat-req.md"
+        compat_req.write_text("R1: 互換確認\n", encoding="utf-8")
+        compat_des = self.base / "alias-compat-design.md"
+        compat_des.write_text("互換案\n", encoding="utf-8")
         compat_exec = run(
             sys.executable, "-I", "-S", "-B", self.runner, "exec",
             "--product", "antigravity", "review-plan", "exec-compat-plan",
-            "--requirements", "R1: 互換確認", "--design", "互換案",
+            "--requirements-file", compat_req, "--design-file", compat_des,
             "--cd", self.project, "--prepare-only",
             cwd=self.project, env=self.env,
         )

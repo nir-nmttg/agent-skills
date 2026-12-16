@@ -401,15 +401,30 @@ class WorkflowSpeedTests(unittest.TestCase):
         before_dirs = set(artifacts_parent.iterdir()) if artifacts_parent.is_dir() else set()
         bad_missing = self.review("exec", "--product", "antigravity", "review-code-changes", "bad-1", "--uncommitted", "--effort", "high")
         self.assertEqual(bad_missing.returncode, 2)
+        self.assertIn("--requirements-file", bad_missing.stderr)
+        self.assertNotIn("または --requirements", bad_missing.stderr)
+        tpl_req = self.base / "tpl-req.md"
+        tpl_req.write_text("# 依頼と受け入れ条件\n\nR1: \n", encoding="utf-8")
         bad_template = self.review(
             "exec", "--product", "antigravity", "review-code-changes", "bad-2",
-            "--requirements", "# 依頼と受け入れ条件\n\nR1: \n", "--uncommitted", "--effort", "high",
+            "--requirements-file", str(tpl_req), "--uncommitted", "--effort", "high",
         )
         self.assertEqual(bad_template.returncode, 2)
+        self.assertIn("実質的な内容を記入してください", bad_template.stderr)
+        # 種別外の --design-file は拒否される
+        nodiff_req = self.base / "nodiff-req.md"
+        nodiff_req.write_text("R1: 確認\n", encoding="utf-8")
+        bad_disallowed = self.review(
+            "exec", "--product", "antigravity", "review-code-changes", "bad-disallowed",
+            "--requirements-file", str(nodiff_req), "--design-file", str(nodiff_req),
+            "--uncommitted", "--effort", "high",
+        )
+        self.assertEqual(bad_disallowed.returncode, 2)
+        self.assertIn("--design-file を指定できません", bad_disallowed.stderr)
         # 差分なし（prepare 失敗）でも run_dir が削除される
         bad_nodiff = self.review(
             "exec", "--product", "antigravity", "review-code-changes", "bad-nodiff",
-            "--requirements", "R1: 確認", "--uncommitted", "--effort", "high",
+            "--requirements-file", str(nodiff_req), "--uncommitted", "--effort", "high",
         )
         self.assertEqual(bad_nodiff.returncode, 2)
         after_dirs = set(artifacts_parent.iterdir()) if artifacts_parent.is_dir() else set()
@@ -468,6 +483,45 @@ class WorkflowSpeedTests(unittest.TestCase):
         self.assertEqual(by_rev["opus"]["turns"], 2)
         self.assertEqual(by_rev["opus"]["thinking_tokens"], 15)
         self.assertEqual(by_rev["opus"]["cache_read_tokens"], 120)
+
+        # allow_abbrev=False 回帰検証: 実在ファイルパスを渡しても旧インライン引数の前方一致短縮を許さない
+        valid_req_file = self.base / "valid-req.md"
+        valid_req_file.write_text("# 要件\nR1: 短縮拒否テスト\n", encoding="utf-8")
+        valid_des_file = self.base / "valid-des.md"
+        valid_des_file.write_text("# 設計\n案A\n", encoding="utf-8")
+        valid_fixes_file = self.base / "valid-fixes.md"
+        valid_fixes_file.write_text("# 修正\nF1: 修正済み\n", encoding="utf-8")
+        (self.project / "src/app.py").write_text("x = 43\n", encoding="utf-8")
+
+        plan_artifacts = self.skills_root / "artifacts/review-implementation-approach/antigravity"
+        before_changes_dirs = set(artifacts_parent.iterdir()) if artifacts_parent.is_dir() else set()
+        before_plan_dirs = set(plan_artifacts.iterdir()) if plan_artifacts.is_dir() else set()
+
+        abbrev_req = self.review(
+            "exec", "--product", "antigravity", "changes", "abbrev-req",
+            "--requirements", str(valid_req_file), "--commit", "HEAD", "--prepare-only",
+        )
+        self.assertEqual(abbrev_req.returncode, 2)
+        self.assertIn("unrecognized arguments: --requirements ", abbrev_req.stderr)
+
+        abbrev_des = self.review(
+            "exec", "--product", "antigravity", "plan", "abbrev-des",
+            "--requirements-file", str(valid_req_file), "--design", str(valid_des_file), "--prepare-only",
+        )
+        self.assertEqual(abbrev_des.returncode, 2)
+        self.assertIn("unrecognized arguments: --design ", abbrev_des.stderr)
+
+        abbrev_fixes = self.review(
+            "exec", "--product", "antigravity", "changes", "abbrev-fixes",
+            "--followup", str(run_dir), "--fixes", str(valid_fixes_file), "--uncommitted", "--prepare-only",
+        )
+        self.assertEqual(abbrev_fixes.returncode, 2)
+        self.assertIn("unrecognized arguments: --fixes ", abbrev_fixes.stderr)
+
+        after_changes_dirs = set(artifacts_parent.iterdir()) if artifacts_parent.is_dir() else set()
+        after_plan_dirs = set(plan_artifacts.iterdir()) if plan_artifacts.is_dir() else set()
+        self.assertEqual(before_changes_dirs, after_changes_dirs)
+        self.assertEqual(before_plan_dirs, after_plan_dirs)
 
     def test_agy_cache_ttl_and_force_refresh_on_missing_intended_model(self):
         self.assertEqual(agy_client.AGY_MODELS_CACHE_TTL_SECONDS, 86400)
@@ -1196,9 +1250,11 @@ class WorkflowSpeedTests(unittest.TestCase):
         self.assertFalse(json.loads((rd_huge_req / "run.json").read_text(encoding="utf-8"))["inline_mode"])
 
         # followup の fixes.md + 120KB 超 fix-diff.patch でも requirements.md / fixes.md がインライン維持される
+        fixes_file = self.base / "fixes-large.md"
+        fixes_file.write_text("F1: fixed\n", encoding="utf-8")
         res_fu = self.review(
             "exec", "--product", "antigravity", "review-code-changes", "large-diff-followup",
-            "--followup", str(rd), "--fixes", "F1: fixed\n", "--uncommitted", "--prepare-only",
+            "--followup", str(rd), "--fixes-file", str(fixes_file), "--uncommitted", "--prepare-only",
         )
         self.assertEqual(res_fu.returncode, 0, res_fu.stderr)
         rd_fu = self._extract_run_dir(res_fu)

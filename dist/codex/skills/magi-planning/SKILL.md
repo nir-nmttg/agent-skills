@@ -20,10 +20,10 @@ Fable（`CASPER-3`）・Carbon（`BALTHASAR-2`）・Astra（`MELCHIOR-1`）の 3
 
 `astra` はサブエージェント `astra-reviewer`、`carbon` は `agy` CLI、`fable` は Claude Code CLI で実行する。事前確認（3/3 必須）で 1 体でも未ログイン・不在ならエラー停止するため、案内に従って認証後に再実行する。
 
-`exec --prepare-only` で実行フォルダ作成・3/3 事前確認・入力固定を 1 コマンドで行える（長文は対象 checkout 外の一時ファイルに用意し `--problem-file <パス>` / `--candidates-file <パス>` で渡せる。段階実行する場合は下の `new-run` と `prepare` を使う）。
+`exec --prepare-only` で実行フォルダ作成・3/3 事前確認・入力固定を 1 コマンドで行える（課題・候補は対象 checkout 外の一時ファイル `/tmp/<slug>-problem.md` 等に用意して `--problem-file <課題ファイル>` / `--candidates-file <候補ファイル>` で渡す。段階実行する場合は下の `new-run` と `prepare` を使う）。
 
 ```bash
-agent-skills magi exec planning <slug> --problem '<課題と前提>' [--candidates '<粗い候補群>'] [--cd <dir>] [--reference <参照ファイル>] [--effort <level>] --prepare-only
+agent-skills magi exec planning <slug> --problem-file <課題ファイル> [--candidates-file <候補ファイル>] [--cd <dir>] [--reference <参照ファイル>] [--effort <level>] --prepare-only
 agent-skills magi new-run planning <slug>
 agent-skills magi prepare <実行フォルダ> [--cd <dir>] [--reference <参照ファイル>] [--effort <level>]
 ```

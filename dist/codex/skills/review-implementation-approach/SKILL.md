@@ -16,10 +16,10 @@ description: "実装方法・データ構造・移行などの設計判断と前
 
 未設定時の担当は Astra。`$configure-reviews` の設計用設定を使い、単発指定は `--team`（複数可）を渡す。
 
-`exec --prepare-only` で実行フォルダ作成と入力固定を 1 コマンドで行える。長文は対象 checkout 外の一時ファイル（`/tmp` 等）に用意して `--requirements-file <ファイル>`・`--design-file <ファイル>` で渡せる（片方のみ併用可）。
+`exec --prepare-only` で実行フォルダ作成と入力固定を 1 コマンドで行える。要件と設計案は対象 checkout 外の一時ファイル（`/tmp/<slug>-requirements.md`・`/tmp/<slug>-design.md` 等）に用意して `--requirements-file <要件ファイル>`・`--design-file <設計ファイル>` で渡す。
 
 ```bash
-agent-skills review exec plan <slug> --requirements '<要件>' --design '<設計案>' [--team <担当>] [--cd <dir>] [--reference <参照ファイル>] --prepare-only
+agent-skills review exec plan <slug> --requirements-file <要件ファイル> --design-file <設計ファイル> [--team <担当>] [--cd <dir>] [--reference <参照ファイル>] --prepare-only
 ```
 
 段階実行する場合は `new-run` 後に `requirements.md`・`design.md` を記入して `prepare` する。

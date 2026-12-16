@@ -1364,28 +1364,22 @@ def _load_exec_inputs(args: argparse.Namespace, kind: str) -> dict[str, str]:
     from_run = getattr(args, "from_run", None)
     if from_run is not None and kind != DEBATE_KIND:
         raise ValueError("--from-run は magi-debate でのみ指定できます")
-    if from_run is not None and (getattr(args, "candidates", None) is not None or getattr(args, "candidates_file", None) is not None):
-        raise ValueError("--from-run と --candidates / --candidates-file は同時に指定できません")
+    if from_run is not None and getattr(args, "candidates_file", None) is not None:
+        raise ValueError("--from-run と --candidates-file は同時に指定できません")
 
     stdin_used = False
     loaded: dict[str, str] = {}
     for opt_name, filename in _EXEC_INPUT_FIELDS:
-        text_val = getattr(args, opt_name, None)
         file_val = getattr(args, f"{opt_name}_file", None)
-        if text_val is not None and file_val is not None:
-            raise ValueError(f"--{opt_name} と --{opt_name}-file は同時に指定できません")
-        if text_val is None and file_val is None:
+        if file_val is None:
             continue
-        if file_val is not None:
-            if file_val == "-":
-                if stdin_used:
-                    raise ValueError("標準入力（-）は 1 つの入力オプションにのみ指定できます")
-                stdin_used = True
-                content = _read_stdin_utf8().replace("\r\n", "\n").replace("\r", "\n")
-            else:
-                content = read_text_file(Path(file_val), f"--{opt_name}-file ({file_val})")
+        if file_val == "-":
+            if stdin_used:
+                raise ValueError("標準入力（-）は 1 つの入力オプションにのみ指定できます")
+            stdin_used = True
+            content = _read_stdin_utf8().replace("\r\n", "\n").replace("\r", "\n")
         else:
-            content = str(text_val)
+            content = read_text_file(Path(file_val), f"--{opt_name}-file ({file_val})")
         normalized = content.replace("\r\n", "\n").replace("\r", "\n").strip()
         template = INITIAL_TEMPLATES[kind].get(filename, "")
         if not normalized or (template and normalized == template.strip()):
@@ -1396,7 +1390,7 @@ def _load_exec_inputs(args: argparse.Namespace, kind: str) -> dict[str, str]:
         for filename in REQUIRED_INPUTS[kind]:
             if filename not in loaded:
                 opt = next(o for o, f in _EXEC_INPUT_FIELDS if f == filename)
-                raise ValueError(f"exec では --{opt}-file または --{opt} で {filename} の内容を指定してください")
+                raise ValueError(f"exec では --{opt}-file で {filename} の内容を指定してください")
     return loaded
 
 
@@ -1511,11 +1505,9 @@ def build_parser() -> argparse.ArgumentParser:
     prep.add_argument("--force", action="store_true", help="全ユニットが未開始（pending）の間だけ入力を再生成する")
     prep.set_defaults(func=prepare)
 
-    one = sub.add_parser("exec", help="実行フォルダ作成・入力固定・外部 CLI 実行を一括で行う")
+    one = sub.add_parser("exec", help="実行フォルダ作成・入力固定・外部 CLI 実行を一括で行う", allow_abbrev=False)
     _add_new_run_args(one)
-    one.add_argument("--problem", help="problem.md の本文")
     one.add_argument("--problem-file", help="problem.md の読み込み元ファイル（- で標準入力）")
-    one.add_argument("--candidates", help="candidates.md の本文")
     one.add_argument("--candidates-file", help="candidates.md の読み込み元ファイル（- で標準入力）")
     _add_prepare_common_args(one, include_root_model=False)
     one.add_argument("--timeout", type=int, help="実行タイムアウト秒数（未指定時は内部ティア別の既定値）")

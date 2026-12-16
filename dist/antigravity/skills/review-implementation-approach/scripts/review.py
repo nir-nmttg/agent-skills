@@ -1548,24 +1548,18 @@ def _load_exec_inputs(args: argparse.Namespace, kind: str, *, is_followup: bool)
     stdin_used = False
     loaded: dict[str, str] = {}
     for opt_name, filename in _EXEC_INPUT_FIELDS:
-        text_val = getattr(args, opt_name, None)
         file_val = getattr(args, f"{opt_name}_file", None)
-        if text_val is not None and file_val is not None:
-            raise ValueError(f"--{opt_name} と --{opt_name}-file は同時に指定できません")
-        if text_val is None and file_val is None:
+        if file_val is None:
             continue
         if filename not in allowed_files:
-            raise ValueError(f"{kind}（followup={is_followup}）では --{opt_name} / --{opt_name}-file を指定できません")
-        if file_val is not None:
-            if file_val == "-":
-                if stdin_used:
-                    raise ValueError("標準入力（-）は 1 つの入力オプションにのみ指定できます")
-                stdin_used = True
-                content = _read_stdin_utf8().replace("\r\n", "\n").replace("\r", "\n")
-            else:
-                content = read_text_file(Path(file_val), f"--{opt_name}-file ({file_val})")
+            raise ValueError(f"{kind}（followup={is_followup}）では --{opt_name}-file を指定できません")
+        if file_val == "-":
+            if stdin_used:
+                raise ValueError("標準入力（-）は 1 つの入力オプションにのみ指定できます")
+            stdin_used = True
+            content = _read_stdin_utf8().replace("\r\n", "\n").replace("\r", "\n")
         else:
-            content = str(text_val)
+            content = read_text_file(Path(file_val), f"--{opt_name}-file ({file_val})")
         normalized = content.replace("\r\n", "\n").replace("\r", "\n").strip()
         template = FIXES_TEMPLATE if filename == "fixes.md" else INITIAL_TEMPLATES[kind].get(filename, "")
         if not normalized or (template and normalized == template.strip()):
@@ -1576,7 +1570,7 @@ def _load_exec_inputs(args: argparse.Namespace, kind: str, *, is_followup: bool)
     for filename in required:
         if filename not in loaded:
             opt = next(o for o, f in _EXEC_INPUT_FIELDS if f == filename)
-            raise ValueError(f"exec では --{opt}-file または --{opt} で {filename} の内容を指定してください")
+            raise ValueError(f"exec では --{opt}-file で {filename} の内容を指定してください")
     return loaded
 
 
@@ -1660,14 +1654,11 @@ def build_parser() -> argparse.ArgumentParser:
     prep.add_argument("--force", action="store_true", help="全担当が未開始（pending）の間だけ入力を上書き再生成する")
     prep.set_defaults(func=prepare)
 
-    one = sub.add_parser("exec", help="実行フォルダ作成・入力固定・外部 CLI 実行を一括で行う")
+    one = sub.add_parser("exec", help="実行フォルダ作成・入力固定・外部 CLI 実行を一括で行う", allow_abbrev=False)
     _add_new_run_args(one)
-    one.add_argument("--requirements", help="requirements.md の本文")
     one.add_argument("--requirements-file", help="requirements.md の読み込み元ファイル（- で標準入力）")
-    one.add_argument("--design", help="design.md の本文")
     one.add_argument("--design-file", help="design.md の読み込み元ファイル（- で標準入力）")
-    one.add_argument("--fixes", help="fixes.md の本文（--followup 時）")
-    one.add_argument("--fixes-file", help="fixes.md の読み込み元ファイル（- で標準入力）")
+    one.add_argument("--fixes-file", help="fixes.md の読み込み元ファイル（- で標準入力、--followup 時）")
     _add_prepare_args(one)
     one.add_argument("--only", action="append", help="固定済み一覧から実行する外部 CLI 担当を絞る（複数回指定可）")
     one.add_argument("--effort", help="現在の Root の推論レベルを指定する")
