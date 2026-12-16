@@ -334,7 +334,7 @@ class AntigravityReviews(unittest.TestCase):
         self.assertEqual(initial["reviewers"], ["neon", "opus", "astra"])
         self.assertEqual(final_status["results"][0]["model"], "gemini-4-neon-low")
         self.assertEqual(final_status["results"][0]["root_family"], "gemini-carbon")
-        self.assertEqual(final_status["results"][0]["effort_tier"], "T1")
+        self.assertEqual(final_status["results"][0]["effort_tier"], "T2")
         self.assertEqual(final_status["results"][0]["effective_effort"], "low")
         self.assertEqual(final_status["results"][1]["model"], "claude-opus-5-5")
         self.assertEqual(final_status["results"][1]["root_family"], "gemini-carbon")
@@ -932,7 +932,7 @@ class AntigravityReviews(unittest.TestCase):
         }
         # 1) Codex/Claude 1 対 1 入力ティアに対する Neon 出力
         neon_expected = {
-            "low": ("T1", "low"), "medium": ("T2", "medium"), "high": ("T3", "medium"),
+            "low": ("T1", "low"), "medium": ("T2", "low"), "high": ("T3", "medium"),
             "xhigh": ("T4", "high"), "max": ("T5", "xhigh"), "ultra": ("T6", "xhigh"),
         }
         for req, (exp_tier, exp_effort) in neon_expected.items():
@@ -1016,12 +1016,21 @@ class AntigravityReviews(unittest.TestCase):
                 self.assertEqual(res_gemini_high_astra["effective_effort"], "xhigh")
                 self.assertEqual(res_gemini_high_astra["effort_tier"], "T4")
                 self.assertEqual(res_gemini_high_astra["timeout_seconds"], 1200)
-                # Antigravity(Gemini Root, low -> T1=300s / ultra -> T6=1800s)、Codex(low -> T1=300s)、Codex CLI (max -> T5=1800s)、--timeout 上書き
+                # Antigravity(Gemini/Carbon Root, low -> T2=600s / ultra -> T6=1800s)、Codex(low -> T1=300s)、Codex CLI (max -> T5=1800s)、--timeout 上書き
                 res_claude_low = providers.invoke("opus", "check", "low", out_dir, set(), "", product="antigravity")
                 self.assertEqual(res_claude_low["status"], "completed")
-                self.assertEqual(res_claude_low["effort_tier"], "T1")
-                self.assertEqual(res_claude_low["effective_effort"], "low")
-                self.assertEqual(res_claude_low["timeout_seconds"], 300)
+                self.assertEqual(res_claude_low["effort_tier"], "T2")
+                self.assertEqual(res_claude_low["effective_effort"], "medium")
+                self.assertEqual(res_claude_low["timeout_seconds"], 600)
+                res_carbon_low_neon = providers.invoke(
+                    "neon", "check", "low", out_dir, all_agy, "", product="antigravity",
+                    root_model="gemini-4-carbon-low",
+                )
+                self.assertEqual(res_carbon_low_neon["status"], "completed")
+                self.assertEqual(res_carbon_low_neon["root_family"], "gemini-carbon")
+                self.assertEqual(res_carbon_low_neon["effort_tier"], "T2")
+                self.assertEqual(res_carbon_low_neon["effective_effort"], "low")
+                self.assertEqual(res_carbon_low_neon["timeout_seconds"], 600)
                 res_codex_low_opus = providers.invoke("opus", "check", "low", out_dir, set(), "", product="codex")
                 self.assertEqual(res_codex_low_opus["status"], "completed")
                 self.assertEqual(res_codex_low_opus["effort_tier"], "T1")
@@ -1038,7 +1047,7 @@ class AntigravityReviews(unittest.TestCase):
                 )
                 self.assertEqual(res_override["status"], "completed")
                 self.assertEqual(res_override["timeout_seconds"], 45)
-        self.assertEqual(captured_timeouts, [900, 1200, 1200, 1800, 900, 900, 1200, 300, 300, 1800, 1800, 45])
+        self.assertEqual(captured_timeouts, [900, 1200, 1200, 1800, 900, 900, 1200, 600, 600, 300, 1800, 1800, 45])
 
         # review.py run --timeout の正常値・不正値と --root-model 伝播を CLI 経由で確認
         cli_run = self.new_run("review-implementation-approach", "cli-timeout", "--team", "neon")
@@ -1207,7 +1216,7 @@ class AntigravityReviews(unittest.TestCase):
         # 1. 製品 × Root 系統 × 6 入力 × 担当の全組み合わせ期待値固定
         tier_outputs = {
             "T1": {"neon": ("gemini-4-neon-low", "low"), "opus": ("claude-opus-5-5", "low"), "astra": ("gpt-6.3-astra", "low")},
-            "T2": {"neon": ("gemini-4-neon-medium", "medium"), "opus": ("claude-opus-5-5", "medium"), "astra": ("gpt-6.3-astra", "medium")},
+            "T2": {"neon": ("gemini-4-neon-low", "low"), "opus": ("claude-opus-5-5", "medium"), "astra": ("gpt-6.3-astra", "medium")},
             "T3": {"neon": ("gemini-4-neon-medium", "medium"), "opus": ("claude-opus-5-5", "high"), "astra": ("gpt-6.3-astra", "high")},
             "T4": {"neon": ("gemini-4-neon-high", "high"), "opus": ("claude-opus-5-5", "xhigh"), "astra": ("gpt-6.3-astra", "xhigh")},
             "T5": {"neon": ("gemini-4-neon-xhigh", "xhigh"), "opus": ("claude-opus-5-5", "max"), "astra": ("gpt-6.3-astra", "max")},
@@ -1216,8 +1225,8 @@ class AntigravityReviews(unittest.TestCase):
         family_tiers = {
             "codex": {"low": "T1", "medium": "T2", "high": "T3", "xhigh": "T4", "max": "T5", "ultra": "T6"},
             "claude": {"low": "T1", "medium": "T2", "high": "T3", "xhigh": "T4", "max": "T5", "ultra": "T6"},
-            "gemini": {"low": "T1", "medium": "T3", "high": "T4", "xhigh": "T5", "max": "T5", "ultra": "T6"},
-            "gemini-carbon": {"low": "T1", "medium": "T3", "high": "T5", "xhigh": "T5", "max": "T5", "ultra": "T6"},
+            "gemini": {"low": "T2", "medium": "T3", "high": "T4", "xhigh": "T5", "max": "T5", "ultra": "T6"},
+            "gemini-carbon": {"low": "T2", "medium": "T3", "high": "T5", "xhigh": "T5", "max": "T5", "ultra": "T6"},
         }
         scenarios = (
             ("codex", None, "codex"),
