@@ -51,7 +51,6 @@ from review_providers import (
 )
 from safe_env import CLI_PRODUCTS
 
-DIST = ROOT / "dist"
 FORBIDDEN_AGENT_POLICY_KEYS = frozenset({"model", "effort", "model_reasoning_effort"})
 FORBIDDEN_AGENT_MD_KEY_RE = re.compile(r'^["\']?(model|effort|model_reasoning_effort)["\']?\s*:')
 AGENT_PLACEHOLDER_RE = re.compile(r"\{\{agent_(model|effort):([a-z0-9-]+)\}\}")
@@ -145,15 +144,15 @@ def make_header(meta, options, kind, *, strict=False):
     return "\n".join([*header, "---", ""]), ui
 
 
-def _validate_source_and_dest(source, dest):
+def _validate_source_and_dest(source, dest, *, root=ROOT):
     if dest.exists():
         raise ValueError(f"{dest}: 資材の配布先が重複しています（{source}）")
-    if source.is_symlink() or not source.is_file() or not source.resolve().is_relative_to(ROOT):
+    if source.is_symlink() or not source.is_file() or not source.resolve().is_relative_to(root):
         raise ValueError(f"配布する実ファイルがありません: {source}")
 
 
-def copy_file(source, dest):
-    _validate_source_and_dest(source, dest)
+def copy_file(source, dest, *, root=ROOT):
+    _validate_source_and_dest(source, dest, root=root)
     dest.parent.mkdir(parents=True, exist_ok=True)
     shutil.copyfile(source, dest)
     dest.chmod(0o755 if source.stat().st_mode & 0o111 else 0o644)
@@ -237,9 +236,9 @@ def _parse_root_mapped_policy(role, target_id, agent, fmt, entry, effort_tiers_s
     }
 
 
-def load_agent_policies(targets):
+def load_agent_policies(targets, *, root=ROOT):
     """targets/agent-policies.toml を検証して読み込み、製品別・エージェント別辞書を返す。"""
-    policy_path = ROOT / "targets/agent-policies.toml"
+    policy_path = root / "targets/agent-policies.toml"
     if policy_path.is_symlink() or not policy_path.is_file():
         raise ValueError(f"エージェントポリシーマニフェストは実ファイルで配置してください: {policy_path}")
     try:
@@ -536,7 +535,7 @@ def _render_codex_agent(source, text, policy, *, strict=False):
     return rendered_text
 
 
-def render_agents(target, native, output, target_policies, *, strict=False):
+def render_agents(target, native, output, target_policies, *, root=ROOT, strict=False):
     """agents/ 配下のソース定義を検査し、agent-policies.toml の定義を注入して出力する。"""
     kind = target["format"]
     agents_dir = native / "agents"
@@ -559,7 +558,7 @@ def render_agents(target, native, output, target_policies, *, strict=False):
     dest_dir.mkdir(parents=True, exist_ok=True)
     for stem, source in sorted(source_by_stem.items()):
         dest = dest_dir / source.name
-        _validate_source_and_dest(source, dest)
+        _validate_source_and_dest(source, dest, root=root)
         try:
             text = source.read_bytes().decode("utf-8")
         except UnicodeDecodeError as exc:
@@ -598,13 +597,13 @@ def expand_agent_placeholders(text, target_policies, allowed_agents, label):
     return expanded
 
 
-def copy_resources(directory, destination):
+def copy_resources(directory, destination, *, root=ROOT):
     for file in regular_files(directory):
         relative = file.relative_to(directory)
         if any(char in str(relative) for char in "\t\r\n"):
             raise ValueError(f"TSV の区切り文字は配布パスに使えません: {file}")
         if "__pycache__" not in relative.parts and not any(part.startswith(".") for part in relative.parts):
-            copy_file(file, destination / relative)
+            copy_file(file, destination / relative, root=root)
 
 
 def render_execution(body, name, target_config, target, kind, execution, host_cmds, target_policies, allowed_agents=(), *, strict=False):
@@ -657,7 +656,7 @@ def render_execution(body, name, target_config, target, kind, execution, host_cm
     return body.replace(SLOT, section)
 
 
-def render_skill(source, target_config, target, kind, output, target_policies, *, strict=False):
+def render_skill(source, target_config, target, kind, output, target_policies, *, root=ROOT, strict=False):
     meta, body = definition(source / "definition.md")
     name = meta["name"]
     native = target / "skills" / name
@@ -696,22 +695,22 @@ def render_skill(source, target_config, target, kind, output, target_policies, *
         (dest / "agents/openai.yaml").write_text(ui, encoding="utf-8")
     for resource in RESOURCE_DIRS:
         for owner in (source, native):
-            copy_resources(owner / resource, dest / resource)
+            copy_resources(owner / resource, dest / resource, root=root)
     shared = set(names(meta.get("references", []), "references"))
     shared.update(names(options.get("references", []), "references"))
     for entry in sorted(shared):
-        copy_file(ROOT / "references" / entry, dest / "references" / entry)
+        copy_file(root / "references" / entry, dest / "references" / entry, root=root)
     shared_scripts = set(names(meta.get("shared_scripts", []), "shared_scripts"))
     shared_scripts.update(names(options.get("shared_scripts", []), "shared_scripts"))
     for entry in sorted(shared_scripts):
-        copy_file(ROOT / "scripts" / entry, dest / "scripts" / entry)
+        copy_file(root / "scripts" / entry, dest / "scripts" / entry, root=root)
     for entry in names(options.get("target_scripts", []), "target_scripts"):
-        copy_file(target / "scripts" / entry, dest / "scripts" / entry)
+        copy_file(target / "scripts" / entry, dest / "scripts" / entry, root=root)
     for entry in names(options.get("target_references", []), "target_references"):
         ref_src = target / "references" / entry
         if target_config.get("cli_host_commands"):
             validate_cli_markdown(ref_src.read_text(encoding="utf-8"), str(ref_src), strict=strict)
-        copy_file(ref_src, dest / "references" / entry)
+        copy_file(ref_src, dest / "references" / entry, root=root)
     for cmd in host_cmds:
         script_rel = cmd.split()[0]
         scripts_root = (dest / "scripts").resolve()
@@ -738,10 +737,10 @@ def render_skill(source, target_config, target, kind, output, target_policies, *
     return deps, agent_files
 
 
-def registry():
+def registry(*, root=ROOT):
     result = {}
     aliases = {"all", "rules", "backup-replace", "allow-dirty", "takeover-runtime"}
-    for config in sorted((ROOT / "targets").glob("*/target.toml")):
+    for config in sorted((root / "targets").glob("*/target.toml")):
         target = read_toml(config)
         key, alias = target["id"], target["alias"]
         if key != config.parent.name or not NAME.fullmatch(key) or not NAME.fullmatch(alias) or alias in aliases:
@@ -781,11 +780,11 @@ def registry_row(target):
     return "\t".join(columns)
 
 
-def render(target, output, target_policies, *, strict=False):
-    source_dirs = {p.parent.name: p.parent for p in sorted((ROOT / "skills").glob("*/definition.md"))}
+def render(target, output, target_policies, *, root=ROOT, strict=False):
+    source_dirs = {p.parent.name: p.parent for p in sorted((root / "skills").glob("*/definition.md"))}
     if not source_dirs:
         raise ValueError("配布するスキルがありません")
-    native = ROOT / "targets" / target["id"]
+    native = root / "targets" / target["id"]
     for overlay in (native / "skills").glob("*"):
         if overlay.is_dir() and overlay.name not in source_dirs:
             raise ValueError(f"共通原稿がありません: {overlay}")
@@ -795,14 +794,16 @@ def render(target, output, target_policies, *, strict=False):
         if not source_dirs:
             raise ValueError(f"{native}: 配布対象を指定してください")
     for name, source in source_dirs.items():
-        required, agents = render_skill(source, target, native, target["format"], output, target_policies, strict=strict)
+        required, agents = render_skill(
+            source, target, native, target["format"], output, target_policies, root=root, strict=strict
+        )
         missing = required - source_dirs.keys()
         if missing or name in required:
             raise ValueError(f"{name}: 不正な依存先: {sorted(missing or {name})}")
         for agent in sorted(set(agents)):
             if not (native / "agents" / agent).is_file():
                 raise ValueError(f"{name}: 必須のサブエージェントがありません: {agent}")
-    render_agents(target, native, output, target_policies, strict=strict)
+    render_agents(target, native, output, target_policies, root=root, strict=strict)
     validate_links(output, strict=strict)
     validate_local_python_imports(output, strict=strict)
     files = [str(p.relative_to(output)) for p in regular_files(output)]
@@ -823,7 +824,7 @@ def inventory(directory, target):
     return paths
 
 
-def compare(source, dest, write, target):
+def compare(source, dest, write, target, *, root=ROOT):
     expected = inventory(source, target)
     actual = inventory(dest, target)
     updates = []
@@ -846,8 +847,8 @@ def compare(source, dest, write, target):
                 prefix = listing.parent.relative_to(dest)
                 owned.add(prefix / "files.txt")
                 owned.update(prefix / path for path in listing.read_text(encoding="utf-8").splitlines())
-            if (ROOT / ".git").exists():
-                tracked = subprocess.check_output(["git", "-C", str(ROOT), "ls-files", "-z", "--", "dist"])
+            if (root / ".git").exists():
+                tracked = subprocess.check_output(["git", "-C", str(root), "ls-files", "-z", "--", "dist"])
                 owned.update(Path(os.fsdecode(p)).relative_to("dist") for p in tracked.split(b"\0") if p)
             unknown = existing_changes - owned
             if unknown:
@@ -863,32 +864,38 @@ def compare(source, dest, write, target):
             current = dest / path
             current.parent.mkdir(parents=True, exist_ok=True)
             os.replace(source / path, current)
-    return [(dest / path).relative_to(ROOT) for path in sorted(obsolete + updates)]
+    return [(dest / path).relative_to(root) for path in sorted(obsolete + updates)]
 
 
-def main():
+def main(argv: list[str] | None = None, *, root: Path | None = None) -> int:
+    active_root = ROOT if root is None else Path(root).resolve()
+    active_dist = active_root / "dist"
     parser = argparse.ArgumentParser(description=__doc__)
     mode = parser.add_mutually_exclusive_group(required=True)
     mode.add_argument("--write", action="store_true", help="配布物を更新する")
     mode.add_argument("--check", action="store_true", help="編集せずに配布物を検査する")
     parser.add_argument("--target", help="一つの製品だけを対象にする")
     parser.add_argument("--strict", action="store_true", help="スタイル・記法・製品間差分などの警告もエラー扱いにする")
-    args = parser.parse_args()
-    sparse = subprocess.run(["git", "-C", str(ROOT), "config", "--bool", "core.sparseCheckout"], capture_output=True)
-    if sparse.stdout.strip() == b"true":
-        raise ValueError("生成と照合は全体を展開した checkout で実行してください")
-    targets = registry()
+    args = parser.parse_args(argv)
+    if (active_root / ".git").exists():
+        sparse = subprocess.run(
+            ["git", "-C", str(active_root), "config", "--bool", "core.sparseCheckout"],
+            capture_output=True,
+        )
+        if sparse.stdout.strip() == b"true":
+            raise ValueError("生成と照合は全体を展開した checkout で実行してください")
+    targets = registry(root=active_root)
     if args.target and args.target not in targets:
         parser.error("対象製品: " + ", ".join(targets))
     chosen = [args.target] if args.target else list(targets)
-    policies = load_agent_policies(targets)
-    if DIST.is_symlink():
+    policies = load_agent_policies(targets, root=active_root)
+    if active_dist.is_symlink():
         raise ValueError("dist には実ディレクトリを使ってください")
     staging_root = None
     if args.write:
-        staging_root = ROOT / "artifacts"
+        staging_root = active_root / "artifacts"
         staging_root.mkdir(exist_ok=True)
-        destination = DIST if DIST.exists() else ROOT
+        destination = active_dist if active_dist.exists() else active_root
         if staging_root.is_symlink() or staging_root.stat().st_dev != destination.stat().st_dev:
             raise ValueError("原子的に置換するため、artifacts と dist は同じファイルシステム上の実ディレクトリに置いてください")
     with tempfile.TemporaryDirectory(prefix="skill-build-", dir=staging_root) as temp:
@@ -908,14 +915,16 @@ def main():
         )
         with ThreadPoolExecutor(max_workers=len(chosen)) as pool:
             futures = [
-                pool.submit(render, targets[key], stage / key, policies[key], strict=args.strict)
+                pool.submit(
+                    render, targets[key], stage / key, policies[key], root=active_root, strict=args.strict
+                )
                 for key in chosen
             ]
             for future in futures:
                 future.result()
-        validate_root_runtime_imports(ROOT, strict=args.strict)
-        validate_cli_shared_parity(stage, targets, chosen, args.write, ROOT, DIST, strict=args.strict)
-        changes = compare(stage, DIST, args.write, args.target)
+        validate_root_runtime_imports(active_root, strict=args.strict)
+        validate_cli_shared_parity(stage, targets, chosen, args.write, active_root, active_dist, strict=args.strict)
+        changes = compare(stage, active_dist, args.write, args.target, root=active_root)
     for path in changes:
         print(path)
     print(f"対象 {', '.join(chosen)} / 差分 {len(changes)} 件")

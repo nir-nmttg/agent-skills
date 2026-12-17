@@ -25,6 +25,10 @@ from _helpers import REPO_ROOT as ROOT, init_git_repo, load_script_module, run_c
 AGY_STUB = '''#!/usr/bin/env python3
 import json, os, sys
 if sys.argv[1:2] == ["models"]:
+    models_count_file = os.environ.get("FAKE_AGY_MODELS_COUNT_FILE", "")
+    if models_count_file:
+        cur = int(open(models_count_file).read()) if os.path.isfile(models_count_file) else 0
+        open(models_count_file, "w").write(str(cur + 1))
     if os.environ.get("FAKE_AGY_MODELS_EXIT_NONZERO") == "1":
         sys.stderr.write("not logged in\\n")
         raise SystemExit(1)
@@ -137,7 +141,7 @@ class MagiTests(unittest.TestCase):
         (skills_root / ".agent-skills-root").write_text("test\n", encoding="utf-8")
         scripts_dir = skills_root / "scripts"
         scripts_dir.mkdir(parents=True, exist_ok=True)
-        for name in ("safe_env.py", "git_state.py", "agy_client.py", "review_providers.py", "magi.py"):
+        for name in ("safe_env.py", "git_state.py", "agy_client.py", "review_providers.py", "review_engine.py", "magi.py"):
             shutil.copy2(ROOT / "scripts" / name, scripts_dir / name)
         for kind in ("magi-planning", "magi-debate"):
             shutil.copytree(ROOT / "skills" / kind / "assets", skills_root / "skills" / kind / "assets")
@@ -167,7 +171,7 @@ class MagiTests(unittest.TestCase):
         )
 
     def _load_modules(self):
-        isolated_names = ("safe_env", "git_state", "agy_client", "review_providers", "magi")
+        isolated_names = ("safe_env", "git_state", "agy_client", "review_providers", "review_engine", "magi")
         saved_modules = {name: sys.modules.get(name) for name in isolated_names}
         saved_path = list(sys.path)
         for name in isolated_names:
@@ -1091,6 +1095,209 @@ class MagiTests(unittest.TestCase):
         self.assertEqual(missing_prob.returncode, 2)
         self.assertIn("--problem-file", missing_prob.stderr)
         self.assertNotIn("または --problem", missing_prob.stderr)
+
+    def test_magi_external_inline_promotion_and_tamper_guard(self) -> None:
+        long_prob = self.base / "long-problem.md"
+        long_prob.write_text("# 課題\n" + "".join(f"制約 {i}: 確認項目\n" for i in range(800)), encoding="utf-8")
+
+        # 1. claude-code (native=fable, external=astra,carbon) で 760 行超時:
+        #    メイン prompt-*.md は非インライン、外部 CLI 分のみ prompt-inline-{astra,carbon}.md が固定されて昇格実行される
+        prep_cl = self._run_magi(
+            "exec",
+            "--product",
+            "claude-code",
+            "planning",
+            "magi-ext-inline-cl",
+            "--problem-file",
+            str(long_prob),
+            "--cd",
+            self.project,
+            "--effort",
+            "high",
+            "--prepare-only",
+        )
+        self.assertEqual(prep_cl.returncode, 0, prep_cl.stderr)
+        cl_dir = sorted((self.skills_root / "artifacts/magi-planning/claude-code").glob("*magi-ext-inline-cl*"))[0]
+        cl_info = json.loads((cl_dir / "run.json").read_text(encoding="utf-8"))
+        self.assertFalse(cl_info["inline_mode"])
+        self.assertFalse(cl_info["all_inlined"])
+        self.assertEqual(set(cl_info["inline_prompt_sha256_by_unit"]), {"astra", "carbon"})
+        self.assertTrue((cl_dir / "prompt-inline-astra.md").is_file())
+        self.assertTrue((cl_dir / "prompt-inline-carbon.md").is_file())
+        self.assertFalse((cl_dir / "prompt-inline-fable.md").exists())
+        fable_main = (cl_dir / "prompt-fable.md").read_text(encoding="utf-8")
+        self.assertNotIn("<inlined-materials-", fable_main)
+        self.assertIn("細切れの行範囲分割ではなく", fable_main)
+
+        # prompt-inline-<unit>.md の改ざん・欠損は run 開始前に拒否される
+        inline_carbon_path = cl_dir / "prompt-inline-carbon.md"
+        orig_inline_carbon = inline_carbon_path.read_text(encoding="utf-8")
+        inline_carbon_path.write_text(orig_inline_carbon + "\ntampered\n", encoding="utf-8")
+        tampered = self._run_magi("run", cl_dir, check=False)
+        self.assertEqual(tampered.returncode, 2)
+        self.assertIn("準備済みの入力が変更されています", tampered.stderr)
+        inline_carbon_path.write_text(orig_inline_carbon, encoding="utf-8")
+
+        inline_astra_path = cl_dir / "prompt-inline-astra.md"
+        orig_inline_astra = inline_astra_path.read_text(encoding="utf-8")
+        inline_astra_path.unlink()
+        missing = self._run_magi("run", cl_dir, check=False)
+        self.assertEqual(missing.returncode, 2)
+        self.assertIn("準備済みの入力が変更されています", missing.stderr)
+        inline_astra_path.write_text(orig_inline_astra, encoding="utf-8")
+
+        cap_astra = self.base / "magi-ext-astra.json"
+        cap_carbon = self.base / "magi-ext-carbon.json"
+        self._run_magi(
+            "run",
+            cl_dir,
+            env_extra={
+                "FAKE_CODEX_CAPTURE_FILE": str(cap_astra),
+                "FAKE_AGY_CAPTURE_FILE": str(cap_carbon),
+            },
+        )
+        self.assertEqual(json.loads(cap_astra.read_text(encoding="utf-8"))["prompt"], orig_inline_astra)
+        carbon_payload_raw = json.loads(cap_carbon.read_text(encoding="utf-8"))["payload"]
+        carbon_content = json.loads(carbon_payload_raw)["message"]["content"]
+        self.assertIn("一切のツール呼び出し", carbon_content)
+        self.assertTrue(carbon_content.endswith(orig_inline_carbon))
+
+        cl_status = json.loads((cl_dir / "status.json").read_text(encoding="utf-8"))
+        self.assertEqual(cl_status["prompt_sha256_by_unit"], cl_info["prompt_sha256_by_unit"])
+        by_cl = {row["unit"]: row for row in cl_status["results"]}
+        for unit in ("astra", "carbon"):
+            self.assertTrue(by_cl[unit]["inline_promoted"])
+            self.assertEqual(by_cl[unit]["inline_prompt_sha256"], cl_info["inline_prompt_sha256_by_unit"][unit])
+            self.assertEqual(by_cl[unit]["prompt_sha256"], cl_info["prompt_sha256_by_unit"][unit])
+        self.assertNotIn("inline_promoted", by_cl["fable"])
+
+        # 2. codex (native=astra, external=carbon,fable) で 760 行超時:
+        #    prompt-inline-{carbon,fable}.md のみ固定され、fable には --tools "" と全量インラインが渡る
+        cap_fable = self.base / "magi-ext-fable.json"
+        cap_carbon_cx = self.base / "magi-ext-carbon-cx.json"
+        self._run_magi(
+            "exec",
+            "--product",
+            "codex",
+            "planning",
+            "magi-ext-inline-cx",
+            "--problem-file",
+            str(long_prob),
+            "--cd",
+            self.project,
+            "--effort",
+            "high",
+            env_extra={
+                "FAKE_CLAUDE_CAPTURE_FILE": str(cap_fable),
+                "FAKE_AGY_CAPTURE_FILE": str(cap_carbon_cx),
+            },
+        )
+        cx_dir = sorted((self.skills_root / "artifacts/magi-planning/codex").glob("*magi-ext-inline-cx*"))[0]
+        cx_info = json.loads((cx_dir / "run.json").read_text(encoding="utf-8"))
+        self.assertEqual(set(cx_info["inline_prompt_sha256_by_unit"]), {"carbon", "fable"})
+        self.assertFalse((cx_dir / "prompt-inline-astra.md").exists())
+        fable_cap = json.loads(cap_fable.read_text(encoding="utf-8"))
+        self.assertEqual(fable_cap["argv"][fable_cap["argv"].index("--tools") + 1], "")
+        self.assertEqual(fable_cap["prompt"], (cx_dir / "prompt-inline-fable.md").read_text(encoding="utf-8"))
+        cx_status = json.loads((cx_dir / "status.json").read_text(encoding="utf-8"))
+        by_cx = {row["unit"]: row for row in cx_status["results"]}
+        self.assertTrue(by_cx["carbon"]["inline_promoted"])
+        self.assertTrue(by_cx["fable"]["inline_promoted"])
+        self.assertNotIn("inline_promoted", by_cx["astra"])
+
+        # 3. 165KB 資料（agy 160KB 上限超過・200KB 以下）では astra のみ prompt-inline-astra.md に昇格し carbon は通常参照で走る
+        med_ref = self.project / "docs/med-ref.md"
+        med_ref.write_text("M" * 165_000 + "\n", encoding="utf-8")
+        run_cmd("git", "add", "docs/med-ref.md", cwd=self.project, check=True)
+        run_cmd("git", "commit", "-qm", "add-med-ref", cwd=self.project, check=True)
+        small_prob = self.base / "small-prob.md"
+        small_prob.write_text("# 課題\n165KB 資料時の分岐確認\n", encoding="utf-8")
+        cap_astra_165 = self.base / "magi-165-astra.json"
+        cap_carbon_165 = self.base / "magi-165-carbon.json"
+        self._run_magi(
+            "exec",
+            "--product",
+            "claude-code",
+            "planning",
+            "magi-165kb",
+            "--problem-file",
+            str(small_prob),
+            "--reference",
+            "docs/med-ref.md",
+            "--cd",
+            self.project,
+            "--effort",
+            "high",
+            env_extra={
+                "FAKE_CODEX_CAPTURE_FILE": str(cap_astra_165),
+                "FAKE_AGY_CAPTURE_FILE": str(cap_carbon_165),
+            },
+        )
+        d165 = sorted((self.skills_root / "artifacts/magi-planning/claude-code").glob("*magi-165kb*"))[0]
+        i165 = json.loads((d165 / "run.json").read_text(encoding="utf-8"))
+        self.assertEqual(set(i165["inline_prompt_sha256_by_unit"]), {"astra"})
+        self.assertFalse((d165 / "prompt-inline-carbon.md").exists())
+        s165 = {row["unit"]: row for row in json.loads((d165 / "status.json").read_text(encoding="utf-8"))["results"]}
+        self.assertTrue(s165["astra"]["inline_promoted"])
+        self.assertNotIn("inline_promoted", s165["carbon"])
+        carbon_165_payload = json.loads(cap_carbon_165.read_text(encoding="utf-8"))["payload"]
+        self.assertIn("読み取り・検索ツール（read_file 等）には必ず以下の絶対パスを使うこと:", carbon_165_payload)
+        self.assertIn("資料はすべて `materials/` 配下に固定されています", carbon_165_payload)
+
+        # 4. --no-inline で prepare --force すると prompt-inline-*.md と inline_prompt_sha256_by_unit が清掃される
+        noinline_run = Path(
+            self._run_magi("new-run", "--product", "claude-code", "planning", "magi-noinline-clean").stdout.strip()
+        )
+        (noinline_run / "problem.md").write_text(long_prob.read_text(encoding="utf-8"), encoding="utf-8")
+        self._run_magi("prepare", noinline_run, "--cd", self.project, "--effort", "high")
+        self.assertTrue((noinline_run / "prompt-inline-astra.md").is_file())
+        self._run_magi("prepare", noinline_run, "--cd", self.project, "--effort", "high", "--no-inline", "--force")
+        cleaned_info = json.loads((noinline_run / "run.json").read_text(encoding="utf-8"))
+        self.assertNotIn("inline_prompt_sha256_by_unit", cleaned_info)
+        self.assertFalse((noinline_run / "prompt-inline-astra.md").exists())
+        self.assertFalse((noinline_run / "prompt-inline-carbon.md").exists())
+
+    def test_verify_magi_quorum_preflight_uses_agy_cache_and_refreshes_once_on_missing(self) -> None:
+        agy_client = load_script_module("agy_client_magi_test", self.scripts_dir / "agy_client.py")
+        providers, magi = self._load_modules()
+        agy_bin = str(self.fakebin / "agy")
+        count_file = self.base / "agy-models-count.txt"
+        base_env = {**self.env, "FAKE_AGY_MODELS_COUNT_FILE": str(count_file)}
+
+        # 1. キャッシュに carbon がある場合は _verify_magi_quorum_preflight で agy models をライブ起動しない
+        with mock.patch.dict(os.environ, base_env, clear=False):
+            st, _, _, _, from_cache = agy_client.query_agy_models_with_meta(agy_bin, cwd=self.base)
+            self.assertEqual(st, "ok")
+            self.assertFalse(from_cache)
+            self.assertEqual(int(count_file.read_text(encoding="utf-8")), 1)
+            magi._verify_magi_quorum_preflight("antigravity")
+            self.assertEqual(int(count_file.read_text(encoding="utf-8")), 1)
+            # 既定の probe_login_states(force_refresh=True) はライブ照会を維持する
+            providers.probe_login_states(
+                ["carbon"],
+                product="antigravity",
+                specs=magi.MAGI_SPECS,
+                effort_table=magi.MAGI_EFFORT_TABLE,
+            )
+            self.assertEqual(int(count_file.read_text(encoding="utf-8")), 2)
+
+        # 2. キャッシュに carbon が欠落している場合は 1 回だけライブ再照会して成功し、キャッシュも更新される
+        count_file.unlink()
+        stale_env = {
+            **base_env,
+            "FAKE_AGY_MODELS_OUT": "gemini-4-neon-low\ngemini-4-neon-high",
+        }
+        with mock.patch.dict(os.environ, stale_env, clear=False):
+            st_stale, _, _, _, _ = agy_client.query_agy_models_with_meta(agy_bin, cwd=self.base, force_refresh=True)
+            self.assertEqual(st_stale, "ok")
+        self.assertEqual(int(count_file.read_text(encoding="utf-8")), 1)
+
+        count_file.unlink()
+        with mock.patch.dict(os.environ, base_env, clear=False):
+            magi._verify_magi_quorum_preflight("antigravity")
+            self.assertEqual(int(count_file.read_text(encoding="utf-8")), 1)
+            magi._verify_magi_quorum_preflight("antigravity")
+            self.assertEqual(int(count_file.read_text(encoding="utf-8")), 1)
 
 
 if __name__ == "__main__":

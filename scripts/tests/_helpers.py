@@ -16,6 +16,7 @@ REVIEW_SCRIPT_FILES = (
     "review_config.py",
     "review_providers.py",
     "review_diff.py",
+    "review_engine.py",
     "review.py",
 )
 

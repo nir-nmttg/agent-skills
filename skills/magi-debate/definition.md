@@ -3,7 +3,7 @@ name = "magi-debate"
 description = "Fable・Carbon・Astra の3モデルが複数の候補案を相互批評して投票・評決し、最終実装計画にまとめる。"
 invocation = "manual"
 requires = ["magi-planning"]
-shared_scripts = ["git_state.py", "safe_env.py", "agy_client.py", "review_providers.py", "magi.py"]
+shared_scripts = ["git_state.py", "safe_env.py", "agy_client.py", "review_providers.py", "review_engine.py", "magi.py"]
 host_commands = ["scripts/magi.py"]
 +++
 

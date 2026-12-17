@@ -3,7 +3,7 @@ name = "review-code-changes"
 description = "動作・テスト・指示・文書の意味や、配置・責務・依存関係を変える Git 差分を、完了報告・コミット・PR 前に独立レビューする。"
 invocation = "auto"
 references = ["review-judgment.md", "review-followup.md"]
-shared_scripts = ["git_state.py", "safe_env.py", "agy_client.py", "review_config.py", "review_providers.py", "review_diff.py", "review.py"]
+shared_scripts = ["git_state.py", "safe_env.py", "agy_client.py", "review_config.py", "review_providers.py", "review_diff.py", "review_engine.py", "review.py"]
 host_commands = ["scripts/review.py"]
 +++
 

@@ -198,8 +198,21 @@ class DistributionAgents(DistributionTestCase):
         missing_agent = self.repo / "targets/claude-code/agents/haiku-explorer.md"
         missing_backup = missing_agent.read_bytes()
         missing_agent.unlink()
-        self._assert_build_fails_leaving_dist_untouched("--write")
+        inproc_fail = self._assert_build_fails_leaving_dist_untouched("--write")
+        subproc_fail = run(sys.executable, "-B", self.repo / "scripts/build-skills.py", "--write", check=False)
+        self.assertEqual(inproc_fail.returncode, subproc_fail.returncode)
+        self.assertEqual(inproc_fail.stderr, subproc_fail.stderr)
+        self.assertEqual(inproc_fail.stdout, subproc_fail.stdout)
         missing_agent.write_bytes(missing_backup)
+
+        inproc_arg_err = self.build("--check", "--target", "unknown-target", check=False)
+        subproc_arg_err = run(
+            sys.executable, "-B", self.repo / "scripts/build-skills.py", "--check", "--target", "unknown-target", check=False
+        )
+        self.assertEqual(inproc_arg_err.returncode, 2)
+        self.assertEqual(inproc_arg_err.returncode, subproc_arg_err.returncode)
+        self.assertIn("対象製品", inproc_arg_err.stderr)
+        self.assertIn("対象製品", subproc_arg_err.stderr)
 
     def test_agent_placeholders_and_isolated_target_build(self):
         codex_exec = self.repo / "targets/codex/skills/delegate-codebase-exploration/execution.md"

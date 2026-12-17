@@ -1,6 +1,7 @@
 """配布物・定義・CLI 整合性を検証する開発時専用モジュール（dist/ 非同梱・Python 3.11+）。"""
 import ast
 import filecmp
+import functools
 from pathlib import Path
 import re
 import sys
@@ -180,21 +181,34 @@ def validate_agent_placeholders(output):
 _STDLIB_MODULES = frozenset(sys.stdlib_module_names)
 
 
-def _check_python_file_imports(py_file: Path, allowed_local: set[str], label: str, *, strict: bool = False) -> None:
-    tree = ast.parse(py_file.read_text(encoding="utf-8"), filename=str(py_file))
+@functools.lru_cache(maxsize=512)
+def _extract_python_import_events(source: str) -> tuple[tuple[str, str], ...]:
+    tree = ast.parse(source)
+    events: list[tuple[str, str]] = []
     for node in ast.walk(tree):
         if isinstance(node, ast.Import):
             for alias in node.names:
-                top = alias.name.split(".", 1)[0]
-                if top not in _STDLIB_MODULES and top not in allowed_local:
-                    warn_or_raise(f"{label}: ローカル import '{top}' が許可・同梱されていません", strict)
+                events.append(("import", alias.name.split(".", 1)[0]))
         elif isinstance(node, ast.ImportFrom):
             if node.level > 0:
-                warn_or_raise(f"{label}: 配布・直接実行スクリプトで相対 import は使えません", strict)
+                events.append(("relative", ""))
             if node.module:
-                top = node.module.split(".", 1)[0]
-                if top not in _STDLIB_MODULES and top not in allowed_local:
-                    warn_or_raise(f"{label}: ローカル import '{top}' が許可・同梱されていません", strict)
+                events.append(("import", node.module.split(".", 1)[0]))
+    return tuple(events)
+
+
+def _check_python_file_imports(py_file: Path, allowed_local: set[str], label: str, *, strict: bool = False) -> None:
+    source = py_file.read_text(encoding="utf-8")
+    try:
+        events = _extract_python_import_events(source)
+    except SyntaxError:
+        ast.parse(source, filename=str(py_file))
+        raise
+    for kind, top in events:
+        if kind == "relative":
+            warn_or_raise(f"{label}: 配布・直接実行スクリプトで相対 import は使えません", strict)
+        elif top not in _STDLIB_MODULES and top not in allowed_local:
+            warn_or_raise(f"{label}: ローカル import '{top}' が許可・同梱されていません", strict)
 
 
 def validate_local_python_imports(output, *, strict=False):
