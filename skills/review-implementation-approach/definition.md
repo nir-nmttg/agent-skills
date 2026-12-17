@@ -3,7 +3,7 @@ name = "review-implementation-approach"
 description = "実装方法・データ構造・移行などの設計判断と前提を、提案・実装前に独立レビューする。"
 invocation = "auto"
 references = ["review-judgment.md", "review-followup.md"]
-shared_scripts = ["git_state.py", "safe_env.py", "agy_client.py", "review_config.py", "review_providers.py", "review_diff.py", "review.py"]
+shared_scripts = ["git_state.py", "safe_env.py", "agy_client.py", "review_config.py", "review_providers.py", "review_diff.py", "review_engine.py", "review.py"]
 host_commands = ["scripts/review.py"]
 +++
 

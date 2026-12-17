@@ -2,10 +2,10 @@
 
 未設定時の担当は Opus（`/configure-reviews` で変更可）。単発で担当を指定する場合は `--team`（複数可）を使う。
 
-依頼・受け入れ条件・既存契約を標準入力（`--requirements-file -`）や `--requirements` で渡し、`exec --prepare-only` で 1 コマンド準備できる（要件ファイルを編集して渡す場合は下の段階実行を使う）。
+依頼・受け入れ条件・既存契約を対象 checkout 外の一時ファイル（`/tmp/<slug>-requirements.md` 等）の `--requirements-file <要件ファイル>` または標準入力（`--requirements-file -`）で渡し、`exec --prepare-only` で 1 コマンド準備できる（実行フォルダの要件ファイルを編集して渡す場合は下の段階実行を使う）。
 
 ```bash
-python3 -I -S -B "${CLAUDE_SKILL_DIR}/scripts/review.py" exec --product claude-code changes <slug> --requirements-file - [--team <担当>] [--cd <dir>] [--base <ref> | --commit <sha> | --uncommitted] [--path <相対パス>] [--exclude-path <除外パターン>] [--include-generated] [--reference <参照ファイル>] --prepare-only
+python3 -I -S -B "${CLAUDE_SKILL_DIR}/scripts/review.py" exec --product claude-code changes <slug> --requirements-file <要件ファイル> [--team <担当>] [--cd <dir>] [--base <ref> | --commit <sha> | --uncommitted] [--path <相対パス>] [--exclude-path <除外パターン>] [--include-generated] [--reference <参照ファイル>] --prepare-only
 ```
 
 段階実行では `new-run` が出力した実行フォルダの `requirements.md` に依頼・受け入れ条件・既存契約を書いてから `prepare` を実行する。

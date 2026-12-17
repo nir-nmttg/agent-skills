@@ -30,6 +30,7 @@ skills/magi-debate/assets/debate-prompt.md
 skills/magi-debate/scripts/agy_client.py
 skills/magi-debate/scripts/git_state.py
 skills/magi-debate/scripts/magi.py
+skills/magi-debate/scripts/review_engine.py
 skills/magi-debate/scripts/review_providers.py
 skills/magi-debate/scripts/safe_env.py
 skills/magi-planning/SKILL.md
@@ -37,6 +38,7 @@ skills/magi-planning/assets/planning-prompt.md
 skills/magi-planning/scripts/agy_client.py
 skills/magi-planning/scripts/git_state.py
 skills/magi-planning/scripts/magi.py
+skills/magi-planning/scripts/review_engine.py
 skills/magi-planning/scripts/review_providers.py
 skills/magi-planning/scripts/safe_env.py
 skills/refactor-codebase/SKILL.md
@@ -65,6 +67,7 @@ skills/review-code-changes/scripts/git_state.py
 skills/review-code-changes/scripts/review.py
 skills/review-code-changes/scripts/review_config.py
 skills/review-code-changes/scripts/review_diff.py
+skills/review-code-changes/scripts/review_engine.py
 skills/review-code-changes/scripts/review_providers.py
 skills/review-code-changes/scripts/safe_env.py
 skills/review-implementation-approach/SKILL.md
@@ -79,6 +82,7 @@ skills/review-implementation-approach/scripts/git_state.py
 skills/review-implementation-approach/scripts/review.py
 skills/review-implementation-approach/scripts/review_config.py
 skills/review-implementation-approach/scripts/review_diff.py
+skills/review-implementation-approach/scripts/review_engine.py
 skills/review-implementation-approach/scripts/review_providers.py
 skills/review-implementation-approach/scripts/safe_env.py
 skills/simplify-code/SKILL.md

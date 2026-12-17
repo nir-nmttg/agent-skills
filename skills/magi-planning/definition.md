@@ -2,7 +2,7 @@
 name = "magi-planning"
 description = "Fable・Carbon・Astra の3モデルが独立に実装計画を立案し、合意・分岐・少数意見を統合して返す。"
 invocation = "manual"
-shared_scripts = ["git_state.py", "safe_env.py", "agy_client.py", "review_providers.py", "magi.py"]
+shared_scripts = ["git_state.py", "safe_env.py", "agy_client.py", "review_providers.py", "review_engine.py", "magi.py"]
 host_commands = ["scripts/magi.py"]
 +++
 

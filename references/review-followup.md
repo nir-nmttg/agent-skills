@@ -13,10 +13,10 @@
 
 ### 修正箇所の確認
 
-`<レビューコマンド> exec [--product <製品>] <plan|changes> <slug>-r<回> --followup <前回の実行フォルダ> --fixes '<修正内容>'` で入力を固定する。修正内容は `--fixes-file <ファイル>` でも渡せる。
+`<レビューコマンド> exec [--product <製品>] <plan|changes> <slug>-r<回> --followup <前回の実行フォルダ> --fixes-file <修正内容ファイル>` で入力を固定する（対象 checkout 外の `/tmp/<slug>-fixes.md` 等の一時ファイル。Claude Code では 1 項目のみ標準入力 `-` も可）。
 
-- 要件は前回から引き継ぎ、変更時のみ `--requirements` または `--requirements-file` で更新する。
-- 設計レビューでは更新後の案を `--design` または `--design-file` で渡す。実装レビューでは前回のスナップショットから差分を取得する。取得できない場合は `--base` 等で範囲を指定する。
+- 要件は前回から引き継ぎ、変更時のみ `--requirements-file <要件ファイル>` で更新する。
+- 設計レビューでは更新後の案を `--design-file <設計ファイル>` で渡す。実装レビューでは前回のスナップショットから差分を取得する。取得できない場合は `--base` 等で範囲を指定する。
 - 実行フォルダで編集する場合は `new-run [--product <製品>] <plan|changes> <slug>-r<回> --followup <前回の実行フォルダ>` で作成し、編集後に `prepare` を実行する。
 
 担当は `root` に固定される。[起動・記録の手順](review-workflow.md) に従い、Root と同じモデルの読み取り専用サブエージェント `followup-reviewer` で確認して `record` で記録する。

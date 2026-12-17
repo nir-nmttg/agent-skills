@@ -15,6 +15,21 @@ import time
 ROOT = Path(__file__).resolve().parents[1]
 TESTS_DIR = ROOT / "scripts" / "tests"
 RAN_RE = re.compile(r"^Ran\s+(\d+)\s+tests?\s+in\s+", re.M)
+_HEAVY_MODULE_PRIORITY = {
+    name: idx
+    for idx, name in enumerate((
+        "test_distribution_agents.py",
+        "test_distribution.py",
+        "test_antigravity_reviews.py",
+        "test_agent_skills_cli.py",
+        "test_link_skills.py",
+        "test_workflow_speed.py",
+        "test_preflight.py",
+        "test_worktree.py",
+        "test_omni_review.py",
+        "test_magi.py",
+    ))
+}
 
 
 def _run_module(test_file: Path, *, verbose: bool) -> dict:
@@ -98,7 +113,7 @@ def main(argv: list[str] | None = None) -> int:
         print(f"エラー: 実行対象のテストファイルが見つかりません: {TESTS_DIR}", file=sys.stderr)
         return 1
 
-    files.sort(key=lambda p: (-p.stat().st_size, p.name))
+    files.sort(key=lambda p: (_HEAVY_MODULE_PRIORITY.get(p.name, len(_HEAVY_MODULE_PRIORITY)), -p.stat().st_size, p.name))
 
     workers = args.jobs if args.jobs > 0 else min(len(files), max(1, os.cpu_count() or 4))
     started = time.monotonic()

@@ -2,11 +2,11 @@
 
 `astra` はサブエージェント `astra-reviewer`、`carbon` は `agy` CLI、`fable` は Claude Code CLI で実行する。
 
-入口に応じて次のいずれかで入力を固定する（ゼロベース時は先に `planning` で 3/3 完了フォルダを作り、下の `--from-run` へ渡す）。
+入口に応じて次のいずれかで入力を固定する（ゼロベース時は先に `planning` で 3/3 完了フォルダを作り、下の `--from-run` へ渡す。手元の候補案を直接渡す場合は対象 checkout 外の一時ファイル `/tmp/<slug>-problem.md`・`/tmp/<slug>-candidates.md` 等を用意する）。
 
 ```bash
 agent-skills magi exec debate <slug> --from-run <planning実行フォルダ> [--cd <dir>] [--reference <参照ファイル>] [--effort <level>] --prepare-only
-agent-skills magi exec debate <slug> --problem '<課題と制約>' --candidates '<候補案一覧>' [--cd <dir>] [--reference <参照ファイル>] [--effort <level>] --prepare-only
+agent-skills magi exec debate <slug> --problem-file <課題ファイル> --candidates-file <候補ファイル> [--cd <dir>] [--reference <参照ファイル>] [--effort <level>] --prepare-only
 agent-skills magi new-run debate <slug> [--from-run <planning実行フォルダ>]
 agent-skills magi prepare <実行フォルダ> [--cd <dir>] [--reference <参照ファイル>] [--effort <level>]
 ```

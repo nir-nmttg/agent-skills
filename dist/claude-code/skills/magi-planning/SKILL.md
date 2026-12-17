@@ -23,10 +23,10 @@ Fable（`CASPER-3`）・Carbon（`BALTHASAR-2`）・Astra（`MELCHIOR-1`）の 3
 
 `fable` は固定サブエージェント `fable-planner`（`claude-fable-5-2`、既定推論レベル `high`）、`astra` は Codex CLI、`carbon` は `agy` CLI で実行する。事前確認（3/3 必須）で 1 体でも未ログイン・不在ならエラー停止するため、指示に従ってログイン後に再実行する。
 
-`--problem`（または `--problem-file`、任意で `--candidates` / `--candidates-file`、標準入力 `-` は片方のみ）を渡し、`exec --prepare-only` で作成・事前確認・入力固定を 1 コマンドで行える（2 ファイルを直接編集する場合は下の段階実行を使う）。
+対象 checkout 外の一時ファイル（`/tmp/<slug>-problem.md` 等）で `--problem-file <課題ファイル>`（任意で `--candidates-file <候補ファイル>`、標準入力 `-` は片方のみ可）を渡し、`exec --prepare-only` で作成・事前確認・入力固定を 1 コマンドで行える（実行フォルダのファイルを直接編集する場合は下の段階実行を使う）。
 
 ```bash
-python3 -I -S -B "${CLAUDE_SKILL_DIR}/scripts/magi.py" exec --product claude-code planning <slug> --problem '<課題と前提>' [--candidates '<粗い候補群>'] [--cd <dir>] [--reference <参照ファイル>] --effort "${CLAUDE_EFFORT}" --prepare-only
+python3 -I -S -B "${CLAUDE_SKILL_DIR}/scripts/magi.py" exec --product claude-code planning <slug> --problem-file <課題ファイル> [--candidates-file <候補ファイル>] [--cd <dir>] [--reference <参照ファイル>] --effort "${CLAUDE_EFFORT}" --prepare-only
 ```
 
 段階実行では `new-run` が出力した実行フォルダの `problem.md`（必要に応じて `candidates.md`）を編集してから `prepare` を実行する。

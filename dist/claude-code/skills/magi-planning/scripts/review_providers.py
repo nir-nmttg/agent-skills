@@ -988,6 +988,7 @@ def probe_login_states(
     *,
     specs: Optional[dict[str, ReviewerSpec]] = None,
     effort_table: Optional[dict[str, dict[str, EffortTarget]]] = None,
+    force_refresh: bool = True,
 ) -> dict[str, tuple[str, str]]:
     """複数担当のログイン・モデル確認をプロバイダ単位で 1 回ずつ実行して返す。"""
     by_provider: dict[str, list[str]] = {}
@@ -1018,18 +1019,32 @@ def probe_login_states(
                 command = resolve_cli("agy")
                 if not command:
                     return {name: ("not_logged_in", "not_installed") for name in group}
-                status, stdout, _, error = _query_agy_models(command, timeout=20, force_refresh=True)
-                if status == "indeterminate":
-                    return {name: ("indeterminate", error) for name in group}
-                if status == "nonzero":
-                    return {name: ("not_logged_in", "needs_login") for name in group}
-                found = parse_agy_model_list(stdout)
-                result = {}
-                for name in group:
-                    if agy_reachable_models(name, effort_table=effort_table) & found:
-                        result[name] = ("logged_in", "")
-                    else:
-                        result[name] = ("not_logged_in", "model_unavailable")
+
+                def _evaluate(st: str, out: bytes, err: str) -> tuple[dict[str, tuple[str, str]], bool]:
+                    if st == "indeterminate":
+                        return {name: ("indeterminate", err) for name in group}, False
+                    if st == "nonzero":
+                        return {name: ("not_logged_in", "needs_login") for name in group}, False
+                    found = parse_agy_model_list(out)
+                    evaluated: dict[str, tuple[str, str]] = {}
+                    has_missing = False
+                    for name in group:
+                        if agy_reachable_models(name, effort_table=effort_table) & found:
+                            evaluated[name] = ("logged_in", "")
+                        else:
+                            evaluated[name] = ("not_logged_in", "model_unavailable")
+                            has_missing = True
+                    return evaluated, has_missing
+
+                status, stdout, _, error, from_cache = _query_agy_models_with_meta(
+                    command, timeout=20, force_refresh=force_refresh
+                )
+                result, has_missing = _evaluate(status, stdout, error)
+                if not force_refresh and from_cache and (status != "ok" or has_missing):
+                    status, stdout, _, error, _ = _query_agy_models_with_meta(
+                        command, timeout=20, force_refresh=True
+                    )
+                    result, _ = _evaluate(status, stdout, error)
                 return result
             return {name: ("indeterminate", f"未知のプロバイダです: {provider}") for name in group}
         except Exception as error:

@@ -62,7 +62,10 @@ out = sys.argv[sys.argv.index("--output-last-message") + 1]
 ts_file = os.environ.get("FAKE_CODEX_START_FILE", "")
 if ts_file:
     open(ts_file, "w").write(str(time.monotonic()))
-sys.stdin.read()
+prompt_text = sys.stdin.read()
+stdin_file = os.environ.get("FAKE_CODEX_STDIN_FILE", "")
+if stdin_file:
+    open(stdin_file, "w", encoding="utf-8").write(prompt_text)
 open(out, "w", encoding="utf-8").write("astra ok")
 print(json.dumps({"type": "item.started", "item": {"type": "command_execution", "command": "ls"}}))
 print(json.dumps({"type": "item.completed", "item": {"type": "command_execution", "command": "ls"}}))
@@ -70,9 +73,12 @@ print(json.dumps({"type": "turn.completed", "usage": {"input_tokens": 200, "cach
 '''
 
 CLAUDE_STUB = '''#!/usr/bin/env python3
-import json, sys
+import json, os, sys
 model = sys.argv[sys.argv.index("--model") + 1]
-sys.stdin.read()
+prompt_text = sys.stdin.read()
+capture_file = os.environ.get("FAKE_CLAUDE_CAPTURE_FILE", "")
+if capture_file:
+    open(capture_file, "w", encoding="utf-8").write(json.dumps({"argv": sys.argv, "prompt": prompt_text}, ensure_ascii=False))
 print(json.dumps({
     "subtype": "success",
     "is_error": False,
@@ -143,7 +149,7 @@ class WorkflowSpeedTests(unittest.TestCase):
 
     def _load_isolated_review_module(self, label: str):
         isolated_names = (
-            "safe_env", "git_state", "agy_client", "review_config", "review_providers", "review_diff", "review",
+            "safe_env", "git_state", "agy_client", "review_config", "review_providers", "review_diff", "review_engine", "review",
         )
         saved_modules = {name: sys.modules.get(name) for name in isolated_names}
         saved_path = list(sys.path)
@@ -315,8 +321,7 @@ class WorkflowSpeedTests(unittest.TestCase):
         self.assertFalse((rd_no / "materials/patches").exists())
         self.assertTrue((rd_no / "materials/source/src/extra.py").is_file())
 
-        # ネイティブ担当（claude-code opus）では 42 KB 未満でも 760 行超の差分は非インラインへフォールバックし、
-        # 必須テキスト入力（requirements.md）のみ部分インラインを維持する。必須入力自体が 760 行超の場合は非インラインになる。
+        # ネイティブ担当（claude-code opus）では 42 KB 未満でも 760 行超の資料があると 2 値判定により全員非インラインになる
         (self.project / "src/long.py").write_text("".join(f"line_{i} = {i}\n" for i in range(800)), encoding="utf-8")
         res_nat_lines = self.review(
             "exec", "--product", "claude-code", "review-code-changes", "native-line-cap",
@@ -326,11 +331,14 @@ class WorkflowSpeedTests(unittest.TestCase):
         rd_nat_lines = self._extract_run_dir(res_nat_lines)
         info_nat_lines = json.loads((rd_nat_lines / "run.json").read_text(encoding="utf-8"))
         self.assertLess(info_nat_lines["diff_bytes"], 42_000)
-        self.assertTrue(info_nat_lines["inline_mode"])
+        self.assertFalse(info_nat_lines["inline_mode"])
+        self.assertFalse(info_nat_lines["all_inlined"])
+        self.assertNotIn("inline_prompt_sha256", info_nat_lines)
+        self.assertFalse((rd_nat_lines / "prompt.inline.md").exists())
         by_path_nat_lines = {
             e["path"]: e["inlined"] for e in self._extract_prompt_metadata(rd_nat_lines)["materials"]
         }
-        self.assertTrue(by_path_nat_lines["materials/requirements.md"])
+        self.assertFalse(by_path_nat_lines["materials/requirements.md"])
         self.assertFalse(by_path_nat_lines["materials/diff.patch"])
 
         long_req = self.base / "req-800lines.md"
@@ -343,10 +351,11 @@ class WorkflowSpeedTests(unittest.TestCase):
         rd_nat_req_lines = self._extract_run_dir(res_nat_req_lines)
         info_nat_req_lines = json.loads((rd_nat_req_lines / "run.json").read_text(encoding="utf-8"))
         self.assertFalse(info_nat_req_lines["inline_mode"])
+        self.assertFalse(info_nat_req_lines["all_inlined"])
         (self.project / "src/long.py").unlink()
 
-        # 70 KB 超〜120 KB 未満の差分は外部 CLI のみ構成で差分も含めてインライン有効、ネイティブ担当あり構成では差分は非インライン
-        (self.project / "src/medium.py").write_text("".join(f"line_{i:04d} = 'payload_value_{i:04d}_abcdefghij'\n" for i in range(1800)), encoding="utf-8")
+        # 42 KB 超〜120 KB 未満の総資材は外部 CLI のみ構成で全量インライン有効、ネイティブ担当あり構成ではメインは非インライン
+        (self.project / "src/medium.py").write_text("".join(f"line_{i:04d} = 'payload_value_{i:04d}_abcdefghij'\n" for i in range(1150)), encoding="utf-8")
         res_med = self.review(
             "exec", "--product", "antigravity", "review-code-changes", "inline-70kb",
             "--requirements-file", str(req_file), "--uncommitted", "--prepare-only",
@@ -354,8 +363,10 @@ class WorkflowSpeedTests(unittest.TestCase):
         self.assertEqual(res_med.returncode, 0, res_med.stderr)
         rd_med = self._extract_run_dir(res_med)
         info_med = json.loads((rd_med / "run.json").read_text(encoding="utf-8"))
-        self.assertGreater(info_med["diff_bytes"], 70_000)
+        self.assertGreater(info_med["diff_bytes"], 42_000)
         self.assertTrue(info_med["inline_mode"])
+        self.assertTrue(info_med["all_inlined"])
+        self.assertFalse((rd_med / "prompt.inline.md").exists())
         by_path_med = {e["path"]: e["inlined"] for e in self._extract_prompt_metadata(rd_med)["materials"]}
         self.assertTrue(by_path_med["materials/diff.patch"])
 
@@ -366,9 +377,10 @@ class WorkflowSpeedTests(unittest.TestCase):
         self.assertEqual(res_nat.returncode, 0, res_nat.stderr)
         rd_nat = self._extract_run_dir(res_nat)
         info_nat = json.loads((rd_nat / "run.json").read_text(encoding="utf-8"))
-        self.assertTrue(info_nat["inline_mode"])
+        self.assertFalse(info_nat["inline_mode"])
+        self.assertFalse(info_nat["all_inlined"])
         by_path_nat = {e["path"]: e["inlined"] for e in self._extract_prompt_metadata(rd_nat)["materials"]}
-        self.assertTrue(by_path_nat["materials/requirements.md"])
+        self.assertFalse(by_path_nat["materials/requirements.md"])
         self.assertFalse(by_path_nat["materials/diff.patch"])
 
         # --commit 指定時も materials/source/ を生成する
@@ -401,15 +413,30 @@ class WorkflowSpeedTests(unittest.TestCase):
         before_dirs = set(artifacts_parent.iterdir()) if artifacts_parent.is_dir() else set()
         bad_missing = self.review("exec", "--product", "antigravity", "review-code-changes", "bad-1", "--uncommitted", "--effort", "high")
         self.assertEqual(bad_missing.returncode, 2)
+        self.assertIn("--requirements-file", bad_missing.stderr)
+        self.assertNotIn("または --requirements", bad_missing.stderr)
+        tpl_req = self.base / "tpl-req.md"
+        tpl_req.write_text("# 依頼と受け入れ条件\n\nR1: \n", encoding="utf-8")
         bad_template = self.review(
             "exec", "--product", "antigravity", "review-code-changes", "bad-2",
-            "--requirements", "# 依頼と受け入れ条件\n\nR1: \n", "--uncommitted", "--effort", "high",
+            "--requirements-file", str(tpl_req), "--uncommitted", "--effort", "high",
         )
         self.assertEqual(bad_template.returncode, 2)
+        self.assertIn("実質的な内容を記入してください", bad_template.stderr)
+        # 種別外の --design-file は拒否される
+        nodiff_req = self.base / "nodiff-req.md"
+        nodiff_req.write_text("R1: 確認\n", encoding="utf-8")
+        bad_disallowed = self.review(
+            "exec", "--product", "antigravity", "review-code-changes", "bad-disallowed",
+            "--requirements-file", str(nodiff_req), "--design-file", str(nodiff_req),
+            "--uncommitted", "--effort", "high",
+        )
+        self.assertEqual(bad_disallowed.returncode, 2)
+        self.assertIn("--design-file を指定できません", bad_disallowed.stderr)
         # 差分なし（prepare 失敗）でも run_dir が削除される
         bad_nodiff = self.review(
             "exec", "--product", "antigravity", "review-code-changes", "bad-nodiff",
-            "--requirements", "R1: 確認", "--uncommitted", "--effort", "high",
+            "--requirements-file", str(nodiff_req), "--uncommitted", "--effort", "high",
         )
         self.assertEqual(bad_nodiff.returncode, 2)
         after_dirs = set(artifacts_parent.iterdir()) if artifacts_parent.is_dir() else set()
@@ -468,6 +495,45 @@ class WorkflowSpeedTests(unittest.TestCase):
         self.assertEqual(by_rev["opus"]["turns"], 2)
         self.assertEqual(by_rev["opus"]["thinking_tokens"], 15)
         self.assertEqual(by_rev["opus"]["cache_read_tokens"], 120)
+
+        # allow_abbrev=False 回帰検証: 実在ファイルパスを渡しても旧インライン引数の前方一致短縮を許さない
+        valid_req_file = self.base / "valid-req.md"
+        valid_req_file.write_text("# 要件\nR1: 短縮拒否テスト\n", encoding="utf-8")
+        valid_des_file = self.base / "valid-des.md"
+        valid_des_file.write_text("# 設計\n案A\n", encoding="utf-8")
+        valid_fixes_file = self.base / "valid-fixes.md"
+        valid_fixes_file.write_text("# 修正\nF1: 修正済み\n", encoding="utf-8")
+        (self.project / "src/app.py").write_text("x = 43\n", encoding="utf-8")
+
+        plan_artifacts = self.skills_root / "artifacts/review-implementation-approach/antigravity"
+        before_changes_dirs = set(artifacts_parent.iterdir()) if artifacts_parent.is_dir() else set()
+        before_plan_dirs = set(plan_artifacts.iterdir()) if plan_artifacts.is_dir() else set()
+
+        abbrev_req = self.review(
+            "exec", "--product", "antigravity", "changes", "abbrev-req",
+            "--requirements", str(valid_req_file), "--commit", "HEAD", "--prepare-only",
+        )
+        self.assertEqual(abbrev_req.returncode, 2)
+        self.assertIn("unrecognized arguments: --requirements ", abbrev_req.stderr)
+
+        abbrev_des = self.review(
+            "exec", "--product", "antigravity", "plan", "abbrev-des",
+            "--requirements-file", str(valid_req_file), "--design", str(valid_des_file), "--prepare-only",
+        )
+        self.assertEqual(abbrev_des.returncode, 2)
+        self.assertIn("unrecognized arguments: --design ", abbrev_des.stderr)
+
+        abbrev_fixes = self.review(
+            "exec", "--product", "antigravity", "changes", "abbrev-fixes",
+            "--followup", str(run_dir), "--fixes", str(valid_fixes_file), "--uncommitted", "--prepare-only",
+        )
+        self.assertEqual(abbrev_fixes.returncode, 2)
+        self.assertIn("unrecognized arguments: --fixes ", abbrev_fixes.stderr)
+
+        after_changes_dirs = set(artifacts_parent.iterdir()) if artifacts_parent.is_dir() else set()
+        after_plan_dirs = set(plan_artifacts.iterdir()) if plan_artifacts.is_dir() else set()
+        self.assertEqual(before_changes_dirs, after_changes_dirs)
+        self.assertEqual(before_plan_dirs, after_plan_dirs)
 
     def test_agy_cache_ttl_and_force_refresh_on_missing_intended_model(self):
         self.assertEqual(agy_client.AGY_MODELS_CACHE_TTL_SECONDS, 86400)
@@ -589,53 +655,84 @@ class WorkflowSpeedTests(unittest.TestCase):
         self.assertIn("openai.yaml に default_prompt がない", struct_res.stdout)
         self.assertIn("openai.yaml に display_name がある", struct_res.stdout)
 
-    def test_partial_inline_preserves_mandatory_and_skips_oversized_optional(self):
-        # 巨大な AGENTS.md（ネイティブ上限 42KB 超）があっても、ネイティブ担当ありで必須資料＋小規模変更後ファイルはインライン維持される
+    def test_native_cap_falls_back_to_non_inline_and_promotes_external_cli(self):
+        # 巨大な AGENTS.md（ネイティブ上限 42KB 超・全体 120KB 未満）がある構成:
+        # 1. ネイティブ単独（claude-code opus のみ）では全員非インラインとなり prompt.inline.md も作らない
         (self.project / "AGENTS.md").write_text("# Rules\n" + ("rule line " * 10 + "\n") * 500, encoding="utf-8")
         self.git("add", "AGENTS.md")
         self.git("commit", "-qm", "add-large-agents")
         (self.project / "src/app.py").write_text("x = 123\n", encoding="utf-8")
         req_file = self.base / "req-partial.md"
-        req_file.write_text("# 要件\nR1: 部分インライン確認\n", encoding="utf-8")
+        req_file.write_text("# 要件\nR1: 2値インラインと外部昇格確認\n", encoding="utf-8")
 
         res = self.review(
-            "exec", "--product", "claude-code", "review-code-changes", "partial-inline",
+            "exec", "--product", "claude-code", "review-code-changes", "native-only-noninline",
             "--requirements-file", str(req_file), "--uncommitted", "--prepare-only",
         )
         self.assertEqual(res.returncode, 0, res.stderr)
         rd = self._extract_run_dir(res)
         info = json.loads((rd / "run.json").read_text(encoding="utf-8"))
-        self.assertTrue(info["inline_mode"])
-        prompt_text = (rd / "prompt.md").read_text(encoding="utf-8")
-        # 必須資料と変更後ファイル（materials/source/src/app.py）は同梱され、巨大な AGENTS.md は未同梱
+        self.assertFalse(info["inline_mode"])
         self.assertFalse(info["all_inlined"])
-        self.assertIn('path="materials/requirements.md"', prompt_text)
-        self.assertIn('path="materials/diff.patch"', prompt_text)
-        self.assertIn('path="materials/source/src/app.py"', prompt_text)
-        self.assertNotIn('path="materials/project-instructions/AGENTS.md"', prompt_text)
-        self.assertIn("inlined: false", prompt_text)
-        # <review-metadata> の materials 各要素に inlined フラグが付与されている
+        self.assertNotIn("inline_prompt_sha256", info)
+        self.assertFalse((rd / "prompt.inline.md").exists())
+        prompt_text = (rd / "prompt.md").read_text(encoding="utf-8")
+        self.assertNotIn("<inlined-materials-", prompt_text)
+        self.assertIn("細切れの行範囲分割ではなく", prompt_text)
         meta = self._extract_prompt_metadata(prompt_text)
+        self.assertNotIn("inlined", meta)
         by_path = {entry["path"]: entry["inlined"] for entry in meta["materials"]}
-        self.assertTrue(by_path["materials/requirements.md"])
-        self.assertTrue(by_path["materials/diff.patch"])
+        self.assertFalse(by_path["materials/requirements.md"])
+        self.assertFalse(by_path["materials/diff.patch"])
         self.assertFalse(by_path["materials/project-instructions/AGENTS.md"])
 
-        # --commit（スナップショットなし）経路でも未同梱の AGENTS.md がある場合は inlined: false 案内と source/* 同梱が出る
-        (self.project / "ref.txt").write_text("ref content\n", encoding="utf-8")
-        self.git("add", "src/app.py", "ref.txt")
-        self.git("commit", "-qm", "commit-partial-inline")
-        res_commit = self.review(
-            "exec", "--product", "claude-code", "review-code-changes", "partial-inline-commit",
-            "--requirements-file", str(req_file), "--commit", "HEAD", "--reference", "ref.txt", "--prepare-only",
+        # 2. claude-code（opus + neon + astra）で 42KB 超〜120KB 未満（または 760 行超）がある場合:
+        #    メイン prompt.md は非インラインになるが、prompt.inline.md が固定されて neon/astra は静的昇格実行される
+        agy_stdin = self.base / "promoted-agy-stdin.json"
+        codex_stdin = self.base / "promoted-codex-stdin.txt"
+        res_mix = self.review(
+            "exec", "--product", "claude-code", "review-code-changes", "mixed-promote",
+            "--team", "opus", "--team", "neon", "--team", "astra",
+            "--requirements-file", str(req_file), "--uncommitted", "--effort", "high",
+            env_extra={
+                "FAKE_AGY_STDIN_FILE": str(agy_stdin),
+                "FAKE_CODEX_STDIN_FILE": str(codex_stdin),
+            },
         )
-        self.assertEqual(res_commit.returncode, 0, res_commit.stderr)
-        rd_c = self._extract_run_dir(res_commit)
-        prompt_c = (rd_c / "prompt.md").read_text(encoding="utf-8")
-        self.assertIn('path="materials/reference/ref.txt"', prompt_c)
-        self.assertIn('path="materials/source/src/app.py"', prompt_c)
-        self.assertNotIn('path="materials/project-instructions/AGENTS.md"', prompt_c)
-        self.assertIn("inlined: false", prompt_c)
+        self.assertEqual(res_mix.returncode, 0, res_mix.stderr + res_mix.stdout)
+        rd_mix = self._extract_run_dir(res_mix)
+        info_mix = json.loads((rd_mix / "run.json").read_text(encoding="utf-8"))
+        self.assertFalse(info_mix["inline_mode"])
+        self.assertFalse(info_mix["all_inlined"])
+        self.assertTrue((rd_mix / "prompt.inline.md").is_file())
+        inline_text = (rd_mix / "prompt.inline.md").read_text(encoding="utf-8")
+        self.assertIn('path="materials/requirements.md"', inline_text)
+        self.assertIn('path="materials/diff.patch"', inline_text)
+        self.assertIn('path="materials/project-instructions/AGENTS.md"', inline_text)
+        self.assertIn('path="materials/source/src/app.py"', inline_text)
+
+        agy_payload_content = json.loads(agy_stdin.read_text(encoding="utf-8"))["message"]["content"]
+        self.assertIn("一切のツール呼び出し", agy_payload_content)
+        self.assertNotIn("読み取り・検索ツール（read_file 等）には必ず以下の絶対パスを使うこと:", agy_payload_content)
+        self.assertTrue(agy_payload_content.endswith(inline_text))
+        self.assertEqual(codex_stdin.read_text(encoding="utf-8"), inline_text)
+
+        status_mix = json.loads((rd_mix / "status.json").read_text(encoding="utf-8"))
+        self.assertEqual(status_mix["prompt_sha256"], info_mix["prompt_sha256"])
+        by_mix = {row["reviewer"]: row for row in status_mix["results"]}
+        for ext_name in ("neon", "astra"):
+            self.assertEqual(by_mix[ext_name]["status"], "completed")
+            self.assertTrue(by_mix[ext_name]["inline_promoted"])
+            self.assertEqual(by_mix[ext_name]["inline_prompt_sha256"], info_mix["inline_prompt_sha256"])
+            self.assertEqual(by_mix[ext_name]["prompt_sha256"], info_mix["prompt_sha256"])
+        self.assertEqual(by_mix["opus"]["status"], "pending")
+        self.assertNotIn("inline_promoted", by_mix["opus"])
+
+        rec_opus = self.review("record", str(rd_mix), "opus", "--answer-file", "-", "--effort", "high", input_text="opus ok\n")
+        self.assertEqual(rec_opus.returncode, 0, rec_opus.stderr)
+        done_mix = json.loads((rd_mix / "status.json").read_text(encoding="utf-8"))
+        self.assertEqual(done_mix["status"], "completed")
+        self.assertNotIn("inline_promoted", {r["reviewer"]: r for r in done_mix["results"]}["opus"])
 
     def test_agy_worker_receives_resolved_absolute_paths_without_changing_prompt_hash(self):
         (self.project / "src/app.py").write_text("x = 77\n", encoding="utf-8")
@@ -950,7 +1047,7 @@ class WorkflowSpeedTests(unittest.TestCase):
         self.assertIn("astra: pending", out)
         self.assertTrue(out.rstrip().endswith(f"結果: {status_p}"))
 
-    def test_partial_inline_and_inlined_candidate_files_metadata(self):
+    def test_two_state_inline_and_no_inlined_candidate_files_metadata(self):
         # 850 行の既存ファイルを先にコミットしておき、差分は小さく保ったまま変更後コード全体だけネイティブ行数上限（760行）を超過させる
         (self.project / "src/oversized.py").write_text("".join(f"v_{i} = {i}\n" for i in range(850)), encoding="utf-8")
         self.git("add", "src/oversized.py")
@@ -961,26 +1058,25 @@ class WorkflowSpeedTests(unittest.TestCase):
             encoding="utf-8",
         )
         req_file = self.base / "req-meta.md"
-        req_file.write_text("# 要件\nR1: partial inline と inlined_candidate_files 確認\n", encoding="utf-8")
+        req_file.write_text("# 要件\nR1: 2値インラインとメタデータ確認\n", encoding="utf-8")
 
-        # 1. 一部変更後ファイルのみインライン採用（claude-code ネイティブありで 760 行超ファイルだけスキップ）
-        res_partial = self.review(
-            "exec", "--product", "claude-code", "review-code-changes", "meta-partial",
+        # 1. claude-code ネイティブありで 760 行超ファイルがある場合、メイン prompt.md は全員非インラインとなり inlined_candidate_files は存在しない
+        res_native = self.review(
+            "exec", "--product", "claude-code", "review-code-changes", "meta-noninline",
             "--requirements-file", str(req_file), "--uncommitted", "--prepare-only",
         )
-        self.assertEqual(res_partial.returncode, 0, res_partial.stderr)
-        rd_p = self._extract_run_dir(res_partial)
+        self.assertEqual(res_native.returncode, 0, res_native.stderr)
+        rd_p = self._extract_run_dir(res_native)
         self.assertFalse(json.loads((rd_p / "run.json").read_text(encoding="utf-8"))["all_inlined"])
         prompt_p = (rd_p / "prompt.md").read_text(encoding="utf-8")
         self.assertNotIn("materials/repo-files.txt", prompt_p)
         meta_p = self._extract_prompt_metadata(prompt_p)
-        self.assertTrue(meta_p.get("inlined"))
-        self.assertEqual(meta_p["inlined_candidate_files"], ["src/small.py"])
+        self.assertNotIn("inlined", meta_p)
+        self.assertNotIn("inlined_candidate_files", meta_p)
         self.assertIn("src/oversized.py", meta_p["candidate_files"])
-        self.assertIn('path="materials/source/src/small.py"', prompt_p)
-        self.assertNotIn('path="materials/source/src/oversized.py"', prompt_p)
+        self.assertNotIn('path="materials/source/src/small.py"', prompt_p)
 
-        # 2. --no-inline 時は inlined_candidate_files が空リスト
+        # 2. --no-inline 時も inlined_candidate_files は存在せず、全要素 inlined=False
         res_no = self.review(
             "exec", "--product", "antigravity", "review-code-changes", "meta-noinline",
             "--requirements-file", str(req_file), "--uncommitted", "--no-inline", "--prepare-only",
@@ -988,9 +1084,11 @@ class WorkflowSpeedTests(unittest.TestCase):
         self.assertEqual(res_no.returncode, 0, res_no.stderr)
         prompt_no = (self._extract_run_dir(res_no) / "prompt.md").read_text(encoding="utf-8")
         self.assertNotIn("materials/repo-files.txt", prompt_no)
-        self.assertEqual(self._extract_prompt_metadata(prompt_no)["inlined_candidate_files"], [])
+        meta_no = self._extract_prompt_metadata(prompt_no)
+        self.assertNotIn("inlined_candidate_files", meta_no)
+        self.assertTrue(all(not e["inlined"] for e in meta_no["materials"]))
 
-        # 3. --commit（スナップショットなし）時は repo_note 追加文が含まれず、source/ 同梱の変更後ファイルが inlined_candidate_files に含まれる
+        # 3. --commit（スナップショットなし）で 120KB 未満（antigravity）時は全量インラインされ、inlined_candidate_files は存在しない
         self.git("add", "src/small.py")
         self.git("commit", "-qm", "small-commit")
         res_commit = self.review(
@@ -1001,9 +1099,11 @@ class WorkflowSpeedTests(unittest.TestCase):
         prompt_c = (self._extract_run_dir(res_commit) / "prompt.md").read_text(encoding="utf-8")
         self.assertNotIn("materials/repo-files.txt", prompt_c)
         self.assertIn('path="materials/source/src/small.py"', prompt_c)
-        self.assertEqual(self._extract_prompt_metadata(prompt_c)["inlined_candidate_files"], ["src/small.py"])
+        meta_c = self._extract_prompt_metadata(prompt_c)
+        self.assertTrue(meta_c.get("inlined"))
+        self.assertNotIn("inlined_candidate_files", meta_c)
 
-        # 4. review-implementation-approach（変更後ファイルなし）時は inlined_candidate_files が空リスト
+        # 4. review-implementation-approach（変更後ファイルなし）時も inlined_candidate_files は存在しない
         des_file = self.base / "des-meta.md"
         des_file.write_text("# 設計\n案A\n", encoding="utf-8")
         res_plan = self.review(
@@ -1012,7 +1112,7 @@ class WorkflowSpeedTests(unittest.TestCase):
         )
         self.assertEqual(res_plan.returncode, 0, res_plan.stderr)
         prompt_plan = (self._extract_run_dir(res_plan) / "prompt.md").read_text(encoding="utf-8")
-        self.assertEqual(self._extract_prompt_metadata(prompt_plan)["inlined_candidate_files"], [])
+        self.assertNotIn("inlined_candidate_files", self._extract_prompt_metadata(prompt_plan))
 
     def test_dedup_effort_resolution_reference_batch_and_disable_filters_cache(self):
         # 1. exec_review で resolve_requested_effort が 1 回だけ呼ばれる（--prepare-only では 0 回）
@@ -1132,86 +1232,154 @@ class WorkflowSpeedTests(unittest.TestCase):
                 self.assertEqual(err_git.call_count, 2)
             git_state.disable_filters.cache_clear()
 
-    def test_large_diff_partial_inline_keeps_core_mandatory_and_summary(self):
-        # diff.patch > 120KB でも requirements.md / diff-summary.md / constraints.md / fixes.md はインライン維持され、
-        # diff.patch 等の差分ファイルだけが inlined: false になる
-        (self.project / "src/huge_diff.py").write_text(
-            "".join(f"item_{i:04d} = 'value_{i:04d}_0123456789abcdef0123456789abcdef'\n" for i in range(2500)),
+    def test_large_diff_two_state_inline_and_external_promotion(self):
+        # 1. 130KB〜190KB の資材（例: diff + source で ~165KB、agy 160KB 上限超過・200KB 以下）では:
+        #    メイン prompt.md は非インライン（inline_mode=False, all_inlined=False）になり、prompt.inline.md が同時固定される
+        (self.project / "src/medium_large.py").write_text(
+            "".join(f"item_{i:04d} = 'value_{i:04d}_0123456789abcdef0123456789abcdef'\n" for i in range(1500)),
             encoding="utf-8",
         )
-        # 自動除外を発生させて materials/diff-summary.md も生成させる
         (self.project / "package-lock.json").write_text('{"lockfileVersion": 3, "v": 9}\n', encoding="utf-8")
 
         req_file = self.base / "req-large.md"
-        req_file.write_text("# 要件\nR1: 大規模差分での部分インライン確認\n", encoding="utf-8")
+        req_file.write_text("# 要件\nR1: 130-190KB 資材での 2 値インライン・外部昇格確認\n", encoding="utf-8")
 
         res = self.review(
-            "exec", "--product", "antigravity", "review-code-changes", "large-diff-partial",
+            "exec", "--product", "antigravity", "review-code-changes", "mid-large-inline",
+            "--team", "neon", "--team", "astra", "--team", "opus",
             "--requirements-file", str(req_file), "--uncommitted", "--prepare-only",
         )
         self.assertEqual(res.returncode, 0, res.stderr)
         rd = self._extract_run_dir(res)
         info = json.loads((rd / "run.json").read_text(encoding="utf-8"))
-        self.assertGreater(info["diff_bytes"], 120_000)
-        self.assertTrue(info["inline_mode"])
+        raw_total = sum(p.stat().st_size for p in (rd / "materials").rglob("*") if p.is_file())
+        self.assertGreater(raw_total, 130_000)
+        self.assertLessEqual(raw_total, 190_000)
+        self.assertFalse(info["inline_mode"])
+        self.assertFalse(info["all_inlined"])
+        self.assertIn("inline_prompt_sha256", info)
+        self.assertTrue((rd / "prompt.inline.md").is_file())
 
         prompt_text = (rd / "prompt.md").read_text(encoding="utf-8")
+        self.assertNotIn("<inlined-materials-", prompt_text)
+        self.assertIn("細切れの行範囲分割ではなく", prompt_text)
         meta = self._extract_prompt_metadata(rd)
-        by_path = {entry["path"]: entry["inlined"] for entry in meta["materials"]}
-        self.assertTrue(meta.get("inlined"))
-        self.assertTrue(by_path["materials/requirements.md"])
-        self.assertTrue(by_path["materials/diff-summary.md"])
-        self.assertFalse(by_path["materials/diff.patch"])
-        self.assertIn('path="materials/requirements.md"', prompt_text)
-        self.assertIn('path="materials/diff-summary.md"', prompt_text)
-        self.assertNotIn('path="materials/diff.patch"', prompt_text)
-        self.assertIn("inlined: false", prompt_text)
+        self.assertNotIn("inlined", meta)
+        self.assertTrue(all(not entry["inlined"] for entry in meta["materials"]))
 
-        # --no-inline 指定時は従来どおり inline_mode=False
+        # prompt.inline.md の改ざん・欠損は run 時に拒否される
+        inline_file = rd / "prompt.inline.md"
+        orig_inline = inline_file.read_text(encoding="utf-8")
+        inline_file.write_text(orig_inline + "\ntampered\n", encoding="utf-8")
+        tampered = self.review("run", str(rd), "--effort", "high")
+        self.assertEqual(tampered.returncode, 2)
+        self.assertIn("準備済みの入力が変更されています", tampered.stderr)
+        inline_file.unlink()
+        missing = self.review("run", str(rd), "--effort", "high")
+        self.assertEqual(missing.returncode, 2)
+        self.assertIn("準備済みの入力が変更されています", missing.stderr)
+        inline_file.write_text(orig_inline, encoding="utf-8")
+
+        # 実行時は neon（agy 160KB 超過）だけ通常 materials/ 参照で走り、astra / opus は prompt.inline.md に昇格する
+        agy_stdin = self.base / "mid-agy-stdin.json"
+        codex_stdin = self.base / "mid-codex-stdin.txt"
+        claude_cap = self.base / "mid-claude-cap.json"
+        run_res = self.review(
+            "run", str(rd), "--effort", "high",
+            env_extra={
+                "FAKE_AGY_STDIN_FILE": str(agy_stdin),
+                "FAKE_CODEX_STDIN_FILE": str(codex_stdin),
+                "FAKE_CLAUDE_CAPTURE_FILE": str(claude_cap),
+            },
+        )
+        self.assertEqual(run_res.returncode, 0, run_res.stderr + run_res.stdout)
+        agy_content = json.loads(agy_stdin.read_text(encoding="utf-8"))["message"]["content"]
+        self.assertIn("読み取り・検索ツール（read_file 等）には必ず以下の絶対パスを使うこと:", agy_content)
+        self.assertNotIn("全資料が末尾の `<inlined-materials-", agy_content)
+        self.assertNotIn('path="materials/', agy_content)
+        self.assertEqual(codex_stdin.read_text(encoding="utf-8"), orig_inline)
+        claude_data = json.loads(claude_cap.read_text(encoding="utf-8"))
+        self.assertEqual(claude_data["argv"][claude_data["argv"].index("--tools") + 1], "")
+        self.assertEqual(claude_data["prompt"], orig_inline)
+
+        status = json.loads((rd / "status.json").read_text(encoding="utf-8"))
+        self.assertEqual(status["prompt_sha256"], info["prompt_sha256"])
+        by_rev = {row["reviewer"]: row for row in status["results"]}
+        self.assertNotIn("inline_promoted", by_rev["neon"])
+        for promoted_name in ("astra", "opus"):
+            self.assertTrue(by_rev[promoted_name]["inline_promoted"])
+            self.assertEqual(by_rev[promoted_name]["inline_prompt_sha256"], info["inline_prompt_sha256"])
+            self.assertEqual(by_rev[promoted_name]["prompt_sha256"], info["prompt_sha256"])
+
+        # 2. --no-inline 指定時は prompt.inline.md を生成せず、全担当が非インラインで走り、prepare --force で既存残骸も清掃される
         res_no = self.review(
             "exec", "--product", "antigravity", "review-code-changes", "large-diff-no-inline",
-            "--requirements-file", str(req_file), "--uncommitted", "--no-inline", "--prepare-only",
+            "--team", "opus", "--team", "astra",
+            "--requirements-file", str(req_file), "--uncommitted", "--no-inline", "--effort", "high",
+            env_extra={"FAKE_CLAUDE_CAPTURE_FILE": str(claude_cap), "FAKE_CODEX_STDIN_FILE": str(codex_stdin)},
         )
-        self.assertEqual(res_no.returncode, 0, res_no.stderr)
+        self.assertEqual(res_no.returncode, 0, res_no.stderr + res_no.stdout)
         rd_no = self._extract_run_dir(res_no)
         info_no = json.loads((rd_no / "run.json").read_text(encoding="utf-8"))
         self.assertFalse(info_no["inline_mode"])
-        prompt_no = (rd_no / "prompt.md").read_text(encoding="utf-8")
-        self.assertNotIn("<inlined-materials-", prompt_no)
-        meta_no = self._extract_prompt_metadata(rd_no)
-        self.assertNotIn("inlined", meta_no)
-        by_path_no = {entry["path"]: entry["inlined"] for entry in meta_no["materials"]}
-        self.assertFalse(by_path_no["materials/requirements.md"])
-        self.assertFalse(by_path_no["materials/diff.patch"])
+        self.assertFalse(info_no["all_inlined"])
+        self.assertNotIn("inline_prompt_sha256", info_no)
+        self.assertFalse((rd_no / "prompt.inline.md").exists())
+        claude_no = json.loads(claude_cap.read_text(encoding="utf-8"))
+        self.assertEqual(claude_no["argv"][claude_no["argv"].index("--tools") + 1], "Read,Grep,Glob")
+        self.assertEqual(codex_stdin.read_text(encoding="utf-8"), (rd_no / "prompt.md").read_text(encoding="utf-8"))
+        status_no = json.loads((rd_no / "status.json").read_text(encoding="utf-8"))
+        self.assertTrue(all("inline_promoted" not in row for row in status_no["results"]))
 
-        # 必須テキスト入力（requirements.md）自体が 120KB を超える場合は inline_mode=False に落ちる
+        # prepare --force で --no-inline へ切り替えると既存の prompt.inline.md が削除される
+        prep_force_clean = self.review(
+            "exec", "--product", "antigravity", "review-code-changes", "force-clean-inline",
+            "--team", "astra", "--requirements-file", str(req_file), "--uncommitted", "--prepare-only",
+        )
+        rd_fc = self._extract_run_dir(prep_force_clean)
+        self.assertTrue((rd_fc / "prompt.inline.md").is_file())
+        self.assertEqual(
+            self.review("prepare", str(rd_fc), "--cd", str(self.project), "--uncommitted", "--no-inline", "--force").returncode,
+            0,
+        )
+        self.assertFalse((rd_fc / "prompt.inline.md").exists())
+        self.assertNotIn("inline_prompt_sha256", json.loads((rd_fc / "run.json").read_text(encoding="utf-8")))
+
+        # 3. 旧 run.json（inline_prompt_sha256 なし）では仮に孤立した prompt.inline.md があっても昇格しない
+        legacy_run = self.review(
+            "exec", "--product", "antigravity", "review-code-changes", "legacy-no-inline-key",
+            "--team", "opus", "--requirements-file", str(req_file), "--uncommitted", "--prepare-only",
+        )
+        rd_leg = self._extract_run_dir(legacy_run)
+        leg_info = json.loads((rd_leg / "run.json").read_text(encoding="utf-8"))
+        leg_info.pop("inline_prompt_sha256", None)
+        (rd_leg / "run.json").write_text(json.dumps(leg_info, ensure_ascii=False), encoding="utf-8")
+        # 孤立した prompt.inline.md が残っていても読まずに通常プロンプトで実行する
+        (rd_leg / "prompt.inline.md").write_text("orphan stale inline prompt\n", encoding="utf-8")
+        leg_run_res = self.review(
+            "run", str(rd_leg), "--effort", "high",
+            env_extra={"FAKE_CLAUDE_CAPTURE_FILE": str(claude_cap)},
+        )
+        self.assertEqual(leg_run_res.returncode, 0, leg_run_res.stderr + leg_run_res.stdout)
+        claude_leg = json.loads(claude_cap.read_text(encoding="utf-8"))
+        self.assertEqual(claude_leg["argv"][claude_leg["argv"].index("--tools") + 1], "Read,Grep,Glob")
+        self.assertEqual(claude_leg["prompt"], (rd_leg / "prompt.md").read_text(encoding="utf-8"))
+        self.assertNotIn("inline_promoted", json.loads((rd_leg / "status.json").read_text(encoding="utf-8"))["results"][0])
+
+        # 4. 200KB 超（INLINE_EXTERNAL_MAX_BYTES 超過）の資材では prompt.inline.md を作成しない
         huge_req = self.base / "huge-req.md"
-        huge_req.write_text("R1: " + ("x" * 125_000) + "\n", encoding="utf-8")
+        huge_req.write_text("R1: " + ("x" * 205_000) + "\n", encoding="utf-8")
         res_huge_req = self.review(
             "exec", "--product", "antigravity", "review-code-changes", "huge-core-req",
-            "--requirements-file", str(huge_req), "--uncommitted", "--prepare-only",
+            "--team", "astra", "--requirements-file", str(huge_req), "--uncommitted", "--prepare-only",
         )
         self.assertEqual(res_huge_req.returncode, 0, res_huge_req.stderr)
         rd_huge_req = self._extract_run_dir(res_huge_req)
-        self.assertFalse(json.loads((rd_huge_req / "run.json").read_text(encoding="utf-8"))["inline_mode"])
-
-        # followup の fixes.md + 120KB 超 fix-diff.patch でも requirements.md / fixes.md がインライン維持される
-        res_fu = self.review(
-            "exec", "--product", "antigravity", "review-code-changes", "large-diff-followup",
-            "--followup", str(rd), "--fixes", "F1: fixed\n", "--uncommitted", "--prepare-only",
-        )
-        self.assertEqual(res_fu.returncode, 0, res_fu.stderr)
-        rd_fu = self._extract_run_dir(res_fu)
-        info_fu = json.loads((rd_fu / "run.json").read_text(encoding="utf-8"))
-        self.assertTrue(info_fu["inline_mode"])
-        self.assertFalse(info_fu["all_inlined"])
-        prompt_fu = (rd_fu / "prompt.md").read_text(encoding="utf-8")
-        fu_meta = self._extract_prompt_metadata(rd_fu)
-        by_fu = {entry["path"]: entry["inlined"] for entry in fu_meta["materials"]}
-        self.assertTrue(by_fu["materials/requirements.md"])
-        self.assertTrue(by_fu["materials/fixes.md"])
-        self.assertFalse(by_fu["materials/fix-diff.patch"])
-        self.assertIn("差分本体（`materials/fix-diff.patch`）は未同梱のため必ず `materials/` から確認してください。", prompt_fu)
+        huge_info = json.loads((rd_huge_req / "run.json").read_text(encoding="utf-8"))
+        self.assertFalse(huge_info["inline_mode"])
+        self.assertFalse(huge_info["all_inlined"])
+        self.assertNotIn("inline_prompt_sha256", huge_info)
+        self.assertFalse((rd_huge_req / "prompt.inline.md").exists())
 
     def test_diff_summary_hunk_ranges_and_truncation(self):
         review_diff_mod = load_script_module("review_diff_unit", self.skills_root / "scripts/review_diff.py")
