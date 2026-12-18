@@ -632,7 +632,13 @@ def render_execution(body, name, target_config, target, kind, execution, host_cm
             raise ValueError(f"{execution}: スクリプト参照はスキル相対の scripts/<ファイル名> に統一してください: {bad_script.group(0)}")
     use_cli = bool(target_config.get("cli_host_commands"))
     if use_cli:
-        validate_cli_markdown(section, str(execution), CLI_FALLBACK_ALLOWED.get(name, ()), strict=strict)
+        validate_cli_markdown(
+            section,
+            str(execution),
+            CLI_FALLBACK_ALLOWED.get(name, ()),
+            target_id=target_config["id"],
+            strict=strict,
+        )
     host_note = target_config.get("host_execution_note")
     if host_note and host_cmds:
         if use_cli:
@@ -709,7 +715,12 @@ def render_skill(source, target_config, target, kind, output, target_policies, *
     for entry in names(options.get("target_references", []), "target_references"):
         ref_src = target / "references" / entry
         if target_config.get("cli_host_commands"):
-            validate_cli_markdown(ref_src.read_text(encoding="utf-8"), str(ref_src), strict=strict)
+            validate_cli_markdown(
+                ref_src.read_text(encoding="utf-8"),
+                str(ref_src),
+                target_id=target_config["id"],
+                strict=strict,
+            )
         copy_file(ref_src, dest / "references" / entry, root=root)
     for cmd in host_cmds:
         script_rel = cmd.split()[0]
@@ -739,7 +750,7 @@ def render_skill(source, target_config, target, kind, output, target_policies, *
 
 def registry(*, root=ROOT):
     result = {}
-    aliases = {"all", "rules", "backup-replace", "allow-dirty", "takeover-runtime"}
+    aliases = {"all", "installed", "unlink", "switch", "rules", "backup-replace", "allow-dirty", "takeover-runtime"}
     for config in sorted((root / "targets").glob("*/target.toml")):
         target = read_toml(config)
         key, alias = target["id"], target["alias"]

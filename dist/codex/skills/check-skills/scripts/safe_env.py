@@ -39,7 +39,12 @@ GIT_ENV_VARS = (
 
 
 def resolve_product(explicit: str | None = None) -> str:
-    product = explicit or os.environ.get("AGENT_SKILLS_PRODUCT") or ""
+    env_product = os.environ.get("AGENT_SKILLS_PRODUCT") or ""
+    if explicit and env_product and explicit != env_product:
+        raise ValueError(
+            f"--product（{explicit}）と環境変数 AGENT_SKILLS_PRODUCT（{env_product}）が一致しません"
+        )
+    product = explicit or env_product
     if product not in PRODUCTS:
         if not product:
             raise ValueError(f"製品を --product で指定してください（候補: {', '.join(PRODUCTS)}）")
@@ -102,6 +107,41 @@ def xdg_dir(env_name: str, default_rel: str) -> Path:
 
 def cli_config_path() -> Path:
     return xdg_dir("XDG_CONFIG_HOME", ".config") / "agent-skills" / "cli.json"
+
+
+def parse_cli_config(data: object, cli_products: list[str] | tuple[str, ...]) -> list[str]:
+    """cli.json（v2 および旧 v1 互換）を検証し、導入済み CLI 製品一覧（ソート済み）を返す。"""
+    if not isinstance(data, dict):
+        raise ValueError("cli.json の形式が不正です")
+    cli_set = set(cli_products)
+    if "schema_version" in data:
+        version = data.get("schema_version")
+        if type(version) is not int or version != 2:
+            raise ValueError(f"cli.json の未対応 schema_version です: {version!r}")
+        raw_list = data.get("installed_products")
+        if not isinstance(raw_list, list) or any(not isinstance(item, str) or not item for item in raw_list):
+            raise ValueError("cli.json の installed_products が不正です")
+        unknown = [item for item in raw_list if item not in cli_set]
+        if unknown:
+            raise ValueError(f"cli.json の installed_products に未対応の製品があります: {', '.join(unknown)}")
+        normalized = sorted(dict.fromkeys(raw_list))
+        expected_single = normalized[0] if len(normalized) == 1 else None
+        if data.get("installed_product") != expected_single:
+            raise ValueError(
+                f"cli.json の installed_product（{data.get('installed_product')!r}）が "
+                f"installed_products（{normalized}）と整合していません"
+            )
+        return normalized
+    if "installed_products" in data:
+        raise ValueError("cli.json に installed_products がありますが schema_version が未指定です")
+    raw_single = data.get("installed_product")
+    if raw_single is None or raw_single == "":
+        return []
+    if not isinstance(raw_single, str):
+        raise ValueError("cli.json の installed_product が不正です")
+    if raw_single not in cli_set:
+        raise ValueError(f"cli.json の installed_product に未対応の製品があります: {raw_single}")
+    return [raw_single]
 
 
 def clean_child_env(extra: dict[str, str] | None = None, *, strip_git: bool = False) -> dict[str, str]:

@@ -1,2 +1,0 @@
-argument-hint = "[claude|codex|antigravity]"
-allowed-tools = "Bash(bash *switch-skills/scripts/switch.sh *)"

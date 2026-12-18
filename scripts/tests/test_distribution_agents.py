@@ -344,7 +344,7 @@ class DistributionAgents(DistributionTestCase):
     def test_build_default_warns_on_style_and_strict_fails(self):
         exec_md = self.repo / "targets/antigravity/skills/review-implementation-approach/execution.md"
         exec_md.write_text(
-            exec_md.read_text(encoding="utf-8") + "\n```bash\nagent-skills review help && echo ok\n```\n",
+            exec_md.read_text(encoding="utf-8") + "\n```bash\nagent-skills review --product antigravity help && echo ok\n```\n",
             encoding="utf-8",
         )
         env = {**os.environ, "PYTHONSAFEPATH": "1"}
@@ -356,6 +356,29 @@ class DistributionAgents(DistributionTestCase):
             sys.executable, "-B", self.repo / "scripts/build-skills.py", "--check", "--strict", cwd=self.repo, env=env, check=False
         )
         self.assertNotEqual(strict_res.returncode, 0)
+
+    def test_build_validator_rejects_missing_or_wrong_product_flag(self):
+        exec_md = self.repo / "targets/codex/skills/review-code-changes/execution.md"
+        original = exec_md.read_text(encoding="utf-8")
+        env = {**os.environ, "PYTHONSAFEPATH": "1"}
+
+        # --product 欠落を strict 検査が拒否する
+        exec_md.write_text(original.replace("agent-skills review --product codex ", "agent-skills review ", 1), encoding="utf-8")
+        missing_res = run(
+            sys.executable, "-B", self.repo / "scripts/build-skills.py", "--check", "--strict", cwd=self.repo, env=env, check=False
+        )
+        self.assertNotEqual(missing_res.returncode, 0)
+        self.assertIn("--product codex", missing_res.stderr)
+
+        # 別製品 ID の誤記を strict 検査が拒否する
+        exec_md.write_text(original.replace("agent-skills review --product codex ", "agent-skills review --product antigravity ", 1), encoding="utf-8")
+        wrong_res = run(
+            sys.executable, "-B", self.repo / "scripts/build-skills.py", "--check", "--strict", cwd=self.repo, env=env, check=False
+        )
+        self.assertNotEqual(wrong_res.returncode, 0)
+        self.assertIn("--product codex", wrong_res.stderr)
+
+        exec_md.write_text(original, encoding="utf-8")
 
 
 if __name__ == "__main__":

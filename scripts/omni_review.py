@@ -5,6 +5,7 @@ from __future__ import annotations
 import argparse
 from concurrent.futures import ThreadPoolExecutor
 import json
+import os
 from pathlib import Path
 import sys
 from tempfile import TemporaryDirectory
@@ -24,16 +25,8 @@ import review_providers
 from safe_env import PRODUCTS, resolve_product, resolve_skills_root
 
 
-def auto_configure(product: str) -> dict:
-    if product not in PRODUCTS:
-        raise ValueError("未対応の製品です")
+def _apply_auto_outcomes(product: str, outcomes: dict[str, tuple[str, str]]) -> dict:
     default, *externals = candidates(product)
-
-    try:
-        outcomes = review_providers.probe_login_states(externals, product)
-    except Exception as error:
-        outcomes = {name: ("indeterminate", str(error)) for name in externals}
-
     existing = saved_reviewers(product)
     selected = {phase: [default] for phase in PHASES}
     for name in externals:
@@ -54,6 +47,67 @@ def auto_configure(product: str) -> dict:
 
     save(product, selected["plan"], selected["changes"])
     return read_config(product)
+
+
+def auto_configure(product: str) -> dict:
+    if product not in PRODUCTS:
+        raise ValueError("未対応の製品です")
+    _, *externals = candidates(product)
+    try:
+        outcomes = review_providers.probe_login_states(externals, product)
+    except Exception as error:
+        outcomes = {name: ("indeterminate", str(error)) for name in externals}
+    return _apply_auto_outcomes(product, outcomes)
+
+
+def auto_configure_many(products: list[str]) -> tuple[dict[str, dict], dict[str, str]]:
+    ordered = list(dict.fromkeys(products))
+    for product in ordered:
+        if product not in PRODUCTS:
+            raise ValueError(f"未対応の製品です: {product}")
+    all_externals: list[str] = []
+    for product in ordered:
+        _, *externals = candidates(product)
+        for name in externals:
+            if name not in all_externals:
+                all_externals.append(name)
+    # 外部 CLI のログイン状態は製品横断で共通のため 1 回だけ並列照会する
+    # （probe_login_states は provider 判定に product を使うため、各担当が外部扱いになる製品を割り当てる）
+    outcomes: dict[str, tuple[str, str]] = {}
+    if all_externals:
+        probe_product = ordered[0]
+        # すべての候補が外部プロバイダになるわけではないため、プロバイダ単位で照会する
+        for name in all_externals:
+            ext_product = next(
+                (p for p in PRODUCTS if review_providers.reviewer_model(name, p)[0] != "agent"),
+                probe_product,
+            )
+            outcomes.setdefault(name, ("", ext_product))
+        by_product: dict[str, list[str]] = {}
+        for name, (_, ext_prod) in outcomes.items():
+            by_product.setdefault(ext_prod, []).append(name)
+        resolved: dict[str, tuple[str, str]] = {}
+        with ThreadPoolExecutor(max_workers=max(1, len(by_product))) as pool:
+            futures = {
+                ext_prod: pool.submit(review_providers.probe_login_states, names, ext_prod)
+                for ext_prod, names in by_product.items()
+            }
+            for ext_prod, future in futures.items():
+                try:
+                    resolved.update(future.result())
+                except Exception as error:
+                    for name in by_product[ext_prod]:
+                        resolved[name] = ("indeterminate", str(error))
+        outcomes = resolved
+    results: dict[str, dict] = {}
+    errors: dict[str, str] = {}
+    for product in ordered:
+        try:
+            results[product] = _apply_auto_outcomes(product, outcomes)
+        except (OSError, ValueError) as error:
+            errors[product] = str(error)
+            print(f"警告: {product} のレビュー担当を自動設定できませんでした（{error}）。", file=sys.stderr)
+    return results, errors
 
 
 def _probe_prompt_text(product: str = "") -> str:
@@ -174,6 +228,8 @@ def main() -> None:
     for action in ("show", "auto", "probe", "save", "reset"):
         command = sub.add_parser(action)
         command.add_argument("--product", choices=PRODUCTS, help="対象製品（CLI 経由時は省略可）")
+        if action == "auto":
+            command.add_argument("--products", nargs="+", choices=PRODUCTS, help="複数製品を一括自動設定する")
         if action == "probe":
             command.add_argument("--effort", help="現在の Root の推論レベル")
             command.add_argument("--root-model", help="現在の Root モデル名（Antigravity で指定。省略時は 4 段階の Gemini 既定扱い）")
@@ -181,6 +237,16 @@ def main() -> None:
             command.add_argument("--plan", nargs="+", required=True, help="設計用の担当を指定する")
             command.add_argument("--changes", nargs="+", required=True, help="実装用の担当を指定する")
     args = parser.parse_args()
+    if args.action == "auto" and getattr(args, "products", None):
+        if os.environ.get("AGENT_SKILLS_PRODUCT"):
+            raise ValueError("--products は専用 CLI 経由では指定できません")
+        if args.product:
+            raise ValueError("--product と --products は同時に指定できません")
+        results, errors = auto_configure_many(args.products)
+        print(json.dumps(results, ensure_ascii=False))
+        if errors:
+            sys.exit(1)
+        return
     product = resolve_product(args.product)
 
     if args.action == "probe":

@@ -12,8 +12,16 @@ HERE = Path(__file__).resolve().parent
 CHECKOUT_DIR = HERE.parent
 if str(HERE) not in sys.path:
     sys.path.insert(0, str(HERE))
-from cli_manifest import command_map
-from safe_env import GIT_ENV_VARS, build_safe_path, clean_child_env, cli_config_path, resolve_cli, resolve_python
+from cli_manifest import RETIRED_COMMANDS, command_map, requires_product_flag
+from safe_env import (
+    GIT_ENV_VARS,
+    build_safe_path,
+    clean_child_env,
+    cli_config_path,
+    parse_cli_config,
+    resolve_cli,
+    resolve_python,
+)
 
 
 def load_config() -> dict:
@@ -21,13 +29,13 @@ def load_config() -> dict:
     data: dict = {}
     if cfg_path.is_file():
         loaded = json.loads(cfg_path.read_text(encoding="utf-8"))
-        if isinstance(loaded, dict):
-            data = loaded
-    cli_products = _load_cli_targets()
+        if not isinstance(loaded, dict):
+            raise ValueError("cli.json の形式が不正です")
+        data = loaded
+    cli_products = sorted(_load_cli_targets())
     aliases = _load_aliases()
-    installed = data.get("installed_product")
-    if not isinstance(installed, str) or not installed:
-        installed = cli_products[0] if len(cli_products) == 1 else ""
+    installed_products = parse_cli_config(data, cli_products) if data else []
+    installed_single = installed_products[0] if len(installed_products) == 1 else ""
     python_bin = data.get("python_bin") if isinstance(data.get("python_bin"), str) else ""
     if not python_bin or not Path(python_bin).is_absolute() or not Path(python_bin).is_file():
         python_bin = resolve_python((3, 11)) or resolve_python((3, 9)) or sys.executable
@@ -36,8 +44,9 @@ def load_config() -> dict:
         bash_bin = resolve_cli("bash") or "/bin/bash"
     return {
         "checkout_dir": str(CHECKOUT_DIR),
-        "installed_product": installed,
-        "cli_products": sorted(cli_products),
+        "installed_products": installed_products,
+        "installed_product": installed_single,
+        "cli_products": cli_products,
         "aliases": {p: aliases.get(p, p) for p in cli_products},
         "python_bin": python_bin,
         "bash_bin": bash_bin,
@@ -87,9 +96,10 @@ def prepare_environment(config: dict, subcommand: str, target_product: str) -> N
 
 
 def print_help(config: dict) -> None:
-    installed = config["installed_product"] or "未設定"
-    print("使い方: agent-skills <サブコマンド> [引数...]")
-    print(f"導入済み製品: {installed}")
+    installed_list = config["installed_products"]
+    installed = ", ".join(installed_list) if installed_list else "未設定"
+    print("使い方: agent-skills <サブコマンド> [--product <製品>] [引数...]")
+    print(f"導入済み CLI 製品: {installed}")
     print(f"checkout: {config['checkout_dir']}")
     print()
     print("サブコマンド:")
@@ -103,9 +113,11 @@ def print_help(config: dict) -> None:
 
 
 def print_version(config: dict) -> None:
+    installed_list = config["installed_products"]
+    installed = ", ".join(installed_list) if installed_list else "未設定"
     print(f"checkout: {config['checkout_dir']}")
     print(f"commit: {_git_commit()}")
-    print(f"installed_product: {config['installed_product'] or '未設定'}")
+    print(f"installed_products: {installed}")
     print(f"python: {config['python_bin']}")
     print(f"bash: {config['bash_bin']}")
 
@@ -163,6 +175,41 @@ def _report_uninstalled_product(config: dict, target_product: str, reason: str) 
     return 1
 
 
+def _report_no_cli_products() -> int:
+    print(
+        "エラー: CLI 対象の導入済み製品がありません。"
+        "`scripts/link-skills.sh --<製品>`（例: `scripts/link-skills.sh --antigravity`）を実行してください。",
+        file=sys.stderr,
+    )
+    return 1
+
+
+def _report_ambiguous_product(subcommand: str, installed_products: list[str]) -> int:
+    examples = " / ".join(f"`agent-skills {subcommand} --product {p}`" for p in installed_products)
+    print(
+        f"エラー: 複数の CLI 製品が導入されているため対象製品を特定できません（導入済み: {', '.join(installed_products)}）。"
+        f"--product を明示してください（例: {examples}）。",
+        file=sys.stderr,
+    )
+    return 2
+
+
+def _extract_product_flag(sub_args: list[str]) -> tuple[str | None, list[str]]:
+    if not sub_args:
+        return None, []
+    first = sub_args[0]
+    if first == "--product":
+        if len(sub_args) < 2 or not sub_args[1] or sub_args[1].startswith("-"):
+            raise ValueError("--product の後ろに対象製品を指定してください")
+        return sub_args[1], sub_args[2:]
+    if first.startswith("--product="):
+        value = first.split("=", 1)[1]
+        if not value:
+            raise ValueError("--product= の後ろに対象製品を指定してください")
+        return value, sub_args[1:]
+    return None, sub_args
+
+
 def main(argv: list[str]) -> int:
     try:
         config = load_config()
@@ -182,57 +229,96 @@ def main(argv: list[str]) -> int:
 
     subcommand = argv[0]
     sub_args = argv[1:]
+    if subcommand in RETIRED_COMMANDS:
+        print(f"エラー: {RETIRED_COMMANDS[subcommand]}", file=sys.stderr)
+        return 2
     spec = command_map().get(subcommand)
     if spec is None:
         print(f"エラー: 未定義のサブコマンドです: {subcommand}", file=sys.stderr)
         print("利用可能なサブコマンドは `agent-skills help` で確認してください。", file=sys.stderr)
         return 2
 
+    try:
+        explicit_product, remaining = _extract_product_flag(sub_args)
+    except ValueError as error:
+        print(f"エラー: {error}", file=sys.stderr)
+        return 2
+
     interpreter_kind = spec.interpreter
     scope = spec.scope
     rel_path = spec.rel_path
     desc = spec.description
-    installed = config["installed_product"]
+    installed_products = config["installed_products"]
     cli_products = config["cli_products"]
 
+    if explicit_product is not None and explicit_product not in cli_products:
+        print(
+            f"エラー: --product に指定できない製品です: {explicit_product}（指定可能: {', '.join(cli_products)}）",
+            file=sys.stderr,
+        )
+        return 2
+
     if scope == "product":
-        if any(arg in ("-h", "--help") for arg in sub_args):
-            print(f"使い方: agent-skills {subcommand} [product]")
+        if any(arg in ("-h", "--help") for arg in remaining):
+            default_label = installed_products[0] if len(installed_products) == 1 else "複数導入時は --product 必須"
+            print(f"使い方: agent-skills {subcommand} --product <製品>")
             print(f"説明: {desc}")
-            print(f"対象製品: {', '.join(cli_products)}（省略時: {installed}）")
+            print(f"対象製品: {', '.join(cli_products)}（省略時: {default_label}）")
             return 0
-        if len(sub_args) > 1:
-            print(f"使い方: agent-skills {subcommand} [product]", file=sys.stderr)
+        if explicit_product is not None and remaining:
+            print(f"エラー: --product と位置引数は同時に指定できません。使い方: agent-skills {subcommand} --product <製品>", file=sys.stderr)
             return 2
-        target_product = sub_args[0] if sub_args else installed
-        if target_product not in cli_products:
-            print(
-                f"エラー: {subcommand} の対象外の製品です: {target_product}（指定可能: {', '.join(cli_products)}）",
-                file=sys.stderr,
-            )
+        if explicit_product is None and len(remaining) > 1:
+            print(f"使い方: agent-skills {subcommand} --product <製品>", file=sys.stderr)
             return 2
-        if target_product != installed:
+        if explicit_product is not None:
+            target_product = explicit_product
+        elif len(installed_products) > 1:
+            return _report_ambiguous_product(subcommand, installed_products)
+        elif len(remaining) == 1:
+            target_product = remaining[0]
+            if target_product not in cli_products:
+                print(
+                    f"エラー: {subcommand} の対象外の製品です: {target_product}（指定可能: {', '.join(cli_products)}）",
+                    file=sys.stderr,
+                )
+                return 2
+        elif len(installed_products) == 1:
+            target_product = installed_products[0]
+        else:
+            return _report_no_cli_products()
+        if target_product not in installed_products:
             return _report_uninstalled_product(
                 config, target_product, f"{target_product} は現在導入されていません。"
             )
         exec_args: list[str] = []
     elif scope == "any":
-        target_product = installed
-        if target_product not in cli_products:
+        if explicit_product is not None:
+            if explicit_product not in installed_products:
+                return _report_uninstalled_product(
+                    config, explicit_product, f"{explicit_product} は現在導入されていません。"
+                )
+            target_product = explicit_product
+        elif not installed_products:
+            return _report_no_cli_products()
+        elif requires_product_flag(spec) and len(installed_products) > 1:
+            return _report_ambiguous_product(subcommand, installed_products)
+        else:
+            target_product = installed_products[0]
+        exec_args = remaining
+    else:
+        if explicit_product is not None and explicit_product != scope:
             print(
-                "エラー: CLI 対象の導入済み製品がありません。"
-                "`scripts/link-skills.sh --<製品>`（例: `scripts/link-skills.sh --antigravity`）を実行してください。",
+                f"エラー: {subcommand} は {scope} 専用のサブコマンドのため --product {explicit_product} は指定できません。",
                 file=sys.stderr,
             )
-            return 1
-        exec_args = sub_args
-    else:
+            return 2
         target_product = scope
-        if target_product != installed:
+        if target_product not in installed_products:
             return _report_uninstalled_product(
                 config, target_product, f"{subcommand} は {target_product} 向けのサブコマンドです。"
             )
-        exec_args = sub_args
+        exec_args = remaining
 
     target_path = resolve_script_path(target_product, rel_path)
     if target_path is None:

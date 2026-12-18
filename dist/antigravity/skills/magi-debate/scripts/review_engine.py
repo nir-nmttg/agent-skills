@@ -287,7 +287,10 @@ def prompt_template(
 
 def cli_label(subcommand: str) -> str:
     """実行環境に応じた CLI 表示名を返す。"""
-    return f"agent-skills {subcommand}" if os.environ.get("AGENT_SKILLS_PRODUCT") in CLI_PRODUCTS else f"{subcommand}.py"
+    product = os.environ.get("AGENT_SKILLS_PRODUCT", "")
+    if product in CLI_PRODUCTS:
+        return f"agent-skills {subcommand} --product {product}"
+    return f"{subcommand}.py"
 
 
 def format_metrics_suffix(row: dict) -> str:

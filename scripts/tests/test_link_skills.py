@@ -43,7 +43,7 @@ class ProductLinkTests(unittest.TestCase):
         self.write(
             "dist/targets.tsv",
             "claude-code\tclaude\tCLAUDE_CONFIG_DIR\t.claude\tskills\tCLAUDE_CONFIG_DIR\t.claude\tagents\n"
-            "codex\tcodex\t-\t.agents\tskills\tCODEX_HOME\t.codex\tagents\n"
+            "codex\tcodex\tCODEX_HOME\t.codex\tskills\tCODEX_HOME\t.codex\tagents\n"
             "antigravity\tantigravity\t-\t.gemini\tconfig/skills\t-\t.gemini\tconfig/agents\n",
         )
         self.write("dist/cli-targets.txt", "antigravity\ncodex\n")
@@ -151,61 +151,213 @@ class ProductLinkTests(unittest.TestCase):
         self.assertTrue(path.is_symlink(), f"expected symlink: {path}")
         self.assertEqual(os.readlink(path), str(target.resolve()))
 
-    def test_missing_product_and_all_option_are_rejected_with_exit_code_2(self) -> None:
-        for args in ((), ("--all",)):
+    def test_invalid_argument_combinations_and_retired_options_are_rejected(self) -> None:
+        for args in (
+            (),
+            ("--all", "--codex"),
+            ("--installed", "--codex"),
+            ("--installed", "--unlink"),
+            ("--unlink",),
+            ("--unlink", "--backup-replace", "--codex"),
+            ("--codex", "--codex"),
+        ):
             with self.subTest(args=args):
                 res = self.run_linker(*args)
                 self.assertEqual(res.returncode, 2)
                 self.assertIn("使い方:", res.stderr)
                 self.assertFalse(self.claude_config.exists())
-                self.assertFalse((self.home / ".agents/skills").exists())
+                self.assertFalse((self.codex_home / "skills").exists())
+
+        sw = self.run_linker("--switch", "--codex")
+        self.assertEqual(sw.returncode, 2)
+        self.assertIn("--switch", sw.stderr)
+        self.assertIn("廃止されました", sw.stderr)
 
         worktree = self.base / "worktree-arg-check"
         self.git("worktree", "add", "-qb", "wt-arg-check", str(worktree))
-        for args in ((), ("--all",)):
-            with self.subTest(worktree_args=args):
-                res = self.run_linker(*args, root=worktree)
-                self.assertEqual(res.returncode, 2)
-                self.assertIn("使い方:", res.stderr)
+        res = self.run_linker(root=worktree)
+        self.assertEqual(res.returncode, 2)
+        self.assertIn("使い方:", res.stderr)
 
-    def test_switching_products_unlinks_other_managed_links_and_preserves_unmanaged_entries(self) -> None:
+    def test_additive_multi_env_install_and_explicit_unlink_preserve_other_products_and_unmanaged(self) -> None:
+        # 1. --codex → --antigravity → --claude を逐次加算導入しても他製品のリンクは維持される
         res_codex = self.run_linker("--codex")
         self.assertEqual(res_codex.returncode, 0, res_codex.stderr)
-        self.link_is(self.home / ".agents/skills/list-github-todos", self.root / "dist/codex/skills/list-github-todos")
+        self.link_is(self.codex_home / "skills/list-github-todos", self.root / "dist/codex/skills/list-github-todos")
         self.link_is(self.codex_home / "agents/luna-explorer.toml", self.root / "dist/codex/agents/luna-explorer.toml")
+        self.assertFalse((self.home / ".agents/skills").exists())
         self.assertFalse(self.claude_config.exists())
         self.assertFalse((self.home / ".gemini/config/skills").exists())
 
-        # 管理外ファイル・別先 symlink・壊れた別先 symlink・別名 symlink は切替時も保護される
+        # 管理外ファイル・別先 symlink・壊れた別先 symlink・別名 symlink を Codex 配下に用意
         personal_skill = self.write("personal/skills/custom/SKILL.md", "private\n").parent
-        (self.home / ".agents/skills/custom-link").symlink_to(personal_skill)
+        (self.codex_home / "skills/custom-link").symlink_to(personal_skill)
         broken_foreign = self.base / "missing/foreign-skill"
-        (self.home / ".agents/skills/broken-foreign").symlink_to(broken_foreign)
-        (self.home / ".agents/skills/regular-keep").write_text("keep\n", encoding="utf-8")
-        (self.home / ".agents/skills/my-alias").symlink_to(self.root / "dist/codex/skills/list-github-todos")
+        (self.codex_home / "skills/broken-foreign").symlink_to(broken_foreign)
+        (self.codex_home / "skills/regular-keep").write_text("keep\n", encoding="utf-8")
+        (self.codex_home / "skills/my-alias").symlink_to(self.root / "dist/codex/skills/list-github-todos")
 
         res_ag = self.run_linker("--antigravity")
         self.assertEqual(res_ag.returncode, 0, res_ag.stderr)
         self.link_is(self.home / ".gemini/config/skills/review-code-changes", self.root / "dist/antigravity/skills/review-code-changes")
-        self.assertFalse((self.home / ".agents/skills/list-github-todos").is_symlink())
-        self.assertFalse((self.home / ".agents/skills/suggest-next-step").is_symlink())
-        self.assertFalse((self.codex_home / "agents/luna-explorer.toml").is_symlink())
-        self.link_is(self.home / ".agents/skills/custom-link", personal_skill)
-        self.link_is(self.home / ".agents/skills/broken-foreign", broken_foreign)
-        self.link_is(self.home / ".agents/skills/my-alias", self.root / "dist/codex/skills/list-github-todos")
-        self.assertEqual((self.home / ".agents/skills/regular-keep").read_text(encoding="utf-8"), "keep\n")
-        self.assertIn("[codex]", res_ag.stdout)
-        self.assertIn("unlinked  list-github-todos", res_ag.stdout)
-        self.assertNotIn("[claude-code]", res_ag.stdout)
+        # Codex リンクは維持され、cli.json は 2 製品（installed_product: None）になる
+        self.link_is(self.codex_home / "skills/list-github-todos", self.root / "dist/codex/skills/list-github-todos")
+        self.link_is(self.codex_home / "agents/luna-explorer.toml", self.root / "dist/codex/agents/luna-explorer.toml")
+        cfg = json.loads((self.home / ".config/agent-skills/cli.json").read_text(encoding="utf-8"))
+        self.assertEqual(cfg["installed_products"], ["antigravity", "codex"])
+        self.assertIsNone(cfg["installed_product"])
 
         res_claude = self.run_linker("--claude")
         self.assertEqual(res_claude.returncode, 0, res_claude.stderr)
         self.link_is(self.claude_config / "skills/review-code-changes", self.root / "dist/claude-code/skills/review-code-changes")
         self.link_is(self.claude_config / "agents/haiku-explorer.md", self.root / "dist/claude-code/agents/haiku-explorer.md")
-        self.assertFalse((self.home / ".gemini/config/skills/review-code-changes").exists())
-        self.assertIn("[antigravity]", res_claude.stdout)
-        self.assertIn("unlinked  review-code-changes", res_claude.stdout)
-        self.assertNotIn("[codex]", res_claude.stdout)
+        self.link_is(self.home / ".gemini/config/skills/review-code-changes", self.root / "dist/antigravity/skills/review-code-changes")
+        self.link_is(self.codex_home / "skills/list-github-todos", self.root / "dist/codex/skills/list-github-todos")
+
+        # 2. --unlink --codex は Codex の自管理リンクだけを解除し、管理外と他製品を維持する
+        unlinked_codex = self.run_linker("--unlink", "--codex")
+        self.assertEqual(unlinked_codex.returncode, 0, unlinked_codex.stderr)
+        self.assertFalse((self.codex_home / "skills/list-github-todos").is_symlink())
+        self.assertFalse((self.codex_home / "agents/luna-explorer.toml").is_symlink())
+        self.link_is(self.codex_home / "skills/custom-link", personal_skill)
+        self.link_is(self.codex_home / "skills/broken-foreign", broken_foreign)
+        self.link_is(self.codex_home / "skills/my-alias", self.root / "dist/codex/skills/list-github-todos")
+        self.assertEqual((self.codex_home / "skills/regular-keep").read_text(encoding="utf-8"), "keep\n")
+        self.link_is(self.home / ".gemini/config/skills/review-code-changes", self.root / "dist/antigravity/skills/review-code-changes")
+        self.link_is(self.claude_config / "skills/review-code-changes", self.root / "dist/claude-code/skills/review-code-changes")
+        # Antigravity が残っているため CLI と cli.json は維持（単一製品に更新）
+        self.assertTrue((self.home / ".local/bin/agent-skills").is_symlink())
+        cfg_after = json.loads((self.home / ".config/agent-skills/cli.json").read_text(encoding="utf-8"))
+        self.assertEqual(cfg_after["installed_products"], ["antigravity"])
+        self.assertEqual(cfg_after["installed_product"], "antigravity")
+
+        # 3. --unlink --antigravity で CLI 製品が 0 件になり、CLI と cli.json が解除される
+        unlinked_ag = self.run_linker("--unlink", "--antigravity")
+        self.assertEqual(unlinked_ag.returncode, 0, unlinked_ag.stderr)
+        self.assertFalse((self.home / ".gemini/config/skills/review-code-changes").is_symlink())
+        self.assertFalse((self.home / ".local/bin/agent-skills").is_symlink())
+        self.assertFalse((self.home / ".config/agent-skills/cli.json").exists())
+        self.link_is(self.claude_config / "skills/review-code-changes", self.root / "dist/claude-code/skills/review-code-changes")
+
+    def test_legacy_dot_agents_codex_links_are_safely_migrated_and_unmanaged_preserved(self) -> None:
+        legacy_dir = self.home / ".agents/skills"
+        legacy_dir.mkdir(parents=True)
+        # 自管理リンク（有効・リンク切れ）と管理外項目を混在させる
+        (legacy_dir / "list-github-todos").symlink_to(self.root / "dist/codex/skills/list-github-todos")
+        (legacy_dir / "retired-codex-skill").symlink_to(self.root / "dist/codex/skills/retired-codex-skill")
+        ext_skill = self.write("external-audit/security-audit/SKILL.md", "audit\n").parent
+        (legacy_dir / "security-audit").symlink_to(ext_skill)
+        (legacy_dir / "regular-note").write_text("keep\n", encoding="utf-8")
+
+        # Antigravity のみ先に導入すると旧 ~/.agents/skills の Codex 自管理リンク残存を警告し、cli.json にも codex を維持する
+        ag_first = self.run_linker("--antigravity")
+        self.assertEqual(ag_first.returncode, 0, ag_first.stderr)
+        self.assertIn("旧 ~/.agents/skills/", ag_first.stderr)
+        self.assertTrue((legacy_dir / "list-github-todos").is_symlink())
+        cfg_mid = json.loads((self.home / ".config/agent-skills/cli.json").read_text(encoding="utf-8"))
+        self.assertEqual(cfg_mid["installed_products"], ["antigravity", "codex"])
+        self.assertIsNone(cfg_mid["installed_product"])
+
+        # 新配置に同名管理外ファイルがあると、そのスキルの旧リンクは削除せず保持して警告する
+        (self.codex_home / "skills").mkdir(parents=True, exist_ok=True)
+        (self.codex_home / "skills/list-github-todos").write_text("user local\n", encoding="utf-8")
+        partial_mig = self.run_linker("--codex")
+        self.assertEqual(partial_mig.returncode, 0, partial_mig.stderr)
+        self.assertIn("競合で未リンクのため、旧 ~/.agents/skills/list-github-todos は保持しました", partial_mig.stderr)
+        self.assertTrue((legacy_dir / "list-github-todos").is_symlink())
+        self.assertFalse((legacy_dir / "retired-codex-skill").is_symlink())
+        (self.codex_home / "skills/list-github-todos").unlink()
+
+        # 競合解消後に --codex を実行すると新配置 ~/.codex/skills へリンク後に旧自管理リンクだけを回収し、管理外は無傷
+        migrated = self.run_linker("--codex")
+        self.assertEqual(migrated.returncode, 0, migrated.stderr)
+        self.link_is(self.codex_home / "skills/list-github-todos", self.root / "dist/codex/skills/list-github-todos")
+        self.assertFalse((legacy_dir / "list-github-todos").is_symlink())
+        self.link_is(legacy_dir / "security-audit", ext_skill)
+        self.assertEqual((legacy_dir / "regular-note").read_text(encoding="utf-8"), "keep\n")
+        self.assertIn("Codex を再起動", migrated.stderr)
+
+        # --unlink --codex でも旧 ~/.agents/skills の自管理リンクを回収し、管理外は保護する
+        (legacy_dir / "list-github-todos").symlink_to(self.root / "dist/codex/skills/list-github-todos")
+        unlinked = self.run_linker("--unlink", "--codex")
+        self.assertEqual(unlinked.returncode, 0, unlinked.stderr)
+        self.assertFalse((legacy_dir / "list-github-todos").is_symlink())
+        self.link_is(legacy_dir / "security-audit", ext_skill)
+
+    def test_claude_only_install_does_not_touch_other_checkout_cli_entry(self) -> None:
+        self.assertEqual(self.run_linker("--codex").returncode, 0)
+        entry = self.home / ".local/bin/agent-skills"
+        original_target = os.readlink(entry)
+        worktree = self.base / "wt-claude-only"
+        self.git("worktree", "add", "-qb", "wt-claude-only", str(worktree))
+        res = self.run_linker("--claude", root=worktree)
+        self.assertEqual(res.returncode, 0, res.stderr)
+        self.assertEqual(os.readlink(entry), original_target)
+
+    def test_broken_symlink_destination_and_update_installed_zero_are_safe(self) -> None:
+        # 1. ~/.agents/skills が未作成の ~/.codex/skills を指すリンク切れ symlink の場合、変更前に停止する
+        (self.home / ".agents").mkdir(parents=True, exist_ok=True)
+        (self.home / ".agents/skills").symlink_to(self.codex_home / "skills")
+        blocked_legacy = self.run_linker("--codex")
+        self.assertNotEqual(blocked_legacy.returncode, 0)
+        self.assertIn("共有ディレクトリ", blocked_legacy.stderr)
+        self.assertFalse(self.codex_home.exists())
+        (self.home / ".agents/skills").unlink()
+
+        # 2. codex_home/skills 自体がリンク切れ symlink の場合も変更前に停止する
+        self.codex_home.mkdir(parents=True, exist_ok=True)
+        (self.codex_home / "skills").symlink_to(self.base / "nonexistent-target")
+        blocked = self.run_linker("--codex")
+        self.assertNotEqual(blocked.returncode, 0)
+        self.assertFalse((self.codex_home / "agents").exists())
+        (self.codex_home / "skills").unlink()
+
+        # 導入済み 0 件での update-skills.sh --installed が Bash 3.2 でも異常終了しない
+        self.git("branch", "-M", "main")
+        remote = self.base / "origin-zero.git"
+        self.git("clone", "--bare", str(self.root), str(remote))
+        self.git("remote", "add", "origin", str(remote))
+        zero_res = subprocess.run(
+            ["bash", "scripts/update-skills.sh", "--installed"],
+            cwd=self.root,
+            env=self.env(),
+            capture_output=True,
+            text=True,
+        )
+        self.assertEqual(zero_res.returncode, 0, zero_res.stdout + zero_res.stderr)
+        self.assertIn("確認対象の導入済み製品がありません", zero_res.stdout)
+
+    def test_multi_flags_all_and_installed_work_together(self) -> None:
+        # 複数並記
+        multi = self.run_linker("--claude", "--codex")
+        self.assertEqual(multi.returncode, 0, multi.stderr)
+        self.link_is(self.claude_config / "skills/review-code-changes", self.root / "dist/claude-code/skills/review-code-changes")
+        self.link_is(self.codex_home / "skills/list-github-todos", self.root / "dist/codex/skills/list-github-todos")
+        self.assertFalse((self.home / ".gemini/config/skills").exists())
+
+        # --installed は導入済みの claude-code と codex のみを再同期し、未導入の antigravity は追加しない
+        synced = self.run_linker("--installed")
+        self.assertEqual(synced.returncode, 0, synced.stderr)
+        self.assertIn("[claude-code]", synced.stdout)
+        self.assertIn("[codex]", synced.stdout)
+        self.assertNotIn("[antigravity]", synced.stdout)
+        self.assertFalse((self.home / ".gemini/config/skills").exists())
+
+        # --all は全 3 製品を一括導入
+        all_res = self.run_linker("--all")
+        self.assertEqual(all_res.returncode, 0, all_res.stderr)
+        self.link_is(self.home / ".gemini/config/skills/review-code-changes", self.root / "dist/antigravity/skills/review-code-changes")
+
+        # --unlink --all は全 3 製品と CLI を解除
+        clear_all = self.run_linker("--unlink", "--all")
+        self.assertEqual(clear_all.returncode, 0, clear_all.stderr)
+        self.assertFalse((self.claude_config / "skills/review-code-changes").is_symlink())
+        self.assertFalse((self.codex_home / "skills/list-github-todos").is_symlink())
+        self.assertFalse((self.home / ".gemini/config/skills/review-code-changes").is_symlink())
+        self.assertFalse((self.home / ".local/bin/agent-skills").is_symlink())
+        # 導入済み 0 件時の --installed はエラー終了
+        no_inst = self.run_linker("--installed")
+        self.assertEqual(no_inst.returncode, 1)
 
     def test_single_product_links_without_a_lock_command(self) -> None:
         no_lock_bin = self.base / "no-lock-bin"
@@ -230,13 +382,7 @@ class ProductLinkTests(unittest.TestCase):
         self.link_is(self.home / ".gemini/config/skills/review-code-changes", self.root / "dist/antigravity/skills/review-code-changes")
         self.assertTrue((self.home / ".gemini/config/agents").is_dir())
         self.assertFalse(self.claude_config.exists())
-        self.assertFalse((self.home / ".agents/skills").exists())
-
-    def test_multiple_product_options_are_rejected_before_installing(self) -> None:
-        result = self.run_linker("--claude", "--codex")
-        self.assertEqual(result.returncode, 2)
-        self.assertFalse(self.claude_config.exists())
-        self.assertFalse(self.codex_home.exists())
+        self.assertFalse((self.codex_home / "skills").exists())
 
     def test_rules_option_is_retired_before_any_files_change(self) -> None:
         personal_agents = self.codex_home / "AGENTS.md"
@@ -265,12 +411,12 @@ class ProductLinkTests(unittest.TestCase):
         self.assertEqual(normal.returncode, 0, normal.stderr)
         self.assertEqual(broken.read_text(), "[broken\n")
         self.assertFalse((self.claude_config / "settings.json").exists())
-        self.link_is(self.home / ".agents/skills/list-github-todos", self.root / "dist/codex/skills/list-github-todos")
+        self.link_is(self.codex_home / "skills/list-github-todos", self.root / "dist/codex/skills/list-github-todos")
 
     def test_registered_alias_only_links_that_product(self) -> None:
         targets = self.root / "dist/targets.tsv"
         targets.write_text(
-            targets.read_text(encoding="utf-8").replace("codex\tcodex\t-", "codex\tcodex-local\t-"),
+            targets.read_text(encoding="utf-8").replace("codex\tcodex\tCODEX_HOME", "codex\tcodex-local\tCODEX_HOME"),
             encoding="utf-8",
         )
         self.git("add", "dist/targets.tsv")
@@ -278,7 +424,7 @@ class ProductLinkTests(unittest.TestCase):
 
         result = self.run_linker("--codex-local")
         self.assertEqual(result.returncode, 0, result.stderr)
-        self.link_is(self.home / ".agents/skills/list-github-todos", self.root / "dist/codex/skills/list-github-todos")
+        self.link_is(self.codex_home / "skills/list-github-todos", self.root / "dist/codex/skills/list-github-todos")
         self.assertFalse(self.claude_config.exists())
 
     def test_existing_nonmanaged_links_and_files_are_preserved(self) -> None:
@@ -382,7 +528,7 @@ class ProductLinkTests(unittest.TestCase):
         self.link_is(self.claude_config / "skills/review-code-changes", self.root / "dist/claude-code/skills/review-code-changes")
         self.assertFalse((self.root / "dist/codex/skills").exists())
 
-    def test_switching_unlinks_previous_product_even_when_sparse_checkout_omits_it(self) -> None:
+    def test_unlink_works_even_when_sparse_checkout_omits_target_product(self) -> None:
         self.codex_home.mkdir(parents=True, exist_ok=True)
         codex_agents = self.codex_home / "AGENTS.md"
         original_agents = "# 個人設定\n\n<!-- agent-skills:start -->\nold managed block\n<!-- agent-skills:end -->\n"
@@ -390,15 +536,14 @@ class ProductLinkTests(unittest.TestCase):
         self.assertEqual(self.run_linker("--codex").returncode, 0)
         self.assertEqual(codex_agents.read_text(encoding="utf-8"), original_agents)
 
-        # dist/codex が sparse checkout で未展開でも skills・agents リンクは解除し、AGENTS.md は変更しない。
+        # dist/codex が sparse checkout で未展開でも --unlink --codex で解除でき、AGENTS.md は変更しない。
         self.git("sparse-checkout", "init", "--cone")
         self.git("sparse-checkout", "set", "scripts", "dist/claude-code")
         self.assertFalse((self.root / "dist/codex").exists())
 
-        switched = self.run_linker("--claude")
-        self.assertEqual(switched.returncode, 0, switched.stderr)
-        self.link_is(self.claude_config / "skills/review-code-changes", self.root / "dist/claude-code/skills/review-code-changes")
-        self.assertFalse((self.home / ".agents/skills/list-github-todos").is_symlink())
+        unlinked = self.run_linker("--unlink", "--codex")
+        self.assertEqual(unlinked.returncode, 0, unlinked.stderr)
+        self.assertFalse((self.codex_home / "skills/list-github-todos").is_symlink())
         self.assertFalse((self.codex_home / "agents/luna-explorer.toml").is_symlink())
         self.assertEqual(codex_agents.read_text(encoding="utf-8"), original_agents)
 
@@ -428,7 +573,7 @@ class ProductLinkTests(unittest.TestCase):
                  "/dist/targets.tsv", "/dist/cli-targets.txt", "/dist/codex/")
         result = self.run_linker("--codex")
         self.assertEqual(result.returncode, 0, result.stderr)
-        self.link_is(self.home / ".agents/skills/list-github-todos", self.root / "dist/codex/skills/list-github-todos")
+        self.link_is(self.codex_home / "skills/list-github-todos", self.root / "dist/codex/skills/list-github-todos")
         self.assertFalse((self.root / "dist/claude-code/skills").exists())
 
     def test_backup_replace_backs_up_existing_file_before_linking(self):
@@ -472,12 +617,12 @@ class ProductLinkTests(unittest.TestCase):
                 update = subprocess.run(["bash", "scripts/update-skills.sh", "--codex"], cwd=self.root,
                                         env=self.env(), capture_output=True, text=True)
                 self.assertNotEqual(update.returncode, 0)
-                self.assertFalse((self.home / ".agents/skills").exists())
+                self.assertFalse((self.codex_home / "skills").exists())
             finally:
                 holder.stdin.close()
         self.assertEqual(self.run_linker("--codex").returncode, 0)
 
-    def test_updater_requires_single_product_shows_unlinked_and_keeps_user_settings(self) -> None:
+    def test_updater_syncs_all_installed_products_and_keeps_user_settings(self) -> None:
         self.git("branch", "-M", "main")
         remote = self.base / "origin.git"
         self.git("clone", "--bare", str(self.root), str(remote))
@@ -496,13 +641,12 @@ class ProductLinkTests(unittest.TestCase):
         dotfile.write_bytes(personal)
         agents.symlink_to(dotfile)
 
-        for bad_args in ([], ["--all"]):
-            rejected = subprocess.run(
-                ["bash", "scripts/update-skills.sh", *bad_args], cwd=self.root,
-                env=self.env(), capture_output=True, text=True,
-            )
-            self.assertEqual(rejected.returncode, 2)
-            self.assertIn("使い方:", rejected.stderr)
+        rejected = subprocess.run(
+            ["bash", "scripts/update-skills.sh"], cwd=self.root,
+            env=self.env(), capture_output=True, text=True,
+        )
+        self.assertEqual(rejected.returncode, 2)
+        self.assertIn("使い方:", rejected.stderr)
 
         codex_update = subprocess.run(
             ["bash", "scripts/update-skills.sh", "--codex"], cwd=self.root,
@@ -512,11 +656,12 @@ class ProductLinkTests(unittest.TestCase):
         self.assertIn("旧ルールの解除", codex_update.stdout)
         self.link_is(agents, dotfile)
         self.assertEqual(dotfile.read_bytes(), personal)
-        self.link_is(self.home / ".agents/skills/list-github-todos", self.root / "dist/codex/skills/list-github-todos")
+        self.link_is(self.codex_home / "skills/list-github-todos", self.root / "dist/codex/skills/list-github-todos")
         self.assertFalse((self.home / ".gemini/config/skills").exists())
         self.assertEqual(codex.read_text(), codex_text)
         self.assertEqual(claude.read_text(), claude_text)
 
+        # Antigravity から update-skills.sh を実行すると、既存の Codex も維持・一括再リンクされる
         ag_update = subprocess.run(
             ["bash", "scripts/update-skills.sh", "--antigravity"], cwd=self.root,
             env=self.env(), capture_output=True, text=True,
@@ -526,25 +671,41 @@ class ProductLinkTests(unittest.TestCase):
         self.link_is(agents, dotfile)
         self.assertEqual(dotfile.read_bytes(), personal)
         self.link_is(self.home / ".gemini/config/skills/review-code-changes", self.root / "dist/antigravity/skills/review-code-changes")
-        self.assertFalse((self.home / ".agents/skills/list-github-todos").exists())
-        self.assertIn("unlinked  list-github-todos", ag_update.stdout)
+        self.link_is(self.codex_home / "skills/list-github-todos", self.root / "dist/codex/skills/list-github-todos")
         self.assertIn("### Antigravity", ag_update.stdout)
-        self.assertNotIn("Codex では再起動が必要な場合があります", ag_update.stdout)
+        self.assertIn("他の導入済み製品（codex）も一括再リンクしました", ag_update.stdout)
+
+        # --installed で導入済み全製品を一括更新・確認できる
+        inst_update = subprocess.run(
+            ["bash", "scripts/update-skills.sh", "--installed"], cwd=self.root,
+            env=self.env(), capture_output=True, text=True,
+        )
+        self.assertEqual(inst_update.returncode, 0, inst_update.stdout + inst_update.stderr)
+        self.assertIn("### Codex", inst_update.stdout)
+        self.assertIn("### Antigravity", inst_update.stdout)
+        self.assertNotIn("### Claude Code", inst_update.stdout)
 
     def test_destination_physical_collision_stops_before_modifying_links(self) -> None:
-        # 別製品の skills 導入先が symlink で選択製品の skills 導入先と同じ物理パスを指す場合、変更前に停止する
+        # 1. 別製品の skills 導入先が symlink で選択製品の skills 導入先と同じ物理パスを指す場合、変更前に停止する
         shared_skills = self.base / "shared-skills"
         shared_skills.mkdir(parents=True)
         self.claude_config.mkdir(parents=True)
         (self.claude_config / "skills").symlink_to(shared_skills)
-        (self.home / ".agents").mkdir(parents=True)
-        (self.home / ".agents/skills").symlink_to(shared_skills)
+        self.codex_home.mkdir(parents=True)
+        (self.codex_home / "skills").symlink_to(shared_skills)
 
-        blocked = self.run_linker("--claude")
+        blocked = self.run_linker("--claude", "--codex")
         self.assertNotEqual(blocked.returncode, 0)
         self.assertIn("同じ物理パス", blocked.stderr)
         self.assertEqual(list(shared_skills.iterdir()), [])
         self.assertFalse(self.claude_config.joinpath("agents").exists())
+
+        # 2. CODEX_HOME が ~/.agents を指して共有ディレクトリへ逆戻りする構成も拒否する
+        (self.claude_config / "skills").unlink()
+        (self.codex_home / "skills").unlink()
+        bad_codex = self.run_linker("--codex", overrides={"CODEX_HOME": str(self.home / ".agents")})
+        self.assertNotEqual(bad_codex.returncode, 0)
+        self.assertIn("共有ディレクトリ", bad_codex.stderr)
 
     def test_clean_install_does_not_add_global_instructions(self) -> None:
         for product in ("--codex", "--claude", "--antigravity"):
@@ -571,7 +732,7 @@ class ProductLinkTests(unittest.TestCase):
         self.assertEqual(selected.returncode, 0, selected.stderr)
         self.assertIn("旧ルールの解除", selected.stderr)
         self.assertEqual(codex_agents.read_text(encoding="utf-8"), original)
-        self.link_is(self.home / ".agents/skills/list-github-todos", self.root / "dist/codex/skills/list-github-todos")
+        self.link_is(self.codex_home / "skills/list-github-todos", self.root / "dist/codex/skills/list-github-todos")
 
         switched = self.run_linker("--antigravity")
         self.assertEqual(switched.returncode, 0, switched.stderr)
@@ -704,11 +865,43 @@ class ProductLinkTests(unittest.TestCase):
                      self.root / "dist/claude-code/skills/review-code-changes")
 
         shutil.copy2(REPO_ROOT / "scripts/review_providers.py", providers)
+        # CLI 製品を解除した Claude 単独状態なら XDG_CONFIG_HOME 障害でもリンク導入自体は成功する
+        self.assertEqual(self.run_linker("--unlink", "--codex", overrides=path_override).returncode, 0)
         blocked_xdg = self.base / "blocked-xdg-file"
         blocked_xdg.write_text("not a directory\n", encoding="utf-8")
         res_auto_fail = self.run_linker("--claude", overrides={**path_override, "XDG_CONFIG_HOME": str(blocked_xdg)})
         self.assertEqual(res_auto_fail.returncode, 0, res_auto_fail.stderr)
         self.assertIn("警告: claude-code のレビュー担当を自動設定できませんでした", res_auto_fail.stderr)
+
+        # 4) AGENT_SKILLS_PRODUCT が別製品を指す環境でも単一製品の自動設定が成功し、--all では各外部 CLI 照会が 1 回ずつになる
+        cli_counts = self.base / "cli-probe-counts.log"
+        write_executable(
+            fake_bin / "claude",
+            f'#!/bin/sh\nif [ "$1" = auth ] && [ "$2" = status ]; then printf "claude\\n" >> "{cli_counts}"; exit 0; fi\nexit 1\n',
+        )
+        write_executable(
+            fake_bin / "codex",
+            f'#!/bin/sh\nif [ "$1" = login ] && [ "$2" = status ]; then printf "codex\\n" >> "{cli_counts}"; exit 0; fi\nexit 1\n',
+        )
+        write_executable(
+            fake_bin / "agy",
+            f'#!/bin/sh\nif [ "$1" = models ]; then printf "agy\\n" >> "{cli_counts}"; printf "gemini-4-neon-high\\n"; exit 0; fi\nexit 1\n',
+        )
+        res_env_polluted = self.run_linker("--claude", overrides={**path_override, "AGENT_SKILLS_PRODUCT": "codex"})
+        self.assertEqual(res_env_polluted.returncode, 0, res_env_polluted.stderr)
+        self.assertIn("[reviews] claude-code", res_env_polluted.stdout)
+
+        cli_counts.unlink(missing_ok=True)
+        res_all = self.run_linker("--all", overrides=path_override)
+        self.assertEqual(res_all.returncode, 0, res_all.stderr)
+        self.assertIn("[reviews] claude-code", res_all.stdout)
+        self.assertIn("[reviews] codex", res_all.stdout)
+        self.assertIn("[reviews] antigravity", res_all.stdout)
+        self.assertTrue((self.home / ".config/agent-skills/reviews/antigravity.json").is_file())
+        logged = cli_counts.read_text(encoding="utf-8").splitlines()
+        self.assertEqual(logged.count("claude"), 1)
+        self.assertEqual(logged.count("codex"), 1)
+        self.assertEqual(logged.count("agy"), 1)
 
     def test_missing_cli_manifest_stops_cli_product_linking(self) -> None:
         manifest = self.root / "scripts/cli_manifest.py"
@@ -718,7 +911,7 @@ class ProductLinkTests(unittest.TestCase):
             blocked = self.run_linker("--codex")
             self.assertNotEqual(blocked.returncode, 0)
             self.assertIn("scripts/cli_manifest.py", blocked.stderr)
-            self.assertFalse((self.home / ".agents/skills").exists())
+            self.assertFalse((self.codex_home / "skills").exists())
             self.assertFalse((self.home / ".local/bin/agent-skills").exists())
 
             # 非 CLI 製品（claude-code）のリンクは影響を受けない
