@@ -1,23 +1,23 @@
 ---
 name: magi-debate
-description: "Fable・Carbon・Astra の3モデルが複数の候補案を相互批評して投票・評決し、最終実装計画にまとめる。"
+description: "3社のモデルが複数の候補案を相互批評して投票・評決し、最終実装計画にまとめる。"
 ---
 
 # 3 モデル合議で候補案を相互批評・評決する（MAGI Debate）
 
-Fable（`CASPER-3`）・Carbon（`BALTHASAR-2`）・Astra（`MELCHIOR-1`）の 3 ユニットに課題（`problem.md`）と複数候補案（`candidates.md`）を渡し、相互批評と多数決（`APPROVE` / `CONDITIONAL` / `REJECT` ＋推奨案選択）を行わせて最終計画をまとめる。**3 ユニットすべてが揃うことを必須（3/3 厳格）**とし、1 体でも欠ける場合は停止する。
+3 社のモデル（`CASPER-3`・`BALTHASAR-2`・`MELCHIOR-1`）に課題（`problem.md`）と複数候補案（`candidates.md`）を渡し、相互批評と多数決（`APPROVE` / `CONDITIONAL` / `REJECT` ＋推奨案選択）を行わせて最終計画をまとめる。**プロファイルは単体実行時の既定が `standard`（Opus・Neon・Astra）、`--profile deep` で `deep`（Fable・Carbon・Astra）**を使う。**`--from-run` 指定時は `--profile` を省略すると引き継ぎ元のプロファイルを継承し、`--profile` 明示で変更できる**。**3 ユニットすべてが揃うことを必須（3/3 厳格）**とし、1 体でも欠ける場合は停止する。
 
 ## 3 つの入口
 
 1. **直前の `magi-planning` からの引き継ぎ**: `--from-run <planning実行フォルダ>` を指定し、完了済み（3/3）の 3 案を匿名化（`候補案 A` / `B` / `C`）したうえでブラインド相互批評・投票を行う。`run.json` の `candidate_map`（どの案がどのユニット由来か）は資料・プロンプトに含めず、批評中は秘匿する。
 2. **手元の候補案の直接審判**: すでに比較対象がある場合、`problem.md` と `candidates.md` を作成して 1 ラウンドの相互批評・投票を実行する。
-3. **まだ候補案がないゼロベース依頼**: まず `magi-planning`（`planning` ラウンド）を実行して 3/3 完了させ、その結果を `--from-run` で引き継いで `debate` ラウンドを実行する。
+3. **まだ候補案がないゼロベース依頼**: まず `magi-planning`（`planning` ラウンド）を実行して 3/3 完了させ、その結果を `--from-run` で引き継いで `debate` ラウンドを実行する（`--profile` が指定されていれば `planning` に同じ値を渡し、`debate` 側では省略して継承させる）。
 
 ## 進め方
 
-1. **入力・前提確認（3/3 必須）**: 実行準備で推論を行わずに外部 CLI のログイン状態と `agy models` の Carbon 実在を確認し（Claude・Codex のモデル権限は実行時に検証）、欠損時は停止してログイン手順を案内する。`--from-run` 時は引き継ぎ元が 3/3 完了済みであることも検証する。
-2. **3 ユニット並列実行と欠損時の再試行**: 3 ユニットを並列起動し、失敗ユニットがあれば同じ実行フォルダで失敗分だけを再実行する。3/3 揃うまで評決を確定しない。
-3. **評決統合と実コード照合（このターンで停止）**: 3 ユニットの投票結果、`run.json` の `candidate_map`（引き継ぎ時）、実コードを照合し、次の 4 項目を提示して**このターンで停止する（コード変更には進まない）**。推奨案が 1:1:1 で割れた場合や過半数 `REJECT` の場合は、無理に 1 案へ決め打ちせず論点をユーザー確認事項として提示する。
+1. **入力・前提確認（3/3 必須）**: 実行準備で推論を行わずに外部 CLI のログイン状態と `agy models` の対象モデル（`standard` は Neon、`deep` は Carbon）実在を確認し（Claude・Codex のモデル権限は実行時に検証）、欠損時は停止してログイン手順を案内する。`--from-run` 時は引き継ぎ元が 3/3 完了済みであることも検証する。
+2. **3 ユニット並列実行と欠損時の再試行**: 選択したプロファイルの 3 ユニットを並列起動し、失敗ユニットがあれば同じ実行フォルダで失敗分だけを再実行する。3/3 揃うまで評決を確定しない（別プロファイルへの自動切替は行わない）。
+3. **評決統合と実コード照合（このターンで停止）**: 3 ユニットの投票結果、`run.json` の `candidate_map`（引き継ぎ時。クロスプロファイル時は `from_profile` と審判側 `profile` を区別して記載）、実コードを照合し、次の 4 項目を提示して**このターンで停止する（コード変更には進まない）**。推奨案が 1:1:1 で割れた場合や過半数 `REJECT` の場合は、無理に 1 案へ決め打ちせず論点をユーザー確認事項として提示する。
    - **評決集計（`APPROVE` / `CONDITIONAL` / `REJECT` と推奨案得票）**: ユニット別評決・推奨案・`candidate_map` 復元結果（引き継ぎ時）
    - **各案への批評と採用条件**: 候補案ごとの強み・致命的欠陥・統合や修正に必要な条件
    - **マイノリティレポート（少数派・反対票の根拠と採否）**: 少数派・反対・条件付き指摘の妥当性と採否根拠
@@ -25,26 +25,26 @@ Fable（`CASPER-3`）・Carbon（`BALTHASAR-2`）・Astra（`MELCHIOR-1`）の 3
 
 ## Codex での実行
 
-`astra` はサブエージェント `astra-reviewer`、`carbon` は `agy` CLI、`fable` は Claude Code CLI で実行する。
+`astra` はサブエージェント `astra-reviewer`（`gpt-6.3-astra`）、外部 CLI 2 体は単体時既定の `standard` で `neon`（`agy` CLI）・`opus`（Claude Code CLI）、`--profile deep` で `carbon`（`agy` CLI）・`fable`（Claude Code CLI）を実行する。`--from-run` 指定時は `--profile` を省略すると引き継ぎ元のプロファイルを継承するため、明示指定がない限り `--profile` を補わない。
 
-入口に応じて次のいずれかで入力を固定する（ゼロベース時は先に `planning` で 3/3 完了フォルダを作り、下の `--from-run` へ渡す。手元の候補案を直接渡す場合は対象 checkout 外の一時ファイル `/tmp/<slug>-problem.md`・`/tmp/<slug>-candidates.md` 等を用意する）。
+入口に応じて次のいずれかで入力を固定する（ゼロベース時は先に `planning` で 3/3 完了フォルダを作り、下の `--from-run` へ渡す。`--profile` が指定されていれば `planning` に同じ値を渡し、`debate` 側では省略して継承させる。手元の候補案を直接渡す場合は対象 checkout 外の一時ファイル `/tmp/<slug>-problem.md`・`/tmp/<slug>-candidates.md` 等を用意する）。
 
 ```bash
-agent-skills magi --product codex exec debate <slug> --from-run <planning実行フォルダ> [--cd <dir>] [--reference <参照ファイル>] [--effort <level>] --prepare-only
-agent-skills magi --product codex exec debate <slug> --problem-file <課題ファイル> --candidates-file <候補ファイル> [--cd <dir>] [--reference <参照ファイル>] [--effort <level>] --prepare-only
-agent-skills magi --product codex new-run debate <slug> [--from-run <planning実行フォルダ>]
+agent-skills magi --product codex exec debate <slug> --from-run <planning実行フォルダ> [--profile <プロファイル>] [--cd <dir>] [--reference <参照ファイル>] [--effort <level>] --prepare-only
+agent-skills magi --product codex exec debate <slug> [--profile <プロファイル>] --problem-file <課題ファイル> --candidates-file <候補ファイル> [--cd <dir>] [--reference <参照ファイル>] [--effort <level>] --prepare-only
+agent-skills magi --product codex new-run debate <slug> [--profile <プロファイル>] [--from-run <planning実行フォルダ>]
 agent-skills magi --product codex prepare <実行フォルダ> [--cd <dir>] [--reference <参照ファイル>] [--effort <level>]
 ```
 
-`prepare` の出力で各ユニットの `effective_effort` とプロンプトパスを確認し、同じターンで `astra-reviewer` と外部 CLI 2 体（`carbon`・`fable`）を並列起動する。
-- `astra`: サブエージェント `astra-reviewer` に `<実行フォルダ>/prompt-astra.md` の絶対パスを渡し、`model` は変更せず、`reasoning_effort` には `prepare` が出力した `astra` の `effective_effort` を指定する（`candidate_map` や出自は渡さない）。
-- `carbon`・`fable`: 下の `run` を実行する（一部失敗時は未完了のみ再試行）。
+`prepare` の出力でプロファイル・各ユニットの `effective_effort`・プロンプトパスを確認し、同じターンで `astra-reviewer` と外部 CLI 2 体を並列起動する。
+- `astra`: サブエージェント `astra-reviewer` に `<実行フォルダ>/prompt-astra.md` の絶対パスを渡し、`model` は変更せず、`reasoning_effort` には `prepare` が出力した `astra` の `effective_effort` を指定する（`candidate_map` や出自は渡さない）。完了後に `record` で記録する（`record` の `--effort` には Root の推論レベルを渡す）。
+- 外部 CLI 2 体（`standard` は `neon`・`opus`、`deep` は `carbon`・`fable`）: 下の `run` を実行する（一部失敗時は未完了のみ再試行）。
 
 ```bash
 agent-skills magi --product codex run <実行フォルダ> [--only <ユニット>] [--effort <level>] [--timeout <秒>]
 agent-skills magi --product codex record <実行フォルダ> astra [--answer-file <回答ファイル>] [--effort <level>]
 ```
 
-3/3 完了後、`carbon/answer.md`・`fable/answer.md`・（引き継ぎ時は `<実行フォルダ>/run.json` の `candidate_map`）を確認して評決を集計し、実コードと照合した統合計画を返してこのターンで停止する。
+`status.json` で選択プロファイルの 3/3 完了を確認後、外部 CLI 2 体の `<unit>/answer.md`・（引き継ぎ時は `<実行フォルダ>/run.json` の `candidate_map`）を確認して評決を集計し、実コードと照合した統合計画を返してこのターンで停止する。
 
 以下はネットワーク・認証・ホーム配下の設定・Git 一時領域へのアクセスが必要なため、サンドボックス外（ホスト）で実行する: `agent-skills magi`

@@ -1,3 +1,3 @@
-argument-hint = "[--from-run <dir>] [--cd <dir>] [--reference <path> ...] [議題]"
+argument-hint = "[--profile standard|deep] [--from-run <dir>] [--cd <dir>] [--reference <path> ...] [議題]"
 allowed-tools = "Bash(python3 -I -S -B *magi-debate/scripts/magi.py *), Read, Grep, Glob, Write(//**/artifacts/magi-debate/claude-code/**), Write(//**/artifacts/magi-planning/claude-code/**), Edit(//**/artifacts/magi-debate/claude-code/**), Edit(//**/artifacts/magi-planning/claude-code/**)"
-agents = ["fable-planner.md"]
+agents = ["opus-reviewer.md", "fable-planner.md"]
