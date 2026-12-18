@@ -197,36 +197,57 @@ class MagiTests(unittest.TestCase):
         self.assertEqual(set(providers.REVIEWER_SPECS), {"neon", "opus", "astra", "root"})
         self.assertEqual(set(providers.REVIEWER_EFFORT_TABLE), {"neon", "opus", "astra"})
         self.assertEqual(set(providers.AGY_KNOWN_MODELS), {"neon"})
+        self.assertEqual(magi.DEFAULT_PROFILE, "standard")
+        self.assertEqual(
+            magi.MAGI_PROFILES,
+            {
+                "standard": ("astra", "neon", "opus"),
+                "deep": ("astra", "carbon", "fable"),
+            },
+        )
+        self.assertFalse(hasattr(magi, "MAGI_ROSTER"))
 
-        # 2. 最新ティア表の検証（Gemini / Carbon / Claude / Codex 全ルート）
+        # 2. 最新ティア表の検証（standard・deep 全 5 ユニット × 全 Root 系統 × T1〜T6）
         tier_outputs = {
             "T1": {
                 "astra": ("gpt-6.3-astra", "low"),
+                "neon": ("gemini-4-neon-low", "low"),
+                "opus": ("claude-opus-5-5", "low"),
                 "fable": ("claude-fable-5-2", "low"),
                 "carbon": ("gemini-4-carbon-low", "low"),
             },
             "T2": {
                 "astra": ("gpt-6.3-astra", "medium"),
+                "neon": ("gemini-4-neon-low", "low"),
+                "opus": ("claude-opus-5-5", "medium"),
                 "fable": ("claude-fable-5-2", "medium"),
                 "carbon": ("gemini-4-carbon-low", "low"),
             },
             "T3": {
                 "astra": ("gpt-6.3-astra", "high"),
+                "neon": ("gemini-4-neon-medium", "medium"),
+                "opus": ("claude-opus-5-5", "high"),
                 "fable": ("claude-fable-5-2", "high"),
                 "carbon": ("gemini-4-carbon-medium", "medium"),
             },
             "T4": {
                 "astra": ("gpt-6.3-astra", "xhigh"),
+                "neon": ("gemini-4-neon-high", "high"),
+                "opus": ("claude-opus-5-5", "xhigh"),
                 "fable": ("claude-fable-5-2", "xhigh"),
                 "carbon": ("gemini-4-carbon-medium", "medium"),
             },
             "T5": {
                 "astra": ("gpt-6.3-astra", "max"),
+                "neon": ("gemini-4-neon-xhigh", "xhigh"),
+                "opus": ("claude-opus-5-5", "max"),
                 "fable": ("claude-fable-5-2", "max"),
                 "carbon": ("gemini-4-carbon-high", "high"),
             },
             "T6": {
                 "astra": ("gpt-6.3-astra", "ultra"),
+                "neon": ("gemini-4-neon-xhigh", "xhigh"),
+                "opus": ("claude-opus-5-5", "max"),
                 "fable": ("claude-fable-5-2", "max"),
                 "carbon": ("gemini-4-carbon-high", "high"),
             },
@@ -245,10 +266,11 @@ class MagiTests(unittest.TestCase):
             ("antigravity", "claude-opus-5-5", "claude"),
             ("antigravity", "gpt-6.3-astra", "codex"),
         )
+        all_units = tuple(dict.fromkeys((*magi.MAGI_PROFILES["standard"], *magi.MAGI_PROFILES["deep"])))
         for product, root_model, expected_family in scenarios:
             for req in providers.EFFORTS:
                 exp_tier = family_tiers[expected_family][req]
-                for unit in magi.MAGI_ROSTER:
+                for unit in all_units:
                     planned = providers.plan_reviewer_target(
                         unit,
                         product,
@@ -262,7 +284,7 @@ class MagiTests(unittest.TestCase):
                     self.assertEqual(planned.effort_tier, exp_tier)
                     self.assertEqual(planned.target, providers.EffortTarget(exp_model, exp_effort))
 
-        # 3. targets/agent-policies.toml の fable-planner モデルと MAGI_SPECS["fable"].base_model が一致
+        # 3. targets/agent-policies.toml・dist エージェント定義と MAGI_SPECS のモデルが一致
         policy_text = (ROOT / "targets/agent-policies.toml").read_text(encoding="utf-8")
         if tomllib is not None:
             policy_data = tomllib.loads(policy_text)
@@ -270,6 +292,10 @@ class MagiTests(unittest.TestCase):
             self.assertEqual(fable_policy["agent"], "fable-planner")
             self.assertEqual(fable_policy["mode"], "fixed")
             policy_model = fable_policy["model"]
+            opus_policy = policy_data["roles"]["native-review"]["claude-code"]
+            self.assertEqual(opus_policy["agent"], "opus-reviewer")
+            self.assertEqual(opus_policy["mode"], "root_mapped")
+            self.assertEqual(opus_policy["reviewer"], "opus")
         else:
             match = re.search(
                 r'\[roles\.magi-planning\][^\[]*?claude-code\s*=\s*\{[^}]*agent\s*=\s*"fable-planner"[^}]*model\s*=\s*"([^"]+)"',
@@ -280,6 +306,9 @@ class MagiTests(unittest.TestCase):
         self.assertEqual(policy_model, magi.MAGI_SPECS["fable"].base_model)
         dist_fable = (ROOT / "dist/claude-code/agents/fable-planner.md").read_text(encoding="utf-8")
         self.assertIn(f"model: {magi.MAGI_SPECS['fable'].base_model}\n", dist_fable)
+        dist_opus = (ROOT / "dist/claude-code/agents/opus-reviewer.md").read_text(encoding="utf-8")
+        self.assertIn(f"model: {magi.MAGI_SPECS['opus'].base_model}\n", dist_opus)
+        self.assertIn("prompt-opus.md", dist_opus)
 
     def test_review_providers_plan_mode_and_removed_args(self) -> None:
         providers, magi = self._load_modules()
@@ -387,14 +416,57 @@ class MagiTests(unittest.TestCase):
         self.assertEqual(agent_res["status"], "unavailable")
 
     def test_preflight_quorum_requires_all_three_units(self) -> None:
-        # 1. Antigravity: Carbon 不在 (neon のみ) -> model_unavailable で停止
-        run_dir = Path(
-            self._run_magi("new-run", "--product", "antigravity", "planning", "no-carbon", "--root-model", "gemini-4-neon-high").stdout.strip()
+        # 1a. Antigravity standard（既定）: Neon 不在 (carbon のみ) -> model_unavailable で停止
+        std_run = Path(
+            self._run_magi("new-run", "--product", "antigravity", "planning", "no-neon", "--root-model", "gemini-4-neon-high").stdout.strip()
         )
-        (run_dir / "problem.md").write_text("# 課題\n境界条件を整理する\n", encoding="utf-8")
+        (std_run / "problem.md").write_text("# 課題\n境界条件を整理する\n", encoding="utf-8")
+        no_neon = self._run_magi(
+            "prepare",
+            std_run,
+            "--cd",
+            self.project,
+            "--effort",
+            "high",
+            env_extra={"FAKE_AGY_MODELS_OUT": "gemini-4-carbon-high"},
+            check=False,
+        )
+        self.assertEqual(no_neon.returncode, 2)
+        self.assertIn("profile=standard", no_neon.stderr)
+        self.assertIn("neon", no_neon.stderr)
+        self.assertIn("agy", no_neon.stderr)
+        self.assertFalse((std_run / "prompt-astra.md").exists())
+
+        # 1b. Antigravity standard（既定）: Carbon 不在でも Neon があれば通過
+        ok_without_carbon = self._run_magi(
+            "prepare",
+            std_run,
+            "--cd",
+            self.project,
+            "--effort",
+            "high",
+            env_extra={"FAKE_AGY_MODELS_OUT": "gemini-4-neon-high"},
+        )
+        self.assertIn("プロファイル: standard (astra・neon・opus)", ok_without_carbon.stdout)
+
+        # 1c. Antigravity deep: Carbon 不在 (neon のみ) -> model_unavailable で停止
+        deep_run = Path(
+            self._run_magi(
+                "new-run",
+                "--product",
+                "antigravity",
+                "planning",
+                "no-carbon",
+                "--profile",
+                "deep",
+                "--root-model",
+                "gemini-4-neon-high",
+            ).stdout.strip()
+        )
+        (deep_run / "problem.md").write_text("# 課題\n境界条件を整理する\n", encoding="utf-8")
         no_carbon = self._run_magi(
             "prepare",
-            run_dir,
+            deep_run,
             "--cd",
             self.project,
             "--effort",
@@ -403,14 +475,15 @@ class MagiTests(unittest.TestCase):
             check=False,
         )
         self.assertEqual(no_carbon.returncode, 2)
+        self.assertIn("profile=deep", no_carbon.stderr)
         self.assertIn("carbon", no_carbon.stderr)
         self.assertIn("agy", no_carbon.stderr)
-        self.assertFalse((run_dir / "prompt-astra.md").exists())
+        self.assertFalse((deep_run / "prompt-astra.md").exists())
 
         # 2. Codex 未ログイン -> codex login を案内して停止
         no_codex = self._run_magi(
             "prepare",
-            run_dir,
+            deep_run,
             "--cd",
             self.project,
             "--effort",
@@ -422,12 +495,12 @@ class MagiTests(unittest.TestCase):
         self.assertIn("astra", no_codex.stderr)
         self.assertIn("codex login", no_codex.stderr)
 
-        # 3. Claude Code 未ログイン -> claude auth login を案内して停止（Codex 製品でも fable 経路を検査）
-        codex_run = Path(self._run_magi("new-run", "--product", "codex", "planning", "no-claude").stdout.strip())
-        (codex_run / "problem.md").write_text("# 課題\n依存を整理する\n", encoding="utf-8")
-        no_claude = self._run_magi(
+        # 3. Claude Code 未ログイン -> standard は opus、deep は fable で claude auth login を案内して停止
+        codex_std = Path(self._run_magi("new-run", "--product", "codex", "planning", "no-claude-std").stdout.strip())
+        (codex_std / "problem.md").write_text("# 課題\n依存を整理する\n", encoding="utf-8")
+        no_claude_std = self._run_magi(
             "prepare",
-            codex_run,
+            codex_std,
             "--cd",
             self.project,
             "--effort",
@@ -435,9 +508,27 @@ class MagiTests(unittest.TestCase):
             env_extra={"FAKE_CLAUDE_LOGIN_RC": "1"},
             check=False,
         )
-        self.assertEqual(no_claude.returncode, 2)
-        self.assertIn("fable", no_claude.stderr)
-        self.assertIn("claude auth login", no_claude.stderr)
+        self.assertEqual(no_claude_std.returncode, 2)
+        self.assertIn("opus", no_claude_std.stderr)
+        self.assertIn("claude auth login", no_claude_std.stderr)
+
+        codex_deep = Path(
+            self._run_magi("new-run", "--product", "codex", "planning", "no-claude-deep", "--profile", "deep").stdout.strip()
+        )
+        (codex_deep / "problem.md").write_text("# 課題\n依存を整理する\n", encoding="utf-8")
+        no_claude_deep = self._run_magi(
+            "prepare",
+            codex_deep,
+            "--cd",
+            self.project,
+            "--effort",
+            "high",
+            env_extra={"FAKE_CLAUDE_LOGIN_RC": "1"},
+            check=False,
+        )
+        self.assertEqual(no_claude_deep.returncode, 2)
+        self.assertIn("fable", no_claude_deep.stderr)
+        self.assertIn("claude auth login", no_claude_deep.stderr)
 
         # 4. Antigravity で --effort または --root-model 欠落は拒否、exec 失敗時は未コミットフォルダを掃除
         missing_rm_prob = self.base / "missing-rm-problem.md"
@@ -471,9 +562,24 @@ class MagiTests(unittest.TestCase):
         ref_args: list[str] = []
         for rel in many_refs:
             ref_args.extend(["--reference", rel])
-        oversized = self._run_magi(
+        oversized_std = self._run_magi(
             "prepare",
-            run_dir,
+            std_run,
+            "--cd",
+            self.project,
+            "--effort",
+            "high",
+            "--force",
+            *ref_args,
+            check=False,
+        )
+        self.assertEqual(oversized_std.returncode, 2)
+        self.assertIn("neon", oversized_std.stderr)
+        self.assertIn("160,000", oversized_std.stderr)
+
+        oversized_deep = self._run_magi(
+            "prepare",
+            deep_run,
             "--cd",
             self.project,
             "--effort",
@@ -481,21 +587,21 @@ class MagiTests(unittest.TestCase):
             *ref_args,
             check=False,
         )
-        self.assertEqual(oversized.returncode, 2)
-        self.assertIn("carbon", oversized.stderr)
-        self.assertIn("160,000", oversized.stderr)
+        self.assertEqual(oversized_deep.returncode, 2)
+        self.assertIn("carbon", oversized_deep.stderr)
+        self.assertIn("160,000", oversized_deep.stderr)
 
     def test_magi_planning_antigravity_and_partial_retry(self) -> None:
-        # 1. new-run -> prepare -> run (Carbon Root low -> T2: carbon low / fable medium / astra medium)
+        # 1. 既定 standard: new-run -> prepare -> run (Neon Root low -> T2: neon low / opus medium / astra medium)
         run_dir = Path(
             self._run_magi(
                 "new-run",
                 "--product",
                 "antigravity",
                 "planning",
-                "carbon-low",
+                "std-neon-low",
                 "--root-model",
-                "gemini-4-carbon-low",
+                "gemini-4-neon-low",
             ).stdout.strip()
         )
         self.assertEqual(run_dir.parent, (self.skills_root / "artifacts/magi-planning/antigravity").resolve())
@@ -510,15 +616,18 @@ class MagiTests(unittest.TestCase):
             "--effort",
             "low",
         )
-        for unit in ("astra", "carbon", "fable"):
+        self.assertIn("プロファイル: standard (astra・neon・opus)", prep.stdout)
+        for unit in ("astra", "neon", "opus"):
             self.assertTrue((run_dir / f"prompt-{unit}.md").is_file())
             self.assertIn(f"prompt-{unit}.md", prep.stdout)
         self.assertFalse((run_dir / "prompt.md").exists())
         run_info = json.loads((run_dir / "run.json").read_text(encoding="utf-8"))
-        self.assertEqual(run_info["planned_targets"]["carbon"]["effective_effort"], "low")
-        self.assertEqual(run_info["planned_targets"]["fable"]["effective_effort"], "medium")
+        self.assertEqual(run_info["profile"], "standard")
+        self.assertEqual(run_info["units"], ["astra", "neon", "opus"])
+        self.assertEqual(run_info["planned_targets"]["neon"]["effective_effort"], "low")
+        self.assertEqual(run_info["planned_targets"]["opus"]["effective_effort"], "medium")
         self.assertEqual(run_info["planned_targets"]["astra"]["effective_effort"], "medium")
-        self.assertEqual(run_info["planned_targets"]["carbon"]["effort_tier"], "T2")
+        self.assertEqual(run_info["planned_targets"]["neon"]["effort_tier"], "T2")
         self.assertEqual(run_info["reference_paths"], ["docs/spec.md"])
 
         # prepare --force で前回の --reference を差し替え・解除できる
@@ -551,45 +660,46 @@ class MagiTests(unittest.TestCase):
         force_run = self._run_magi("run", run_dir, "--force", check=False)
         self.assertEqual(force_run.returncode, 2)
 
-        counts = {u: self.base / f"count-{u}.txt" for u in ("astra", "carbon", "fable")}
-        captures = {u: self.base / f"cap-{u}.json" for u in ("astra", "carbon", "fable")}
+        counts = {u: self.base / f"count-{u}.txt" for u in ("astra", "neon", "opus")}
+        captures = {u: self.base / f"cap-{u}.json" for u in ("astra", "neon", "opus")}
         fail_env = {
             "FAKE_CODEX_COUNT_FILE": str(counts["astra"]),
-            "FAKE_AGY_COUNT_FILE": str(counts["carbon"]),
-            "FAKE_CLAUDE_COUNT_FILE": str(counts["fable"]),
+            "FAKE_AGY_COUNT_FILE": str(counts["neon"]),
+            "FAKE_CLAUDE_COUNT_FILE": str(counts["opus"]),
             "FAKE_CODEX_CAPTURE_FILE": str(captures["astra"]),
-            "FAKE_AGY_CAPTURE_FILE": str(captures["carbon"]),
-            "FAKE_CLAUDE_CAPTURE_FILE": str(captures["fable"]),
+            "FAKE_AGY_CAPTURE_FILE": str(captures["neon"]),
+            "FAKE_CLAUDE_CAPTURE_FILE": str(captures["opus"]),
             "FAKE_FAIL_CLAUDE": "1",
         }
         partial = self._run_magi("run", run_dir, env_extra=fail_env, check=False)
         self.assertEqual(partial.returncode, 1)
         partial_status = json.loads((run_dir / "status.json").read_text(encoding="utf-8"))
         self.assertEqual(partial_status["status"], "incomplete")
+        self.assertEqual(partial_status["profile"], "standard")
         by_unit = {r["unit"]: r for r in partial_status["results"]}
         self.assertEqual(by_unit["astra"]["status"], "completed")
-        self.assertEqual(by_unit["carbon"]["status"], "completed")
-        self.assertEqual(by_unit["fable"]["status"], "failed")
+        self.assertEqual(by_unit["neon"]["status"], "completed")
+        self.assertEqual(by_unit["opus"]["status"], "failed")
 
-        # 失敗ユニットのみ再実行: 完了済み astra・carbon はスキップされる
+        # 失敗ユニットのみ再実行: 完了済み astra・neon はスキップされる
         retry_env = {**fail_env, "FAKE_FAIL_CLAUDE": "0"}
         retried = self._run_magi("run", run_dir, env_extra=retry_env)
         self.assertEqual(retried.returncode, 0)
         done_status = json.loads((run_dir / "status.json").read_text(encoding="utf-8"))
         self.assertEqual(done_status["status"], "completed")
         self.assertEqual(counts["astra"].read_text(), "1")
-        self.assertEqual(counts["carbon"].read_text(), "1")
-        self.assertEqual(counts["fable"].read_text(), "2")
+        self.assertEqual(counts["neon"].read_text(), "1")
+        self.assertEqual(counts["opus"].read_text(), "2")
 
         # task_mode="plan" のヘッダ/クエリと選択モデルを確認
-        agy_cap = json.loads(captures["carbon"].read_text(encoding="utf-8"))
-        self.assertEqual(agy_cap["model"], "gemini-4-carbon-low")
+        agy_cap = json.loads(captures["neon"].read_text(encoding="utf-8"))
+        self.assertEqual(agy_cap["model"], "gemini-4-neon-low")
         self.assertIn("計画立案・審議担当", agy_cap["payload"])
-        claude_cap = json.loads(captures["fable"].read_text(encoding="utf-8"))
-        self.assertEqual(claude_cap["model"], "claude-fable-5-2")
+        claude_cap = json.loads(captures["opus"].read_text(encoding="utf-8"))
+        self.assertEqual(claude_cap["model"], "claude-opus-5-5")
         self.assertIn("outer planning and deliberation instructions", claude_cap["query"])
 
-        # exec 1 コマンド完走（Antigravity）
+        # 2. exec 1 コマンド完走（Antigravity standard 既定 & --profile deep）
         one_shot_prob = self.base / "one-shot-problem.md"
         one_shot_prob.write_text("キャッシュ更新の安全化\n", encoding="utf-8")
         self._run_magi(
@@ -597,7 +707,7 @@ class MagiTests(unittest.TestCase):
             "--product",
             "antigravity",
             "planning",
-            "one-shot",
+            "one-shot-std",
             "--problem-file",
             str(one_shot_prob),
             "--cd",
@@ -607,34 +717,72 @@ class MagiTests(unittest.TestCase):
             "--root-model",
             "gemini-4-neon-high",
         )
-        one_shot_dirs = sorted((self.skills_root / "artifacts/magi-planning/antigravity").glob("*one-shot*"))
-        self.assertEqual(len(one_shot_dirs), 1)
-        one_status = json.loads((one_shot_dirs[0] / "status.json").read_text(encoding="utf-8"))
-        self.assertEqual(one_status["status"], "completed")
-        self.assertEqual({r["unit"]: r["effective_effort"] for r in one_status["results"]}, {
+        one_std_dirs = sorted((self.skills_root / "artifacts/magi-planning/antigravity").glob("*one-shot-std*"))
+        self.assertEqual(len(one_std_dirs), 1)
+        one_std_status = json.loads((one_std_dirs[0] / "status.json").read_text(encoding="utf-8"))
+        self.assertEqual(one_std_status["profile"], "standard")
+        self.assertEqual(one_std_status["status"], "completed")
+        self.assertEqual({r["unit"]: r["effective_effort"] for r in one_std_status["results"]}, {
+            "astra": "xhigh",
+            "neon": "high",
+            "opus": "xhigh",
+        })
+
+        cap_deep_agy = self.base / "cap-deep-agy.json"
+        cap_deep_claude = self.base / "cap-deep-claude.json"
+        self._run_magi(
+            "exec",
+            "--product",
+            "antigravity",
+            "planning",
+            "one-shot-deep",
+            "--profile",
+            "deep",
+            "--problem-file",
+            str(one_shot_prob),
+            "--cd",
+            self.project,
+            "--effort",
+            "high",
+            "--root-model",
+            "gemini-4-neon-high",
+            env_extra={
+                "FAKE_AGY_CAPTURE_FILE": str(cap_deep_agy),
+                "FAKE_CLAUDE_CAPTURE_FILE": str(cap_deep_claude),
+            },
+        )
+        one_deep_dirs = sorted((self.skills_root / "artifacts/magi-planning/antigravity").glob("*one-shot-deep*"))
+        self.assertEqual(len(one_deep_dirs), 1)
+        one_deep_status = json.loads((one_deep_dirs[0] / "status.json").read_text(encoding="utf-8"))
+        self.assertEqual(one_deep_status["profile"], "deep")
+        self.assertEqual(one_deep_status["status"], "completed")
+        self.assertEqual({r["unit"]: r["effective_effort"] for r in one_deep_status["results"]}, {
             "astra": "xhigh",
             "carbon": "medium",
             "fable": "xhigh",
         })
+        self.assertEqual(json.loads(cap_deep_agy.read_text(encoding="utf-8"))["model"], "gemini-4-carbon-medium")
+        self.assertEqual(json.loads(cap_deep_claude.read_text(encoding="utf-8"))["model"], "claude-fable-5-2")
 
     def test_magi_planning_native_plus_external_claude_and_codex(self) -> None:
-        # 1. Claude Code: prepare --effort xhigh 後の run / record で --effort "" でも xhigh を引き継ぐ
-        claude_dir = Path(self._run_magi("new-run", "--product", "claude-code", "planning", "claude-flow").stdout.strip())
+        # 1a. Claude Code standard（既定）: opus がネイティブ、astra・neon が外部 CLI
+        claude_dir = Path(self._run_magi("new-run", "--product", "claude-code", "planning", "claude-std").stdout.strip())
         (claude_dir / "problem.md").write_text("# 課題\nCLI の認証検査を改善する\n", encoding="utf-8")
         self._run_magi("prepare", claude_dir, "--cd", self.project, "--effort", "xhigh")
         self._run_magi("run", claude_dir, "--effort", "")
         status_mid = json.loads((claude_dir / "status.json").read_text(encoding="utf-8"))
         self.assertEqual(status_mid["status"], "incomplete")
+        self.assertEqual(status_mid["profile"], "standard")
         mid_by_unit = {r["unit"]: r for r in status_mid["results"]}
         self.assertEqual(mid_by_unit["astra"]["status"], "completed")
         self.assertEqual(mid_by_unit["astra"]["requested_effort"], "xhigh")
         self.assertEqual(mid_by_unit["astra"]["effective_effort"], "xhigh")
-        self.assertEqual(mid_by_unit["carbon"]["status"], "completed")
-        self.assertEqual(mid_by_unit["carbon"]["requested_effort"], "xhigh")
-        self.assertEqual(mid_by_unit["carbon"]["effective_effort"], "medium")
-        self.assertEqual(mid_by_unit["fable"]["status"], "pending")
+        self.assertEqual(mid_by_unit["neon"]["status"], "completed")
+        self.assertEqual(mid_by_unit["neon"]["requested_effort"], "xhigh")
+        self.assertEqual(mid_by_unit["neon"]["effective_effort"], "high")
+        self.assertEqual(mid_by_unit["opus"]["status"], "pending")
 
-        # exec（--prepare-only なし）でも外部 CLI 2 体のみ実行し、fable pending のまま incomplete で返る
+        # exec（--prepare-only なし）でも外部 CLI 2 体のみ実行し、opus pending のまま incomplete で返る
         claude_exec_prob = self.base / "claude-exec-problem.md"
         claude_exec_prob.write_text("並列起動確認\n", encoding="utf-8")
         res_exec = self._run_magi(
@@ -651,22 +799,28 @@ class MagiTests(unittest.TestCase):
             "xhigh",
         )
         self.assertEqual(res_exec.returncode, 0)
-        self.assertIn("pending", res_exec.stdout)
+        self.assertIn("ネイティブ担当（opus）", res_exec.stdout)
+        self.assertIn("prompt-opus.md", res_exec.stdout)
         claude_exec_dir = sorted((self.skills_root / "artifacts/magi-planning/claude-code").glob("*claude-exec-mid*"))[0]
         self.assertEqual(json.loads((claude_exec_dir / "status.json").read_text(encoding="utf-8"))["status"], "incomplete")
 
-        # ネイティブユニットを run --only で呼ぶとエラー停止
-        bad_run = self._run_magi("run", claude_dir, "--only", "fable", check=False)
-        self.assertEqual(bad_run.returncode, 2)
-        # 外部ユニットを record で呼ぶとエラー停止
-        bad_rec = self._run_magi("record", claude_dir, "astra", "--answer-file", "-", input_text="ng", check=False)
-        self.assertEqual(bad_rec.returncode, 2)
+        # ネイティブユニット・別プロファイルユニットの誤指定はエラー停止
+        self.assertEqual(self._run_magi("run", claude_dir, "--only", "opus", check=False).returncode, 2)
+        self.assertEqual(self._run_magi("run", claude_dir, "--only", "fable", check=False).returncode, 2)
+        self.assertEqual(
+            self._run_magi("record", claude_dir, "astra", "--answer-file", "-", input_text="ng", check=False).returncode,
+            2,
+        )
+        self.assertEqual(
+            self._run_magi("record", claude_dir, "fable", "--answer-file", "-", input_text="ng", check=False).returncode,
+            2,
+        )
 
-        # record fable で --effort "" でも prepare 時の xhigh を引き継いで 3/3 完了
+        # record opus で --effort "" でも prepare 時の xhigh を引き継いで 3/3 完了
         self._run_magi(
             "record",
             claude_dir,
-            "fable",
+            "opus",
             "--answer-file",
             "-",
             "--effort",
@@ -676,21 +830,53 @@ class MagiTests(unittest.TestCase):
         status_done = json.loads((claude_dir / "status.json").read_text(encoding="utf-8"))
         self.assertEqual(status_done["status"], "completed")
         done_by_unit = {r["unit"]: r for r in status_done["results"]}
-        self.assertEqual(done_by_unit["fable"]["provider"], "agent")
-        self.assertEqual(done_by_unit["fable"]["requested_effort"], "xhigh")
-        self.assertEqual(done_by_unit["fable"]["effective_effort"], "xhigh")
+        self.assertEqual(done_by_unit["opus"]["provider"], "agent")
+        self.assertEqual(done_by_unit["opus"]["model"], "claude-opus-5-5")
+        self.assertEqual(done_by_unit["opus"]["requested_effort"], "xhigh")
+        self.assertEqual(done_by_unit["opus"]["effective_effort"], "xhigh")
 
-        # 2. Codex: new-run -> prepare -> run -> record astra
-        codex_dir = Path(self._run_magi("new-run", "--product", "codex", "planning", "codex-flow").stdout.strip())
-        (codex_dir / "problem.md").write_text("# 課題\n設定の原子性を保つ\n", encoding="utf-8")
-        prep_codex = self._run_magi("prepare", codex_dir, "--cd", self.project, "--effort", "ultra")
+        # 1b. Claude Code deep: fable がネイティブ、astra・carbon が外部 CLI
+        claude_deep = Path(
+            self._run_magi("new-run", "--product", "claude-code", "planning", "claude-deep", "--profile", "deep").stdout.strip()
+        )
+        (claude_deep / "problem.md").write_text("# 課題\nアーキテクチャ刷新\n", encoding="utf-8")
+        self._run_magi("prepare", claude_deep, "--cd", self.project, "--effort", "xhigh")
+        self._run_magi("run", claude_deep, "--effort", "")
+        self.assertEqual(
+            self._run_magi("record", claude_deep, "opus", "--answer-file", "-", input_text="ng", check=False).returncode,
+            2,
+        )
+        self._run_magi(
+            "record",
+            claude_deep,
+            "fable",
+            "--answer-file",
+            "-",
+            "--effort",
+            "",
+            input_text="Fable 計画\n",
+        )
+        deep_done = json.loads((claude_deep / "status.json").read_text(encoding="utf-8"))
+        self.assertEqual(deep_done["status"], "completed")
+        self.assertEqual(deep_done["profile"], "deep")
+        deep_by_unit = {r["unit"]: r for r in deep_done["results"]}
+        self.assertEqual(deep_by_unit["fable"]["provider"], "agent")
+        self.assertEqual(deep_by_unit["fable"]["model"], "claude-fable-5-2")
+        self.assertEqual(deep_by_unit["fable"]["requested_effort"], "xhigh")
+        self.assertEqual(deep_by_unit["fable"]["effective_effort"], "xhigh")
+        self.assertEqual(deep_by_unit["carbon"]["effective_effort"], "medium")
+
+        # 2a. Codex standard（既定）: astra がネイティブ、neon・opus が外部 CLI
+        codex_std = Path(self._run_magi("new-run", "--product", "codex", "planning", "codex-std").stdout.strip())
+        (codex_std / "problem.md").write_text("# 課題\n設定の原子性を保つ\n", encoding="utf-8")
+        prep_codex = self._run_magi("prepare", codex_std, "--cd", self.project, "--effort", "ultra")
         self.assertIn("effective_effort=ultra", prep_codex.stdout)
-        self._run_magi("run", codex_dir, "--effort", "ultra")
-        mid_codex = json.loads((codex_dir / "status.json").read_text(encoding="utf-8"))
+        self._run_magi("run", codex_std, "--effort", "ultra")
+        mid_codex = json.loads((codex_std / "status.json").read_text(encoding="utf-8"))
         self.assertEqual(mid_codex["status"], "incomplete")
         self._run_magi(
             "record",
-            codex_dir,
+            codex_std,
             "astra",
             "--answer-file",
             "-",
@@ -698,9 +884,36 @@ class MagiTests(unittest.TestCase):
             "ultra",
             input_text="MELCHIOR-1 の厳密計画\n",
         )
-        done_codex = json.loads((codex_dir / "status.json").read_text(encoding="utf-8"))
-        self.assertEqual(done_codex["status"], "completed")
-        self.assertEqual({r["unit"]: r["effective_effort"] for r in done_codex["results"]}, {
+        done_codex_std = json.loads((codex_std / "status.json").read_text(encoding="utf-8"))
+        self.assertEqual(done_codex_std["status"], "completed")
+        self.assertEqual(done_codex_std["profile"], "standard")
+        self.assertEqual({r["unit"]: r["effective_effort"] for r in done_codex_std["results"]}, {
+            "astra": "ultra",
+            "neon": "xhigh",
+            "opus": "max",
+        })
+
+        # 2b. Codex deep: astra がネイティブ、carbon・fable が外部 CLI
+        codex_deep = Path(
+            self._run_magi("new-run", "--product", "codex", "planning", "codex-deep", "--profile", "deep").stdout.strip()
+        )
+        (codex_deep / "problem.md").write_text("# 課題\n長期設計方針\n", encoding="utf-8")
+        self._run_magi("prepare", codex_deep, "--cd", self.project, "--effort", "ultra")
+        self._run_magi("run", codex_deep, "--effort", "ultra")
+        self._run_magi(
+            "record",
+            codex_deep,
+            "astra",
+            "--answer-file",
+            "-",
+            "--effort",
+            "ultra",
+            input_text="MELCHIOR-1 deep 計画\n",
+        )
+        done_codex_deep = json.loads((codex_deep / "status.json").read_text(encoding="utf-8"))
+        self.assertEqual(done_codex_deep["status"], "completed")
+        self.assertEqual(done_codex_deep["profile"], "deep")
+        self.assertEqual({r["unit"]: r["effective_effort"] for r in done_codex_deep["results"]}, {
             "astra": "ultra",
             "carbon": "high",
             "fable": "max",
@@ -738,7 +951,7 @@ class MagiTests(unittest.TestCase):
         run_cmd("git", "add", "docs/extra.md", cwd=self.project, check=True)
         run_cmd("git", "commit", "-qm", "extra-doc", cwd=self.project, check=True)
 
-        # reference_paths を引き継げるよう、docs/spec.md 付きで完了済み planning を作る
+        # reference_paths を引き継げるよう、docs/spec.md 付きで完了済み planning（既定 standard）を作る
         complete_plan = Path(
             self._run_magi(
                 "new-run", "--product", "antigravity", "planning", "ok-plan", "--root-model", "gemini-4-neon-high"
@@ -767,14 +980,15 @@ class MagiTests(unittest.TestCase):
                 ),
                 "FAKE_AGY_RESPONSE": (
                     "# BALTHASAR-2（母）の計画案\n"
-                    "Gemini 4 Carbon / gemini-4-carbon-medium による安全保護案\n"
+                    "neon-reviewer / Gemini 4 Neon / gemini-4-neon-high / Gemini 4 Carbon / gemini-4-carbon-medium による安全保護案\n"
                     "保護・既存設計との全体整合・権限/安全境界・障害復旧・長期保守性\n"
-                    "技術用語: Carbon Design System を利用する"
+                    "技術用語: Carbon Design System / Neon Postgres を利用する"
                 ),
                 "FAKE_CLAUDE_RESPONSE": (
                     "# CASPER-3（女）の計画案\n"
-                    "fable-planner / Claude Fable 5.2 / claude-fable-5-2 / カスパー-3 による単純別解\n"
-                    "本質・前提の問い直し・過剰設計を削る単純な別解・UX/運用上の死角"
+                    "opus-reviewer / Claude Opus 5.5 / claude-opus-5-5 / fable-planner / Claude Fable 5.2 / claude-fable-5-2 / カスパー-3 による単純別解\n"
+                    "本質・前提の問い直し・過剰設計を削る単純な別解・UX/運用上の死角\n"
+                    "技術用語: Opus codec で圧縮する"
                 ),
             },
         )
@@ -816,7 +1030,7 @@ class MagiTests(unittest.TestCase):
         self.assertIn("変更されています", bad_mat.stderr)
         (complete_plan / "materials/problem.md").write_text(orig_mat_prob, encoding="utf-8")
 
-        # 3. 正常 --from-run 引き継ぎと匿名化・マージ・prepare --force 検証
+        # 3. 正常 --from-run 引き継ぎ（standard 継承）と匿名化・マージ・prepare --force 検証
         debate_dir = Path(
             self._run_magi(
                 "new-run",
@@ -831,11 +1045,14 @@ class MagiTests(unittest.TestCase):
             ).stdout.strip()
         )
         expected_order = sorted(
-            ("astra", "carbon", "fable"),
+            ("astra", "neon", "opus"),
             key=lambda u: hashlib.sha256(f"{prev_ctx}:{u}".encode("utf-8")).hexdigest(),
         )
         expected_map = dict(zip(("A", "B", "C"), expected_order))
         debate_info = json.loads((debate_dir / "run.json").read_text(encoding="utf-8"))
+        self.assertEqual(debate_info["profile"], "standard")
+        self.assertEqual(debate_info["from_profile"], "standard")
+        self.assertEqual(debate_info["units"], ["astra", "neon", "opus"])
         self.assertEqual(debate_info["candidate_map"], expected_map)
         self.assertEqual(debate_info["inherited_reference_paths"], ["docs/spec.md"])
         self.assertEqual(debate_info["reference_paths"], ["docs/spec.md"])
@@ -874,15 +1091,15 @@ class MagiTests(unittest.TestCase):
         self.assertFalse((debate_dir / "materials/reference/docs/extra.md").exists())
         self._run_magi("prepare", debate_dir, "--reference", "docs/extra.md", "--effort", "high", "--force")
 
-        # candidates.md・materials/・prompt-*.md のいずれにも元の自己名乗り/モデル名/レンズ文言が漏れず、技術用語 Carbon::now() 等は保持される
+        # candidates.md・materials/・prompt-*.md のいずれにも元の自己名乗り/モデル名/レンズ文言が漏れず、技術用語は保持される
         _, magi_mod = self._load_modules()
         leak_re = re.compile(
             r"(?<![A-Za-z0-9_-])(?:"
             r"MELCHIOR-1|BALTHASAR-2|CASPER-3|"
             r"メルキオール-1|バルタザール-2|カスパー-3|"
-            r"astra-reviewer|fable-planner|carbon-reviewer|"
-            r"GPT-6\.3 Astra|Gemini 4 Carbon|Claude Fable 5\.2|"
-            r"gpt-6\.3-astra|gemini-4-carbon(?:-[a-z]+)?|claude-fable-5-2"
+            r"astra-reviewer|neon-reviewer|opus-reviewer|fable-planner|carbon-reviewer|"
+            r"GPT-6\.3 Astra|Gemini 4 Neon|Gemini 4 Carbon|Claude Opus 5\.5|Claude Fable 5\.2|"
+            r"gpt-6\.3-astra|gemini-4-(?:neon|carbon)(?:-[a-z]+)?|claude-(?:opus-5-5|fable-5-2)"
             r")(?![A-Za-z0-9_-])",
             re.IGNORECASE,
         )
@@ -894,10 +1111,12 @@ class MagiTests(unittest.TestCase):
                 self.assertNotIn(lens["focus"], content)
             self.assertIn("Carbon::now()", content)
             self.assertIn("Carbon Design System", content)
+            self.assertIn("Neon Postgres", content)
+            self.assertIn("Opus codec", content)
             self.assertNotIn("candidate_map", content)
 
         # prompt-<unit>.md は冒頭の自分自身ヘッダを除いた共通本文に一切のリークがない
-        for unit in ("astra", "carbon", "fable"):
+        for unit in ("astra", "neon", "opus"):
             prompt_text = (debate_dir / f"prompt-{unit}.md").read_text(encoding="utf-8")
             self.assertNotIn("candidate_map", prompt_text)
             common_part = prompt_text.split("# MAGI 相互批評・多数決（Debate）", 1)[1]
@@ -907,12 +1126,90 @@ class MagiTests(unittest.TestCase):
                 self.assertNotIn(lens["focus"], common_part)
             self.assertIn("Carbon::now()", common_part)
             self.assertIn("Carbon Design System", common_part)
+            self.assertIn("Neon Postgres", common_part)
+            self.assertIn("Opus codec", common_part)
 
         self._run_magi("run", debate_dir)
         debate_status = json.loads((debate_dir / "status.json").read_text(encoding="utf-8"))
         self.assertEqual(debate_status["status"], "completed")
+        self.assertEqual(debate_status["profile"], "standard")
 
-        # 4. 単体 candidates.md での magi-debate 実行
+        # 3b. クロスプロファイル審判（standard planning -> --profile deep debate）
+        self._run_magi(
+            "exec",
+            "--product",
+            "antigravity",
+            "debate",
+            "cross-std-to-deep",
+            "--from-run",
+            complete_plan,
+            "--profile",
+            "deep",
+            "--effort",
+            "high",
+            "--root-model",
+            "gemini-4-neon-high",
+        )
+        cross_dirs = sorted((self.skills_root / "artifacts/magi-debate/antigravity").glob("*cross-std-to-deep*"))
+        self.assertEqual(len(cross_dirs), 1)
+        cross_info = json.loads((cross_dirs[0] / "run.json").read_text(encoding="utf-8"))
+        self.assertEqual(cross_info["profile"], "deep")
+        self.assertEqual(cross_info["from_profile"], "standard")
+        self.assertEqual(cross_info["units"], ["astra", "carbon", "fable"])
+        self.assertEqual(cross_info["candidate_map"], expected_map)
+        cross_status = json.loads((cross_dirs[0] / "status.json").read_text(encoding="utf-8"))
+        self.assertEqual(cross_status["status"], "completed")
+        self.assertEqual(cross_status["units"], ["astra", "carbon", "fable"])
+
+        # 3c. Claude Code で deep planning -> --profile 省略の exec debate --from-run で deep 継承＋ネイティブ案内が fable になる
+        cl_deep_plan = Path(
+            self._run_magi("new-run", "--product", "claude-code", "planning", "cl-deep-seed", "--profile", "deep").stdout.strip()
+        )
+        (cl_deep_plan / "problem.md").write_text("# 課題\ndeep 継承確認\n", encoding="utf-8")
+        self._run_magi("prepare", cl_deep_plan, "--cd", self.project, "--effort", "high")
+        self._run_magi("run", cl_deep_plan, "--effort", "high")
+        self._run_magi("record", cl_deep_plan, "fable", "--answer-file", "-", "--effort", "high", input_text="Fable 案\n")
+        cl_inherit = self._run_magi(
+            "exec",
+            "--product",
+            "claude-code",
+            "debate",
+            "cl-inherit-deep",
+            "--from-run",
+            cl_deep_plan,
+            "--effort",
+            "high",
+            "--prepare-only",
+        )
+        self.assertIn("プロファイル: deep (astra・carbon・fable)", cl_inherit.stdout)
+        self.assertIn("ネイティブ担当（fable）", cl_inherit.stdout)
+        self.assertIn("prompt-fable.md", cl_inherit.stdout)
+        cl_inherit_dir = sorted((self.skills_root / "artifacts/magi-debate/claude-code").glob("*cl-inherit-deep*"))[0]
+        cl_inherit_info = json.loads((cl_inherit_dir / "run.json").read_text(encoding="utf-8"))
+        self.assertEqual(cl_inherit_info["profile"], "deep")
+        self.assertEqual(cl_inherit_info["from_profile"], "deep")
+        self.assertEqual(cl_inherit_info["units"], ["astra", "carbon", "fable"])
+
+        # 3d. deep planning -> --profile standard でクロスプロファイル審判（Claude Code 案内は opus）
+        cl_cross = self._run_magi(
+            "exec",
+            "--product",
+            "claude-code",
+            "debate",
+            "cl-deep-to-std",
+            "--from-run",
+            cl_deep_plan,
+            "--profile",
+            "standard",
+            "--effort",
+            "high",
+            "--prepare-only",
+        )
+        self.assertIn("プロファイル: standard (astra・neon・opus)", cl_cross.stdout)
+        self.assertIn("ネイティブ担当（opus）", cl_cross.stdout)
+        self.assertIn("prompt-opus.md", cl_cross.stdout)
+
+        # 4. 単体 candidates.md での magi-debate 実行（既定 standard）
         standalone_prob = self.base / "standalone-problem.md"
         standalone_prob.write_text("設定保存形式の比較\n", encoding="utf-8")
         standalone_cand = self.base / "standalone-candidates.md"
@@ -937,9 +1234,162 @@ class MagiTests(unittest.TestCase):
         standalone_dirs = sorted((self.skills_root / "artifacts/magi-debate/antigravity").glob("*standalone-debate*"))
         self.assertEqual(len(standalone_dirs), 1)
         standalone_info = json.loads((standalone_dirs[0] / "run.json").read_text(encoding="utf-8"))
+        self.assertEqual(standalone_info["profile"], "standard")
         self.assertNotIn("candidate_map", standalone_info)
         standalone_status = json.loads((standalone_dirs[0] / "status.json").read_text(encoding="utf-8"))
         self.assertEqual(standalone_status["status"], "completed")
+        self.assertEqual(standalone_status["profile"], "standard")
+
+    def test_legacy_run_compat_and_profile_tamper_guard(self) -> None:
+        # 1. 旧版（profile 未記録・deep 編成）の途中 run を新版で再開し、完了済み担当を再実行せずに完了・引き継ぎできる
+        legacy_dir = Path(
+            self._run_magi(
+                "new-run",
+                "--product",
+                "antigravity",
+                "planning",
+                "legacy-deep",
+                "--profile",
+                "deep",
+                "--root-model",
+                "gemini-4-neon-high",
+            ).stdout.strip()
+        )
+        (legacy_dir / "problem.md").write_text("# 課題\n旧版互換確認\n", encoding="utf-8")
+        self._run_magi("prepare", legacy_dir, "--cd", self.project, "--effort", "high")
+        counts = {u: self.base / f"legacy-count-{u}.txt" for u in ("astra", "carbon", "fable")}
+        self._run_magi(
+            "run",
+            legacy_dir,
+            env_extra={
+                "FAKE_CODEX_COUNT_FILE": str(counts["astra"]),
+                "FAKE_AGY_COUNT_FILE": str(counts["carbon"]),
+                "FAKE_CLAUDE_COUNT_FILE": str(counts["fable"]),
+                "FAKE_FAIL_CLAUDE": "1",
+            },
+            check=False,
+        )
+        # run.json / status.json から profile キーを削除して旧版形式を模擬
+        legacy_info = json.loads((legacy_dir / "run.json").read_text(encoding="utf-8"))
+        legacy_info.pop("profile")
+        (legacy_dir / "run.json").write_text(json.dumps(legacy_info, ensure_ascii=False, indent=2), encoding="utf-8")
+        legacy_status = json.loads((legacy_dir / "status.json").read_text(encoding="utf-8"))
+        legacy_status.pop("profile")
+        (legacy_dir / "status.json").write_text(json.dumps(legacy_status, ensure_ascii=False, indent=2), encoding="utf-8")
+
+        resumed = self._run_magi(
+            "run",
+            legacy_dir,
+            env_extra={
+                "FAKE_CODEX_COUNT_FILE": str(counts["astra"]),
+                "FAKE_AGY_COUNT_FILE": str(counts["carbon"]),
+                "FAKE_CLAUDE_COUNT_FILE": str(counts["fable"]),
+            },
+        )
+        self.assertEqual(resumed.returncode, 0)
+        self.assertEqual(counts["astra"].read_text(), "1")
+        self.assertEqual(counts["carbon"].read_text(), "1")
+        self.assertEqual(counts["fable"].read_text(), "2")
+        resumed_status = json.loads((legacy_dir / "status.json").read_text(encoding="utf-8"))
+        self.assertEqual(resumed_status["status"], "completed")
+        self.assertEqual(resumed_status["profile"], "deep")
+
+        # 旧版 run からの --from-run（--profile 省略）は deep を継承する
+        from_legacy = Path(
+            self._run_magi(
+                "new-run",
+                "--product",
+                "antigravity",
+                "debate",
+                "from-legacy",
+                "--from-run",
+                legacy_dir,
+                "--root-model",
+                "gemini-4-neon-high",
+            ).stdout.strip()
+        )
+        from_legacy_info = json.loads((from_legacy / "run.json").read_text(encoding="utf-8"))
+        self.assertEqual(from_legacy_info["profile"], "deep")
+        self.assertEqual(from_legacy_info["from_profile"], "deep")
+
+        # 2. 新版の standard run から profile キーを削除、あるいは null / 不正値 / units 不整合へ改ざんした場合は拒否
+        std_dir = Path(
+            self._run_magi(
+                "new-run", "--product", "antigravity", "planning", "tamper-std", "--root-model", "gemini-4-neon-high"
+            ).stdout.strip()
+        )
+        (std_dir / "problem.md").write_text("# 課題\n改ざん検知\n", encoding="utf-8")
+        self._run_magi("prepare", std_dir, "--cd", self.project, "--effort", "high")
+        orig_info_text = (std_dir / "run.json").read_text(encoding="utf-8")
+
+        for mutated in (
+            {k: v for k, v in json.loads(orig_info_text).items() if k != "profile"},
+            {**json.loads(orig_info_text), "profile": None},
+            {**json.loads(orig_info_text), "profile": ""},
+            {**json.loads(orig_info_text), "profile": "deep"},
+        ):
+            (std_dir / "run.json").write_text(json.dumps(mutated, ensure_ascii=False, indent=2), encoding="utf-8")
+            rejected = self._run_magi("run", std_dir, check=False)
+            self.assertEqual(rejected.returncode, 2)
+        (std_dir / "run.json").write_text(orig_info_text, encoding="utf-8")
+
+        # 3. status.json の改ざん（profile 削除・別値・null、units 削除・null）は run・--from-run 双方で拒否
+        self._run_magi("run", std_dir)
+        orig_status_text = (std_dir / "status.json").read_text(encoding="utf-8")
+        base_status = json.loads(orig_status_text)
+        for bad_st in (
+            {k: v for k, v in base_status.items() if k != "profile"},
+            {**base_status, "profile": "deep"},
+            {**base_status, "profile": None},
+            {k: v for k, v in base_status.items() if k != "units"},
+            {**base_status, "units": None},
+        ):
+            (std_dir / "status.json").write_text(json.dumps(bad_st, ensure_ascii=False, indent=2), encoding="utf-8")
+            self.assertEqual(self._run_magi("run", std_dir, check=False).returncode, 2)
+            self.assertEqual(
+                self._run_magi(
+                    "new-run",
+                    "--product",
+                    "antigravity",
+                    "debate",
+                    "bad-from-status",
+                    "--from-run",
+                    std_dir,
+                    "--root-model",
+                    "gemini-4-neon-high",
+                    check=False,
+                ).returncode,
+                2,
+            )
+        (std_dir / "status.json").write_text(orig_status_text, encoding="utf-8")
+
+        # 4. exec --timeout 0 --prepare-only も事前拒否し、実行フォルダを作成しない
+        plan_artifacts = self.skills_root / "artifacts/magi-planning/antigravity"
+        before_timeout = set(plan_artifacts.iterdir()) if plan_artifacts.is_dir() else set()
+        t_prob = self.base / "timeout-zero-prob.md"
+        t_prob.write_text("# 課題\nタイムアウト境界確認\n", encoding="utf-8")
+        bad_timeout = self._run_magi(
+            "exec",
+            "--product",
+            "antigravity",
+            "planning",
+            "bad-timeout",
+            "--problem-file",
+            str(t_prob),
+            "--cd",
+            self.project,
+            "--effort",
+            "high",
+            "--root-model",
+            "gemini-4-neon-high",
+            "--timeout",
+            "0",
+            "--prepare-only",
+            check=False,
+        )
+        self.assertEqual(bad_timeout.returncode, 2)
+        self.assertIn("--timeout", bad_timeout.stderr)
+        self.assertEqual(set(plan_artifacts.iterdir()) if plan_artifacts.is_dir() else set(), before_timeout)
 
     def test_parallel_worker_exception_isolation(self) -> None:
         import argparse
@@ -958,7 +1408,7 @@ class MagiTests(unittest.TestCase):
         orig_invoke = magi.invoke
 
         def faulty_invoke(name, *args, **kwargs):
-            if name == "carbon":
+            if name == "neon":
                 raise RuntimeError("boom in worker")
             return orig_invoke(name, *args, **kwargs)
 
@@ -975,9 +1425,9 @@ class MagiTests(unittest.TestCase):
         self.assertEqual(status["status"], "incomplete")
         by_unit = {row["unit"]: row for row in status["results"]}
         self.assertEqual(by_unit["astra"]["status"], "completed")
-        self.assertEqual(by_unit["fable"]["status"], "completed")
-        self.assertEqual(by_unit["carbon"]["status"], "failed")
-        self.assertIn("boom in worker", by_unit["carbon"]["reason"])
+        self.assertEqual(by_unit["opus"]["status"], "completed")
+        self.assertEqual(by_unit["neon"]["status"], "failed")
+        self.assertIn("boom in worker", by_unit["neon"]["reason"])
 
     def test_exec_rejects_deprecated_inline_and_abbreviated_options(self) -> None:
         valid_prob = self.base / "valid-prob.md"
@@ -1100,8 +1550,8 @@ class MagiTests(unittest.TestCase):
         long_prob = self.base / "long-problem.md"
         long_prob.write_text("# 課題\n" + "".join(f"制約 {i}: 確認項目\n" for i in range(800)), encoding="utf-8")
 
-        # 1. claude-code (native=fable, external=astra,carbon) で 760 行超時:
-        #    メイン prompt-*.md は非インライン、外部 CLI 分のみ prompt-inline-{astra,carbon}.md が固定されて昇格実行される
+        # 1. claude-code standard (native=opus, external=astra,neon) で 760 行超時:
+        #    メイン prompt-*.md は非インライン、外部 CLI 分のみ prompt-inline-{astra,neon}.md が固定されて昇格実行される
         prep_cl = self._run_magi(
             "exec",
             "--product",
@@ -1121,22 +1571,22 @@ class MagiTests(unittest.TestCase):
         cl_info = json.loads((cl_dir / "run.json").read_text(encoding="utf-8"))
         self.assertFalse(cl_info["inline_mode"])
         self.assertFalse(cl_info["all_inlined"])
-        self.assertEqual(set(cl_info["inline_prompt_sha256_by_unit"]), {"astra", "carbon"})
+        self.assertEqual(set(cl_info["inline_prompt_sha256_by_unit"]), {"astra", "neon"})
         self.assertTrue((cl_dir / "prompt-inline-astra.md").is_file())
-        self.assertTrue((cl_dir / "prompt-inline-carbon.md").is_file())
-        self.assertFalse((cl_dir / "prompt-inline-fable.md").exists())
-        fable_main = (cl_dir / "prompt-fable.md").read_text(encoding="utf-8")
-        self.assertNotIn("<inlined-materials-", fable_main)
-        self.assertIn("細切れの行範囲分割ではなく", fable_main)
+        self.assertTrue((cl_dir / "prompt-inline-neon.md").is_file())
+        self.assertFalse((cl_dir / "prompt-inline-opus.md").exists())
+        opus_main = (cl_dir / "prompt-opus.md").read_text(encoding="utf-8")
+        self.assertNotIn("<inlined-materials-", opus_main)
+        self.assertIn("細切れの行範囲分割ではなく", opus_main)
 
         # prompt-inline-<unit>.md の改ざん・欠損は run 開始前に拒否される
-        inline_carbon_path = cl_dir / "prompt-inline-carbon.md"
-        orig_inline_carbon = inline_carbon_path.read_text(encoding="utf-8")
-        inline_carbon_path.write_text(orig_inline_carbon + "\ntampered\n", encoding="utf-8")
+        inline_neon_path = cl_dir / "prompt-inline-neon.md"
+        orig_inline_neon = inline_neon_path.read_text(encoding="utf-8")
+        inline_neon_path.write_text(orig_inline_neon + "\ntampered\n", encoding="utf-8")
         tampered = self._run_magi("run", cl_dir, check=False)
         self.assertEqual(tampered.returncode, 2)
         self.assertIn("準備済みの入力が変更されています", tampered.stderr)
-        inline_carbon_path.write_text(orig_inline_carbon, encoding="utf-8")
+        inline_neon_path.write_text(orig_inline_neon, encoding="utf-8")
 
         inline_astra_path = cl_dir / "prompt-inline-astra.md"
         orig_inline_astra = inline_astra_path.read_text(encoding="utf-8")
@@ -1147,34 +1597,34 @@ class MagiTests(unittest.TestCase):
         inline_astra_path.write_text(orig_inline_astra, encoding="utf-8")
 
         cap_astra = self.base / "magi-ext-astra.json"
-        cap_carbon = self.base / "magi-ext-carbon.json"
+        cap_neon = self.base / "magi-ext-neon.json"
         self._run_magi(
             "run",
             cl_dir,
             env_extra={
                 "FAKE_CODEX_CAPTURE_FILE": str(cap_astra),
-                "FAKE_AGY_CAPTURE_FILE": str(cap_carbon),
+                "FAKE_AGY_CAPTURE_FILE": str(cap_neon),
             },
         )
         self.assertEqual(json.loads(cap_astra.read_text(encoding="utf-8"))["prompt"], orig_inline_astra)
-        carbon_payload_raw = json.loads(cap_carbon.read_text(encoding="utf-8"))["payload"]
-        carbon_content = json.loads(carbon_payload_raw)["message"]["content"]
-        self.assertIn("一切のツール呼び出し", carbon_content)
-        self.assertTrue(carbon_content.endswith(orig_inline_carbon))
+        neon_payload_raw = json.loads(cap_neon.read_text(encoding="utf-8"))["payload"]
+        neon_content = json.loads(neon_payload_raw)["message"]["content"]
+        self.assertIn("一切のツール呼び出し", neon_content)
+        self.assertTrue(neon_content.endswith(orig_inline_neon))
 
         cl_status = json.loads((cl_dir / "status.json").read_text(encoding="utf-8"))
         self.assertEqual(cl_status["prompt_sha256_by_unit"], cl_info["prompt_sha256_by_unit"])
         by_cl = {row["unit"]: row for row in cl_status["results"]}
-        for unit in ("astra", "carbon"):
+        for unit in ("astra", "neon"):
             self.assertTrue(by_cl[unit]["inline_promoted"])
             self.assertEqual(by_cl[unit]["inline_prompt_sha256"], cl_info["inline_prompt_sha256_by_unit"][unit])
             self.assertEqual(by_cl[unit]["prompt_sha256"], cl_info["prompt_sha256_by_unit"][unit])
-        self.assertNotIn("inline_promoted", by_cl["fable"])
+        self.assertNotIn("inline_promoted", by_cl["opus"])
 
-        # 2. codex (native=astra, external=carbon,fable) で 760 行超時:
-        #    prompt-inline-{carbon,fable}.md のみ固定され、fable には --tools "" と全量インラインが渡る
-        cap_fable = self.base / "magi-ext-fable.json"
-        cap_carbon_cx = self.base / "magi-ext-carbon-cx.json"
+        # 2. codex standard (native=astra, external=neon,opus) で 760 行超時:
+        #    prompt-inline-{neon,opus}.md のみ固定され、opus には --tools "" と全量インラインが渡る
+        cap_opus = self.base / "magi-ext-opus.json"
+        cap_neon_cx = self.base / "magi-ext-neon-cx.json"
         self._run_magi(
             "exec",
             "--product",
@@ -1188,24 +1638,24 @@ class MagiTests(unittest.TestCase):
             "--effort",
             "high",
             env_extra={
-                "FAKE_CLAUDE_CAPTURE_FILE": str(cap_fable),
-                "FAKE_AGY_CAPTURE_FILE": str(cap_carbon_cx),
+                "FAKE_CLAUDE_CAPTURE_FILE": str(cap_opus),
+                "FAKE_AGY_CAPTURE_FILE": str(cap_neon_cx),
             },
         )
         cx_dir = sorted((self.skills_root / "artifacts/magi-planning/codex").glob("*magi-ext-inline-cx*"))[0]
         cx_info = json.loads((cx_dir / "run.json").read_text(encoding="utf-8"))
-        self.assertEqual(set(cx_info["inline_prompt_sha256_by_unit"]), {"carbon", "fable"})
+        self.assertEqual(set(cx_info["inline_prompt_sha256_by_unit"]), {"neon", "opus"})
         self.assertFalse((cx_dir / "prompt-inline-astra.md").exists())
-        fable_cap = json.loads(cap_fable.read_text(encoding="utf-8"))
-        self.assertEqual(fable_cap["argv"][fable_cap["argv"].index("--tools") + 1], "")
-        self.assertEqual(fable_cap["prompt"], (cx_dir / "prompt-inline-fable.md").read_text(encoding="utf-8"))
+        opus_cap = json.loads(cap_opus.read_text(encoding="utf-8"))
+        self.assertEqual(opus_cap["argv"][opus_cap["argv"].index("--tools") + 1], "")
+        self.assertEqual(opus_cap["prompt"], (cx_dir / "prompt-inline-opus.md").read_text(encoding="utf-8"))
         cx_status = json.loads((cx_dir / "status.json").read_text(encoding="utf-8"))
         by_cx = {row["unit"]: row for row in cx_status["results"]}
-        self.assertTrue(by_cx["carbon"]["inline_promoted"])
-        self.assertTrue(by_cx["fable"]["inline_promoted"])
+        self.assertTrue(by_cx["neon"]["inline_promoted"])
+        self.assertTrue(by_cx["opus"]["inline_promoted"])
         self.assertNotIn("inline_promoted", by_cx["astra"])
 
-        # 3. 165KB 資料（agy 160KB 上限超過・200KB 以下）では astra のみ prompt-inline-astra.md に昇格し carbon は通常参照で走る
+        # 3. 165KB 資料（agy 160KB 上限超過・200KB 以下）では deep でも astra のみ prompt-inline-astra.md に昇格し carbon は通常参照で走る
         med_ref = self.project / "docs/med-ref.md"
         med_ref.write_text("M" * 165_000 + "\n", encoding="utf-8")
         run_cmd("git", "add", "docs/med-ref.md", cwd=self.project, check=True)
@@ -1220,6 +1670,8 @@ class MagiTests(unittest.TestCase):
             "claude-code",
             "planning",
             "magi-165kb",
+            "--profile",
+            "deep",
             "--problem-file",
             str(small_prob),
             "--reference",
@@ -1251,11 +1703,12 @@ class MagiTests(unittest.TestCase):
         (noinline_run / "problem.md").write_text(long_prob.read_text(encoding="utf-8"), encoding="utf-8")
         self._run_magi("prepare", noinline_run, "--cd", self.project, "--effort", "high")
         self.assertTrue((noinline_run / "prompt-inline-astra.md").is_file())
+        self.assertTrue((noinline_run / "prompt-inline-neon.md").is_file())
         self._run_magi("prepare", noinline_run, "--cd", self.project, "--effort", "high", "--no-inline", "--force")
         cleaned_info = json.loads((noinline_run / "run.json").read_text(encoding="utf-8"))
         self.assertNotIn("inline_prompt_sha256_by_unit", cleaned_info)
         self.assertFalse((noinline_run / "prompt-inline-astra.md").exists())
-        self.assertFalse((noinline_run / "prompt-inline-carbon.md").exists())
+        self.assertFalse((noinline_run / "prompt-inline-neon.md").exists())
 
     def test_verify_magi_quorum_preflight_uses_agy_cache_and_refreshes_once_on_missing(self) -> None:
         agy_client = load_script_module("agy_client_magi_test", self.scripts_dir / "agy_client.py")
@@ -1264,13 +1717,14 @@ class MagiTests(unittest.TestCase):
         count_file = self.base / "agy-models-count.txt"
         base_env = {**self.env, "FAKE_AGY_MODELS_COUNT_FILE": str(count_file)}
 
-        # 1. キャッシュに carbon がある場合は _verify_magi_quorum_preflight で agy models をライブ起動しない
+        # 1. キャッシュに neon・carbon がある場合は両プロファイルとも _verify_magi_quorum_preflight で agy models をライブ起動しない
         with mock.patch.dict(os.environ, base_env, clear=False):
             st, _, _, _, from_cache = agy_client.query_agy_models_with_meta(agy_bin, cwd=self.base)
             self.assertEqual(st, "ok")
             self.assertFalse(from_cache)
             self.assertEqual(int(count_file.read_text(encoding="utf-8")), 1)
-            magi._verify_magi_quorum_preflight("antigravity")
+            magi._verify_magi_quorum_preflight("antigravity", "standard", magi.MAGI_PROFILES["standard"])
+            magi._verify_magi_quorum_preflight("antigravity", "deep", magi.MAGI_PROFILES["deep"])
             self.assertEqual(int(count_file.read_text(encoding="utf-8")), 1)
             # 既定の probe_login_states(force_refresh=True) はライブ照会を維持する
             providers.probe_login_states(
@@ -1281,22 +1735,29 @@ class MagiTests(unittest.TestCase):
             )
             self.assertEqual(int(count_file.read_text(encoding="utf-8")), 2)
 
-        # 2. キャッシュに carbon が欠落している場合は 1 回だけライブ再照会して成功し、キャッシュも更新される
+        # 2. neon のみ存在する環境で standard を通過した直後に deep を呼んでも、キャッシュを誤用せず carbon 不在で停止する
         count_file.unlink()
-        stale_env = {
+        neon_only_env = {
             **base_env,
             "FAKE_AGY_MODELS_OUT": "gemini-4-neon-low\ngemini-4-neon-high",
         }
-        with mock.patch.dict(os.environ, stale_env, clear=False):
+        with mock.patch.dict(os.environ, neon_only_env, clear=False):
             st_stale, _, _, _, _ = agy_client.query_agy_models_with_meta(agy_bin, cwd=self.base, force_refresh=True)
             self.assertEqual(st_stale, "ok")
-        self.assertEqual(int(count_file.read_text(encoding="utf-8")), 1)
+            self.assertEqual(int(count_file.read_text(encoding="utf-8")), 1)
+            magi._verify_magi_quorum_preflight("antigravity", "standard", magi.MAGI_PROFILES["standard"])
+            self.assertEqual(int(count_file.read_text(encoding="utf-8")), 1)
+            with self.assertRaises(ValueError) as deep_err:
+                magi._verify_magi_quorum_preflight("antigravity", "deep", magi.MAGI_PROFILES["deep"])
+            self.assertIn("carbon", str(deep_err.exception))
+            self.assertEqual(int(count_file.read_text(encoding="utf-8")), 2)
 
+        # 3. キャッシュに carbon が欠落している状態から carbon 利用可能になった場合は 1 回だけライブ再照会して成功し、キャッシュも更新される
         count_file.unlink()
         with mock.patch.dict(os.environ, base_env, clear=False):
-            magi._verify_magi_quorum_preflight("antigravity")
+            magi._verify_magi_quorum_preflight("antigravity", "deep", magi.MAGI_PROFILES["deep"])
             self.assertEqual(int(count_file.read_text(encoding="utf-8")), 1)
-            magi._verify_magi_quorum_preflight("antigravity")
+            magi._verify_magi_quorum_preflight("antigravity", "deep", magi.MAGI_PROFILES["deep"])
             self.assertEqual(int(count_file.read_text(encoding="utf-8")), 1)
 
 

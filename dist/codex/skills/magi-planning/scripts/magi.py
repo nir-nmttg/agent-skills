@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""全製品共通の MAGI（Fable・Carbon・Astra）計画立案・相互批評・多数決エンジン。"""
+"""全製品共通の MAGI（standard: Astra・Neon・Opus / deep: Astra・Carbon・Fable）計画立案・相互批評・多数決エンジン。"""
 from __future__ import annotations
 
 import argparse
@@ -49,12 +49,14 @@ from review_engine import (
     write_materials,
 )
 from review_providers import (
+    AGY_KNOWN_MODELS,
     AgyCatalog,
     EffortTarget,
     LOGIN_COMMANDS,
+    REVIEWER_EFFORT_TABLE,
+    REVIEWER_SPECS,
     ReviewerSpec,
     _claude_effort_targets,
-    _codex_effort_targets,
     check_prompt_limit,
     invoke,
     plan_reviewer_target,
@@ -76,20 +78,34 @@ KINDS = (PLANNING_KIND, DEBATE_KIND)
 KIND_ALIASES = {"planning": PLANNING_KIND, "debate": DEBATE_KIND}
 KIND_CHOICES = ("planning", "debate", PLANNING_KIND, DEBATE_KIND)
 
-MAGI_ROSTER = ("astra", "carbon", "fable")
+DEFAULT_PROFILE = "standard"
+MAGI_PROFILES: dict[str, tuple[str, ...]] = {
+    "standard": ("astra", "neon", "opus"),
+    "deep": ("astra", "carbon", "fable"),
+}
+PROFILES = tuple(MAGI_PROFILES)
+
 MAGI_SPECS: dict[str, ReviewerSpec] = {
-    "astra": ReviewerSpec(base_model="gpt-6.3-astra", external_provider="codex", native_product="codex"),
+    "astra": REVIEWER_SPECS["astra"],
+    "neon": REVIEWER_SPECS["neon"],
+    "opus": REVIEWER_SPECS["opus"],
     "carbon": ReviewerSpec(base_model="gemini-4-carbon", external_provider="agy"),
     "fable": ReviewerSpec(base_model="claude-fable-5-2", external_provider="claude", native_product="claude-code"),
 }
+_CARBON_KNOWN_MODELS: tuple[EffortTarget, ...] = tuple(
+    EffortTarget(f"gemini-4-carbon-{effort}", effort) for effort in ("low", "medium", "high")
+)
 MAGI_AGY_KNOWN_MODELS: dict[str, tuple[EffortTarget, ...]] = {
-    "carbon": tuple(EffortTarget(f"gemini-4-carbon-{effort}", effort) for effort in ("low", "medium", "high")),
+    "neon": AGY_KNOWN_MODELS["neon"],
+    "carbon": _CARBON_KNOWN_MODELS,
 }
 _CARBON_BY_EFFORT: dict[str, EffortTarget] = {
-    item.effort: item for item in MAGI_AGY_KNOWN_MODELS["carbon"]
+    item.effort: item for item in _CARBON_KNOWN_MODELS
 }
 MAGI_EFFORT_TABLE: dict[str, dict[str, EffortTarget]] = {
-    "astra": _codex_effort_targets("gpt-6.3-astra"),
+    "astra": REVIEWER_EFFORT_TABLE["astra"],
+    "neon": REVIEWER_EFFORT_TABLE["neon"],
+    "opus": REVIEWER_EFFORT_TABLE["opus"],
     "fable": _claude_effort_targets("claude-fable-5-2"),
     "carbon": {
         "T1": _CARBON_BY_EFFORT["low"],
@@ -101,37 +117,43 @@ MAGI_EFFORT_TABLE: dict[str, dict[str, EffortTarget]] = {
     },
 }
 
+_LENS_SCIENTIST: dict[str, str] = {
+    "persona": "MELCHIOR-1",
+    "aspect": "科学者",
+    "focus": "論理・仕様・データ構造・境界条件・段階的検証",
+    "header": (
+        "# あなたの役割: MELCHIOR-1（科学者）\n\n"
+        "重点レンズ: **論理・仕様・データ構造・境界条件・段階的検証**\n"
+        "仕様の曖昧さや暗黙の前提を言語化し、データ構造・状態遷移・境界条件・段階的な検証手順まで具体的に設計・検証してください。"
+    ),
+}
+_LENS_MOTHER: dict[str, str] = {
+    "persona": "BALTHASAR-2",
+    "aspect": "母",
+    "focus": "保護・既存設計との全体整合・権限/安全境界・障害復旧・長期保守性",
+    "header": (
+        "# あなたの役割: BALTHASAR-2（母）\n\n"
+        "重点レンズ: **保護・既存設計との全体整合・権限/安全境界・障害復旧・長期保守性**\n"
+        "既存設計・契約との整合、権限や安全境界、失敗時の復旧手順、将来の保守負債からシステムと利用者を保護する観点で深く検証してください。"
+    ),
+}
+_LENS_WOMAN: dict[str, str] = {
+    "persona": "CASPER-3",
+    "aspect": "女",
+    "focus": "本質・前提の問い直し・過剰設計を削る単純な別解・UX/運用上の死角",
+    "header": (
+        "# あなたの役割: CASPER-3（女）\n\n"
+        "重点レンズ: **本質・前提の問い直し・過剰設計を削る単純な別解・UX/運用上の死角**\n"
+        "依頼の本質と前提そのものを問い直し、過剰設計を削るより単純な別解や、実際の利用者・運用者が直面する死角を突き止めてください。"
+    ),
+}
+_CORE_LENSES: tuple[dict[str, str], ...] = (_LENS_SCIENTIST, _LENS_MOTHER, _LENS_WOMAN)
 MAGI_UNIT_LENSES: dict[str, dict[str, str]] = {
-    "astra": {
-        "persona": "MELCHIOR-1",
-        "aspect": "科学者",
-        "focus": "論理・仕様・データ構造・境界条件・段階的検証",
-        "header": (
-            "# あなたの役割: MELCHIOR-1（科学者）\n\n"
-            "重点レンズ: **論理・仕様・データ構造・境界条件・段階的検証**\n"
-            "仕様の曖昧さや暗黙の前提を言語化し、データ構造・状態遷移・境界条件・段階的な検証手順まで具体的に設計・検証してください。"
-        ),
-    },
-    "carbon": {
-        "persona": "BALTHASAR-2",
-        "aspect": "母",
-        "focus": "保護・既存設計との全体整合・権限/安全境界・障害復旧・長期保守性",
-        "header": (
-            "# あなたの役割: BALTHASAR-2（母）\n\n"
-            "重点レンズ: **保護・既存設計との全体整合・権限/安全境界・障害復旧・長期保守性**\n"
-            "既存設計・契約との整合、権限や安全境界、失敗時の復旧手順、将来の保守負債からシステムと利用者を保護する観点で深く検証してください。"
-        ),
-    },
-    "fable": {
-        "persona": "CASPER-3",
-        "aspect": "女",
-        "focus": "本質・前提の問い直し・過剰設計を削る単純な別解・UX/運用上の死角",
-        "header": (
-            "# あなたの役割: CASPER-3（女）\n\n"
-            "重点レンズ: **本質・前提の問い直し・過剰設計を削る単純な別解・UX/運用上の死角**\n"
-            "依頼の本質と前提そのものを問い直し、過剰設計を削るより単純な別解や、実際の利用者・運用者が直面する死角を突き止めてください。"
-        ),
-    },
+    "astra": _LENS_SCIENTIST,
+    "neon": _LENS_MOTHER,
+    "carbon": _LENS_MOTHER,
+    "opus": _LENS_WOMAN,
+    "fable": _LENS_WOMAN,
 }
 
 ARTIFACTS = skills_checkout() / "artifacts"
@@ -160,11 +182,11 @@ _EXEC_INPUT_FIELDS = (
 
 _ANONYMIZE_PATTERNS: tuple[re.Pattern[str], ...] = (
     re.compile(
-        r"(?<![A-Za-z0-9_-])(?:claude-fable-5-2|gemini-4-carbon(?:-(?:low|medium|high|xhigh|max|ultra))?|gpt-6\.3-astra)(?![A-Za-z0-9_-])",
+        r"(?<![A-Za-z0-9_-])(?:claude-(?:opus-5-5|fable-5-2)|gemini-4-(?:neon|carbon)(?:-(?:low|medium|high|xhigh|max|ultra))?|gpt-6\.3-astra)(?![A-Za-z0-9_-])",
         re.IGNORECASE,
     ),
     re.compile(
-        r"(?<![A-Za-z0-9_-])(?:(?:astra|carbon|fable)-(?:planner|reviewer)|Claude\s+Fable(?:\s+5(?:\.2)?)?|Gemini(?:\s+4)?\s+Carbon|GPT(?:-6(?:\.3)?)?\s+Astra)(?![A-Za-z0-9_-])",
+        r"(?<![A-Za-z0-9_-])(?:(?:astra|neon|opus|carbon|fable)-(?:planner|reviewer)|Claude\s+(?:Opus(?:\s+5(?:\.5)?)?|Fable(?:\s+5(?:\.2)?)?)|Gemini(?:\s+4)?\s+(?:Neon|Carbon)|GPT(?:-6(?:\.3)?)?\s+Astra)(?![A-Za-z0-9_-])",
         re.IGNORECASE,
     ),
     re.compile(
@@ -175,7 +197,7 @@ _ANONYMIZE_PATTERNS: tuple[re.Pattern[str], ...] = (
         r"(?:メルキオール(?:[・\- ]?1)?|バルタザール(?:[・\- ]?2)?|カスパー(?:[・\- ]?3)?)(?:\s*[（(][^（）()\n]{1,20}[）)])?"
     ),
     re.compile(r"重点レンズ\s*[:：][^\n]*"),
-    re.compile("|".join(re.escape(entry["focus"]) for entry in MAGI_UNIT_LENSES.values())),
+    re.compile("|".join(re.escape(entry["focus"]) for entry in _CORE_LENSES)),
 )
 
 
@@ -187,6 +209,18 @@ def valid_kind(kind: str) -> str:
 
 def resolve_kind(kind: str) -> str:
     return valid_kind(KIND_ALIASES.get(kind, kind))
+
+
+def valid_profile(profile: object) -> str:
+    if not isinstance(profile, str) or profile not in MAGI_PROFILES:
+        raise ValueError(f"対象外のプロファイルです: {profile}")
+    return profile
+
+
+def resolve_profile(profile: str | None, *, fallback: str = DEFAULT_PROFILE) -> str:
+    if profile is None:
+        return valid_profile(fallback)
+    return valid_profile(profile)
 
 
 def run_path(path: str | Path, product: str | None = None, kind: str | None = None) -> tuple[Path, dict]:
@@ -213,24 +247,52 @@ def _load_run_info(run: Path, product: str | None = None, kind: str | None = Non
     return info
 
 
-def frozen_roster(run: Path, info: dict) -> list[str]:
+def _validate_saved_status(
+    saved: dict,
+    profile: str,
+    roster: tuple[str, ...],
+    *,
+    label: str = "保存済み status.json",
+) -> None:
+    if saved.get("units") != list(roster):
+        raise ValueError(f"{label} のユニット一覧が run.json と一致しません")
+    if "profile" in saved:
+        if saved["profile"] != profile:
+            raise ValueError(f"{label} の profile が run.json と一致しません")
+    elif profile != "deep":
+        raise ValueError(f"{label} に profile がありません")
+
+
+def frozen_profile(run: Path, info: dict) -> tuple[str, tuple[str, ...]]:
     units = info.get("units")
-    if units != list(MAGI_ROSTER):
-        raise ValueError("run.json のユニット一覧が MAGI 固定 3 体と一致しません")
+    if "profile" in info:
+        profile = valid_profile(info["profile"])
+        expected_roster = MAGI_PROFILES[profile]
+        if units != list(expected_roster):
+            raise ValueError(f"run.json のユニット一覧が profile={profile} の構成と一致しません")
+    else:
+        # 旧版（profile 未記録）の run.json は deep 固定だったため deep のみ互換推定する
+        if units != list(MAGI_PROFILES["deep"]):
+            raise ValueError("run.json のユニット一覧が MAGI 固定 3 体と一致しません")
+        profile = "deep"
+        expected_roster = MAGI_PROFILES["deep"]
     status_path = run / "status.json"
     if status_path.is_file() and not status_path.is_symlink():
         saved = json.loads(status_path.read_text(encoding="utf-8"))
-        if isinstance(saved, dict) and saved.get("units") is not None and saved["units"] != list(MAGI_ROSTER):
-            raise ValueError("保存済み status.json のユニット一覧が run.json と一致しません")
-    return list(MAGI_ROSTER)
+        if not isinstance(saved, dict):
+            raise ValueError("保存済み status.json の形式が不正です")
+        _validate_saved_status(saved, profile, expected_roster)
+    return profile, expected_roster
 
 
-def load_frozen_inline_unit_prompts(run: Path, info: dict) -> tuple[dict[str, str], dict[str, str]]:
+def load_frozen_inline_unit_prompts(
+    run: Path, info: dict, roster: tuple[str, ...]
+) -> tuple[dict[str, str], dict[str, str]]:
     """run.json に inline_prompt_sha256_by_unit がある場合に既知ユニット分の prompt-inline-<unit>.md を照合して返す。"""
     if "inline_prompt_sha256_by_unit" not in info or info["inline_prompt_sha256_by_unit"] is None:
         return {}, {}
     raw_map = info["inline_prompt_sha256_by_unit"]
-    if not isinstance(raw_map, dict) or not raw_map or not set(raw_map) <= set(MAGI_ROSTER):
+    if not isinstance(raw_map, dict) or not raw_map or not set(raw_map) <= set(roster):
         raise ValueError("準備済みの入力が変更されています。new-run から作り直してください")
     prompts: dict[str, str] = {}
     hashes: dict[str, str] = {}
@@ -240,14 +302,16 @@ def load_frozen_inline_unit_prompts(run: Path, info: dict) -> tuple[dict[str, st
     return prompts, hashes
 
 
-def load_frozen_context(run: Path, info: dict) -> tuple[dict[str, str], str, dict[str, str], Path | None]:
+def load_frozen_context(
+    run: Path, info: dict, roster: tuple[str, ...]
+) -> tuple[dict[str, str], str, dict[str, str], Path | None]:
     """固定済みの prompt-<unit>.md 3 件と materials/（存在時は prompt-inline-<unit>.md も）を読み込み SHA-256 を検証する。"""
     context_sha256 = info.get("context_sha256")
     prompt_hashes = info.get("prompt_sha256_by_unit")
     if not isinstance(context_sha256, str) or not context_sha256 or not isinstance(prompt_hashes, dict):
         raise ValueError("入力が prepare されていません。先に prepare を実行してください")
     unit_prompts: dict[str, str] = {}
-    for unit in MAGI_ROSTER:
+    for unit in roster:
         expected_digest = prompt_hashes.get(unit)
         if not isinstance(expected_digest, str) or not expected_digest:
             raise ValueError(f"run.json の prompt_sha256_by_unit[{unit}] が不正です")
@@ -257,7 +321,7 @@ def load_frozen_context(run: Path, info: dict) -> tuple[dict[str, str], str, dic
             raise ValueError(f"準備済みの入力（prompt-{unit}.md）が変更されています。new-run から作り直してください")
         unit_prompts[unit] = prompt_text
 
-    load_frozen_inline_unit_prompts(run, info)
+    load_frozen_inline_unit_prompts(run, info, roster)
 
     expected_materials = info.get("materials")
     if expected_materials is None:
@@ -282,8 +346,10 @@ def lock_file(path: Path, *, blocking: bool) -> object:
     )
 
 
-def load_status_results(run: Path, context_sha256: str) -> dict[str, dict]:
-    results = {unit: {"unit": unit, "reviewer": unit, "status": "pending"} for unit in MAGI_ROSTER}
+def load_status_results(
+    run: Path, context_sha256: str, profile: str, roster: tuple[str, ...]
+) -> dict[str, dict]:
+    results = {unit: {"unit": unit, "reviewer": unit, "status": "pending"} for unit in roster}
     status_path = run / "status.json"
     if status_path.is_file():
         if status_path.is_symlink():
@@ -291,8 +357,7 @@ def load_status_results(run: Path, context_sha256: str) -> dict[str, dict]:
         saved = json.loads(status_path.read_text(encoding="utf-8"))
         if not isinstance(saved, dict) or saved.get("context_sha256") != context_sha256:
             raise ValueError("保存済みの結果と入力（context_sha256）が一致しません")
-        if saved.get("units") != list(MAGI_ROSTER):
-            raise ValueError("保存済みのユニット一覧が run.json と一致しません")
+        _validate_saved_status(saved, profile, roster, label="保存済みの結果")
         for row in saved.get("results", []):
             if not isinstance(row, dict):
                 continue
@@ -302,14 +367,17 @@ def load_status_results(run: Path, context_sha256: str) -> dict[str, dict]:
     return results
 
 
-def build_report(info: dict, context_sha256: str, results: dict[str, dict]) -> dict:
-    ordered = [results[unit] for unit in MAGI_ROSTER]
+def build_report(
+    info: dict, context_sha256: str, results: dict[str, dict], profile: str, roster: tuple[str, ...]
+) -> dict:
+    ordered = [results[unit] for unit in roster]
     overall = "completed" if all(row.get("status") == "completed" for row in ordered) else "incomplete"
     report = {
         "product": info.get("product"),
         "kind": info.get("kind"),
+        "profile": profile,
         "scope": info.get("scope"),
-        "units": list(MAGI_ROSTER),
+        "units": list(roster),
         "context_sha256": context_sha256,
         "prompt_sha256_by_unit": info.get("prompt_sha256_by_unit", {}),
         "results": ordered,
@@ -322,12 +390,17 @@ def build_report(info: dict, context_sha256: str, results: dict[str, dict]) -> d
 
 
 def update_status(
-    run: Path, info: dict, context_sha256: str, updates: dict[str, dict]
+    run: Path,
+    info: dict,
+    context_sha256: str,
+    updates: dict[str, dict],
+    profile: str,
+    roster: tuple[str, ...],
 ) -> tuple[dict[str, dict], dict]:
     with lock_file(run / "status.lock", blocking=True):
-        results = load_status_results(run, context_sha256)
+        results = load_status_results(run, context_sha256, profile, roster)
         results.update(updates)
-        report = build_report(info, context_sha256, results)
+        report = build_report(info, context_sha256, results, profile, roster)
         write_json_atomic(run / "status.json", report)
         return results, report
 
@@ -343,10 +416,11 @@ def _anonymize_candidate_text(text: str) -> str:
     return result
 
 
-def _validate_and_load_from_run(from_run: str | Path, product: str) -> tuple[Path, dict, str, dict[str, str], str]:
+def _validate_and_load_from_run(
+    from_run: str | Path, product: str
+) -> tuple[Path, dict, str, str, dict[str, str], str]:
     prev_run, prev_info = run_path(from_run, product=product, kind=PLANNING_KIND)
-    if prev_info.get("units") != list(MAGI_ROSTER):
-        raise ValueError("引き継ぎ元の units が MAGI 3 体と一致しません")
+    prev_profile, prev_roster = frozen_profile(prev_run, prev_info)
     prev_context_sha256 = prev_info.get("context_sha256")
     if not isinstance(prev_context_sha256, str) or not prev_context_sha256:
         raise ValueError("引き継ぎ元の magi-planning が prepare されていません")
@@ -356,6 +430,7 @@ def _validate_and_load_from_run(from_run: str | Path, product: str) -> tuple[Pat
     saved = json.loads(status_path.read_text(encoding="utf-8"))
     if not isinstance(saved, dict):
         raise ValueError("引き継ぎ元の status.json が不正です")
+    _validate_saved_status(saved, prev_profile, prev_roster, label="引き継ぎ元の status.json")
     if saved.get("context_sha256") != prev_context_sha256:
         raise ValueError("引き継ぎ元の status.json の context_sha256 が run.json と一致しません")
     if saved.get("status") != "completed":
@@ -364,9 +439,9 @@ def _validate_and_load_from_run(from_run: str | Path, product: str) -> tuple[Pat
     for row in saved.get("results", []):
         if isinstance(row, dict):
             unit = row.get("unit") or row.get("reviewer")
-            if unit in MAGI_ROSTER:
+            if unit in prev_roster:
                 by_unit[unit] = row
-    if set(by_unit) != set(MAGI_ROSTER) or any(by_unit[u].get("status") != "completed" for u in MAGI_ROSTER):
+    if set(by_unit) != set(prev_roster) or any(by_unit[u].get("status") != "completed" for u in prev_roster):
         raise ValueError("引き継ぎ元の magi-planning は 3 ユニットすべての完了が必要です")
 
     prev_materials = prev_info.get("materials")
@@ -377,7 +452,7 @@ def _validate_and_load_from_run(from_run: str | Path, product: str) -> tuple[Pat
     prev_materials_dir = verify_materials(prev_run, prev_materials)
 
     answers: dict[str, str] = {}
-    for unit in MAGI_ROSTER:
+    for unit in prev_roster:
         ans = read_text_file(prev_run / unit / "answer.md", f"{prev_run}/{unit}/answer.md")
         if not ans.strip():
             raise ValueError(f"引き継ぎ元の回答が空です: {unit}/answer.md")
@@ -387,7 +462,7 @@ def _validate_and_load_from_run(from_run: str | Path, product: str) -> tuple[Pat
         raise ValueError("引き継ぎ元の materials/problem.md が空です")
 
     ordered_units = sorted(
-        MAGI_ROSTER,
+        prev_roster,
         key=lambda u: hashlib.sha256(f"{prev_context_sha256}:{u}".encode("utf-8")).hexdigest(),
     )
     labels = ("A", "B", "C")
@@ -397,7 +472,7 @@ def _validate_and_load_from_run(from_run: str | Path, product: str) -> tuple[Pat
         anonymized = _anonymize_candidate_text(answers[unit]).strip()
         sections.append(f"## 候補案 {label}\n\n{anonymized}")
     candidates_md = "\n\n".join(sections) + "\n"
-    return prev_run, prev_info, prev_problem, candidate_map, candidates_md
+    return prev_run, prev_info, prev_profile, prev_problem, candidate_map, candidates_md
 
 
 def _create_run_dir(
@@ -405,6 +480,7 @@ def _create_run_dir(
     kind: str,
     slug: str,
     *,
+    profile: str | None = None,
     from_run: str | None = None,
     root_model: str | None = None,
     loaded_inputs: dict[str, str] | None = None,
@@ -413,16 +489,22 @@ def _create_run_dir(
         raise ValueError("slug は英数字で始まる 60 文字以内の英数字・ハイフン・アンダースコアにしてください")
     if from_run is not None and kind != DEBATE_KIND:
         raise ValueError("--from-run は magi-debate でのみ指定できます")
+    if profile is not None:
+        valid_profile(profile)
 
     prev_run: Path | None = None
     prev_info: dict | None = None
+    prev_profile: str | None = None
     prev_problem: str | None = None
     candidate_map: dict[str, str] | None = None
     generated_candidates: str | None = None
     if from_run is not None:
-        prev_run, prev_info, prev_problem, candidate_map, generated_candidates = _validate_and_load_from_run(
-            from_run, product
+        prev_run, prev_info, prev_profile, prev_problem, candidate_map, generated_candidates = (
+            _validate_and_load_from_run(from_run, product)
         )
+
+    resolved_profile = resolve_profile(profile, fallback=prev_profile or DEFAULT_PROFILE)
+    roster = MAGI_PROFILES[resolved_profile]
 
     parent = ARTIFACTS / kind / product
     parent.mkdir(parents=True, exist_ok=True)
@@ -433,9 +515,10 @@ def _create_run_dir(
         info: dict = {
             "product": product,
             "kind": kind,
+            "profile": resolved_profile,
             "created_at": datetime.now(timezone.utc).isoformat(),
             "source": prev_info.get("source") if prev_info else None,
-            "units": list(MAGI_ROSTER),
+            "units": list(roster),
         }
         cleaned_root_model = root_model.strip() if isinstance(root_model, str) and root_model.strip() else None
         if cleaned_root_model is not None:
@@ -443,6 +526,7 @@ def _create_run_dir(
         if prev_run is not None and prev_info is not None and candidate_map is not None:
             prev_refs = [r for r in (prev_info.get("reference_paths") or []) if isinstance(r, str)]
             info["from_run"] = str(prev_run)
+            info["from_profile"] = prev_profile
             info["from_context_sha256"] = prev_info["context_sha256"]
             info["inherited_reference_paths"] = prev_refs
             info["reference_paths"] = list(prev_refs)
@@ -479,6 +563,7 @@ def new_run(args: argparse.Namespace) -> None:
         product,
         kind,
         args.slug,
+        profile=getattr(args, "profile", None),
         from_run=getattr(args, "from_run", None),
         root_model=getattr(args, "root_model", None),
     )
@@ -551,10 +636,10 @@ def _render_common_body(
     return body
 
 
-def _build_unit_prompts(common_body: str) -> dict[str, str]:
+def _build_unit_prompts(common_body: str, roster: tuple[str, ...]) -> dict[str, str]:
     return {
         unit: f"{MAGI_UNIT_LENSES[unit]['header']}\n\n{common_body}"
-        for unit in MAGI_ROSTER
+        for unit in roster
     }
 
 
@@ -562,6 +647,7 @@ def _plan_prompts(
     *,
     product: str,
     kind: str,
+    roster: tuple[str, ...],
     no_inline: bool,
     base_metadata: dict,
     regular_inline_entries: list[tuple[str, str]],
@@ -579,9 +665,9 @@ def _plan_prompts(
             inline_nonce=nonce,
             inline_block=block,
         )
-        full_inline_unit_prompts = _build_unit_prompts(full_inline_common)
+        full_inline_unit_prompts = _build_unit_prompts(full_inline_common, roster)
 
-    providers = {unit: reviewer_model(unit, product, specs=MAGI_SPECS)[0] for unit in MAGI_ROSTER}
+    providers = {unit: reviewer_model(unit, product, specs=MAGI_SPECS)[0] for unit in roster}
     has_native = any(provider == "agent" for provider in providers.values())
     if (
         full_inline_common is not None
@@ -590,7 +676,7 @@ def _plan_prompts(
         and all(
             (not has_native or not exceeds_native_inline_caps(full_inline_unit_prompts[unit]))
             and can_send_all_inlined(providers[unit], full_inline_unit_prompts[unit], task_mode="plan")
-            for unit in MAGI_ROSTER
+            for unit in roster
         )
     ):
         return full_inline_common, full_inline_unit_prompts, True, {}
@@ -599,9 +685,9 @@ def _plan_prompts(
         guidance,
         with_inlined_flags(base_metadata, all_inlined=False),
     )
-    unit_prompts = _build_unit_prompts(common_body)
+    unit_prompts = _build_unit_prompts(common_body, roster)
     limit_errors: list[str] = []
-    for unit in MAGI_ROSTER:
+    for unit in roster:
         provider = providers[unit]
         limit_error = check_prompt_limit(provider, unit_prompts[unit], allow_read=True, task_mode="plan")
         if limit_error:
@@ -614,7 +700,7 @@ def _plan_prompts(
 
     inline_unit_prompts: dict[str, str] = {}
     if full_inline_unit_prompts is not None:
-        for unit in MAGI_ROSTER:
+        for unit in roster:
             provider = providers[unit]
             if provider != "agent" and can_send_all_inlined(
                 provider, full_inline_unit_prompts[unit], task_mode="plan"
@@ -624,16 +710,16 @@ def _plan_prompts(
     return common_body, unit_prompts, False, inline_unit_prompts
 
 
-def _verify_magi_quorum_preflight(product: str) -> None:
+def _verify_magi_quorum_preflight(product: str, profile: str, roster: tuple[str, ...]) -> None:
     outcomes = probe_login_states(
-        list(MAGI_ROSTER),
+        list(roster),
         product=product,
         specs=MAGI_SPECS,
         effort_table=MAGI_EFFORT_TABLE,
         force_refresh=False,
     )
     problems: list[str] = []
-    for unit in MAGI_ROSTER:
+    for unit in roster:
         state, detail = outcomes.get(unit, ("indeterminate", "状態を確認できませんでした"))
         if state == "logged_in":
             continue
@@ -650,8 +736,9 @@ def _verify_magi_quorum_preflight(product: str) -> None:
         else:
             problems.append(f"{unit} ({provider}): 利用可能状態を確認できません（{detail} / 確認: `{login_cmd}`）")
     if problems:
+        roster_label = "・".join(unit.capitalize() for unit in roster)
         raise ValueError(
-            "MAGI は Fable・Carbon・Astra の 3/3 全ユニットが必須です。不足ユニットを解消してから再実行してください:\n- "
+            f"MAGI（profile={profile}: {roster_label}）は 3/3 全ユニットが必須です。不足ユニットを解消してから再実行してください:\n- "
             + "\n- ".join(problems)
         )
 
@@ -686,9 +773,10 @@ def _resolve_planned_targets(
     product: str,
     requested_effort: str,
     root_model: str | None,
+    roster: tuple[str, ...],
 ) -> dict[str, dict]:
     planned_targets: dict[str, dict] = {}
-    for unit in MAGI_ROSTER:
+    for unit in roster:
         planned = plan_reviewer_target(
             unit,
             product,
@@ -718,7 +806,7 @@ def prepare(args: argparse.Namespace) -> None:
         info = _load_run_info(run)
         product = info["product"]
         kind = valid_kind(info["kind"])
-        frozen_roster(run, info)
+        profile, roster = frozen_profile(run, info)
         if info.get("context_sha256"):
             _reset_if_forced(run, args)
 
@@ -728,7 +816,7 @@ def prepare(args: argparse.Namespace) -> None:
             getattr(args, "effort", None),
             getattr(args, "root_model", None),
         )
-        planned_targets = _resolve_planned_targets(product, requested_effort, effective_root_model)
+        planned_targets = _resolve_planned_targets(product, requested_effort, effective_root_model, roster)
 
         source = Path(getattr(args, "cd", None) or info.get("source") or Path.cwd()).resolve(strict=True)
         if not source.is_dir():
@@ -763,7 +851,7 @@ def prepare(args: argparse.Namespace) -> None:
             materials[f"reference/{rel}"] = content
         materials.update(include_repo_instructions(repo, reference_paths))
 
-        _verify_magi_quorum_preflight(product)
+        _verify_magi_quorum_preflight(product, profile, roster)
 
         scope = "独立実装計画の立案" if kind == PLANNING_KIND else "候補案の相互批評・多数決"
         encoded_materials, material_hashes, material_entries, regular_inline_entries = encode_materials(materials)
@@ -775,6 +863,7 @@ def prepare(args: argparse.Namespace) -> None:
         common_body, unit_prompts, all_inlined, inline_unit_prompts = _plan_prompts(
             product=product,
             kind=kind,
+            roster=roster,
             no_inline=bool(getattr(args, "no_inline", False)),
             base_metadata=base_metadata,
             regular_inline_entries=regular_inline_entries,
@@ -782,14 +871,14 @@ def prepare(args: argparse.Namespace) -> None:
 
         write_materials(run, encoded_materials)
         prompt_hashes: dict[str, str] = {}
-        for unit in MAGI_ROSTER:
+        for unit in roster:
             encoded_unit = unit_prompts[unit].encode("utf-8")
             prompt_hashes[unit] = hashlib.sha256(encoded_unit).hexdigest()
             write_text_atomic(run / f"prompt-{unit}.md", unit_prompts[unit])
 
         for stale in run.glob("prompt-inline-*.md"):
             stale.unlink(missing_ok=True)
-        for unit in MAGI_ROSTER:
+        for unit in roster:
             (run / f"prompt-inline-{unit}.md").unlink(missing_ok=True)
         if inline_unit_prompts:
             inline_hashes = {
@@ -806,6 +895,7 @@ def prepare(args: argparse.Namespace) -> None:
         prepare_seconds = round(time.monotonic() - prep_started, 2)
 
         info.update(
+            profile=profile,
             source=str(repo),
             scope=scope,
             requested_effort=requested_effort,
@@ -824,10 +914,11 @@ def prepare(args: argparse.Namespace) -> None:
         write_json_atomic(run / "run.json", info)
 
         print(f"実行フォルダ: {run}")
+        print(f"プロファイル: {profile} ({'・'.join(roster)})")
         print(f"資材: {run / 'materials'} ({len(material_entries)} 件, inline={'on' if all_inlined else 'off'}, {prepare_seconds:.2f}s)")
         print(f"共通コンテキスト SHA-256: {context_sha256}")
         print("ユニット計画:")
-        for unit in MAGI_ROSTER:
+        for unit in roster:
             plan = planned_targets[unit]
             print(
                 f"  {unit}: provider={plan['provider']}, model={plan['model']}, "
@@ -880,14 +971,14 @@ def _run_selected(
     resolved_effort: str | None = None,
 ) -> int:
     product = info["product"]
-    frozen_roster(run, info)
-    unit_prompts, context_sha256, prompt_hashes, materials_dir = load_frozen_context(run, info)
+    profile, roster = frozen_profile(run, info)
+    unit_prompts, context_sha256, prompt_hashes, materials_dir = load_frozen_context(run, info, roster)
     status_path = run / "status.json"
 
     requested = list(dict.fromkeys(getattr(args, "only", None) or []))
-    if requested and not set(requested) <= set(MAGI_ROSTER):
-        raise ValueError("ユニットは " + "・".join(MAGI_ROSTER) + " から選んでください")
-    targets = requested or list(MAGI_ROSTER)
+    if requested and not set(requested) <= set(roster):
+        raise ValueError("ユニットは " + "・".join(roster) + " から選んでください")
+    targets = requested or list(roster)
     native_selected, cli_selected = _split_targets(product, targets)
     if (requested and native_selected) or not cli_selected:
         names = "・".join(native_selected or targets)
@@ -896,8 +987,8 @@ def _run_selected(
         raise ValueError("--timeout には 1 以上の整数（秒）を指定してください")
 
     with lock_file(run / "status.lock", blocking=True):
-        results = load_status_results(run, context_sha256)
-        _, cli_all = _split_targets(product, list(MAGI_ROSTER))
+        results = load_status_results(run, context_sha256, profile, roster)
+        _, cli_all = _split_targets(product, list(roster))
         pending_cli = [unit for unit in cli_selected if results[unit]["status"] != "completed"]
         effort = (
             resolved_effort
@@ -919,7 +1010,7 @@ def _run_selected(
                         "context_sha256": context_sha256,
                         "prompt_sha256": prompt_hashes[unit],
                     }
-        report = build_report(info, context_sha256, results)
+        report = build_report(info, context_sha256, results, profile, roster)
         write_json_atomic(status_path, report)
 
     if pending_cli:
@@ -934,7 +1025,7 @@ def _run_selected(
         )
         all_inlined = bool(info.get("all_inlined", False))
         inline_unit_prompts, inline_hashes = (
-            ({}, {}) if all_inlined else load_frozen_inline_unit_prompts(run, info)
+            ({}, {}) if all_inlined else load_frozen_inline_unit_prompts(run, info, roster)
         )
 
         def _invoke_worker(unit: str) -> dict:
@@ -991,7 +1082,7 @@ def _run_selected(
                     row["unit"] = unit_name
                 row["context_sha256"] = context_sha256
                 row["prompt_sha256"] = prompt_hashes[unit_name]
-                results, report = update_status(run, info, context_sha256, {unit_name: row})
+                results, report = update_status(run, info, context_sha256, {unit_name: row}, profile, roster)
 
     print_summary(report, status_path)
     ran_ok = all(results[unit]["status"] == "completed" for unit in cli_all)
@@ -1011,11 +1102,11 @@ def record_native(args: argparse.Namespace) -> int:
 
     run, info = run_path(args.run_dir)
     product = info["product"]
-    frozen_roster(run, info)
-    _, context_sha256, prompt_hashes, _ = load_frozen_context(run, info)
+    profile, roster = frozen_profile(run, info)
+    _, context_sha256, prompt_hashes, _ = load_frozen_context(run, info, roster)
     unit = args.unit
-    if unit not in MAGI_ROSTER:
-        raise ValueError("ユニットは " + "・".join(MAGI_ROSTER) + " から選んでください")
+    if unit not in roster:
+        raise ValueError("ユニットは " + "・".join(roster) + " から選んでください")
     provider, _ = reviewer_model(unit, product, specs=MAGI_SPECS)
     if provider != "agent":
         raise ValueError(f"{unit} は外部 CLI 担当です。run で実行してください")
@@ -1036,7 +1127,7 @@ def record_native(args: argparse.Namespace) -> int:
     status_path = run / "status.json"
     with lock_file(run / "status.lock", blocking=True):
         latest_info = _load_run_info(run)
-        results = load_status_results(run, context_sha256)
+        results = load_status_results(run, context_sha256, profile, roster)
         answer_dir = run / unit
         if answer_dir.is_symlink():
             raise ValueError(f"シンボリックリンクのユニットディレクトリには書き込めません: {unit}")
@@ -1054,7 +1145,7 @@ def record_native(args: argparse.Namespace) -> int:
             existing = read_text_file(answer_file, f"{unit}/answer.md")
             if existing != incoming:
                 raise ValueError(f"{unit} は既に完了済みのため、異なる内容で上書きできません")
-            report = build_report(latest_info, context_sha256, results)
+            report = build_report(latest_info, context_sha256, results, profile, roster)
             print_summary(report, status_path)
             return 0
 
@@ -1083,7 +1174,7 @@ def record_native(args: argparse.Namespace) -> int:
             row["status"] = "completed"
 
         results[unit] = row
-        report = build_report(latest_info, context_sha256, results)
+        report = build_report(latest_info, context_sha256, results, profile, roster)
         write_json_atomic(status_path, report)
 
     print_summary(report, status_path)
@@ -1118,19 +1209,20 @@ def exec_magi(args: argparse.Namespace) -> int:
     root_model = getattr(args, "root_model", None)
     loaded_inputs = _load_exec_inputs(args, kind)
 
-    native_targets, cli_targets = _split_targets(product, list(MAGI_ROSTER))
-    will_run_cli = not args.prepare_only and bool(cli_targets)
-    if will_run_cli and args.timeout is not None and args.timeout <= 0:
+    if args.timeout is not None and args.timeout <= 0:
         raise ValueError("--timeout には 1 以上の整数（秒）を指定してください")
 
-    run, _ = _create_run_dir(
+    run, info = _create_run_dir(
         product,
         kind,
         args.slug,
+        profile=getattr(args, "profile", None),
         from_run=from_run,
         root_model=root_model,
         loaded_inputs=loaded_inputs,
     )
+    _, roster = frozen_profile(run, info)
+    native_targets, cli_targets = _split_targets(product, list(roster))
     try:
         args.run_dir = str(run)
         args.force = False
@@ -1191,6 +1283,12 @@ def _add_new_run_args(parser: argparse.ArgumentParser) -> None:
         help="種別（planning / magi-planning: 独立計画立案、debate / magi-debate: 相互批評・多数決）",
     )
     parser.add_argument("slug")
+    parser.add_argument(
+        "--profile",
+        choices=PROFILES,
+        default=None,
+        help="モデル構成（standard: Astra・Opus・Neon［既定］、deep: Astra・Fable・Carbon。--from-run 指定時に省略すると引き継ぎ元を継承）",
+    )
     parser.add_argument("--from-run", help="完了済みの magi-planning 実行フォルダを引き継ぐ（magi-debate 用）")
     parser.add_argument("--root-model", help="現在の Root モデル名（Antigravity で必須）")
 
@@ -1205,7 +1303,9 @@ def _add_prepare_common_args(parser: argparse.ArgumentParser, *, include_root_mo
 
 
 def build_parser() -> argparse.ArgumentParser:
-    root = argparse.ArgumentParser(description="Fable・Carbon・Astra の 3 モデル並列計画立案・相互批評ツール")
+    root = argparse.ArgumentParser(
+        description="MAGI 3 モデル並列計画立案・相互批評ツール（standard: Astra・Opus・Neon［既定］ / deep: Astra・Fable・Carbon）"
+    )
     sub = root.add_subparsers(dest="command", required=True)
 
     create = sub.add_parser("new-run", help="MAGI 用の実行フォルダを作る")

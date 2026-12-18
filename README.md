@@ -185,7 +185,7 @@ bash scripts/update-skills.sh --installed  # 単一製品基準は --claude / --
 | 前提 | 使う場面 |
 | --- | --- |
 | 追加担当の CLI・認証（Claude Code CLI / Codex CLI / `agy`） | 複数モデル並列レビューの接続確認と実行 |
-| 3 経路（Claude Code CLI / Codex CLI / `agy`）すべての認証と `agy` 上の Carbon モデル（Claude Code・Codex では自社分のみネイティブサブエージェントを併用） | `magi-planning`・`magi-debate` の 3 モデル合議 |
+| 3 経路（Claude Code CLI / Codex CLI / `agy`）すべての認証と対象モデル（既定 `standard` は `agy` 上の Neon、`--profile deep` は Carbon。Claude Code・Codex では自社分のみネイティブサブエージェントを併用） | `magi-planning`・`magi-debate` の 3 モデル合議 |
 | Python 3.11 以降 | 原稿からの配布物生成・照合、description チェック、テスト実行 |
 | Python 3.9 以降 | `rename-files`、専用 CLI（`agent-skills`）の配置・実行・診断 |
 | `gh` のログイン | `list-github-todos`、`suggest-next-step` の PR 確認、CI ログ確認 |
@@ -335,8 +335,8 @@ git sparse-checkout add '/.agent-skills-root' '/.gitignore' '/scripts/' '/dist/t
 | --- | --- | --- |
 | suggest-next-step | [Claude Code](dist/claude-code/skills/suggest-next-step/SKILL.md)・[Codex](dist/codex/skills/suggest-next-step/SKILL.md)・[Antigravity](dist/antigravity/skills/suggest-next-step/SKILL.md) | 進捗から次の作業を一つ提案する |
 | list-github-todos | [Claude Code](dist/claude-code/skills/list-github-todos/SKILL.md)・[Codex](dist/codex/skills/list-github-todos/SKILL.md)・[Antigravity](dist/antigravity/skills/list-github-todos/SKILL.md) | 自分が対応する GitHub の Issue・PR・メンションを一覧にする |
-| magi-planning | [Claude Code](dist/claude-code/skills/magi-planning/SKILL.md)・[Codex](dist/codex/skills/magi-planning/SKILL.md)・[Antigravity](dist/antigravity/skills/magi-planning/SKILL.md) | Fable・Carbon・Astra の 3 モデルで独立に実装計画を立案し、合意・分岐・少数意見を統合して返す |
-| magi-debate | [Claude Code](dist/claude-code/skills/magi-debate/SKILL.md)・[Codex](dist/codex/skills/magi-debate/SKILL.md)・[Antigravity](dist/antigravity/skills/magi-debate/SKILL.md) | Fable・Carbon・Astra の 3 モデルで複数の候補案を相互批評・投票し、最終実装計画にまとめる |
+| magi-planning | [Claude Code](dist/claude-code/skills/magi-planning/SKILL.md)・[Codex](dist/codex/skills/magi-planning/SKILL.md)・[Antigravity](dist/antigravity/skills/magi-planning/SKILL.md) | 3 社のモデル（プロファイル選択可、既定: Astra・Opus・Neon）で独立に実装計画を立案し、合意・分岐・少数意見を統合して返す |
+| magi-debate | [Claude Code](dist/claude-code/skills/magi-debate/SKILL.md)・[Codex](dist/codex/skills/magi-debate/SKILL.md)・[Antigravity](dist/antigravity/skills/magi-debate/SKILL.md) | 3 社のモデル（プロファイル選択可、既定: Astra・Opus・Neon）で複数の候補案を相互批評・投票し、最終実装計画にまとめる |
 
 ### 雑務系
 

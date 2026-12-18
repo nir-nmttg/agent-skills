@@ -1,28 +1,28 @@
 ## Claude Code での実行
 
-`fable` は `fable-planner`（`{{agent_model:fable-planner}}`、既定 `{{agent_effort:fable-planner}}`）、`astra` は Codex CLI、`carbon` は `agy` CLI で実行する。
+プロファイルは単体時既定が `standard`（`opus`=`opus-reviewer`［`{{agent_model:opus-reviewer}}`］、`astra`=Codex CLI、`neon`=`agy` CLI）、`--profile deep` で `deep`（`fable`=`fable-planner`［`{{agent_model:fable-planner}}`］、`astra`=Codex CLI、`carbon`=`agy` CLI）を使う。`--from-run` 指定時は `--profile` を省略すると引き継ぎ元のプロファイルを継承するため、明示指定がない限り `--profile` を補わない。
 
-入口に応じて次のいずれかで入力を固定する（ゼロベース時は先に `planning` で 3/3 完了フォルダを作り、下の `--from-run` へ渡す）。
+入口に応じて次のいずれかで入力を固定する（ゼロベース時は先に `planning` で 3/3 完了フォルダを作り、下の `--from-run` へ渡す。`--profile` が指定されていれば `planning` に同じ値を渡し、`debate` 側では省略して継承させる）。
 
 ```bash
-# 1. 直前の magi-planning からの引き継ぎ（3 案を匿名化）
-python3 -I -S -B "${CLAUDE_SKILL_DIR}/scripts/magi.py" exec --product claude-code debate <slug> --from-run <planning実行フォルダ> [--cd <dir>] [--reference <参照ファイル>] --effort "${CLAUDE_EFFORT}" --prepare-only
+# 1. 直前の magi-planning からの引き継ぎ（3 案を匿名化。--profile 省略時は引き継ぎ元を継承）
+python3 -I -S -B "${CLAUDE_SKILL_DIR}/scripts/magi.py" exec --product claude-code debate <slug> --from-run <planning実行フォルダ> [--profile <プロファイル>] [--cd <dir>] [--reference <参照ファイル>] --effort "${CLAUDE_EFFORT}" --prepare-only
 
 # 2. 手元の候補案を直接審判（対象 checkout 外の /tmp/<slug>-problem.md 等に用意するか、片方のみ標準入力 - または段階実行）
-python3 -I -S -B "${CLAUDE_SKILL_DIR}/scripts/magi.py" exec --product claude-code debate <slug> --problem-file <課題ファイル> --candidates-file <候補ファイル> [--cd <dir>] [--reference <参照ファイル>] --effort "${CLAUDE_EFFORT}" --prepare-only
+python3 -I -S -B "${CLAUDE_SKILL_DIR}/scripts/magi.py" exec --product claude-code debate <slug> [--profile <プロファイル>] --problem-file <課題ファイル> --candidates-file <候補ファイル> [--cd <dir>] [--reference <参照ファイル>] --effort "${CLAUDE_EFFORT}" --prepare-only
 
 # 3. 段階実行（単体時は new-run 後に problem.md / candidates.md を編集。--from-run 時は candidates.md を編集せず problem.md のみ確認・編集してから prepare）
-python3 -I -S -B "${CLAUDE_SKILL_DIR}/scripts/magi.py" new-run --product claude-code debate <slug> [--from-run <planning実行フォルダ>]
+python3 -I -S -B "${CLAUDE_SKILL_DIR}/scripts/magi.py" new-run --product claude-code debate <slug> [--profile <プロファイル>] [--from-run <planning実行フォルダ>]
 python3 -I -S -B "${CLAUDE_SKILL_DIR}/scripts/magi.py" prepare <実行フォルダ> [--cd <dir>] [--reference <参照ファイル>] --effort "${CLAUDE_EFFORT}"
 ```
 
-`prepare` の出力で各ユニットの `effective_effort` とプロンプトパスを確認し、同じターンで `fable-planner` と外部 CLI 2 体（`astra`・`carbon`）を並列起動する。
-- `fable`: Agent ツールの `subagent_type` に `fable-planner` を指定し、`model` 引数は省略し、`effort` には `prepare` が出力した `fable` の `effective_effort` を渡して `<実行フォルダ>/prompt-fable.md` の絶対パスを渡す（`candidate_map` や出自は渡さない）。
-- `astra`・`carbon`: 下の `run` を実行する（一部失敗時は未完了のみ再試行）。
+`prepare` の出力でプロファイル・各ユニットの `effective_effort`・プロンプトパスを確認し、同じターンでネイティブ担当 1 体と外部 CLI 2 体を並列起動する。
+- ネイティブ担当（`standard` は `opus`→`opus-reviewer`、`deep` は `fable`→`fable-planner`）: Agent ツールの `subagent_type` に対応するサブエージェントを指定し、`model` 引数は省略し、`effort` には `prepare` が出力した該当ユニットの `effective_effort` を渡して `<実行フォルダ>/prompt-<unit>.md` の絶対パスを渡す（`candidate_map` や出自は渡さない）。完了後に `record` で記録する（`record` の `--effort` には Root の `${CLAUDE_EFFORT}` を渡す）。
+- 外部 CLI 2 体（`standard` は `astra`・`neon`、`deep` は `astra`・`carbon`）: 下の `run` を実行する（一部失敗時は未完了のみ再試行）。
 
 ```bash
 python3 -I -S -B "${CLAUDE_SKILL_DIR}/scripts/magi.py" run <実行フォルダ> [--only <ユニット>] --effort "${CLAUDE_EFFORT}" [--timeout <秒>]
-python3 -I -S -B "${CLAUDE_SKILL_DIR}/scripts/magi.py" record <実行フォルダ> fable --answer-file - --effort "${CLAUDE_EFFORT}"
+python3 -I -S -B "${CLAUDE_SKILL_DIR}/scripts/magi.py" record <実行フォルダ> <ネイティブ担当> --answer-file - --effort "${CLAUDE_EFFORT}"
 ```
 
-3/3 完了後、`astra/answer.md`・`carbon/answer.md`・（引き継ぎ時は `<実行フォルダ>/run.json` の `candidate_map`）を確認して評決を集計し、実コードと照合した統合計画を返してこのターンで停止する。
+`status.json` で選択プロファイルの 3/3 完了を確認後、外部 CLI 2 体の `<unit>/answer.md`・（引き継ぎ時は `<実行フォルダ>/run.json` の `candidate_map`）を確認して評決を集計し、実コードと照合した統合計画を返してこのターンで停止する。
