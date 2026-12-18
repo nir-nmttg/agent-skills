@@ -44,7 +44,7 @@ class PreflightTests(unittest.TestCase):
         self.write(
             "dist/targets.tsv",
             "claude-code\tclaude-runtime\tCLAUDE_CONFIG_DIR\t.claude\tskills\tCLAUDE_CONFIG_DIR\t.claude\tagents\n"
-            "codex\tcodex-runtime\t-\t.agents\tskills\tCODEX_HOME\t.codex\tagents\n"
+            "codex\tcodex-runtime\tCODEX_HOME\t.codex\tskills\tCODEX_HOME\t.codex\tagents\n"
             "antigravity\tantigravity\t-\t.gemini\tconfig/skills\t-\t.gemini\tconfig/agents\n",
         )
         self.write("dist/cli-targets.txt", "antigravity\ncodex\n")
@@ -111,7 +111,7 @@ class PreflightTests(unittest.TestCase):
             return self.claude_config / "skills"
         if target == "antigravity":
             return self.home / ".gemini/config/skills"
-        return self.home / ".agents/skills"
+        return self.codex_home / "skills"
 
     def _agents_destination(self, target: str) -> Path:
         if target == "claude-code":
@@ -969,6 +969,88 @@ class PreflightTests(unittest.TestCase):
                 self.assertIn("- astra (codex, ", output)
                 self.assertIn(": ログイン済み", output)
                 self.assertEqual(len(codex_login_count.read_text(encoding="utf-8").splitlines()), 1)
+
+
+    def test_shared_agents_skills_conflict_and_multi_product_cli_json_diagnostics(self) -> None:
+        self._sync_source_preflight_scripts("antigravity")
+        self._sync_source_preflight_scripts("codex")
+        # cli.json v2（antigravity・codex 両導入）と自管理 CLI 入口を配置
+        bin_dir = self.home / ".local/bin"
+        bin_dir.mkdir(parents=True, exist_ok=True)
+        launcher = self.repo / "scripts/agent-skills"
+        write_executable(launcher, "#!/bin/sh\nexit 0\n")
+        (bin_dir / "agent-skills").symlink_to(launcher)
+        cfg_path = self.home / ".config/agent-skills/cli.json"
+        cfg_path.parent.mkdir(parents=True, exist_ok=True)
+        cfg_path.write_text(
+            json.dumps(
+                {
+                    "schema_version": 2,
+                    "installed_products": ["antigravity", "codex"],
+                    "installed_product": None,
+                    "python_bin": sys.executable,
+                    "bash_bin": "/bin/bash",
+                }
+            ),
+            encoding="utf-8",
+        )
+        # ~/.agents/skills に旧 Codex 自管理リンク（現行・廃止済み）・マーカーなし別リポリンク・同名管理外ディレクトリ・無関係スキルを混在させる
+        shared_dir = self.home / ".agents/skills"
+        shared_dir.mkdir(parents=True, exist_ok=True)
+        (shared_dir / "plain").symlink_to(self.repo / "dist/codex/skills/plain")
+        (shared_dir / "switch-skills").symlink_to(self.repo / "dist/codex/skills/switch-skills")
+        foreign_repo = self.base / "foreign-repo/dist/codex/skills/update-skills"
+        foreign_repo.mkdir(parents=True)
+        (shared_dir / "update-skills").symlink_to(foreign_repo)
+        (shared_dir / "check-skills").mkdir()
+        (shared_dir / "security-audit").mkdir()
+
+        extra_env = {"PATH": f"{bin_dir}:{self.fake_bin}:{os.environ.get('PATH', '')}"}
+        ag_out = self.check("antigravity", extra_env)
+        self.assertIn("状態: ✅ 利用可能", ag_out)
+        self.assertIn("導入済み CLI 製品: `antigravity, codex`", ag_out)
+        self.assertIn("旧配置の Codex 自管理リンクが残存しています（2 件: plain, switch-skills）", ag_out)
+        self.assertIn("--codex-runtime", ag_out)
+        self.assertIn("配布スキルと同名の管理外項目があります（2 件: check-skills, update-skills）", ag_out)
+        self.assertNotIn("security-audit", ag_out)
+
+        codex_out = self.check("codex", extra_env)
+        self.assertIn("状態: ✅ 利用可能", codex_out)
+        self.assertIn("旧配置の Codex 自管理リンクが残存しています（2 件: plain, switch-skills）", codex_out)
+        self.assertIn("配布スキルと同名の管理外項目があります（2 件: check-skills, update-skills）", codex_out)
+        self.assertNotIn("security-audit", codex_out)
+
+        # 不整合な cli.json v2（複数製品配列に単数値が残存）を要確認として検知する
+        cfg_path.write_text(
+            json.dumps(
+                {
+                    "schema_version": 2,
+                    "installed_products": ["antigravity", "codex"],
+                    "installed_product": "codex",
+                    "python_bin": sys.executable,
+                    "bash_bin": "/bin/bash",
+                }
+            ),
+            encoding="utf-8",
+        )
+        bad_cfg_out = self.check("codex", extra_env)
+        self.assertIn("状態: ⚠️ 要確認", bad_cfg_out)
+        self.assertIn("整合していません", bad_cfg_out)
+
+        # Antigravity の /skills で同名スキルが複数件返った場合、全採用元パスを表示する
+        write_executable(
+            self.fake_bin / "agy",
+            "#!/bin/sh\n"
+            'if [ "$1" = --version ]; then echo "agy 1.5.31"; exit 0; fi\n'
+            'if [ "$1" = models ]; then echo "gemini-4-neon-high"; exit 0; fi\n'
+            'if [ "$1" = -p ] && [ "$2" = /skills ]; then\n'
+            '  printf \'{"command":{"data":{"skills":[{"name":"plain","path":"/tmp/a/plain/SKILL.md","model_invocable":true},{"name":"plain","path":"/tmp/b/plain/SKILL.md","model_invocable":true}]}}}\\n\'\n'
+            "  exit 0\n"
+            "fi\n"
+            "exit 1\n",
+        )
+        dup_out = self.check("antigravity", extra_env)
+        self.assertIn("同名競合（一覧に 2 件: `/tmp/a/plain/SKILL.md`, `/tmp/b/plain/SKILL.md`）", dup_out)
 
 
 if __name__ == "__main__":

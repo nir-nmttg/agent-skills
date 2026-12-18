@@ -21,21 +21,21 @@ description: "動作・テスト・指示・文書の意味や、配置・責務
 `exec --prepare-only` で実行フォルダ作成と入力固定を 1 コマンドで行える。要件は対象 checkout 外の一時ファイル（`/tmp/<slug>-requirements.md` 等）に用意して `--requirements-file <要件ファイル>` で渡す。
 
 ```bash
-agent-skills review exec changes <slug> --requirements-file <要件ファイル> [--team <担当>] [--cd <dir>] [--base <ref> | --commit <sha> | --uncommitted] [--path <相対パス>] [--exclude-path <除外パターン>] [--include-generated] [--reference <参照ファイル>] --prepare-only
+agent-skills review --product codex exec changes <slug> --requirements-file <要件ファイル> [--team <担当>] [--cd <dir>] [--base <ref> | --commit <sha> | --uncommitted] [--path <相対パス>] [--exclude-path <除外パターン>] [--include-generated] [--reference <参照ファイル>] --prepare-only
 ```
 
 段階実行する場合は `new-run` 後に `requirements.md` を記入して `prepare` する。
 
 ```bash
-agent-skills review new-run changes <slug> [--team <担当>]
-agent-skills review prepare <実行フォルダ> [--cd <dir>] [--base <ref> | --commit <sha> | --uncommitted] [--path <相対パス>] [--exclude-path <除外パターン>] [--include-generated] [--reference <参照ファイル>]
+agent-skills review --product codex new-run changes <slug> [--team <担当>]
+agent-skills review --product codex prepare <実行フォルダ> [--cd <dir>] [--base <ref> | --commit <sha> | --uncommitted] [--path <相対パス>] [--exclude-path <除外パターン>] [--include-generated] [--reference <参照ファイル>]
 ```
 
 出力か `run.json` で共有範囲と [担当](references/reviewers.md) を確認し、[起動・記録の手順](references/review-workflow.md) に従ってサブエージェントと外部 CLI 担当を同じターンで並列起動する。
 
 ```bash
-agent-skills review run <実行フォルダ> [--only <担当>] [--effort <level>] [--timeout <秒>]
-agent-skills review record <実行フォルダ> <自社担当> [--effort <level>]
+agent-skills review --product codex run <実行フォルダ> [--only <担当>] [--effort <level>] [--timeout <秒>]
+agent-skills review --product codex record <実行フォルダ> <自社担当> [--effort <level>]
 ```
 
 以下はネットワーク・認証・ホーム配下の設定・Git 一時領域へのアクセスが必要なため、サンドボックス外（ホスト）で実行する: `agent-skills review`

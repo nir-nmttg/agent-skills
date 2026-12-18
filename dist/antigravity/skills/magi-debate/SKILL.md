@@ -31,16 +31,16 @@ Fable（`CASPER-3`）・Carbon（`BALTHASAR-2`）・Astra（`MELCHIOR-1`）の 3
 入口に応じて `exec` で作成・固定・3 CLI 並列実行を 1 コマンドで完走できる（ゼロベース時は先に `planning` で 3/3 完了フォルダを作り、下の `--from-run` へ渡す。手元の候補案を直接渡す場合は対象 checkout 外の一時ファイル `/tmp/<slug>-problem.md`・`/tmp/<slug>-candidates.md` 等を用意する）。
 
 ```bash
-agent-skills magi exec debate <slug> --from-run <planning実行フォルダ> [--cd <dir>] [--reference <参照ファイル>] --effort <Rootの推論レベル> --root-model <Rootのモデル名> [--timeout <秒>] [--prepare-only]
-agent-skills magi exec debate <slug> --problem-file <課題ファイル> --candidates-file <候補ファイル> [--cd <dir>] [--reference <参照ファイル>] --effort <Rootの推論レベル> --root-model <Rootのモデル名> [--timeout <秒>] [--prepare-only]
+agent-skills magi --product antigravity exec debate <slug> --from-run <planning実行フォルダ> [--cd <dir>] [--reference <参照ファイル>] --effort <Rootの推論レベル> --root-model <Rootのモデル名> [--timeout <秒>] [--prepare-only]
+agent-skills magi --product antigravity exec debate <slug> --problem-file <課題ファイル> --candidates-file <候補ファイル> [--cd <dir>] [--reference <参照ファイル>] --effort <Rootの推論レベル> --root-model <Rootのモデル名> [--timeout <秒>] [--prepare-only]
 ```
 
 段階実行（`new-run` 後に編集して `prepare`）・一部失敗時の再試行（同じ `<実行フォルダ>` へ `run`）は次を使う。
 
 ```bash
-agent-skills magi new-run debate <slug> [--from-run <planning実行フォルダ>] --root-model <Rootのモデル名>
-agent-skills magi prepare <実行フォルダ> [--cd <dir>] [--reference <参照ファイル>] --effort <Rootの推論レベル> --root-model <Rootのモデル名>
-agent-skills magi run <実行フォルダ> [--only <ユニット>] --effort <Rootの推論レベル> --root-model <Rootのモデル名> [--timeout <秒>]
+agent-skills magi --product antigravity new-run debate <slug> [--from-run <planning実行フォルダ>] --root-model <Rootのモデル名>
+agent-skills magi --product antigravity prepare <実行フォルダ> [--cd <dir>] [--reference <参照ファイル>] --effort <Rootの推論レベル> --root-model <Rootのモデル名>
+agent-skills magi --product antigravity run <実行フォルダ> [--only <ユニット>] --effort <Rootの推論レベル> --root-model <Rootのモデル名> [--timeout <秒>]
 ```
 
 3/3 完了後、`astra/answer.md`・`carbon/answer.md`・`fable/answer.md`・（引き継ぎ時は `<実行フォルダ>/run.json` の `candidate_map`）を確認し、評決集計と実コード照合に基づく最終実装計画を返してこのターンで停止する。

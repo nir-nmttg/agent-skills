@@ -11,8 +11,16 @@ dist_lock_checkout() {
     echo "管理用マーカーがありません: $root/.agent-skills-root" >&2; return 1
   }
   if command -v flock >/dev/null; then
+    if ! flock -n "$root/.agent-skills-root" true 2>/dev/null; then
+      echo "エラー: 別の導入・更新処理がこの checkout で実行中のため中断しました。" >&2
+      exit 1
+    fi
     exec flock -n "$root/.agent-skills-root" env "${lock_env[@]}" "${AGENT_SKILLS_BASH:-bash}" "$script" "$@"
   elif command -v lockf >/dev/null; then
+    if ! lockf -k -t 0 "$root/.agent-skills-root" true 2>/dev/null; then
+      echo "エラー: 別の導入・更新処理がこの checkout で実行中のため中断しました。" >&2
+      exit 1
+    fi
     exec lockf -k -t 0 "$root/.agent-skills-root" env "${lock_env[@]}" "${AGENT_SKILLS_BASH:-bash}" "$script" "$@"
   fi
   return 0
@@ -134,6 +142,52 @@ dist_destination() {
     base="$HOME/$default"
   fi
   printf '%s/%s' "${base%/}" "$subdir"
+}
+
+# 指定ディレクトリ内に該当製品の自管理リンク（有効またはリンク切れの dist/<id>/<kind>/<name>）が存在するか判定する。
+# strict_valid=true のときは有効かつ .agent-skills-root 確認可能なリンクだけを対象とする。
+dist_dir_has_self_managed_links() {
+  local dir=$1 id=$2 kind=$3 strict_valid=${4:-true}
+  local dest name current suffix root_dir
+  [[ -n $dir && -d $dir ]] || return 1
+  for dest in "$dir"/*; do
+    [[ -L $dest ]] || continue
+    name=${dest##*/}
+    current=$(readlink "$dest") || continue
+    suffix="/dist/${id}/${kind}/${name}"
+    [[ $current == /*"$suffix" ]] || continue
+    if $strict_valid; then
+      [[ -e $dest ]] || continue
+      root_dir=${current%"$suffix"}
+      [[ -f "$root_dir/.agent-skills-root" ]] || continue
+    else
+      if [[ -e $dest ]]; then
+        root_dir=${current%"$suffix"}
+        [[ -f "$root_dir/.agent-skills-root" ]] || continue
+      fi
+    fi
+    return 0
+  done
+  return 1
+}
+
+# 実リンク走査により現在導入済みの製品 ID を 1 行ずつ出力する（Codex は旧 ~/.agents/skills も検出）。
+dist_detect_installed_products() {
+  local registry=$1 include_legacy=${2:-true}
+  _dist_detect_installed_cb() {
+    local id=$1 skill_dir agent_dir legacy_dir=""
+    skill_dir=$(dist_destination "$3" "$4" "$5" 2>/dev/null || true)
+    agent_dir=$(dist_destination "$6" "$7" "$8" 2>/dev/null || true)
+    if [[ $id == codex ]] && $include_legacy && [[ -n ${HOME:-} ]]; then
+      legacy_dir="${HOME%/}/.agents/skills"
+    fi
+    if dist_dir_has_self_managed_links "$skill_dir" "$id" skills true ||
+       dist_dir_has_self_managed_links "$agent_dir" "$id" agents true ||
+       { [[ -n $legacy_dir ]] && dist_dir_has_self_managed_links "$legacy_dir" "$id" skills true; }; then
+      printf '%s\n' "$id"
+    fi
+  }
+  dist_targets "$registry" _dist_detect_installed_cb
 }
 
 # 製品を丸ごと展開しているかを一度確認する。依存関係と内容の照合は build --check の担当。

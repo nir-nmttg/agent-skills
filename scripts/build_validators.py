@@ -84,12 +84,13 @@ def _strip_optional_bracket_pipes(line):
     return "".join(result)
 
 
-def _check_cli_command_line(line, label, *, strict=False):
+def _check_cli_command_line(line, label, *, target_id=None, strict=False):
     if line.startswith("#"):
         return
     if not re.search(r"(?<![A-Za-z0-9_.-])agent-skills(?![A-Za-z0-9_.-])", line):
         return
-    first_token = line.split(None, 1)[0]
+    tokens = line.split()
+    first_token = tokens[0]
     if first_token != "agent-skills":
         warn_or_raise(
             f"{label}: agent-skills 呼び出し行は先頭を 'agent-skills' にしてください（ラッパーや変数代入不可）: {line}",
@@ -104,10 +105,43 @@ def _check_cli_command_line(line, label, *, strict=False):
             f"{label}: プレフィックス承認を阻害する構文 '{bad.group(0)}' が agent-skills 呼び出し行に含まれています: {line}",
             strict,
         )
+    if target_id and len(tokens) >= 2:
+        sub = tokens[1]
+        if sub in cli_manifest.RETIRED_COMMANDS:
+            warn_or_raise(f"{label}: 廃止済みサブコマンド '{sub}' が含まれています: {line}", strict)
+            return
+        spec = cli_manifest.command_map().get(sub)
+        if spec is None:
+            if sub not in ("help", "version", "-h", "--help"):
+                warn_or_raise(f"{label}: 未定義の CLI サブコマンド '{sub}' が含まれています: {line}", strict)
+            return
+        if spec.scope not in ("any", "product", target_id):
+            warn_or_raise(
+                f"{label}: {target_id} では利用できないサブコマンド '{sub}' が含まれています: {line}",
+                strict,
+            )
+            return
+        rest = tokens[2:]
+        has_expected_product = (
+            (len(rest) >= 2 and rest[0] == "--product" and rest[1] == target_id)
+            or (len(rest) >= 1 and rest[0] == f"--product={target_id}")
+        )
+        if cli_manifest.requires_product_flag(spec):
+            if not has_expected_product:
+                warn_or_raise(
+                    f"{label}: 製品依存サブコマンド '{sub}' には直後に '--product {target_id}' を明示してください: {line}",
+                    strict,
+                )
+        elif rest and (rest[0] == "--product" or rest[0].startswith("--product=")):
+            if not has_expected_product:
+                warn_or_raise(
+                    f"{label}: '--product' の対象製品が {target_id} と一致しません: {line}",
+                    strict,
+                )
 
 
-def validate_cli_markdown(text, label, allowed_direct_scripts=(), *, strict=False):
-    """cli_host_commands 対象文書で旧ホスト直接参照とプレフィックス承認阻害構文を検査する。"""
+def validate_cli_markdown(text, label, allowed_direct_scripts=(), *, target_id=None, strict=False):
+    """cli_host_commands 対象文書で旧ホスト直接参照・プレフィックス承認阻害構文・製品明示を検査する。"""
     allowed = set(allowed_direct_scripts)
     for script_rel in cli_manifest.cli_commands_map():
         if script_rel in allowed:
@@ -127,10 +161,23 @@ def validate_cli_markdown(text, label, allowed_direct_scripts=(), *, strict=Fals
                 in_fence = True
                 fence_marker = match.group(1)[0] * len(match.group(1))
                 pending = ""
+                continue
+            if target_id:
+                for inline in re.findall(r"`([^`\n]+)`", stripped):
+                    inline_s = inline.strip()
+                    if not inline_s.startswith("agent-skills "):
+                        continue
+                    itokens = inline_s.split()
+                    if len(itokens) >= 2 and itokens[1] in cli_manifest.command_map():
+                        spec = cli_manifest.command_map()[itokens[1]]
+                        if cli_manifest.requires_product_flag(spec) and (
+                            len(itokens) >= 3 or spec.scope == "product"
+                        ):
+                            _check_cli_command_line(inline_s, label, target_id=target_id, strict=strict)
             continue
         if stripped.startswith(fence_marker) and set(stripped) == {fence_marker[0]}:
             if pending:
-                _check_cli_command_line(pending, label, strict=strict)
+                _check_cli_command_line(pending, label, target_id=target_id, strict=strict)
                 pending = ""
             in_fence = False
             fence_marker = ""
@@ -141,9 +188,9 @@ def validate_cli_markdown(text, label, allowed_direct_scripts=(), *, strict=Fals
         logical = (pending + " " + stripped).strip() if pending else stripped
         pending = ""
         if logical:
-            _check_cli_command_line(logical, label, strict=strict)
+            _check_cli_command_line(logical, label, target_id=target_id, strict=strict)
     if pending:
-        _check_cli_command_line(pending, label, strict=strict)
+        _check_cli_command_line(pending, label, target_id=target_id, strict=strict)
 
 
 def validate_links(output, *, strict=False):

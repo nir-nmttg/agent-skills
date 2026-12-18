@@ -1,26 +1,52 @@
 #!/usr/bin/env bash
-# 生成済みの製品を 1 製品排他でリンクする。生成・依存解決は保守側で済ませる。
+# 生成済みの製品を複数環境へ加算導入・一括再同期・個別解除する。生成・依存解決は保守側で済ませる。
 set -euo pipefail
 
-usage='使い方: scripts/link-skills.sh --claude | --codex | --antigravity | --登録別名 [--backup-replace | --switch]'
+usage='使い方: scripts/link-skills.sh [--claude] [--codex] [--antigravity] | --all | --installed [--backup-replace] / --unlink (--claude | --codex | --antigravity | --all)'
 if (( $# == 1 )) && [[ $1 == -h || $1 == --help ]]; then echo "$usage"; exit 0; fi
 usage_error() { echo "$usage" >&2; exit 2; }
-selection= backup_replace=false switching=false
+
+selections=()
+select_all=false
+select_installed=false
+unlinking=false
+backup_replace=false
+
+has_selection_alias() {
+  local needle=$1 item
+  if (( ${#selections[@]} == 0 )); then return 1; fi
+  for item in "${selections[@]}"; do
+    [[ $item == "$needle" ]] && return 0
+  done
+  return 1
+}
+
 for option in "$@"; do
   case $option in
     --rules)
       echo 'エラー: --rules は廃止されました。グローバル指示ファイルの導入・同期には対応していません。' >&2
       exit 2 ;;
+    --switch)
+      echo 'エラー: --switch は複数環境同時導入への移行に伴い廃止されました。追加導入は `scripts/link-skills.sh --<製品>`、個別解除は `scripts/link-skills.sh --unlink --<製品>` を使ってください。' >&2
+      exit 2 ;;
     --backup-replace) $backup_replace && usage_error; backup_replace=true ;;
-    --switch) $switching && usage_error; switching=true ;;
+    --unlink) $unlinking && usage_error; unlinking=true ;;
+    --all) $select_all && usage_error; select_all=true ;;
+    --installed) $select_installed && usage_error; select_installed=true ;;
     --allow-dirty|--takeover-runtime) ;; # 後方互換のため受理（既定で許可）
-    --help) usage_error ;;
-    --?*) [[ -z $selection ]] || usage_error; selection=${option#--} ;;
+    --help|-h) usage_error ;;
+    --?*)
+      alias_name=${option#--}
+      has_selection_alias "$alias_name" && usage_error
+      selections+=("$alias_name") ;;
     *) usage_error ;;
   esac
 done
-[[ -z $selection || $selection == all ]] && usage_error
-if $switching && $backup_replace; then usage_error; fi
+
+if $select_all && { $select_installed || (( ${#selections[@]} > 0 )); }; then usage_error; fi
+if $select_installed && { $unlinking || (( ${#selections[@]} > 0 )); }; then usage_error; fi
+if $unlinking && $backup_replace; then usage_error; fi
+if ! $select_all && ! $select_installed && (( ${#selections[@]} == 0 )); then usage_error; fi
 
 root=$(cd -P "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)
 lib="$root/scripts/dist-common.sh"
@@ -41,15 +67,76 @@ for file in .agent-skills-root dist/targets.tsv scripts/update-skills.sh; do
 done
 dist_lock_checkout "$root" "$0" "$@" || exit 1
 registry="$root/dist/targets.tsv"
-if ! dist_find_target "$registry" "$selection"; then
-  echo "登録されていない製品です: $selection" >&2
-  exit 2
+
+# CLI 対象製品一覧を変更前に 1 回読み込み・検証し、読取失敗と対象外を区別する
+cli_targets_list=""
+if [[ -e "$root/dist/cli-targets.txt" || -L "$root/dist/cli-targets.txt" ]]; then
+  if ! cli_targets_list=$(dist_cli_targets "$root"); then
+    echo "エラー: dist/cli-targets.txt を読み込めません。" >&2
+    exit 1
+  fi
 fi
 
+is_cli_target_cached() {
+  [[ -n $cli_targets_list ]] && grep -qxF -- "$1" <<<"$cli_targets_list"
+}
+
+# 対象製品 ID 集合を解決
+selected_ids=()
+has_selected_id() {
+  local needle=$1 item
+  if (( ${#selected_ids[@]} == 0 )); then return 1; fi
+  for item in "${selected_ids[@]}"; do
+    [[ $item == "$needle" ]] && return 0
+  done
+  return 1
+}
+
+if $select_all; then
+  collect_all_ids() { selected_ids+=("$1"); }
+  dist_targets "$registry" collect_all_ids || exit 1
+elif $select_installed; then
+  while IFS= read -r id; do
+    [[ -n $id ]] || continue
+    has_selected_id "$id" || selected_ids+=("$id")
+  done < <(dist_detect_installed_products "$registry" true)
+  if (( ${#selected_ids[@]} == 0 )); then
+    echo "導入済みの製品が見つかりません。例: \`scripts/link-skills.sh --claude --codex --antigravity\` または \`scripts/link-skills.sh --all\` を実行してください。" >&2
+    exit 1
+  fi
+else
+  for alias_name in "${selections[@]}"; do
+    if ! dist_find_target "$registry" "$alias_name"; then
+      echo "登録されていない製品です: $alias_name" >&2
+      exit 2
+    fi
+    has_selected_id "$DIST_ID" || selected_ids+=("$DIST_ID")
+  done
+fi
+
+selected_has_cli=false
+for id in "${selected_ids[@]}"; do
+  if is_cli_target_cached "$id"; then
+    selected_has_cli=true
+    break
+  fi
+done
+if ! $selected_has_cli && [[ -z $cli_targets_list ]]; then
+  for id in "${selected_ids[@]}"; do
+    if [[ $id == codex || $id == antigravity ]]; then
+      echo "エラー: dist/cli-targets.txt が見つかりません。" >&2
+      exit 1
+    fi
+  done
+fi
+
+# 未作成ディレクトリを遡る際もリンク切れ symlink・通常ファイル・書込不可を拒否する
 resolve_physical_path() {
-  local target=$1 suffix=""
+  local target=$1 require_writable=${2:-false} suffix=""
   while [[ ! -d $target ]]; do
-    if $switching && [[ -e $target || -L $target ]]; then return 1; fi
+    if [[ -L $target || -e $target ]]; then
+      return 1
+    fi
     local base=${target##*/}
     suffix="/$base$suffix"
     local parent=${target%/*}
@@ -58,7 +145,9 @@ resolve_physical_path() {
   done
   local phys
   phys=$(cd -P "$target" 2>/dev/null && pwd) || return 1
-  if $switching && [[ ! -w $phys ]]; then return 1; fi
+  if $require_writable && [[ ! -w $phys ]]; then
+    return 1
+  fi
   printf '%s%s' "${phys%/}" "$suffix"
 }
 
@@ -66,66 +155,346 @@ backup_path() {
   local target=$1 stamp backup_dir name backup
   stamp=$(date +%Y%m%d%H%M%S)
   backup_dir="${XDG_STATE_HOME:-$HOME/.local/state}/agent-skills/backup/${stamp}"
-  mkdir -p "$backup_dir"
+  mkdir -p "$backup_dir" || return 1
   name=$(basename "$target")
   backup="${backup_dir}/${name}"
   while [[ -e $backup || -L $backup ]]; do
     backup="${backup}.1"
   done
-  mv -- "$target" "$backup"
+  mv -- "$target" "$backup" || return 1
   echo "backup  $target -> $backup" >&2
 }
 
-plan=$(mktemp "${TMPDIR:-/tmp}/agent-skills-links.XXXXXX")
-cleanup_link_state() { rm -f "$plan"; }
-trap cleanup_link_state EXIT
-
-selected_product() {
-  local alias=$2
-  [[ $selection == "$alias" ]]
+py_bin=
+ensure_python() {
+  if [[ -n $py_bin ]]; then return 0; fi
+  py_bin=$(dist_find_python "(3, 11)" "(3, 9)") || { echo 'エラー: Python 3.9 以降が必要です。' >&2; return 1; }
 }
 
-# 配布物と導入先の事前検証
-selected_id=
-selected_cli_id=
-selected_phys_paths=()
-prepare_product() {
-  local id=$1 alias=$2 skills_dest agents_dest phys
-  selected_product "$id" "$alias" || return 0
-  selected_id=$id
-  skills_dest=$(dist_destination "$3" "$4" "$5") && agents_dest=$(dist_destination "$6" "$7" "$8") || {
-    echo "$alias の導入先に HOME または設定ディレクトリが必要です。" >&2; return 1
-  }
-  phys=$(resolve_physical_path "$skills_dest") || { echo "$alias のスキル導入先を解決できません: $skills_dest" >&2; return 1; }
-  selected_phys_paths+=("$phys")
-  phys=$(resolve_physical_path "$agents_dest") || { echo "$alias のエージェント導入先を解決できません: $agents_dest" >&2; return 1; }
-  selected_phys_paths+=("$phys")
-  dist_package_ready "$root" "$id" >> "$plan" || return 1
-  if dist_is_cli_target "$root" "$id"; then
-    selected_cli_id=$id
+bin_dir=$(dist_bin_dir 2>/dev/null || true)
+cli_cfg=$(dist_cli_config_path 2>/dev/null || true)
+runtime_root=$(dist_runtime_root 2>/dev/null || true)
+launcher_src="$root/scripts/agent-skills"
+entry_link=
+[[ -z $bin_dir ]] || entry_link="$bin_dir/agent-skills"
+
+# 生存リンクは管理マーカー（または既知の旧ランタイム配置）を検証し、管理元不明リンクを保護する
+is_self_managed_entry_link() {
+  local link_path=$1 current_target
+  [[ -L $link_path ]] || return 1
+  current_target=$(readlink "$link_path") || return 1
+  if [[ -n $runtime_root && $current_target == "$runtime_root/current/bin/agent-skills" ]]; then
+    return 0
   fi
+  if [[ $current_target == /*/scripts/agent-skills ]]; then
+    if [[ ! -e $link_path ]]; then
+      return 0
+    fi
+    [[ -f "${current_target%/scripts/agent-skills}/.agent-skills-root" ]]
+    return
+  fi
+  return 1
 }
-dist_targets "$registry" prepare_product || exit 1
 
-check_destination_conflict() {
-  local id=$1 alias=$2
-  selected_product "$id" "$alias" && return 0
-  local dest phys sel_path
-  for dest in \
-    "$(dist_destination "$3" "$4" "$5" 2>/dev/null || true)" \
-    "$(dist_destination "$6" "$7" "$8" 2>/dev/null || true)"; do
-    [[ -n $dest ]] || continue
-    phys=$(resolve_physical_path "$dest" 2>/dev/null || true)
-    [[ -n $phys ]] || continue
-    for sel_path in "${selected_phys_paths[@]}"; do
-      if [[ $phys == "$sel_path" ]]; then
-        echo "エラー: $selection の導入先と $id の導入先が同じ物理パス（${phys}）を指しているため停止しました。" >&2
+is_self_managed_dist_link() {
+  local dest=$1 current=$2 suffix="/dist/$3/$4/$5" root_dir
+  [[ $current == /*"$suffix" ]] || return 1
+  if [[ -e $dest ]]; then
+    root_dir=${current%"$suffix"}
+    [[ -f "$root_dir/.agent-skills-root" ]] || return 1
+  fi
+  return 0
+}
+
+is_removable_legacy_codex_link() {
+  local dest=$1 name=$2 current suffix root_dir
+  [[ -L $dest ]] || return 1
+  current=$(readlink "$dest") || return 1
+  suffix="/dist/codex/skills/${name}"
+  [[ $current == /*"$suffix" ]] || return 1
+  if [[ -e $dest ]]; then
+    root_dir=${current%"$suffix"}
+    [[ -f "$root_dir/.agent-skills-root" ]] || return 1
+  fi
+  return 0
+}
+
+# 全登録製品の配置先物理パス衝突検査（導入・解除の両方で変更前に実施）
+validate_destination_paths() {
+  local mode=${1:-install}
+  local all_dest_labels=() all_dest_phys=()
+  local legacy_agents_dir="" legacy_agents_phys="" legacy_target=""
+  if [[ -n ${HOME:-} ]]; then
+    legacy_agents_dir="${HOME%/}/.agents/skills"
+    if [[ -L $legacy_agents_dir && ! -d $legacy_agents_dir ]]; then
+      legacy_target=$(readlink "$legacy_agents_dir" 2>/dev/null || true)
+      if [[ -n $legacy_target ]]; then
+        [[ $legacy_target == /* ]] || legacy_target="${HOME%/}/.agents/${legacy_target}"
+        legacy_agents_phys=$(resolve_physical_path "$legacy_target" false 2>/dev/null || true)
+      fi
+    else
+      legacy_agents_phys=$(resolve_physical_path "$legacy_agents_dir" false 2>/dev/null || true)
+    fi
+  fi
+  _check_dest_cb() {
+    local id=$1 alias=$2 skills_dest agents_dest phys_s phys_a
+    local is_sel=false
+    has_selected_id "$id" && is_sel=true
+    skills_dest=$(dist_destination "$3" "$4" "$5" 2>/dev/null || true)
+    agents_dest=$(dist_destination "$6" "$7" "$8" 2>/dev/null || true)
+    if $is_sel && { [[ -z $skills_dest ]] || [[ -z $agents_dest ]]; }; then
+      echo "$alias の導入先に HOME または設定ディレクトリが必要です。" >&2
+      return 1
+    fi
+    if [[ -n $skills_dest ]]; then
+      if [[ $mode == install ]] && $is_sel; then
+        phys_s=$(resolve_physical_path "$skills_dest" true) || {
+          echo "$alias のスキル導入先を確認してください（ディレクトリでない・リンク切れ・書込不可）: $skills_dest" >&2
+          return 1
+        }
+      else
+        phys_s=$(resolve_physical_path "$skills_dest" false 2>/dev/null || true)
+      fi
+      if [[ -n $phys_s ]]; then
+        if [[ $id == codex && -n $legacy_agents_phys && $phys_s == "$legacy_agents_phys" ]]; then
+          echo "エラー: codex のスキル導入先が共有ディレクトリ（${legacy_agents_phys}）を指しているため停止しました。CODEX_HOME を確認してください。" >&2
+          return 1
+        fi
+        all_dest_labels+=("${id}:skills")
+        all_dest_phys+=("$phys_s")
+      fi
+    fi
+    if [[ -n $agents_dest ]]; then
+      if [[ $mode == install ]] && $is_sel; then
+        phys_a=$(resolve_physical_path "$agents_dest" true) || {
+          echo "$alias のエージェント導入先を確認してください（ディレクトリでない・リンク切れ・書込不可）: $agents_dest" >&2
+          return 1
+        }
+      else
+        phys_a=$(resolve_physical_path "$agents_dest" false 2>/dev/null || true)
+      fi
+      if [[ -n $phys_a ]]; then
+        all_dest_labels+=("${id}:agents")
+        all_dest_phys+=("$phys_a")
+      fi
+    fi
+  }
+  dist_targets "$registry" _check_dest_cb || return 1
+
+  local dest_count=${#all_dest_phys[@]} i j
+  for (( i = 0; i < dest_count; i++ )); do
+    for (( j = i + 1; j < dest_count; j++ )); do
+      if [[ ${all_dest_phys[i]} == "${all_dest_phys[j]}" ]]; then
+        echo "エラー: ${all_dest_labels[i]} と ${all_dest_labels[j]} の導入先が同じ物理パス（${all_dest_phys[i]}）を指しているため停止しました。" >&2
         return 1
       fi
     done
   done
 }
-dist_targets "$registry" check_destination_conflict || exit 1
+
+# 実リンクから現在有効な CLI 対象製品一覧（ソート済み）を取得し、cli.json と入口リンクを同期する
+sync_cli_runtime() {
+  local mode=${1:-install}
+  local active_cli=() id bash_bin entry_action tmp_link found_cli path_export
+  while IFS= read -r id; do
+    [[ -n $id ]] || continue
+    if is_cli_target_cached "$id"; then
+      active_cli+=("$id")
+    fi
+  done < <(dist_detect_installed_products "$registry" true | LC_ALL=C sort -u)
+
+  if (( ${#active_cli[@]} == 0 )); then
+    local entry_removed_or_absent=false
+    if [[ -n $entry_link ]]; then
+      if is_self_managed_entry_link "$entry_link"; then
+        rm -f "$entry_link" || return 1
+        echo "[cli] $bin_dir"
+        echo "unlinked  agent-skills"
+        entry_removed_or_absent=true
+      elif [[ ! -e $entry_link && ! -L $entry_link ]]; then
+        entry_removed_or_absent=true
+      fi
+    else
+      entry_removed_or_absent=true
+    fi
+    if $entry_removed_or_absent && [[ -n $cli_cfg && -f $cli_cfg ]]; then
+      rm -f "$cli_cfg" || return 1
+    fi
+    return 0
+  fi
+
+  [[ -n $bin_dir ]] || { echo 'エラー: 専用 CLI 入口リンクの配置先を解決できません。' >&2; return 1; }
+  [[ -n $cli_cfg ]] || { echo 'エラー: 専用 CLI 設定ファイルの配置先を解決できません。' >&2; return 1; }
+  ensure_python || return 1
+  bash_bin=$(command -v bash || echo /bin/bash)
+  mkdir -p "$(dirname "$cli_cfg")" "$bin_dir" || return 1
+  "$py_bin" -I -B -c '
+import sys
+sys.path.insert(0, sys.argv[1])
+from safe_env import write_json_atomic
+cfg_path, py_bin, sh_bin = sys.argv[2:5]
+products = sorted(dict.fromkeys(sys.argv[5:]))
+single = products[0] if len(products) == 1 else None
+write_json_atomic(
+    cfg_path,
+    {
+        "schema_version": 2,
+        "installed_products": products,
+        "installed_product": single,
+        "python_bin": py_bin,
+        "bash_bin": sh_bin,
+    },
+)
+' "$root/scripts" "$cli_cfg" "$py_bin" "$bash_bin" "${active_cli[@]}" || return 1
+
+  if [[ $mode == unlink ]]; then
+    if [[ -L $entry_link ]] && is_self_managed_entry_link "$entry_link"; then
+      echo "[cli] ${bin_dir}（維持: ${active_cli[*]}）"
+    fi
+    return 0
+  fi
+
+  entry_action="linked"
+  if [[ -L $entry_link ]]; then
+    if ! is_self_managed_entry_link "$entry_link"; then
+      backup_path "$entry_link" || return 1
+      ln -s "$launcher_src" "$entry_link" || return 1
+      entry_action="added"
+    elif [[ $(readlink "$entry_link") != "$launcher_src" ]]; then
+      tmp_link="$bin_dir/.agent-skills.$$"
+      ln -s "$launcher_src" "$tmp_link" || return 1
+      mv -f "$tmp_link" "$entry_link" || { rm -f "$tmp_link"; return 1; }
+      entry_action="relinked"
+    fi
+  elif [[ -e $entry_link ]]; then
+    backup_path "$entry_link" || return 1
+    ln -s "$launcher_src" "$entry_link" || return 1
+    entry_action="added"
+  else
+    ln -s "$launcher_src" "$entry_link" || return 1
+    entry_action="added"
+  fi
+  if [[ ! -L $entry_link || $(readlink "$entry_link") != "$launcher_src" ]]; then
+    echo "エラー: $entry_link が想定するランチャー（$launcher_src）を指していません。" >&2
+    return 1
+  fi
+  if ! (unset AGENT_SKILLS_PRODUCT; "$entry_link" version >/dev/null 2>&1); then
+    echo "エラー: 配置した $entry_link の疎通確認（version）に失敗しました。" >&2
+    return 1
+  fi
+  echo "[cli] $bin_dir"
+  printf '%-8s %s\n' "$entry_action" "agent-skills"
+
+  # CLI 配置後の PATH 診断
+  found_cli=$(command -v agent-skills 2>/dev/null || true)
+  if [[ -z $found_cli ]]; then
+    path_export="\$HOME/.local/bin"
+    [[ -z ${AGENT_SKILLS_BIN_DIR:-} ]] || path_export=$bin_dir
+    echo
+    echo "注意: $bin_dir が PATH に含まれていません。" >&2
+    echo "非対話シェル（Antigravity / Codex）からも \`agent-skills\` を使えるよう、\`~/.zshenv\` 等に以下を追加してください:" >&2
+    echo "  export PATH=\"${path_export}:\$PATH\"" >&2
+  elif [[ ! $found_cli -ef $entry_link ]]; then
+    echo
+    echo "警告: PATH 上で別の \`agent-skills\`（${found_cli}）が自管理リンク（${entry_link}）より優先されています。" >&2
+  fi
+}
+
+unlink_dir_links() {
+  local id=$1 kind=$2 dir=$3 dest name current
+  [[ -n $dir && -d $dir ]] || return 0
+  for dest in "$dir"/*; do
+    [[ -L $dest ]] || continue
+    name=${dest##*/}
+    current=$(readlink "$dest") || continue
+    if is_self_managed_dist_link "$dest" "$current" "$id" "$kind" "$name"; then
+      rm -f "$dest" || return 1
+      unlink_lines+=("unlinked  $name")
+    fi
+  done
+}
+
+clean_legacy_codex_skills_links() {
+  local mode=${1:-migrate} new_skills_dir=${2:-}
+  local legacy_dir dest name removed=0
+  [[ -n ${HOME:-} ]] || return 0
+  legacy_dir="${HOME%/}/.agents/skills"
+  [[ -d $legacy_dir ]] || return 0
+  if [[ -n $new_skills_dir && -d $new_skills_dir && $legacy_dir -ef $new_skills_dir ]]; then
+    echo "エラー: 旧配置（${legacy_dir}）と新配置（${new_skills_dir}）が同一ディレクトリのため旧リンク回収を中止しました。" >&2
+    return 1
+  fi
+  for dest in "$legacy_dir"/*; do
+    [[ -L $dest ]] || continue
+    name=${dest##*/}
+    if is_removable_legacy_codex_link "$dest" "$name"; then
+      if [[ $mode == migrate && -n $new_skills_dir && -e "$root/dist/codex/skills/$name" ]]; then
+        if [[ ! -L "$new_skills_dir/$name" || $(readlink "$new_skills_dir/$name") != "$root/dist/codex/skills/$name" ]]; then
+          echo "警告: 新配置（${new_skills_dir}/${name}）が競合で未リンクのため、旧 ~/.agents/skills/${name} は保持しました。" >&2
+          continue
+        fi
+      fi
+      rm -f "$dest" || return 1
+      if [[ $mode == unlink ]]; then
+        unlink_lines+=("unlinked  ${name}（旧 ~/.agents/skills）")
+      else
+        echo "unlinked  ${name}（旧 ~/.agents/skills から移行）"
+      fi
+      removed=$((removed + 1))
+    fi
+  done
+  legacy_codex_removed=$((legacy_codex_removed + removed))
+}
+
+legacy_codex_removed=0
+
+# === 解除モード（--unlink） ===
+if $unlinking; then
+  validate_destination_paths unlink || exit 1
+  unlink_selected_product() {
+    local id=$1
+    has_selected_id "$id" || return 0
+    local skill_dir agent_dir header_dir line
+    local unlink_lines=()
+    skill_dir=$(dist_destination "$3" "$4" "$5" 2>/dev/null || true)
+    agent_dir=$(dist_destination "$6" "$7" "$8" 2>/dev/null || true)
+    header_dir=${skill_dir:-$agent_dir}
+    unlink_dir_links "$id" skills "$skill_dir" || return 1
+    unlink_dir_links "$id" agents "$agent_dir" || return 1
+    if [[ $id == codex ]]; then
+      clean_legacy_codex_skills_links unlink "$skill_dir" || return 1
+    fi
+    if (( ${#unlink_lines[@]} > 0 )); then
+      echo "[$id] $header_dir"
+      for line in "${unlink_lines[@]}"; do
+        echo "$line"
+      done
+    else
+      echo "[$id] 解除対象の自管理リンクはありません。"
+    fi
+  }
+  dist_targets "$registry" unlink_selected_product || exit 1
+  # CLI 対象製品の解除時のみ専用 CLI と cli.json を同期する（非 CLI 単独解除では触れない）
+  if $selected_has_cli; then
+    sync_cli_runtime unlink || exit 1
+  fi
+  exit 0
+fi
+
+# === 導入モード（加算型） ===
+plan=$(mktemp "${TMPDIR:-/tmp}/agent-skills-links.XXXXXX")
+cleanup_link_state() { rm -f "$plan"; }
+trap cleanup_link_state EXIT
+
+# 1. 全登録製品の物理パス衝突検査 + 選択製品の配布物検証
+validate_destination_paths install || exit 1
+
+prepare_selected_packages() {
+  local id=$1
+  has_selected_id "$id" || return 0
+  dist_package_ready "$root" "$id" >> "$plan" || return 1
+}
+dist_targets "$registry" prepare_selected_packages || exit 1
 
 # 移行案内だけを行う。旧リンクは配布物の削除後も readlink で判別できる。
 warn_legacy_rules() {
@@ -140,53 +509,6 @@ warn_legacy_rules claude-code CLAUDE_CONFIG_DIR .claude rules/agent-skills.md
 warn_legacy_rules codex CODEX_HOME .codex AGENTS.md
 warn_legacy_rules antigravity - .gemini config/rules/agent-skills.md
 
-py_bin=
-ensure_python() {
-  if [[ -n $py_bin ]]; then return 0; fi
-  py_bin=$(dist_find_python "(3, 11)" "(3, 9)") || { echo 'エラー: Python 3.9 以降が必要です。' >&2; return 1; }
-}
-
-is_self_managed_entry_link() {
-  local link_path=$1 current_target
-  [[ -L $link_path ]] || return 1
-  current_target=$(readlink "$link_path") || return 1
-  if $switching; then
-    [[ $current_target == "$runtime_root/current/bin/agent-skills" && -n $runtime_root ]] ||
-      [[ $current_target == /*/scripts/agent-skills && -f ${current_target%/scripts/agent-skills}/.agent-skills-root ]]
-    return
-  fi
-  # 新形式（checkout/scripts/agent-skills）と旧形式（runtime/current/bin/agent-skills）の双方を自管理とみなす
-  [[ $current_target == */scripts/agent-skills || $current_target == */current/bin/agent-skills ]]
-}
-
-is_self_managed_dist_link() {
-  local current=$1 suffix="/dist/$2/$3/$4"
-  [[ $current == *"$suffix" ]] || return 1
-  if $switching; then
-    [[ $current == /* && -f ${current%"$suffix"}/.agent-skills-root ]]
-  fi
-}
-
-# 切り替え時は、旧製品を解除した後に未導入の項目が残らないよう先に照合する。
-if $switching; then
-  dist_cli_targets "$root" >/dev/null || { echo 'dist/cli-targets.txt を確認してください。' >&2; exit 1; }
-  checker=$(dist_preflight_script "$root" "$selected_id")
-  ensure_python
-  while IFS=$'\t' read -r product kind name; do
-    case $kind in
-      skills) dest="${selected_phys_paths[0]}/$name" ;;
-      agents) dest="${selected_phys_paths[1]}/$name" ;;
-    esac
-    if [[ -L $dest ]] && is_self_managed_dist_link "$(readlink "$dest")" "$product" "$kind" "$name"; then
-      continue
-    fi
-    if [[ -e $dest || -L $dest ]]; then
-      echo "エラー: $dest は管理外です。切り替えを中止しました。" >&2
-      exit 1
-    fi
-  done < "$plan"
-fi
-
 if $DIST_TRACKED; then
   default_branch=$(dist_default_branch_offline "$root")
   current_branch=$(git -C "$root" symbolic-ref --short -q HEAD 2>/dev/null || true)
@@ -198,14 +520,8 @@ if $DIST_TRACKED; then
   fi
 fi
 
-# 専用 CLI 事前検証（配置先衝突の検出を最初の変更前に完了させる）
-bin_dir=$(dist_bin_dir 2>/dev/null || true)
-cli_cfg=$(dist_cli_config_path 2>/dev/null || true)
-runtime_root=$(dist_runtime_root 2>/dev/null || true)
-launcher_src="$root/scripts/agent-skills"
-entry_link=
-
-if [[ -n $selected_cli_id ]]; then
+# 専用 CLI 事前検証（CLI 対象製品を選択した場合のみ実施）
+if $selected_has_cli; then
   for cli_file in scripts/agent-skills scripts/agent-skills-dispatch.py scripts/cli_manifest.py scripts/safe_env.py; do
     if [[ ! -f $root/$cli_file || ! -r $root/$cli_file ]]; then
       echo "専用 CLI の導入に必要なファイルがありません: $cli_file" >&2
@@ -214,11 +530,8 @@ if [[ -n $selected_cli_id ]]; then
   done
   [[ -n $bin_dir ]] || { echo 'エラー: 専用 CLI 入口リンクの配置先を解決できません。' >&2; exit 1; }
   [[ -n $cli_cfg ]] || { echo 'エラー: 専用 CLI 設定ファイルの配置先を解決できません。' >&2; exit 1; }
-  entry_link="$bin_dir/agent-skills"
   if ! $backup_replace && [[ -e $entry_link || -L $entry_link ]] && ! is_self_managed_entry_link "$entry_link"; then
-    if $switching; then
-      echo "エラー: $entry_link の管理元を確認できません。既存の項目を保持して切り替えを中止しました。" >&2
-    elif [[ -L $entry_link ]]; then
+    if [[ -L $entry_link ]]; then
       echo "エラー: $entry_link は別の場所へのリンクです（$(readlink "$entry_link")）。衝突を避けるため停止しました（退避して上書きする場合は --backup-replace を指定してください）。" >&2
     else
       echo "エラー: $entry_link に既存のファイルまたはディレクトリがあります。衝突を避けるため停止しました（退避して上書きする場合は --backup-replace を指定してください）。" >&2
@@ -228,53 +541,13 @@ if [[ -n $selected_cli_id ]]; then
   ensure_python || exit 1
 fi
 
-# ここから実反映フェーズ: 1) 新 CLI 設定 → 2) 入口 symlink 原子切替＆確認 → 3) スキル更新 → 4) 非選択製品解除 → 5) 旧ランタイム掃除
-if [[ -n $selected_cli_id ]]; then
-  bash_bin=$(command -v bash || echo /bin/bash)
-  mkdir -p "$(dirname "$cli_cfg")" "$bin_dir"
-  "$py_bin" -I -B -c '
-import sys
-sys.path.insert(0, sys.argv[1])
-from safe_env import write_json_atomic
-cfg_path, prod, py_bin, sh_bin = sys.argv[2:]
-write_json_atomic(cfg_path, {"installed_product": prod, "python_bin": py_bin, "bash_bin": sh_bin})
-' "$root/scripts" "$cli_cfg" "$selected_cli_id" "$py_bin" "$bash_bin"
-
-  entry_action="linked"
-  if [[ -L $entry_link ]]; then
-    if ! is_self_managed_entry_link "$entry_link"; then
-      backup_path "$entry_link"
-      ln -s "$launcher_src" "$entry_link"
-      entry_action="added"
-    elif [[ $(readlink "$entry_link") != "$launcher_src" ]]; then
-      tmp_link="$bin_dir/.agent-skills.$$"
-      ln -s "$launcher_src" "$tmp_link"
-      mv -f "$tmp_link" "$entry_link"
-      entry_action="relinked"
-    fi
-  elif [[ -e $entry_link ]]; then
-    backup_path "$entry_link"
-    ln -s "$launcher_src" "$entry_link"
-    entry_action="added"
-  else
-    ln -s "$launcher_src" "$entry_link"
-    entry_action="added"
-  fi
-  if ! "$entry_link" version >/dev/null 2>&1; then
-    echo "エラー: 配置した $entry_link の疎通確認（version）に失敗しました。" >&2
-    exit 1
-  fi
-  echo "[cli] $bin_dir"
-  printf '%-8s %s\n' "$entry_action" "agent-skills"
-fi
-
 link_one() {
   local id=$1 kind=$2 name=$3 directory=$4 source="$root/dist/$1/$2/$3" dest="$4/$3" current
   if [[ -L $dest || -e $dest ]]; then
     if [[ -L $dest ]]; then
       current=$(readlink "$dest") || return 1
       if [[ $current == "$source" ]]; then echo "linked  $name"; return 0; fi
-      if is_self_managed_dist_link "$current" "$id" "$kind" "$name"; then
+      if is_self_managed_dist_link "$dest" "$current" "$id" "$kind" "$name"; then
         if [[ $current != "$root/dist/$id/$kind/$name" ]]; then
           echo "注: 別 checkout からのリンクを切り替えました: $name（${current}）" >&2
         fi
@@ -284,14 +557,10 @@ link_one() {
       fi
     fi
     if $backup_replace; then
-      backup_path "$dest"
+      backup_path "$dest" || return 1
       ln -s "$source" "$directory/" || return 1
       echo "added   $name"
       return 0
-    fi
-    if $switching; then
-      echo "エラー: $dest が競合したため旧製品のリンクを維持します。" >&2
-      return 1
     fi
     if [[ -L $dest ]]; then
       echo "skip $name: 別の場所へのリンクを保持します（${current}）" >&2
@@ -305,7 +574,7 @@ link_one() {
 }
 
 clean_links() {
-  local id=$1 kind=$2 directory=$3 dest name current suffix root_dir
+  local id=$1 kind=$2 directory=$3 dest name current
   for dest in "$directory"/*; do
     [[ -L $dest ]] || continue
     name=${dest##*/}
@@ -313,13 +582,8 @@ clean_links() {
       continue
     fi
     current=$(readlink "$dest") || continue
-    if ! is_self_managed_dist_link "$current" "$id" "$kind" "$name"; then
+    if ! is_self_managed_dist_link "$dest" "$current" "$id" "$kind" "$name"; then
       continue
-    fi
-    if [[ -e $dest ]]; then
-      suffix="/dist/${id}/${kind}/${name}"
-      root_dir=${current%"$suffix"}
-      [[ -f "$root_dir/.agent-skills-root" ]] || continue
     fi
     rm -f "$dest" || return 1
     echo "removed ${name}（配布終了）"
@@ -327,9 +591,9 @@ clean_links() {
 }
 
 install_product() {
-  local id=$1 alias=$2
+  local id=$1
   local skill_dir agent_dir product kind name
-  selected_product "$id" "$alias" || return 0
+  has_selected_id "$id" || return 0
   skill_dir=$(dist_destination "$3" "$4" "$5") || return 1
   agent_dir=$(dist_destination "$6" "$7" "$8") || return 1
   mkdir -p "$skill_dir" "$agent_dir" || return 1
@@ -343,122 +607,89 @@ install_product() {
   done < "$plan"
   clean_links "$id" skills "$skill_dir" || return 1
   clean_links "$id" agents "$agent_dir" || return 1
+  if [[ $id == codex ]]; then
+    clean_legacy_codex_skills_links migrate "$skill_dir" || return 1
+  fi
 }
 dist_targets "$registry" install_product || exit 1
 
-unlink_dir_links() {
-  local id=$1 kind=$2 dir=$3 dest name current
-  [[ -n $dir && -d $dir ]] || return 0
-  for dest in "$dir"/*; do
-    [[ -L $dest ]] || continue
-    name=${dest##*/}
-    current=$(readlink "$dest") || continue
-    if is_self_managed_dist_link "$current" "$id" "$kind" "$name"; then
-      rm -f "$dest" || return 1
-      unlink_lines+=("unlinked  $name")
-    fi
-  done
-}
+if (( legacy_codex_removed > 0 )); then
+  echo "注: 旧 ~/.agents/skills/ から Codex の自管理リンク ${legacy_codex_removed} 件を移行しました。反映のため Codex を再起動してください。" >&2
+fi
 
-unlink_product() {
-  local id=$1 alias=$2
-  selected_product "$id" "$alias" && return 0
-  local skill_dir agent_dir header_dir line
-  local unlink_lines=()
-  skill_dir=$(dist_destination "$3" "$4" "$5" 2>/dev/null || true)
-  agent_dir=$(dist_destination "$6" "$7" "$8" 2>/dev/null || true)
-  header_dir=${skill_dir:-$agent_dir}
-  unlink_dir_links "$id" skills "$skill_dir" || return 1
-  unlink_dir_links "$id" agents "$agent_dir" || return 1
-  if (( ${#unlink_lines[@]} > 0 )); then
-    echo "[$id] $header_dir"
-    for line in "${unlink_lines[@]}"; do
-      echo "$line"
+# Antigravity 導入時に旧 ~/.agents/skills/ の Codex 自管理リンクが残存していれば警告する
+if has_selected_id antigravity && ! has_selected_id codex && [[ -n ${HOME:-} ]]; then
+  if dist_dir_has_self_managed_links "${HOME%/}/.agents/skills" codex skills false; then
+    echo "警告: 旧 ~/.agents/skills/ に Codex 用の自管理リンクが残っているため Antigravity と競合します。\`scripts/link-skills.sh --codex\`（新配置へ移行）または \`scripts/link-skills.sh --unlink --codex\`（解除）を実行してください。" >&2
+  fi
+fi
+
+# CLI 対象製品を選択した場合のみ専用 CLI 入口と cli.json v2 を同期する
+if $selected_has_cli; then
+  sync_cli_runtime install || exit 1
+  # 旧ランタイムスナップショット（g* と current のみ）を安全に掃除
+  if [[ -n $runtime_root && -d $runtime_root && ! -L $runtime_root ]]; then
+    if [[ -L $runtime_root/current ]]; then
+      rm -f "$runtime_root/current"
+    fi
+    for old_gen in "$runtime_root"/g[0-9][0-9][0-9][0-9][0-9][0-9]-*; do
+      [[ -d $old_gen && ! -L $old_gen ]] || continue
+      rm -rf "$old_gen"
     done
   fi
-}
-dist_targets "$registry" unlink_product || exit 1
-
-# 非 CLI 製品選択時は自管理 CLI と cli.json を解除
-if [[ -z $selected_cli_id ]]; then
-  if [[ -n $bin_dir ]] && is_self_managed_entry_link "$bin_dir/agent-skills"; then
-    rm -f "$bin_dir/agent-skills"
-    echo "[cli] $bin_dir"
-    echo "unlinked  agent-skills"
-  fi
-  if [[ -n $cli_cfg && -f $cli_cfg ]]; then
-    rm -f "$cli_cfg"
-  fi
 fi
 
-# 旧ランタイムスナップショット（g* と current のみ）を安全に掃除
-if [[ -n $runtime_root && -d $runtime_root && ! -L $runtime_root ]]; then
-  if [[ -L $runtime_root/current ]]; then
-    rm -f "$runtime_root/current"
-  fi
-  for old_gen in "$runtime_root"/g[0-9][0-9][0-9][0-9][0-9][0-9]-*; do
-    [[ -d $old_gen && ! -L $old_gen ]] || continue
-    rm -rf "$old_gen"
+# ログイン済み CLI に合わせたレビュー担当の自動設定（今回導入・更新した全製品を一括設定）
+configure_reviews_auto_selected() {
+  local omni_script="$root/scripts/omni_review.py"
+  local review_targets=() id auto_json summary status=0
+  for id in "${selected_ids[@]}"; do
+    case $id in
+      claude-code | codex | antigravity) review_targets+=("$id") ;;
+    esac
   done
-fi
-
-# CLI 配置後の PATH 診断
-if [[ -n $selected_cli_id ]]; then
-  found_cli=$(command -v agent-skills 2>/dev/null || true)
-  if [[ -z $found_cli ]]; then
-    path_export="\$HOME/.local/bin"
-    [[ -z ${AGENT_SKILLS_BIN_DIR:-} ]] || path_export=$bin_dir
-    echo
-    echo "注意: $bin_dir が PATH に含まれていません。" >&2
-    echo "非対話シェル（Antigravity / Codex）からも \`agent-skills\` を使えるよう、\`~/.zshenv\` 等に以下を追加してください:" >&2
-    echo "  export PATH=\"${path_export}:\$PATH\"" >&2
-  elif [[ ! $found_cli -ef $entry_link ]]; then
-    echo
-    echo "警告: PATH 上で別の \`agent-skills\`（${found_cli}）が自管理リンク（${entry_link}）より優先されています。" >&2
-  fi
-fi
-
-# ログイン済み CLI に合わせたレビュー担当の自動設定（失敗してもリンク導入は維持する）
-configure_reviews_auto() {
-  local id=$1 omni_script="$root/scripts/omni_review.py"
-  local auto_json summary
-  case $id in
-    claude-code | codex | antigravity) ;;
-    *) return 0 ;;
-  esac
+  (( ${#review_targets[@]} > 0 )) || return 0
   [[ -f $omni_script ]] || return 0
   ensure_python 2>/dev/null || true
   if [[ -z $py_bin ]]; then
-    echo "警告: Python 3.9 以降が見つからないためレビュー担当の自動設定を飛ばしました（${id}）。" >&2
+    echo "警告: Python 3.9 以降が見つからないためレビュー担当の自動設定を飛ばしました（${review_targets[*]}）。" >&2
     return 0
   fi
-  if auto_json=$(PYTHONSAFEPATH=1 "$py_bin" -B -- "$omni_script" auto --product "$id"); then
-    summary=$(PYTHONSAFEPATH=1 "$py_bin" -B -c '
+  if (( ${#review_targets[@]} == 1 )); then
+    id=${review_targets[0]}
+    if auto_json=$(unset AGENT_SKILLS_PRODUCT; PYTHONSAFEPATH=1 "$py_bin" -B -- "$omni_script" auto --product "$id"); then
+      summary=$(PYTHONSAFEPATH=1 "$py_bin" -B -c '
 import json, sys
 cfg = json.loads(sys.argv[1])
 p = "・".join(cfg.get("plan", []))
 c = "・".join(cfg.get("changes", []))
 print(f"plan: {p} / changes: {c}" if (p or c) else "設定済み")
 ' "$auto_json" 2>/dev/null || echo "設定済み")
-    echo "[reviews] $id"
-    echo "configured  $summary"
-  else
-    echo "警告: ${id} のレビュー担当を自動設定できませんでした。configure-reviews の auto で再設定するか、reset で単体に戻してください。" >&2
+      echo "[reviews] $id"
+      echo "configured  $summary"
+    else
+      echo "警告: ${id} のレビュー担当を自動設定できませんでした。configure-reviews の auto で再設定するか、reset で単体に戻してください。" >&2
+    fi
+    return 0
+  fi
+  auto_json=$(unset AGENT_SKILLS_PRODUCT; PYTHONSAFEPATH=1 "$py_bin" -B -- "$omni_script" auto --products "${review_targets[@]}") || status=$?
+  if [[ -n $auto_json ]]; then
+    PYTHONSAFEPATH=1 "$py_bin" -B -c '
+import json, sys
+data = json.loads(sys.argv[1])
+for prod in sys.argv[2:]:
+    if prod not in data:
+        continue
+    cfg = data[prod]
+    p = "・".join(cfg.get("plan", []))
+    c = "・".join(cfg.get("changes", []))
+    print(f"[reviews] {prod}")
+    print("configured  " + (f"plan: {p} / changes: {c}" if (p or c) else "設定済み"))
+' "$auto_json" "${review_targets[@]}" 2>/dev/null || true
+  fi
+  if (( status != 0 )) && [[ -z $auto_json ]]; then
+    echo "警告: ${review_targets[*]} のレビュー担当を自動設定できませんでした。configure-reviews の auto で再設定するか、reset で単体に戻してください。" >&2
   fi
 }
 
-review_cfg="${cli_cfg%/*}/reviews/$selected_id.json"
-if $switching && [[ -n $cli_cfg && ( -e $review_cfg || -L $review_cfg ) ]]; then
-  echo "[reviews] $selected_id の設定を維持しました。"
-else
-  configure_reviews_auto "$selected_id"
-fi
-
-if $switching; then
-  echo "リンクを $selected_id に切り替えました。導入状態を確認します。"
-  if [[ $checker == *.py ]]; then
-    PYTHONSAFEPATH=1 "$py_bin" -B -- "$checker" </dev/null
-  else
-    "${AGENT_SKILLS_BASH:-bash}" "$checker" </dev/null
-  fi
-fi
+configure_reviews_auto_selected

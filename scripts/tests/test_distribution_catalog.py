@@ -138,7 +138,7 @@ class DistributionCatalog(DistributionTestCase):
 
     def test_antigravity_packages_all_skills_in_open_skill_format(self):
         packages = sorted((self.dist / "antigravity/skills").glob("*/SKILL.md"))
-        self.assertEqual(len(packages), 22)
+        self.assertEqual(len(packages), 21)
         manual = 0
         for package in packages:
             meta = tomllib.loads((self.repo / "skills" / package.parent.name / "definition.md").read_text().split("+++\n", 2)[1])
@@ -149,7 +149,7 @@ class DistributionCatalog(DistributionTestCase):
             self.assertEqual(is_manual, meta["invocation"] == "manual")
             manual += is_manual
             self.assertFalse((package.parent / "agents/openai.yaml").exists())
-        self.assertEqual(manual, 16)
+        self.assertEqual(manual, 15)
 
     def test_rename_preview_from_public_links(self):
         target = self.workspace / "テスト 資料"

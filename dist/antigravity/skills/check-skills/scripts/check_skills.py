@@ -37,7 +37,7 @@ from review_providers import (
     resolve_agy,
     reviewer_model,
 )
-from safe_env import PRODUCTS, clean_child_env, cli_config_path, resolve_cli, resolve_skills_root
+from safe_env import CLI_PRODUCTS, PRODUCTS, clean_child_env, cli_config_path, parse_cli_config, resolve_cli, resolve_skills_root
 
 
 def detect_product_from_path() -> str | None:
@@ -224,18 +224,37 @@ def print_runtime_diagnostics(product: str, repo_root: Path, alias: str) -> None
     else:
         issues.append(f"`{entry_link}` に別のファイルがあります")
 
-    installed_product = ""
+    cli_targets_file = repo_root / "dist" / "cli-targets.txt"
+    cli_products: tuple[str, ...] | list[str] = CLI_PRODUCTS
+    if cli_targets_file.is_file() and not cli_targets_file.is_symlink():
+        try:
+            loaded_targets = [line.strip() for line in cli_targets_file.read_text(encoding="utf-8").splitlines() if line.strip()]
+            if loaded_targets:
+                cli_products = loaded_targets
+        except (OSError, UnicodeDecodeError):
+            issues.append(f"`{cli_targets_file}` を読み込めません")
+
+    installed_products: list[str] = []
+    cfg_had_error = False
     if cfg_path.is_file():
         try:
             cfg = json.loads(cfg_path.read_text(encoding="utf-8"))
-            installed_product = str(cfg.get("installed_product", ""))
-        except (OSError, json.JSONDecodeError):
-            issues.append(f"`{cfg_path}` を読み込めません")
+            installed_products = parse_cli_config(cfg, cli_products)
+        except (OSError, ValueError, json.JSONDecodeError) as error:
+            cfg_had_error = True
+            issues.append(f"`{cfg_path}` の設定が不正です（{error}）")
     else:
+        cfg_had_error = True
         issues.append(f"`{cfg_path}` が見つかりません（`scripts/link-skills.sh --{alias}` を実行してください）")
 
-    if installed_product and installed_product != product:
-        issues.append(f"導入済み製品が `{installed_product}` になっています（現在確認中: `{product}`）")
+    if not cfg_had_error:
+        if not installed_products:
+            issues.append(f"`{cfg_path}` に導入済み CLI 製品が記録されていません（`scripts/link-skills.sh --{alias}` を実行してください）")
+        elif product not in installed_products:
+            issues.append(
+                f"導入済み CLI 製品（`{', '.join(installed_products)}`）に `{product}` が含まれていません"
+                f"（`scripts/link-skills.sh --{alias}` を実行してください）"
+            )
 
     in_path = shutil.which("agent-skills")
     if not in_path:
@@ -248,11 +267,72 @@ def print_runtime_diagnostics(product: str, repo_root: Path, alias: str) -> None
             pass
 
     if not issues:
-        print(f"- 状態: ✅ 利用可能（`{entry_link}` → `{expected_launcher}` / 製品: `{product}`）")
+        products_label = ", ".join(installed_products) if installed_products else product
+        print(f"- 状態: ✅ 利用可能（`{entry_link}` → `{expected_launcher}` / 導入済み CLI 製品: `{products_label}`）")
     else:
         print("- 状態: ⚠️ 要確認")
         for item in issues:
             print(f"  - {item}")
+
+
+def _is_legacy_codex_managed_link(entry: Path) -> bool:
+    if not entry.is_symlink():
+        return False
+    try:
+        target = os.readlink(entry)
+    except OSError:
+        return False
+    suffix = f"/dist/codex/skills/{entry.name}"
+    if not target.startswith("/") or not target.endswith(suffix):
+        return False
+    if entry.exists():
+        root_dir = Path(target[: -len(suffix)])
+        return (root_dir / ".agent-skills-root").is_file()
+    return True
+
+
+def print_shared_skills_conflicts(skill_names: list[str], repo_root: Path) -> None:
+    home = os.environ.get("HOME", "").rstrip("/")
+    if not home:
+        return
+    shared_dir = Path(home) / ".agents" / "skills"
+    if not shared_dir.is_dir():
+        return
+    skill_name_set = set(skill_names)
+    legacy_codex: list[str] = []
+    unmanaged: list[str] = []
+    try:
+        entries = sorted(shared_dir.iterdir(), key=lambda p: p.name)
+    except OSError:
+        return
+    for entry in entries:
+        if entry.name.startswith("."):
+            continue
+        if _is_legacy_codex_managed_link(entry):
+            legacy_codex.append(entry.name)
+            continue
+        if entry.name in skill_name_set:
+            unmanaged.append(entry.name)
+    if not legacy_codex and not unmanaged:
+        return
+    codex_alias = "codex"
+    try:
+        codex_row = load_target_row(repo_root / "dist/targets.tsv", "codex")
+        if codex_row and codex_row.get("alias"):
+            codex_alias = codex_row["alias"]
+    except CatalogError:
+        pass
+    print("\n### 共有ディレクトリ（`~/.agents/skills/`）の衝突確認\n")
+    if legacy_codex:
+        print(
+            f"- ⚠️ 旧配置の Codex 自管理リンクが残存しています（{len(legacy_codex)} 件: {', '.join(legacy_codex)}）。"
+            f"`scripts/link-skills.sh --{codex_alias}`（新配置へ移行）または `scripts/link-skills.sh --unlink --{codex_alias}`（解除）を実行してください。"
+        )
+    if unmanaged:
+        print(
+            f"- ⚠️ 配布スキルと同名の管理外項目があります（{len(unmanaged)} 件: {', '.join(unmanaged)}）。"
+            "Codex・Antigravity の双方で同名競合する可能性があるため、内容と配置を確認してください。"
+        )
 
 
 def real_skill_path(raw_path: str) -> Path:
@@ -311,7 +391,8 @@ def query_antigravity_skills(agy: str, skills_root: Path, skill_names: list[str]
         if not matches:
             statuses[name] = "未検出（Antigravity の一覧にありません）"
         elif len(matches) > 1:
-            statuses[name] = f"⚠️ 同名競合（一覧に {len(matches)} 件）"
+            paths = ", ".join(f"`{m.get('path') or '未確認'}`" for m in matches)
+            statuses[name] = f"⚠️ 同名競合（一覧に {len(matches)} 件: {paths}）"
         else:
             entry = matches[0]
             try:
@@ -407,6 +488,7 @@ def check_antigravity(repo_root: Path, row: dict[str, str], entries: list[tuple[
             print(f"\n{adopted_note}")
         print("\nモデルの実行権限・実行環境・本体 workflow の動作は未確認です。モデル実行やレビューは行っていません。")
 
+    print_shared_skills_conflicts(skill_names, repo_root)
     print_review_diagnostics("antigravity", agy_models_result=agy_models_result)
     print_runtime_diagnostics("antigravity", repo_root, row["alias"])
     return 0
@@ -446,7 +528,8 @@ def check_codex(repo_root: Path, row: dict[str, str], entries: list[tuple[str, s
             status = link_status(agents_link / name, src)
         print(f"| {kind} | {name} | {definition} | {status} |")
 
-    print(f"\nリンクを反映する場合はメイン checkout で `scripts/link-skills.sh --{row['alias']}` を実行してください。他製品の自管理リンクは解除されます。")
+    print(f"\nリンクを反映する場合はメイン checkout で `scripts/link-skills.sh --{row['alias']}` を実行してください（他製品のリンクは維持されます）。")
+    print_shared_skills_conflicts([name for kind, name in entries if kind == "skills"], repo_root)
     print_review_diagnostics("codex")
     print_runtime_diagnostics("codex", repo_root, row["alias"])
     return 0
@@ -874,7 +957,7 @@ def check_claude(repo_root: Path, row: dict[str, str], entries: list[tuple[str, 
         link_cmd = f"bash {shlex.quote(str(repo_root / 'scripts/link-skills.sh'))} --{link_alias}"
         print("\n## Claude が実行できるコマンド\n")
         print(
-            f"- `link-skills.sh --{link_alias}` は、Claude Code 用のスキル・サブエージェントをユーザー用ディレクトリにリンクし、他製品の自管理リンクや専用 CLI を解除する。新しいサブエージェントは次のセッションから使える。\n"
+            f"- `link-skills.sh --{link_alias}` は、Claude Code 用のスキル・サブエージェントをユーザー用ディレクトリにリンクする（他製品のリンクは維持する）。新しいサブエージェントは次のセッションから使える。\n"
         )
         print("```bash")
         print(link_cmd)

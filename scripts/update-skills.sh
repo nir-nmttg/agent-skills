@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
-# agent-skills を origin の既定ブランチまで fast-forward し、指定した環境のリンクと確認結果を表示する。
+# agent-skills を origin の既定ブランチまで fast-forward し、導入済み全環境のリンクと確認結果を表示する。
 #
-# 使い方: update-skills.sh --claude | --codex | --antigravity | --登録別名
+# 使い方: update-skills.sh --claude | --codex | --antigravity | --installed | --all | --登録別名
 #   - メインの checkout が既定ブランチにいるときだけ、取り込みとリンクを行う
 #   - 取り込みは git fetch origin <既定ブランチ> のあと merge --ff-only --no-autostash。
 #     未コミットの変更が衝突する・履歴が分かれているときは、作業ツリーを変えずに取り込みを飛ばす
@@ -9,8 +9,8 @@
 #   - 結果は Markdown で返す。リンク失敗は非ゼロ、不正な引数は 2
 set -uo pipefail
 
-if (( $# != 1 )) || [[ $1 == --all || ! $1 =~ ^--[a-z0-9]+(-[a-z0-9]+)*$ ]]; then
-  echo "使い方: update-skills.sh --claude | --codex | --antigravity | --登録別名" >&2
+if (( $# != 1 )) || [[ ! $1 =~ ^--[a-z0-9]+(-[a-z0-9]+)*$ ]]; then
+  echo "使い方: update-skills.sh --claude | --codex | --antigravity | --installed | --all | --登録別名" >&2
   exit 2
 fi
 mode=$1
@@ -22,8 +22,15 @@ if [[ ! -f $lib || ! -r $lib || -L $lib ]] ||
   exit 1
 fi
 source "$lib" || exit 1
-dist_find_target "$script_root/dist/targets.tsv" "${mode#--}" || { echo "登録されていない製品です: $mode" >&2; exit 2; }
-selected_id=$DIST_ID
+selected_id=""
+if [[ $mode == --all ]]; then
+  selected_id="__all__"
+elif [[ $mode == --installed ]]; then
+  selected_id="__installed__"
+else
+  dist_find_target "$script_root/dist/targets.tsv" "${mode#--}" || { echo "登録されていない製品です: $mode" >&2; exit 2; }
+  selected_id=$DIST_ID
+fi
 
 # 取り込みで自分自身が書き換わっても、読み込み済みの main を最後まで実行する
 main() {
@@ -195,9 +202,62 @@ update_once() {
 
 # link <repo_root>
 link() {
-  local repo_root=$1 script out status changes current_mode
-  dist_find_target_id "$repo_root/dist/targets.tsv" "$selected_id" || { echo "更新後の配布先がありません: $selected_id" >&2; return 1; }
-  current_mode=--$DIST_ALIAS
+  local repo_root=$1 script out status changes id
+  local target_ids=() link_modes=() skipped_sparse=()
+  linked_other_ids=()
+  _has_tid() {
+    local needle=$1 item
+    (( ${#target_ids[@]} > 0 )) || return 1
+    for item in "${target_ids[@]}"; do
+      [[ $item == "$needle" ]] && return 0
+    done
+    return 1
+  }
+
+  if [[ $selected_id == "__all__" ]]; then
+    _collect_all() { target_ids+=("$1"); }
+    dist_targets "$repo_root/dist/targets.tsv" _collect_all || return 1
+  else
+    if [[ $selected_id != "__installed__" ]]; then
+      dist_find_target_id "$repo_root/dist/targets.tsv" "$selected_id" || { echo "更新後の配布先がありません: $selected_id" >&2; return 1; }
+      target_ids+=("$selected_id")
+    fi
+    while IFS= read -r id; do
+      [[ -n $id ]] || continue
+      if ! _has_tid "$id"; then
+        target_ids+=("$id")
+      fi
+    done < <(dist_detect_installed_products "$repo_root/dist/targets.tsv" true)
+  fi
+
+  if (( ${#target_ids[@]} == 0 )); then
+    echo "導入済みの製品が見つからないため、リンクを飛ばしました。"
+    return 0
+  fi
+
+  for id in "${target_ids[@]}"; do
+    dist_find_target_id "$repo_root/dist/targets.tsv" "$id" || continue
+    if [[ $id != "$selected_id" && ! -f "$repo_root/dist/$id/files.txt" ]]; then
+      skipped_sparse+=("$id")
+      continue
+    fi
+    link_modes+=("--$DIST_ALIAS")
+    if [[ $selected_id != "__all__" && $selected_id != "__installed__" && $id != "$selected_id" ]]; then
+      linked_other_ids+=("$id")
+    fi
+  done
+
+  if (( ${#skipped_sparse[@]} > 0 )); then
+    for id in "${skipped_sparse[@]}"; do
+      echo "注: ${id} の配布物（dist/${id}/files.txt）が未展開のため再リンクを見送りました。展開するには \`git -C ${repo_root} sparse-checkout add scripts dist/${id}\` を実行してください。"
+    done
+  fi
+
+  if (( ${#link_modes[@]} == 0 )); then
+    echo "展開済みの配布対象がないため、リンクを飛ばしました。"
+    return 0
+  fi
+
   script="$repo_root/scripts/link-skills.sh"
   if [[ ! -f $script ]]; then
     echo "\`scripts/link-skills.sh\` が見つからないので、リンクしていません。"
@@ -207,23 +267,23 @@ link() {
   if [[ -n "$default_branch" ]] && git -C "$repo_root" show-ref --verify --quiet "refs/remotes/origin/$default_branch" 2>/dev/null; then
     git -C "$repo_root" symbolic-ref refs/remotes/origin/HEAD "refs/remotes/origin/$default_branch" 2>/dev/null || true
   fi
-  out=$( (unset AGENT_SKILLS_PRODUCT; "${AGENT_SKILLS_BASH:-bash}" "$script" "$current_mode" </dev/null 2>&1) )
+  out=$( (unset AGENT_SKILLS_PRODUCT; "${AGENT_SKILLS_BASH:-bash}" "$script" "${link_modes[@]}" </dev/null 2>&1) )
   status=$?
   if ((status != 0)); then
     echo "リンクに失敗しました（終了コード ${status}）。"
     code_block "$out"
     return "$status"
   fi
-  changes=$(grep -E '^(added|relinked|removed|unlinked|skip) |^注: ' <<<"$out")
+  changes=$(grep -E '^(added|relinked|removed|unlinked|skip) |^注: |^警告: ' <<<"$out")
   if [[ -z $changes ]]; then
-    echo "変更なし（対象のスキルはリンク済み）。"
+    echo "変更なし（導入済みのスキルはリンク済み）。"
     return
   fi
   # どちら向けの変更かわかるよう、[Claude Code] などの見出し行や注意案内も残す
-  code_block "$(grep -E '^(\[|(added|relinked|removed|unlinked|skip) |注: )' <<<"$out")"
-  if grep -q '^added ' <<<"$changes"; then
-    echo "追加したスキル・サブエージェントが表示されない場合は、新しいセッションで確認してください。"
-    if [[ "$selected_id" == codex ]]; then
+  code_block "$(grep -E '^(\[|(added|relinked|removed|unlinked|skip) |注: |警告: )' <<<"$out")"
+  if grep -qE '^(added |unlinked .*旧 ~/.agents/skills)' <<<"$changes"; then
+    echo "追加・移行したスキル・サブエージェントが表示されない場合は、新しいセッションで確認してください。"
+    if _has_tid codex; then
       echo "Codex では再起動が必要な場合があります。"
     fi
   fi
@@ -231,7 +291,7 @@ link() {
 
 # run_checks <repo_root>: check-skills の確認スクリプトを実行し、見出しを下げて載せる
 run_checks() {
-  local repo_root=$1
+  local repo_root=$1 id
   echo "## 確認結果"
   echo
   if [[ ! -r $repo_root/dist/targets.tsv ]]; then
@@ -239,21 +299,51 @@ run_checks() {
     return
   fi
   dist_init_git "$repo_root"
+  check_target_ids=()
+  if [[ $selected_id == "__all__" ]]; then
+    _collect_chk_all() { check_target_ids+=("$1"); }
+    dist_targets "$repo_root/dist/targets.tsv" _collect_chk_all
+  elif [[ $selected_id == "__installed__" ]]; then
+    while IFS= read -r id; do
+      [[ -n $id ]] && check_target_ids+=("$id")
+    done < <(dist_detect_installed_products "$repo_root/dist/targets.tsv" true)
+  else
+    check_target_ids+=("$selected_id")
+  fi
+  if (( ${#check_target_ids[@]} == 0 )); then
+    echo "確認対象の導入済み製品がありません。"
+    echo
+    return
+  fi
   dist_targets "$repo_root/dist/targets.tsv" check_target
+  if [[ $selected_id != "__all__" && $selected_id != "__installed__" ]] && (( ${#linked_other_ids[@]} > 0 )); then
+    echo "他の導入済み製品（${linked_other_ids[*]}）も一括再リンクしました。詳細確認は各製品で \`check-skills\` を実行してください。"
+    echo
+  fi
 }
+linked_other_ids=()
 check_target() {
-  local id=$1 label checker
-  [[ $id == "$selected_id" ]] || return 0
+  local id=$1 label checker item found=false check_hint
+  (( ${#check_target_ids[@]} > 0 )) || return 0
+  for item in "${check_target_ids[@]}"; do
+    [[ $item == "$id" ]] && { found=true; break; }
+  done
+  $found || return 0
   case $id in
-    claude-code) label="Claude Code" ;;
-    codex) label="Codex" ;;
-    antigravity) label="Antigravity" ;;
-    *) label=$id ;;
+    claude-code) label="Claude Code"; check_hint='`/check-skills`' ;;
+    codex) label="Codex"; check_hint='`agent-skills check-skills --product codex`' ;;
+    antigravity) label="Antigravity"; check_hint='`agent-skills check-skills --product antigravity`' ;;
+    *) label=$id; check_hint="\`agent-skills check-skills --product ${id}\`" ;;
   esac
   echo "### $label"
   echo
+  if [[ ( $selected_id == "__all__" || $selected_id == "__installed__" ) && ! -f "$repo_root/dist/$id/files.txt" ]]; then
+    echo "配布物（dist/${id}/files.txt）が未展開のため確認をスキップしました。展開するには \`git -C ${repo_root} sparse-checkout add scripts dist/${id}\` を実行してください。"
+    echo
+    return 0
+  fi
   if ! checker=$(dist_preflight_script "$repo_root" "$id"); then
-    echo "導入確認をスキップしました（チェッカー構成の変更を含みます）。更新後に \`agent-skills check-skills\`（Claude Code は \`/check-skills\`）を再実行してください。"
+    echo "導入確認をスキップしました（チェッカー構成の変更を含みます）。更新後に ${check_hint} を再実行してください。"
     echo
     return 0
   fi

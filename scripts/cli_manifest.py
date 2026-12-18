@@ -72,13 +72,6 @@ COMMANDS: tuple[CommandSpec, ...] = (
         description="現在の Git・PR 状態を読み取り専用で取得する",
     ),
     CommandSpec(
-        name="switch-skills",
-        scope="any",
-        rel_path="skills/switch-skills/scripts/switch.sh",
-        pass_product_env=True,
-        description="指定した製品にスキルとサブエージェントのリンクを切り替え導入状態を確認する",
-    ),
-    CommandSpec(
         name="update-skills",
         scope="product",
         rel_path="skills/update-skills/scripts/update.sh",
@@ -100,6 +93,18 @@ COMMANDS: tuple[CommandSpec, ...] = (
         description="Fable・Carbon・Astra の3モデル並列で計画立案・相互批評・多数決を行う",
     ),
 )
+
+RETIRED_COMMANDS: dict[str, str] = {
+    "switch-skills": (
+        "switch-skills は複数環境同時導入への移行に伴い廃止されました。"
+        "追加導入は `scripts/link-skills.sh --<製品>`、個別解除は `scripts/link-skills.sh --unlink --<製品>` を使ってください。"
+    ),
+}
+
+
+def requires_product_flag(spec: CommandSpec) -> bool:
+    """複数環境同時導入時に --product <製品> の明示が必要なサブコマンドか返す。"""
+    return spec.pass_product_env and spec.scope in ("any", "product")
 
 
 def command_map(commands: tuple[CommandSpec, ...] | None = None) -> dict[str, CommandSpec]:

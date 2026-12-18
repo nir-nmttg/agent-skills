@@ -108,15 +108,17 @@ class AgentSkillsCliIntegrationTests(unittest.TestCase):
         cfg_path = self.home / ".config/agent-skills/cli.json"
         self.assertTrue(cfg_path.is_file())
         cfg = json.loads(cfg_path.read_text(encoding="utf-8"))
+        self.assertEqual(cfg["schema_version"], 2)
+        self.assertEqual(cfg["installed_products"], ["antigravity"])
         self.assertEqual(cfg["installed_product"], "antigravity")
 
         help_res = run_cmd(cli, "help", env=env, check=True)
-        self.assertIn("導入済み製品: antigravity", help_res.stdout)
+        self.assertIn("導入済み CLI 製品: antigravity", help_res.stdout)
         self.assertIn("review", help_res.stdout)
 
         ver_res = run_cmd(cli, "version", env=env, check=True)
         self.assertIn(f"checkout: {self.checkout}", ver_res.stdout)
-        self.assertIn("installed_product: antigravity", ver_res.stdout)
+        self.assertIn("installed_products: antigravity", ver_res.stdout)
         expected_head = run_cmd("git", "rev-parse", "HEAD", cwd=self.checkout, env=env, check=True).stdout.strip()
         self.assertIn(f"commit: {expected_head}", ver_res.stdout)
 
@@ -131,6 +133,12 @@ class AgentSkillsCliIntegrationTests(unittest.TestCase):
         self.assertEqual(bad_scope.returncode, 1)
         self.assertIn("codex 向け", bad_scope.stderr)
 
+        # 廃止済みサブコマンド switch-skills は終了コード 2 で移行案内を返す
+        retired = run_cmd(cli, "switch-skills", "codex", env=env)
+        self.assertEqual(retired.returncode, 2)
+        self.assertIn("廃止されました", retired.stderr)
+        self.assertIn("--unlink", retired.stderr)
+
         # 未定義サブコマンドは終了コード 2
         unknown = run_cmd(cli, "no-such-cmd", env=env)
         self.assertEqual(unknown.returncode, 2)
@@ -141,113 +149,109 @@ class AgentSkillsCliIntegrationTests(unittest.TestCase):
         direct_res = run_cmd(cli, "list-github-todos", env=env, check=True)
         self.assertIn("DIRECT_EDIT_REFLECTED", direct_res.stdout)
 
-    def test_switch_skills_round_trip_from_public_links_and_cli(self) -> None:
+    def test_multi_env_cli_product_routing_and_fail_close(self) -> None:
         env = self._base_env()
-        self._link("--claude", env=env, check=True)
-        claude = self.home / ".claude/skills/switch-skills"
-        codex = self.home / ".agents/skills/switch-skills"
-        agy = self.home / ".gemini/config/skills/switch-skills"
+        self._link("--all", env=env, check=True)
         cli = self.bin_dir / "agent-skills"
-        config = self.home / ".config/agent-skills"
-        saved = config / "reviews/claude-code.json"
-        custom = '{"version":1,"plan":["opus"],"changes":["opus"]}\n'
-        saved.write_text(custom)
-        temp_link = config / "cli.json.tmp"
-        temp_link.symlink_to(saved)
-        external = self.base / "external/dist/claude-code/skills/personal"
-        external.mkdir(parents=True)
-        personal = claude.parent / "personal"
-        personal.symlink_to(external)
-        same = run_cmd("bash", claude / "scripts/switch.sh", "claude", env=env, check=True)
-        self.assertIn("変更はありません", same.stdout)
-        self.assertFalse(cli.is_symlink())
+        cfg_path = self.home / ".config/agent-skills/cli.json"
+        cfg = json.loads(cfg_path.read_text(encoding="utf-8"))
+        self.assertEqual(cfg["schema_version"], 2)
+        self.assertEqual(cfg["installed_products"], ["antigravity", "codex"])
+        self.assertIsNone(cfg["installed_product"])
 
-        cli.symlink_to(self.base / "missing/scripts/agent-skills")
-        conflict = run_cmd("bash", claude / "scripts/switch.sh", "codex", env=env)
-        self.assertEqual(conflict.returncode, 1)
-        self.assertIn("管理元を確認できません", conflict.stderr)
-        self.assertTrue(claude.is_symlink())
-        self.assertTrue(cli.is_symlink())
-        cli.unlink()
+        ver = run_cmd(cli, "version", env=env, check=True)
+        self.assertIn("installed_products: antigravity, codex", ver.stdout)
 
-        first = run_cmd("bash", claude / "scripts/switch.sh", "codex", env=env, cwd=self.home, check=True)
-        self.assertIn("Codex 配布スキルの基本確認", first.stdout)
-        self.assertTrue((config / "reviews/codex.json").is_file())
-        self.assertTrue(temp_link.is_symlink())
-        self.assertEqual(saved.read_text(), custom)
-        self.assertTrue(codex.is_symlink())
-        self.assertFalse(claude.is_symlink())
-        self.assertEqual(personal.resolve(), external)
-        self.assertTrue((self.home / ".codex/agents/astra-reviewer.toml").is_symlink())
-        self.assertFalse((self.home / ".claude/agents/opus-reviewer.md").is_symlink())
-        same = run_cmd(cli, "switch-skills", "codex", env=env, check=True)
-        self.assertIn("変更はありません", same.stdout)
+        # 検証用スタブで受け取った AGENT_SKILLS_PRODUCT と引数をそのまま返す
+        write_executable(
+            self.checkout / "scripts/review.py",
+            'import json, os, sys\nprint(json.dumps({"product": os.environ.get("AGENT_SKILLS_PRODUCT"), "args": sys.argv[1:]}))\n',
+        )
+        write_executable(
+            self.checkout / "scripts/worktree.py",
+            'import json, os, sys\nprint(json.dumps({"product": os.environ.get("AGENT_SKILLS_PRODUCT"), "args": sys.argv[1:]}))\n',
+        )
+        write_executable(
+            self.checkout / "skills/list-github-todos/scripts/github-todo.sh",
+            '#!/usr/bin/env bash\nprintf "PROD=%s ARGS=%s\\n" "${AGENT_SKILLS_PRODUCT:-unset}" "$*"\n',
+        )
 
-        second = run_cmd(cli, "switch-skills", "antigravity", env=env, check=True)
-        self.assertIn("Antigravity スキルの基本確認", second.stdout)
-        self.assertTrue(agy.is_symlink())
-        self.assertFalse(codex.is_symlink())
-        self.assertEqual(json.loads((config / "cli.json").read_text())["installed_product"], "antigravity")
+        # 1. --product <id> と --product=<id> の双方で正しくルーティングされ、--product 自体は消費される
+        codex_res = run_cmd(cli, "review", "--product", "codex", "exec", "changes", "demo", env=env, check=True)
+        self.assertEqual(json.loads(codex_res.stdout), {"product": "codex", "args": ["exec", "changes", "demo"]})
+        ag_res = run_cmd(cli, "review", "--product=antigravity", "new-run", "plan", "demo", env=env, check=True)
+        self.assertEqual(json.loads(ag_res.stdout), {"product": "antigravity", "args": ["new-run", "plan", "demo"]})
 
-        # sparse checkout 同様、CLI が配布側のスクリプトを実行する場合も確認する。
-        shutil.rmtree(self.checkout / "skills/switch-skills")
-        last = run_cmd(cli, "switch-skills", "claude", env=env, check=True)
-        self.assertIn("確認した前提を満たす", last.stdout)
-        self.assertEqual(saved.read_text(), custom)
-        self.assertTrue(claude.is_symlink())
-        self.assertFalse(agy.is_symlink())
-        self.assertFalse(cli.is_symlink())
-        self.assertFalse((config / "cli.json").exists())
-        self._link("--claude", env=env, check=True)
-        self.assertNotEqual(saved.read_text(), custom)
+        # 2. 複数 CLI 製品導入時に製品依存コマンドで --product を省略すると終了コード 2 でフェイルクローズする（位置引数迂回も不可）
+        for sub in ("review", "configure-reviews", "magi", "check-skills", "update-skills"):
+            ambiguous = run_cmd(cli, sub, env=env)
+            self.assertEqual(ambiguous.returncode, 2, f"{sub}: {ambiguous.stderr}")
+            self.assertIn("--product", ambiguous.stderr)
+        for sub, pos in (("check-skills", "codex"), ("update-skills", "antigravity")):
+            bypass = run_cmd(cli, sub, pos, env=env)
+            self.assertEqual(bypass.returncode, 2, f"{sub} {pos}: {bypass.stderr}")
+            self.assertIn("--product", bypass.stderr)
 
-    def test_switch_skills_rejects_invalid_input_and_conflicts_before_changes(self) -> None:
-        env = self._base_env()
-        self._link("--codex", env=env, check=True)
-        cli = self.bin_dir / "agent-skills"
-        config = self.home / ".config/agent-skills/cli.json"
-        before = config.read_bytes()
-        for args in ((), ("unknown",), ("--backup-replace",), ("claude", "codex")):
-            result = run_cmd(cli, "switch-skills", *args, env=env)
-            self.assertEqual(result.returncode, 2, result)
-        foreign = self.home / ".gemini/config/agents/delegate-checker.md"
-        foreign.parent.mkdir(parents=True, exist_ok=True)
-        foreign.write_text("keep")
-        conflict = run_cmd(cli, "switch-skills", "antigravity", env=env)
-        self.assertEqual(conflict.returncode, 1)
-        self.assertIn(str(foreign), conflict.stderr)
-        self.assertEqual(foreign.read_text(), "keep")
-        self.assertFalse((self.home / ".gemini/config/skills/switch-skills").is_symlink())
+        # 2b. 専用 CLI 経由では configure-reviews auto --products で別製品を上書きできない
+        cross_prod = run_cmd(cli, "configure-reviews", "--product", "codex", "auto", "--products", "claude-code", env=env)
+        self.assertEqual(cross_prod.returncode, 2)
+        self.assertIn("--products", cross_prod.stderr)
 
-        blocked = self.home / ".gemini/config/skills"
-        blocked.write_text("keep")
-        result = run_cmd(cli, "switch-skills", "antigravity", env=env)
-        self.assertEqual(result.returncode, 1)
-        self.assertIn(str(blocked), result.stderr)
-        self.assertEqual(blocked.read_text(), "keep")
+        # 3. 製品非依存コマンドは複数導入時でも --product なしで実行でき AGENT_SKILLS_PRODUCT を除去する
+        neutral = run_cmd(cli, "list-github-todos", "repo:a/b", env={**env, "AGENT_SKILLS_PRODUCT": "stale"}, check=True)
+        self.assertEqual(neutral.stdout.strip(), "PROD=unset ARGS=repo:a/b")
 
-        # 配布目録と実ファイルはそろっていても、未追跡のチェッカーは実行しない。
-        checker = "dist/claude-code/skills/check-skills/scripts/check.sh"
-        run_cmd("git", "rm", "--cached", checker, cwd=self.checkout, env=env, check=True)
-        failed = run_cmd(cli, "switch-skills", "claude", env=env)
-        self.assertEqual(failed.returncode, 1)
-        self.assertIn(checker, failed.stderr)
-        self.assertEqual(config.read_bytes(), before)
-        self.assertTrue(cli.is_symlink())
-        self.assertTrue((self.home / ".agents/skills/switch-skills").is_symlink())
+        # 4. codex 専用 worktree は複数導入時も省略/codex 明示で動作し、antigravity 指定は終了コード 2 で拒否
+        wt_default = run_cmd(cli, "worktree", "status", env=env, check=True)
+        self.assertEqual(json.loads(wt_default.stdout), {"product": "codex", "args": ["status"]})
+        wt_explicit = run_cmd(cli, "worktree", "--product", "codex", "status", env=env, check=True)
+        self.assertEqual(json.loads(wt_explicit.stdout), {"product": "codex", "args": ["status"]})
+        wt_wrong = run_cmd(cli, "worktree", "--product", "antigravity", "status", env=env)
+        self.assertEqual(wt_wrong.returncode, 2)
 
-    def test_switch_skills_requires_cli_targets_before_leaving_claude(self) -> None:
-        env = self._base_env()
-        self._link("--claude", env=env, check=True)
-        switch = self.home / ".claude/skills/switch-skills/scripts/switch.sh"
-        (self.checkout / "dist/cli-targets.txt").unlink()
-        failed = run_cmd("bash", switch, "codex", env=env)
-        self.assertEqual(failed.returncode, 1)
-        self.assertIn("cli-targets.txt", failed.stderr)
-        self.assertTrue(switch.is_file())
-        self.assertFalse((self.bin_dir / "agent-skills").is_symlink())
+        # 5. 不正な製品・--product と位置引数の併用は終了コード 2
+        bad_prod = run_cmd(cli, "review", "--product", "claude-code", "exec", env=env)
+        self.assertEqual(bad_prod.returncode, 2)
+        both_args = run_cmd(cli, "check-skills", "--product", "codex", "codex", env=env)
+        self.assertEqual(both_args.returncode, 2)
 
-    def test_claude_switch_deactivates_cli_and_cleans_legacy_runtime(self) -> None:
+        # 6. 旧 v1 形式 cli.json（installed_product 文字列のみ）を後方互換で読み取れ、不整合 v2 は拒否する
+        cfg_path.write_text(json.dumps({"installed_product": "codex", "python_bin": sys.executable, "bash_bin": "/bin/bash"}), encoding="utf-8")
+        v1_res = run_cmd(cli, "review", "exec", env=env, check=True)
+        self.assertEqual(json.loads(v1_res.stdout), {"product": "codex", "args": ["exec"]})
+        v1_uninstalled = run_cmd(cli, "review", "--product", "antigravity", "exec", env=env)
+        self.assertEqual(v1_uninstalled.returncode, 1)
+        cfg_path.write_text(
+            json.dumps(
+                {
+                    "schema_version": 2,
+                    "installed_products": ["antigravity", "codex"],
+                    "installed_product": "codex",
+                    "python_bin": sys.executable,
+                    "bash_bin": "/bin/bash",
+                }
+            ),
+            encoding="utf-8",
+        )
+        bad_v2 = run_cmd(cli, "version", env=env)
+        self.assertEqual(bad_v2.returncode, 1)
+        self.assertIn("整合していません", bad_v2.stderr)
+
+        # 7. safe_env.resolve_product() は --product と AGENT_SKILLS_PRODUCT の不一致をエラーにする
+        safe_env_mod = load_script_module("safe_env_mismatch_test", self.checkout / "scripts/safe_env.py")
+        old_env = os.environ.get("AGENT_SKILLS_PRODUCT")
+        try:
+            os.environ["AGENT_SKILLS_PRODUCT"] = "codex"
+            self.assertEqual(safe_env_mod.resolve_product("codex"), "codex")
+            with self.assertRaises(ValueError):
+                safe_env_mod.resolve_product("antigravity")
+        finally:
+            if old_env is None:
+                os.environ.pop("AGENT_SKILLS_PRODUCT", None)
+            else:
+                os.environ["AGENT_SKILLS_PRODUCT"] = old_env
+
+    def test_additive_install_and_unlink_deactivates_cli_and_cleans_legacy_runtime(self) -> None:
         env = self._base_env()
         # 旧スナップショット残骸を配置しておく
         legacy_rt = self.home / ".local/share/agent-skills/runtime"
@@ -263,11 +267,19 @@ class AgentSkillsCliIntegrationTests(unittest.TestCase):
         self.assertFalse((legacy_rt / "current").exists())
         self.assertFalse(old_gen.exists())
 
-        # --claude 切替で自管理 CLI と cli.json が解除される
-        sw = self._link("--claude", env=env, check=True)
-        self.assertIn("unlinked  agent-skills", sw.stdout)
+        # --claude を追加導入しても Codex のリンクと CLI は維持される
+        add_claude = self._link("--claude", env=env, check=True)
+        self.assertNotIn("unlinked  agent-skills", add_claude.stdout)
+        self.assertTrue((self.bin_dir / "agent-skills").is_symlink())
+        self.assertTrue((self.home / ".codex/skills/check-skills").is_symlink())
+        self.assertTrue((self.home / ".claude/skills/check-skills").is_symlink())
+
+        # --unlink --codex で最後の CLI 製品を外すと自管理 CLI と cli.json が解除され、Claude は維持される
+        unlinked = self._link("--unlink", "--codex", env=env, check=True)
+        self.assertIn("unlinked  agent-skills", unlinked.stdout)
         self.assertFalse((self.bin_dir / "agent-skills").is_symlink())
         self.assertFalse((self.home / ".config/agent-skills/cli.json").exists())
+        self.assertTrue((self.home / ".claude/skills/check-skills").is_symlink())
 
     def test_dirty_branch_warns_and_succeeds_and_foreign_entry_requires_backup_replace(self) -> None:
         env = self._base_env()
@@ -521,7 +533,7 @@ class AgentSkillsCliIntegrationTests(unittest.TestCase):
         manifest = load_script_module("cli_manifest_test", self.checkout / "scripts/cli_manifest.py")
         commands = manifest.command_map()
         cli_map = manifest.cli_commands_map()
-        self.assertEqual(len(manifest.COMMANDS), 10)
+        self.assertEqual(len(manifest.COMMANDS), 9)
         self.assertEqual(set(commands), {
             "review",
             "configure-reviews",
@@ -529,11 +541,14 @@ class AgentSkillsCliIntegrationTests(unittest.TestCase):
             "check-skills",
             "list-github-todos",
             "git-pr-state",
-            "switch-skills",
             "update-skills",
             "rename-run",
             "magi",
         })
+        self.assertIn("switch-skills", manifest.RETIRED_COMMANDS)
+        self.assertTrue(manifest.requires_product_flag(commands["review"]))
+        self.assertFalse(manifest.requires_product_flag(commands["worktree"]))
+        self.assertFalse(manifest.requires_product_flag(commands["list-github-todos"]))
         self.assertEqual(commands["review"].script_ref, "scripts/review.py")
         self.assertEqual(commands["review"].interpreter, "python")
         self.assertTrue(commands["review"].pass_product_env)

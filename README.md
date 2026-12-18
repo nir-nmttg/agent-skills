@@ -124,26 +124,27 @@ flowchart TD
 
 ## 導入と更新
 
-**使う製品を 1 つ選ぶ。**\
-別の製品に切り替えると、以前の製品用に作成したリンクと不要な専用 CLI は自動で解除される。
+**1 製品でも複数環境でも同時に導入できる。**\
+各製品のスキル・サブエージェント配置先は物理的に分離されており、専用 CLI（`agent-skills`）は製品ごとに `--product <製品>` を明示して呼び出すためコンフリクトしない。\
+追加導入しても他製品のリンクは維持され、不要になった環境は `--unlink` で個別に解除できる。
 
-| 製品 | 導入（ターミナル） | 導入後の確認 | 更新 |
+| 導入対象 | 導入（ターミナル） | 導入後の確認 | 更新 |
 | --- | --- | --- | --- |
+| 全製品（一括） | `scripts/link-skills.sh --all` | 各製品で `check-skills` | 各製品で `update-skills` |
 | Claude Code | `scripts/link-skills.sh --claude` | `/check-skills` | `/update-skills` |
 | Codex | `scripts/link-skills.sh --codex` | `$check-skills` | `$update-skills` |
 | Antigravity | `scripts/link-skills.sh --antigravity` | `/check-skills` | `/update-skills` |
 
-- **初回**は、リポジトリのルートで導入コマンドを実行し、新しいチャットで `check-skills` を呼び出す。\
-  リンクやレビュー担当の設定、必要な外部 CLI のログイン状態やモデル一覧を確認できる。
+- **初回・追加導入**は、リポジトリのルートで導入コマンド（複数指定例: `scripts/link-skills.sh --claude --codex`、一括: `--all`）を実行し、新しいチャットで `check-skills` を呼び出す。\
+  リンクや共有ディレクトリ（`~/.agents/skills/`）との衝突、レビュー担当の設定、必要な外部 CLI のログイン状態やモデル一覧を確認できる。\
+  旧版の Codex 導入（`~/.agents/skills/`）から移行する場合は、`scripts/link-skills.sh --codex` を実行すると新配置（`~/.codex/skills/`）へリンクを作成したあと旧自管理リンクだけを自動回収する（管理外スキルには触れない）。
 - **更新時**は、進行中の委任・レビュー・一括整備を終えてから、チャットで `update-skills` を呼び出す。\
-  最新版の取り込み、再リンク、導入確認までをまとめて行う。
-- **切り替え時**は、委任・レビュー・一括整備を終えてから、今使っている製品で `switch-skills` を呼び出す。\
-  Claude Code から Codex へは `/switch-skills codex`、Codex から Claude Code へは `$switch-skills claude` を使う。\
-  切り替え先は `claude`・`codex`・`antigravity` から選び、省略するとチャットで選択できる。\
-  手元の配布物でリンクを切り替えて導入状態を確認するので、完了後は切り替え先で新しいチャットを開く。
+  最新版の取り込み、導入済み全製品の再リンクとレビュー担当の自動再設定、呼び出し元製品の導入確認までをまとめて行う。
+- **解除時**は、ターミナルで `scripts/link-skills.sh --unlink --<製品>`（例: `scripts/link-skills.sh --unlink --codex`、全解除は `--unlink --all`）を実行する。\
+  導入済みの CLI 対象製品（Codex・Antigravity）が 0 件になった場合だけ、自管理の `agent-skills` リンクと `cli.json` も解除する。
 
-導入・更新時には、レビュー担当を製品ごとに `${XDG_CONFIG_HOME:-~/.config}/agent-skills/reviews/<製品>.json` へ自動保存する。\
-`switch-skills` は切り替え先に保存済みの設定を維持し、設定ファイルがない場合のみ自動設定する。\
+導入・更新時には、対象となる全製品のレビュー担当をログイン済み CLI から自動検出し、製品ごとに `${XDG_CONFIG_HOME:-~/.config}/agent-skills/reviews/<製品>.json` へ上書き保存する。\
+手動で変更した他製品の担当設定も更新時に再検出されるため、必要に応じて `configure-reviews` で調整する。\
 グローバルやプロジェクトの指示ファイルは変更しない。
 
 `check-skills` と `configure-reviews` の `auto` はモデルに推論を依頼しない。\
@@ -152,17 +153,17 @@ flowchart TD
 <details>
 <summary>ターミナルでの更新とトラブル対処</summary>
 
-既定ブランチのメイン checkout で、導入時と同じ製品を指定する。
+既定ブランチのメイン checkout で実行する（`--installed` は導入済み全製品を一括更新、`--all` は未導入製品も含めて全登録製品を導入・更新する）。
 
 ```bash
-bash scripts/update-skills.sh --codex  # Claude Code は --claude、Antigravity は --antigravity
+bash scripts/update-skills.sh --installed  # 単一製品基準は --claude / --codex / --antigravity、全製品は --all
 ```
 
 | 症状 | 対処 |
 | --- | --- |
 | スキルが表示されない | 新しいセッションを開くか、アプリを再起動する。Antigravity CLI では `/skills reload` も使える |
 | Codex・Antigravity で `agent-skills` が見つからない | 導入時の警告に表示されたディレクトリを `PATH` に追加する。既定の配置で zsh を使う場合は `~/.zshenv` に `export PATH="$HOME/.local/bin:$PATH"` を追加する |
-| Antigravity が別のスキルを読む | ホーム全体をワークスペースに含めると `~/.agents/skills/` が優先されるため、対象プロジェクトだけを開く |
+| Antigravity が別のスキルを読む | `~/.agents/skills/` に旧 Codex 自管理リンクが残っている場合は `scripts/link-skills.sh --codex`（移行）または `--unlink --codex`（解除）を実行する。管理外の同名スキルがある場合は内容を確認して整理する |
 
 </details>
 
@@ -186,7 +187,7 @@ bash scripts/update-skills.sh --codex  # Claude Code は --claude、Antigravity 
 | 追加担当の CLI・認証（Claude Code CLI / Codex CLI / `agy`） | 複数モデル並列レビューの接続確認と実行 |
 | 3 経路（Claude Code CLI / Codex CLI / `agy`）すべての認証と `agy` 上の Carbon モデル（Claude Code・Codex では自社分のみネイティブサブエージェントを併用） | `magi-planning`・`magi-debate` の 3 モデル合議 |
 | Python 3.11 以降 | 原稿からの配布物生成・照合、description チェック、テスト実行 |
-| Python 3.9 以降 | `rename-files`、`switch-skills`、専用 CLI（`agent-skills`）の配置・実行・診断 |
+| Python 3.9 以降 | `rename-files`、専用 CLI（`agent-skills`）の配置・実行・診断 |
 | `gh` のログイン | `list-github-todos`、`suggest-next-step` の PR 確認、CI ログ確認 |
 | 操作可能なブラウザ（Antigravity CLI は Chrome） | `verify-ui-in-browser` |
 | macOS・Linux（WSL を含む）、並行委任用の Git 作業ツリー | `delegate-implementation` の worktree 補助 |
@@ -202,7 +203,7 @@ bash scripts/update-skills.sh --codex  # Claude Code は --claude、Antigravity 
 | 製品 | スキル | サブエージェント |
 | --- | --- | --- |
 | Claude Code | `~/.claude/skills/` | `~/.claude/agents/` |
-| Codex | `~/.agents/skills/` | `~/.codex/agents/` |
+| Codex | `~/.codex/skills/` | `~/.codex/agents/` |
 | Antigravity | `~/.gemini/config/skills/` | `~/.gemini/config/agents/` |
 
 Codex・Antigravity では `~/.local/bin/agent-skills` からこのリポジトリの `scripts/agent-skills` にリンクする。\
@@ -210,10 +211,10 @@ Codex・Antigravity では `~/.local/bin/agent-skills` からこのリポジト�
 
 - 既存の同名ファイルや管理外のリンクは保持する。\
   通常の導入では専用 CLI の入口で競合した場合は停止し、それ以外は該当項目をスキップする。\
-  `switch-skills` ではスキルやサブエージェントの競合もリンク変更前に検出して停止する。\
-  以前の checkout が削除されて管理元を確認できないリンクも保持するため、競合した場合はリンク先を確認して退避する。\
+  生存リンクで管理元（`.agent-skills-root`）を確認できないリンクも保持するため、競合した場合はリンク先を確認して退避する（リンク切れの自管理形式リンクは再リンク・回収対象とする）。\
   退避して置き換える場合だけ、導入コマンドに `--backup-replace` を付ける。
-- 切り替えが途中で止まった場合は、原因を解消してから使いたい製品の導入コマンドに `--switch` を付けて再実行すると、保存済みのレビュー設定を維持してリンクを整えられる。
+- 導入済みの全製品をまとめて再リンクしたい場合は `scripts/link-skills.sh --installed` を使う。\
+  個別解除は `scripts/link-skills.sh --unlink --<製品>`（全解除は `--unlink --all`）を使う。
 - 非既定ブランチ・未コミット変更・追加の worktree からの導入は警告付きで続行する。
 - 追加担当のログイン状態を判定できない場合は、読み取れた設定をもとに、その担当を選んでいた工程でのみ維持する。
 
@@ -222,7 +223,7 @@ Codex・Antigravity では `~/.local/bin/agent-skills` からこのリポジト�
 | 環境変数 | 変更する場所 |
 | --- | --- |
 | `CLAUDE_CONFIG_DIR` | Claude Code のスキル・サブエージェント |
-| `CODEX_HOME` | Codex のサブエージェント |
+| `CODEX_HOME` | Codex のスキル・サブエージェント |
 | `AGENT_SKILLS_BIN_DIR` | 専用 CLI の入口 |
 | `XDG_CONFIG_HOME` | 専用 CLI とレビューの設定 |
 | `XDG_CACHE_HOME` | `agy` のモデル一覧キャッシュ |
@@ -231,7 +232,7 @@ Codex・Antigravity では `~/.local/bin/agent-skills` からこのリポジト�
 #### 一部だけチェックアウトしている場合（sparse checkout）
 
 導入前に利用する製品の配布物を展開する。\
-`switch-skills` を使う場合は、切り替え先の配布物も先に展開しておく。
+複数製品を導入する場合は、利用する全製品の `dist/<製品>` を展開しておく。
 
 | 導入先 | コマンド |
 | --- | --- |
@@ -268,18 +269,18 @@ git sparse-checkout add '/.agent-skills-root' '/.gitignore' '/scripts/' '/dist/t
 | `agent-skills check-skills` | 配布物とリンクの診断、外部 CLI でのログイン状態やモデル一覧の照会（`agy models` のキャッシュを更新する場合がある） | 推奨 |
 | `agent-skills list-github-todos` | `gh api graphql` の読み取り | 任意 |
 | `agent-skills git-pr-state` | `git`・`gh pr view` の読み取り | 任意 |
-| `agent-skills update-skills` | メイン checkout の `git fetch` / `merge --ff-only` と再同期 | **常時許可しない（個別承認）** |
-| `agent-skills switch-skills` | スキル・サブエージェントのリンクと専用 CLI の切り替え、導入確認 | **常時許可しない（個別承認）** |
+| `agent-skills update-skills` | メイン checkout の `git fetch` / `merge --ff-only` と導入済み全製品の再同期 | **常時許可しない（個別承認）** |
 | `agent-skills rename-run` | `artifacts/rename-files/` 配下に実行フォルダを作成 | 個別承認推奨 |
 
 #### 旧バージョンに戻す
 
-1. checkout を戻し、専用 CLI のリンク先を `readlink "${AGENT_SKILLS_BIN_DIR:-$HOME/.local/bin}/agent-skills"` で確認する。
-2. 対象 checkout の `scripts/agent-skills` または旧ランタイムの `${XDG_DATA_HOME:-$HOME/.local/share}/agent-skills/runtime/current/bin/agent-skills` を指す場合だけ、入口のリンクを外す。\
+1. checkout を戻す前に、現在の版で `scripts/link-skills.sh --unlink --all` を実行して新配置（`~/.codex/skills/` 等）の自管理リンクを解除する。
+2. checkout を戻し、専用 CLI のリンク先を `readlink "${AGENT_SKILLS_BIN_DIR:-$HOME/.local/bin}/agent-skills"` で確認する。
+3. 対象 checkout の `scripts/agent-skills` または旧ランタイムの `${XDG_DATA_HOME:-$HOME/.local/share}/agent-skills/runtime/current/bin/agent-skills` を指す場合だけ、入口のリンクを外す。\
    解除した場合だけ `~/.config/agent-skills/cli.json`（`XDG_CONFIG_HOME` が絶対パスならその配下の `agent-skills/cli.json`）を削除する。\
    旧ランタイムを使っていた場合は `runtime` が実ディレクトリで `current` がリンクのときだけ、そのリンクを外す。\
    管理外のファイルや別の checkout を指すリンクは変更せず、ここで止める。
-3. 戻した版の導入コマンドを実行し、`agent-skills version` と `check-skills` で確認する。\
+4. 戻した版の導入コマンドを実行し、`agent-skills version` と `check-skills` で確認する。\
    必要に応じて `${XDG_STATE_HOME:-$HOME/.local/state}/agent-skills/backup/` から退避したファイルを復元し、`configure-reviews` でレビュー担当を再設定する。
 
 </details>
@@ -320,8 +321,7 @@ git sparse-checkout add '/.agent-skills-root' '/.gitignore' '/scripts/' '/dist/t
 | スキル | エージェント | できること |
 | --- | --- | --- |
 | check-skills | [Claude Code](dist/claude-code/skills/check-skills/SKILL.md)・[Codex](dist/codex/skills/check-skills/SKILL.md)・[Antigravity](dist/antigravity/skills/check-skills/SKILL.md) | コマンド・認証・リンクなど、スキルを使う前提を確認する |
-| update-skills | [Claude Code](dist/claude-code/skills/update-skills/SKILL.md)・[Codex](dist/codex/skills/update-skills/SKILL.md)・[Antigravity](dist/antigravity/skills/update-skills/SKILL.md) | スキル集を更新し、呼び出した環境のリンクを整えて他製品の自管理リンクを解除し導入状態を確認する |
-| switch-skills | [Claude Code](dist/claude-code/skills/switch-skills/SKILL.md)・[Codex](dist/codex/skills/switch-skills/SKILL.md)・[Antigravity](dist/antigravity/skills/switch-skills/SKILL.md) | 手元のスキルとサブエージェントのリンクを指定した製品に切り替えて導入状態を確認する |
+| update-skills | [Claude Code](dist/claude-code/skills/update-skills/SKILL.md)・[Codex](dist/codex/skills/update-skills/SKILL.md)・[Antigravity](dist/antigravity/skills/update-skills/SKILL.md) | スキル集を更新し、導入済み全環境のリンクを整えて導入状態を確認する |
 
 ### 設定系
 
