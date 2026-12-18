@@ -316,6 +316,13 @@ git sparse-checkout add '/.agent-skills-root' '/.gitignore' '/scripts/' '/dist/t
 | 5 | reorder-declarations | [Claude Code](dist/claude-code/skills/reorder-declarations/SKILL.md)・[Codex](dist/codex/skills/reorder-declarations/SKILL.md)・[Antigravity](dist/antigravity/skills/reorder-declarations/SKILL.md) | 挙動を変えずに宣言を並べ替える |
 | 6 | sync-docs | [Claude Code](dist/claude-code/skills/sync-docs/SKILL.md)・[Codex](dist/codex/skills/sync-docs/SKILL.md)・[Antigravity](dist/antigravity/skills/sync-docs/SKILL.md) | 文書の内容を現在の実装に合わせる |
 
+### MAGI 系
+
+| スキル | エージェント | できること |
+| --- | --- | --- |
+| magi-planning | [Claude Code](dist/claude-code/skills/magi-planning/SKILL.md)・[Codex](dist/codex/skills/magi-planning/SKILL.md)・[Antigravity](dist/antigravity/skills/magi-planning/SKILL.md) | 3 社のモデル（プロファイル選択可、既定: Astra・Opus・Neon）で独立に実装計画を立案し、合意・分岐・少数意見を統合して返す |
+| magi-debate | [Claude Code](dist/claude-code/skills/magi-debate/SKILL.md)・[Codex](dist/codex/skills/magi-debate/SKILL.md)・[Antigravity](dist/antigravity/skills/magi-debate/SKILL.md) | 3 社のモデル（プロファイル選択可、既定: Astra・Opus・Neon）で複数の候補案を相互批評・投票し、最終実装計画にまとめる |
+
 ### 導入系
 
 | スキル | エージェント | できること |
@@ -335,8 +342,6 @@ git sparse-checkout add '/.agent-skills-root' '/.gitignore' '/scripts/' '/dist/t
 | --- | --- | --- |
 | suggest-next-step | [Claude Code](dist/claude-code/skills/suggest-next-step/SKILL.md)・[Codex](dist/codex/skills/suggest-next-step/SKILL.md)・[Antigravity](dist/antigravity/skills/suggest-next-step/SKILL.md) | 進捗から次の作業を一つ提案する |
 | list-github-todos | [Claude Code](dist/claude-code/skills/list-github-todos/SKILL.md)・[Codex](dist/codex/skills/list-github-todos/SKILL.md)・[Antigravity](dist/antigravity/skills/list-github-todos/SKILL.md) | 自分が対応する GitHub の Issue・PR・メンションを一覧にする |
-| magi-planning | [Claude Code](dist/claude-code/skills/magi-planning/SKILL.md)・[Codex](dist/codex/skills/magi-planning/SKILL.md)・[Antigravity](dist/antigravity/skills/magi-planning/SKILL.md) | 3 社のモデル（プロファイル選択可、既定: Astra・Opus・Neon）で独立に実装計画を立案し、合意・分岐・少数意見を統合して返す |
-| magi-debate | [Claude Code](dist/claude-code/skills/magi-debate/SKILL.md)・[Codex](dist/codex/skills/magi-debate/SKILL.md)・[Antigravity](dist/antigravity/skills/magi-debate/SKILL.md) | 3 社のモデル（プロファイル選択可、既定: Astra・Opus・Neon）で複数の候補案を相互批評・投票し、最終実装計画にまとめる |
 
 ### 雑務系
 
