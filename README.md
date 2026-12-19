@@ -49,13 +49,11 @@ flowchart TD
 | **手動設定** | 設計・実装それぞれで 1 体以上を選ぶ | `configure-reviews` の `save` で保存。次の自動設定で上書きされる |
 | **既定担当のみ** | 上の表の各製品の既定担当 1 体でレビューする | 設定ファイルがないときの動作。`configure-reviews` の `reset` で戻せる |
 
-<details>
-<summary>推論レベルとタイムアウトの決まり方</summary>
+### 推論レベルとタイムアウトの決まり方
 
-通常レビューの推論レベルは、Root の系統と推論レベルを共通の内部ティア（`T1`〜`T6`）へ変換したうえで [scripts/review_providers.py](scripts/review_providers.py) の対応表から各担当ごとに決める（対応表の範囲を超える場合は下限・上限へ丸め、Neon は `agy models` 欠損時に利用可能な既知モデルがあれば上位優先で代替する）。\
-外部 CLI のタイムアウトは内部ティアごとに一律とする（Carbon Root / Neon Root 列の `—` はセッションで選択できる推論レベルとして該当ティアへの入力がないことを表し、Neon Root 列は Carbon 以外の Gemini および Antigravity でのモデル未指定時にも適用する）。
+通常レビューの推論レベルと外部 CLI のタイムアウトは、Root の系統・推論レベルを内部ティア（`T1`〜`T6`）へ変換して決める（定義: [scripts/review_providers.py](scripts/review_providers.py)、委任・フォローアップ方針: [targets/agent-policies.toml](targets/agent-policies.toml)）。
 
-| 内部ティア | Codex・Claude Root | Carbon Root / Neon Root | Neon Review | Opus Review | Astra Review | 外部 CLI タイムアウト |
+| 内部ティア | Codex・Claude Root | Carbon / その他 Gemini Root | Neon Review | Opus Review | Astra Review | 外部 CLI タイムアウト |
 | :---: | :---: | :---: | :---: | :---: | :---: | :---: |
 | `T1` | `low` | — / — | `low` | `low` | `low` | 5 分 |
 | `T2` | `medium` | `low` / `low` | `low` | `medium` | `medium` | 10 分 |
@@ -64,16 +62,15 @@ flowchart TD
 | `T5` | `max` | `high` / `xhigh` | `xhigh` | `max` | `max` | 30 分 |
 | `T6` | `ultra` | — / — | `xhigh` | `max` | `ultra` | 30 分 |
 
-委任サブエージェントおよびフォローアップレビュー（`followup-reviewer`）の方針は [targets/agent-policies.toml](targets/agent-policies.toml) を正とする。
-
-</details>
+表の `—` は該当ティアへの入力がないことを表す（範囲外の値は上下限へ丸め、Antigravity でモデル未指定時はその他 Gemini 列を使う）。
 
 ## 導入後の開発フロー例
 
 依頼を受けた Root は、調査結果をもとに設計をまとめ、実装と検証を進め、変更内容と確認結果を報告する。\
 下図では 6 つのパッシブスキルを組み合わせ、設計案と実装後の差分をそれぞれ 3 モデルで並列レビューする。\
 重要な設計判断や複数案の比較では、明示指定の MAGI 系スキル（`magi-planning`・`magi-debate`）で 3 社モデルの合議とユーザー確認を経てから実装に進める。\
-実際に使うスキルは作業内容に応じて Root が選び、レビュー担当や MAGI のプロファイルは設定・指定によって変わる。
+MAGI は既定（`standard`: Opus・Astra・Neon）のほか、`--profile deep` で上位モデル構成（Fable・Astra・Carbon）へ切り替えられる。\
+実際に使うスキルは作業内容に応じて Root が選び、レビュー担当は設定によって変わる。
 
 ```mermaid
 flowchart TD
@@ -81,7 +78,7 @@ flowchart TD
     accDescr {
         探索担当が既存の実装と変更の影響範囲を調べる。
         通常の設計では Root が設計案を作り、Opus・Astra・Neon が並列に設計をレビューする。
-        重要な設計や複数案の比較では、明示指定で magi-planning により Opus・Astra・Neon の 3 モデルが独立に実装計画を立案・統合し、必要に応じて magi-debate で 3 モデルが候補案を相互批評・投票して評決する。
+        重要な設計や複数案の比較では、明示指定で magi-planning により 3 社のモデル（既定は Opus・Astra・Neon、--profile deep 指定時は上位モデルの Fable・Astra・Carbon）が独立に実装計画を立案・統合し、必要に応じて magi-debate で 3 モデルが候補案を相互批評・投票して評決する。
         方針決定後、Root は実装とテストを委任し、ブラウザで画面の動作を確かめる。
         3 モデルが統合差分をレビューし、実装方針を見直す場合は設計に戻る。
         問題がなければ Root が結果を報告する。
@@ -96,15 +93,15 @@ flowchart TD
         P1["Opus（Claude）"]
         P2["Astra（GPT）"]
         P3["Neon（Gemini）"]
-        MagiPlan["magi-planning（明示指定）<br/>独立に実装計画を立案"]
-        MP1["Opus（Claude）"]
+        MagiPlan["magi-planning（明示指定）<br/>独立に実装計画を立案<br/>（--profile deep で上位モデル可）"]
+        MP1["Opus（Claude）<br/>deep: Fable"]
         MP2["Astra（GPT）"]
-        MP3["Neon（Gemini）"]
+        MP3["Neon（Gemini）<br/>deep: Carbon"]
         MagiPlanMerge["合意・分岐・少数意見を統合"]
-        MagiDebate["magi-debate（明示指定・任意）<br/>候補案を相互批評・投票して評決"]
-        MD1["Opus（Claude）"]
+        MagiDebate["magi-debate（明示指定・任意）<br/>候補案を相互批評・投票して評決<br/>（--profile deep で上位モデル可）"]
+        MD1["Opus（Claude）<br/>deep: Fable"]
         MD2["Astra（GPT）"]
-        MD3["Neon（Gemini）"]
+        MD3["Neon（Gemini）<br/>deep: Carbon"]
         Decide["実装方針を決定<br/>（MAGI 後はユーザー確認を経て進む）"]
         Start --> Explore --> Route
         Route -- "通常の設計" --> Plan --> PlanGate --> P1 & P2 & P3
@@ -141,9 +138,7 @@ flowchart TD
 
 ## 導入と更新
 
-**1 製品でも複数環境でも同時に導入できる。**\
-各製品のスキル・サブエージェント配置先は物理的に分離されており、専用 CLI（`agent-skills`）は製品ごとに `--product <製品>` を明示して呼び出すためコンフリクトしない。\
-追加導入しても他製品のリンクは維持され、不要になった環境は `--unlink` で個別に解除できる。
+1 製品だけでも複数環境同時でも導入でき、追加導入しても他製品のリンクは維持される（複数指定例: `--claude --codex`）。
 
 | 導入対象 | 導入（ターミナル） | 導入後の確認 | 更新 |
 | --- | --- | --- | --- |
@@ -152,20 +147,12 @@ flowchart TD
 | Codex | `scripts/link-skills.sh --codex` | `$check-skills` | `$update-skills` |
 | Antigravity | `scripts/link-skills.sh --antigravity` | `/check-skills` | `/update-skills` |
 
-- **初回・追加導入**は、リポジトリのルートで導入コマンド（複数指定例: `scripts/link-skills.sh --claude --codex`、一括: `--all`）を実行し、新しいチャットで `check-skills` を呼び出す。\
-  リンクや共有ディレクトリ（`~/.agents/skills/`）との衝突、レビュー担当の設定、必要な外部 CLI のログイン状態やモデル一覧を確認できる。\
-  旧版の Codex 導入（`~/.agents/skills/`）から移行する場合は、`scripts/link-skills.sh --codex` を実行すると新配置（`~/.codex/skills/`）へリンクを作成したあと旧自管理リンクだけを自動回収する（管理外スキルには触れない）。
-- **更新時**は、進行中の委任・レビュー・一括整備を終えてから、チャットで `update-skills` を呼び出す。\
-  最新版の取り込み、導入済み全製品の再リンクとレビュー担当の自動再設定、呼び出し元製品の導入確認までをまとめて行う。
-- **解除時**は、ターミナルで `scripts/link-skills.sh --unlink --<製品>`（例: `scripts/link-skills.sh --unlink --codex`、全解除は `--unlink --all`）を実行する。\
-  導入済みの CLI 対象製品（Codex・Antigravity）が 0 件になった場合だけ、自管理の `agent-skills` リンクと `cli.json` も解除する。
+- **導入**: リポジトリのルートで導入コマンドを実行し、新しいチャットで `check-skills` を呼んでリンクや外部 CLI の認証を確認する。
+- **更新**: 進行中の作業を終えてからチャットで `update-skills` を呼ぶと、最新版の取り込み・導入済み全製品の再リンク・呼び出し元製品の導入確認までをまとめて行う。
+- **解除**: ターミナルで `scripts/link-skills.sh --unlink --<製品>`（全解除は `--unlink --all`）を実行する。
 
-導入・更新時には、対象となる全製品のレビュー担当をログイン済み CLI から自動検出し、製品ごとに `${XDG_CONFIG_HOME:-~/.config}/agent-skills/reviews/<製品>.json` へ上書き保存する。\
-手動で変更した他製品の担当設定も更新時に再検出されるため、必要に応じて `configure-reviews` で調整する。\
-グローバルやプロジェクトの指示ファイルは変更しない。
-
-`check-skills` と `configure-reviews` の `auto` はモデルに推論を依頼しない。\
-担当が実際に応答するかを確かめるには、`configure-reviews` で接続確認（`probe`）を依頼する。
+導入・更新時は対象全製品のレビュー担当をログイン済み CLI から自動設定して上書きし（他製品の手動設定も含むため必要に応じて `configure-reviews` で調整）、グローバルやプロジェクトの指示ファイルは変更しない。\
+`check-skills` と自動設定は推論を実行しないため、実際の応答確認には `configure-reviews` の接続確認（`probe`）を使う。
 
 <details>
 <summary>ターミナルでの更新とトラブル対処</summary>
@@ -226,14 +213,12 @@ bash scripts/update-skills.sh --installed  # 単一製品基準は --claude / --
 Codex・Antigravity では `~/.local/bin/agent-skills` からこのリポジトリの `scripts/agent-skills` にリンクする。\
 リンク先を保つため、導入には追加の worktree を避け、メイン checkout を使う。
 
-- 既存の同名ファイルや管理外のリンクは保持する。\
-  通常の導入では専用 CLI の入口で競合した場合は停止し、それ以外は該当項目をスキップする。\
-  生存リンクで管理元（`.agent-skills-root`）を確認できないリンクも保持するため、競合した場合はリンク先を確認して退避する（リンク切れの自管理形式リンクは再リンク・回収対象とする）。\
-  退避して置き換える場合だけ、導入コマンドに `--backup-replace` を付ける。
-- 導入済みの全製品をまとめて再リンクしたい場合は `scripts/link-skills.sh --installed` を使う。\
-  個別解除は `scripts/link-skills.sh --unlink --<製品>`（全解除は `--unlink --all`）を使う。
-- 非既定ブランチ・未コミット変更・追加の worktree からの導入は警告付きで続行する。
-- 追加担当のログイン状態を判定できない場合は、読み取れた設定をもとに、その担当を選んでいた工程でのみ維持する。
+- 既存の同名ファイル・管理外リンク・管理元（`.agent-skills-root`）を確認できない生存リンクは保持する（リンク切れの自管理形式リンクは再リンク・回収対象。専用 CLI の入口で競合した場合は停止、それ以外はスキップ）。\
+  退避して置き換える場合は `--backup-replace` を付ける。
+- 旧版の Codex 導入（`~/.agents/skills/`）は、`--codex` 実行時に新配置へ移行したあと自管理リンクだけを自動回収する。\
+  導入済み全製品の再リンクは `--installed` を使い、CLI 対象製品（Codex・Antigravity）が 0 件になる解除時だけ自管理の `agent-skills` リンクと `cli.json` も解除する。
+- 非既定ブランチ・未コミット変更・追加の worktree からの導入は警告付きで続行する。\
+  追加担当のログイン状態を判定できない場合は、その担当を選んでいた工程の設定のみ維持する。
 
 #### 環境変数
 
@@ -337,8 +322,8 @@ git sparse-checkout add '/.agent-skills-root' '/.gitignore' '/scripts/' '/dist/t
 
 | スキル | エージェント | できること |
 | --- | --- | --- |
-| magi-planning | [Claude Code](dist/claude-code/skills/magi-planning/SKILL.md)・[Codex](dist/codex/skills/magi-planning/SKILL.md)・[Antigravity](dist/antigravity/skills/magi-planning/SKILL.md) | 3 社のモデル（プロファイル選択可、既定: Astra・Opus・Neon）で独立に実装計画を立案し、合意・分岐・少数意見を統合して返す |
-| magi-debate | [Claude Code](dist/claude-code/skills/magi-debate/SKILL.md)・[Codex](dist/codex/skills/magi-debate/SKILL.md)・[Antigravity](dist/antigravity/skills/magi-debate/SKILL.md) | 3 社のモデル（プロファイル選択可、既定: Astra・Opus・Neon）で複数の候補案を相互批評・投票し、最終実装計画にまとめる |
+| magi-planning | [Claude Code](dist/claude-code/skills/magi-planning/SKILL.md)・[Codex](dist/codex/skills/magi-planning/SKILL.md)・[Antigravity](dist/antigravity/skills/magi-planning/SKILL.md) | 3 社のモデル（既定: Astra・Opus・Neon、上位: Astra・Fable・Carbon）で独立に実装計画を立案し、合意・分岐・少数意見を統合して返す |
+| magi-debate | [Claude Code](dist/claude-code/skills/magi-debate/SKILL.md)・[Codex](dist/codex/skills/magi-debate/SKILL.md)・[Antigravity](dist/antigravity/skills/magi-debate/SKILL.md) | 3 社のモデル（既定: Astra・Opus・Neon、上位: Astra・Fable・Carbon）で複数の候補案を相互批評・投票し、最終実装計画にまとめる |
 
 ### 導入系
 
