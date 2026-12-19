@@ -71,16 +71,18 @@ flowchart TD
 ## 導入後の開発フロー例
 
 依頼を受けた Root は、調査結果をもとに設計をまとめ、実装と検証を進め、変更内容と確認結果を報告する。\
-下図では 6 つのスキルを組み合わせ、設計案と実装後の差分をそれぞれ 3 モデルで並列レビューする。\
-実際に使うスキルは作業内容に応じて Root が選び、レビュー担当は設定によって変わる。
+下図では 6 つのパッシブスキルを組み合わせ、設計案と実装後の差分をそれぞれ 3 モデルで並列レビューする。\
+重要な設計判断や複数案の比較では、明示指定の MAGI 系スキル（`magi-planning`・`magi-debate`）で 3 社モデルの合議とユーザー確認を経てから実装に進める。\
+実際に使うスキルは作業内容に応じて Root が選び、レビュー担当や MAGI のプロファイルは設定・指定によって変わる。
 
 ```mermaid
 flowchart TD
     accTitle: 依頼から結果報告までの開発フロー例
     accDescr {
-        探索担当が既存の実装と変更の影響範囲を調べ、Root が設計案を作る。
-        Opus・Astra・Neon が並列に設計をレビューし、Root が指摘を検討して実装方針を決める。
-        Root は実装とテストを委任し、ブラウザで画面の動作を確かめる。
+        探索担当が既存の実装と変更の影響範囲を調べる。
+        通常の設計では Root が設計案を作り、Opus・Astra・Neon が並列に設計をレビューする。
+        重要な設計や複数案の比較では、明示指定で magi-planning により 3 社モデルが独立に実装計画を立案し、必要に応じて magi-debate で候補案を相互批評・評決する。
+        方針決定後、Root は実装とテストを委任し、ブラウザで画面の動作を確かめる。
         3 モデルが統合差分をレビューし、実装方針を見直す場合は設計に戻る。
         問題がなければ Root が結果を報告する。
     }
@@ -88,15 +90,22 @@ flowchart TD
     subgraph Design["① 調査・設計"]
         Start(["Root が依頼内容を確認"])
         Explore["delegate-codebase-exploration<br/>既存の実装と影響範囲を調査"]
+        Route{"設計の進め方"}
         Plan["Root が調査結果をもとに<br/>設計案を作成"]
         PlanGate["review-implementation-approach<br/>設計を並列レビュー"]
         P1["Opus（Claude）"]
         P2["Astra（GPT）"]
         P3["Neon（Gemini）"]
-        Decide["Root が指摘を検討し<br/>実装方針を決定"]
-        Start --> Explore --> Plan
-        Plan --> PlanGate --> P1 & P2 & P3
+        MagiPlan["magi-planning（明示指定）<br/>3 社モデルが独立に実装計画を立案"]
+        MagiDebate["magi-debate（明示指定・任意）<br/>候補案を相互批評・投票して評決"]
+        Decide["実装方針を決定<br/>（MAGI 後はユーザー確認を経て進む）"]
+        Start --> Explore --> Route
+        Route -- "通常の設計" --> Plan --> PlanGate --> P1 & P2 & P3
         P1 & P2 & P3 --> Decide
+        Route -- "重要な設計・複数案比較" --> MagiPlan
+        MagiPlan -. "複数案を相互批評・評決" .-> MagiDebate
+        MagiPlan --> Decide
+        MagiDebate --> Decide
     end
 
     subgraph Build["② 実装・検証"]
@@ -118,7 +127,7 @@ flowchart TD
 
     Decide --> Implement
     Test --> UI
-    Judge -- "実装方針を見直す" --> Plan
+    Judge -- "実装方針を見直す" --> Route
     Judge -- "問題なし" --> Done(["Root が変更内容と<br/>確認結果を報告"])
 ```
 
