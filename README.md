@@ -81,7 +81,7 @@ flowchart TD
     accDescr {
         探索担当が既存の実装と変更の影響範囲を調べる。
         通常の設計では Root が設計案を作り、Opus・Astra・Neon が並列に設計をレビューする。
-        重要な設計や複数案の比較では、明示指定で magi-planning により 3 社モデルが独立に実装計画を立案し、必要に応じて magi-debate で候補案を相互批評・評決する。
+        重要な設計や複数案の比較では、明示指定で magi-planning により Opus・Astra・Neon の 3 モデルが独立に実装計画を立案・統合し、必要に応じて magi-debate で 3 モデルが候補案を相互批評・投票して評決する。
         方針決定後、Root は実装とテストを委任し、ブラウザで画面の動作を確かめる。
         3 モデルが統合差分をレビューし、実装方針を見直す場合は設計に戻る。
         問題がなければ Root が結果を報告する。
@@ -96,16 +96,24 @@ flowchart TD
         P1["Opus（Claude）"]
         P2["Astra（GPT）"]
         P3["Neon（Gemini）"]
-        MagiPlan["magi-planning（明示指定）<br/>3 社モデルが独立に実装計画を立案"]
+        MagiPlan["magi-planning（明示指定）<br/>独立に実装計画を立案"]
+        MP1["Opus（Claude）"]
+        MP2["Astra（GPT）"]
+        MP3["Neon（Gemini）"]
+        MagiPlanMerge["合意・分岐・少数意見を統合"]
         MagiDebate["magi-debate（明示指定・任意）<br/>候補案を相互批評・投票して評決"]
+        MD1["Opus（Claude）"]
+        MD2["Astra（GPT）"]
+        MD3["Neon（Gemini）"]
         Decide["実装方針を決定<br/>（MAGI 後はユーザー確認を経て進む）"]
         Start --> Explore --> Route
         Route -- "通常の設計" --> Plan --> PlanGate --> P1 & P2 & P3
         P1 & P2 & P3 --> Decide
-        Route -- "重要な設計・複数案比較" --> MagiPlan
-        MagiPlan -. "複数案を相互批評・評決" .-> MagiDebate
-        MagiPlan --> Decide
-        MagiDebate --> Decide
+        Route -- "重要な設計・複数案比較" --> MagiPlan --> MP1 & MP2 & MP3
+        MP1 & MP2 & MP3 --> MagiPlanMerge
+        MagiPlanMerge -. "複数案を相互批評・評決" .-> MagiDebate --> MD1 & MD2 & MD3
+        MagiPlanMerge --> Decide
+        MD1 & MD2 & MD3 --> Decide
     end
 
     subgraph Build["② 実装・検証"]
