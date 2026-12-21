@@ -1,6 +1,6 @@
 ---
 name: opus-reviewer
-description: review-implementation-approach・review-code-changes・configure-reviews・magi-planning・magi-debate を読み取り専用で担当する
+description: review-implementation-approach・review-code-changes・configure-reviews・magi-planning・magi-vote を読み取り専用で担当する
 model: claude-opus-5-5
 effort: high
 tools: Read, Grep, Glob

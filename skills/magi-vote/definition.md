@@ -1,13 +1,13 @@
 +++
-name = "magi-debate"
-description = "3社のモデルが複数の候補案を相互批評して投票・評決し、最終実装計画にまとめる。"
+name = "magi-vote"
+description = "3社のモデルが複数の候補案を相互批評・投票して評決し、最終実装計画にまとめる。"
 invocation = "manual"
 requires = ["magi-planning"]
 shared_scripts = ["git_state.py", "safe_env.py", "agy_client.py", "review_providers.py", "review_engine.py", "magi.py"]
 host_commands = ["scripts/magi.py"]
 +++
 
-# 3 モデル合議で候補案を相互批評・評決する（MAGI Debate）
+# 3 モデル合議で候補案を相互批評・評決する（MAGI Vote）
 
 3 社のモデル（`CASPER-3`・`BALTHASAR-2`・`MELCHIOR-1`）に課題（`problem.md`）と複数候補案（`candidates.md`）を渡し、相互批評と多数決（`APPROVE` / `CONDITIONAL` / `REJECT` ＋推奨案選択）を行わせて最終計画をまとめる。**プロファイルは単体実行時の既定が `standard`（Opus・Neon・Astra）、`--profile deep` で `deep`（Fable・Carbon・Astra）**を使う。**`--from-run` 指定時は `--profile` を省略すると引き継ぎ元のプロファイルを継承し、`--profile` 明示で変更できる**。**3 ユニットすべてが揃うことを必須（3/3 厳格）**とし、1 体でも欠ける場合は停止する。
 
@@ -15,7 +15,7 @@ host_commands = ["scripts/magi.py"]
 
 1. **直前の `magi-planning` からの引き継ぎ**: `--from-run <planning実行フォルダ>` を指定し、完了済み（3/3）の 3 案を匿名化（`候補案 A` / `B` / `C`）したうえでブラインド相互批評・投票を行う。`run.json` の `candidate_map`（どの案がどのユニット由来か）は資料・プロンプトに含めず、批評中は秘匿する。
 2. **手元の候補案の直接審判**: すでに比較対象がある場合、`problem.md` と `candidates.md` を作成して 1 ラウンドの相互批評・投票を実行する。
-3. **まだ候補案がないゼロベース依頼**: まず `magi-planning`（`planning` ラウンド）を実行して 3/3 完了させ、その結果を `--from-run` で引き継いで `debate` ラウンドを実行する（`--profile` が指定されていれば `planning` に同じ値を渡し、`debate` 側では省略して継承させる）。
+3. **まだ候補案がないゼロベース依頼**: まず `magi-planning`（`planning` ラウンド）を実行して 3/3 完了させ、その結果を `--from-run` で引き継いで `vote` ラウンドを実行する（`--profile` が指定されていれば `planning` に同じ値を渡し、`vote` 側では省略して継承させる）。
 
 ## 進め方
 

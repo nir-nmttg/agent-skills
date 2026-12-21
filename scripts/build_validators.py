@@ -29,7 +29,7 @@ CLI_SHARED_ASSET_SKILLS = (
     "review-implementation-approach",
     "review-code-changes",
     "magi-planning",
-    "magi-debate",
+    "magi-vote",
 )
 CLI_FORBIDDEN_SYNTAX_RE = re.compile(
     r"&&|\|\||;|\||[<>]|`|\$\(|\$\{|\$[A-Za-z_@*#?0-9]|\{[^}\s]*,[^}\s]*\}|&\s*$"

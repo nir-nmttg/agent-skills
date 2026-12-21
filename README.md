@@ -68,7 +68,7 @@ flowchart TD
 
 依頼を受けた Root は、調査結果をもとに設計をまとめ、実装と検証を進め、変更内容と確認結果を報告する。\
 下図では 6 つのパッシブスキルを組み合わせ、設計案と実装後の差分をそれぞれ 3 モデルで並列レビューする。\
-重要な設計判断や複数案の比較では、明示指定の MAGI 系スキル（`magi-planning`・`magi-debate`）で 3 社モデルの合議とユーザー確認を経てから実装に進める。\
+重要な設計判断や複数案の比較では、明示指定の MAGI 系スキル（`magi-planning`・`magi-vote`）で 3 社モデルの合議とユーザー確認を経てから実装に進める。\
 MAGI は既定（`standard`: Opus・Astra・Neon）のほか、`--profile deep` で上位モデル構成（Fable・Astra・Carbon）へ切り替えられる。\
 実際に使うスキルは作業内容に応じて Root が選び、レビュー担当は設定によって変わる。
 
@@ -78,7 +78,7 @@ flowchart TD
     accDescr {
         探索担当が既存の実装と変更の影響範囲を調べる。
         通常の設計では Root が設計案を作り、Opus・Astra・Neon が並列に設計をレビューする。
-        重要な設計や複数案の比較では、明示指定で magi-planning により 3 社のモデル（既定は Opus・Astra・Neon、--profile deep 指定時は上位モデルの Fable・Astra・Carbon）が独立に実装計画を立案・統合し、必要に応じて magi-debate で 3 モデルが候補案を相互批評・投票して評決する。
+        重要な設計や複数案の比較では、明示指定で magi-planning により 3 社のモデル（既定は Opus・Astra・Neon、--profile deep 指定時は上位モデルの Fable・Astra・Carbon）が独立に実装計画を立案・統合し、必要に応じて magi-vote で 3 モデルが候補案を相互批評・投票して評決する。
         方針決定後、Root は実装とテストを委任し、ブラウザで画面の動作を確かめる。
         3 モデルが統合差分をレビューし、実装方針を見直す場合は設計に戻る。
         問題がなければ Root が結果を報告する。
@@ -98,19 +98,19 @@ flowchart TD
         MP2["Astra（GPT）"]
         MP3["Neon（Gemini）<br/>deep: Carbon"]
         MagiPlanMerge["合意・分岐・少数意見を統合"]
-        MagiDebate["magi-debate（明示指定・任意）<br/>候補案を相互批評・投票して評決<br/>（--profile deep で上位モデル可）"]
-        MD1["Opus（Claude）<br/>deep: Fable"]
-        MD2["Astra（GPT）"]
-        MD3["Neon（Gemini）<br/>deep: Carbon"]
+        MagiVote["magi-vote（明示指定・任意）<br/>候補案を相互批評・投票して評決<br/>（--profile deep で上位モデル可）"]
+        MV1["Opus（Claude）<br/>deep: Fable"]
+        MV2["Astra（GPT）"]
+        MV3["Neon（Gemini）<br/>deep: Carbon"]
         Decide["実装方針を決定<br/>（MAGI 後はユーザー確認を経て進む）"]
         Start --> Explore --> Route
         Route -- "通常の設計" --> Plan --> PlanGate --> P1 & P2 & P3
         P1 & P2 & P3 --> Decide
         Route -- "重要な設計・複数案比較" --> MagiPlan --> MP1 & MP2 & MP3
         MP1 & MP2 & MP3 --> MagiPlanMerge
-        MagiPlanMerge -. "複数案を相互批評・評決" .-> MagiDebate --> MD1 & MD2 & MD3
+        MagiPlanMerge -. "複数案を相互批評・評決" .-> MagiVote --> MV1 & MV2 & MV3
         MagiPlanMerge --> Decide
-        MD1 & MD2 & MD3 --> Decide
+        MV1 & MV2 & MV3 --> Decide
     end
 
     subgraph Build["② 実装・検証"]
@@ -189,7 +189,7 @@ bash scripts/update-skills.sh --installed  # 単一製品基準は --claude / --
 | 前提 | 使う場面 |
 | --- | --- |
 | 追加担当の CLI・認証（Claude Code CLI / Codex CLI / `agy`） | 複数モデル並列レビューの接続確認と実行 |
-| 3 経路（Claude Code CLI / Codex CLI / `agy`）すべての認証と対象モデル（既定 `standard` は `agy` 上の Neon、`--profile deep` は Carbon。Claude Code・Codex では自社分のみネイティブサブエージェントを併用） | `magi-planning`・`magi-debate` の 3 モデル合議 |
+| 3 経路（Claude Code CLI / Codex CLI / `agy`）すべての認証と対象モデル（既定 `standard` は `agy` 上の Neon、`--profile deep` は Carbon。Claude Code・Codex では自社分のみネイティブサブエージェントを併用） | `magi-planning`・`magi-vote` の 3 モデル合議 |
 | Python 3.11 以降 | 原稿からの配布物生成・照合、description チェック、テスト実行 |
 | Python 3.9 以降 | `rename-files`、専用 CLI（`agent-skills`）の配置・実行・診断 |
 | `gh` のログイン | `list-github-todos`、`suggest-next-step` の PR 確認、CI ログ確認 |
@@ -322,7 +322,7 @@ git sparse-checkout add '/.agent-skills-root' '/.gitignore' '/scripts/' '/dist/t
 | スキル | エージェント | できること |
 | --- | --- | --- |
 | magi-planning | [Claude Code](dist/claude-code/skills/magi-planning/SKILL.md)・[Codex](dist/codex/skills/magi-planning/SKILL.md)・[Antigravity](dist/antigravity/skills/magi-planning/SKILL.md) | 3 社のモデル（既定: Astra・Opus・Neon、上位: Astra・Fable・Carbon）で独立に実装計画を立案し、合意・分岐・少数意見を統合して返す |
-| magi-debate | [Claude Code](dist/claude-code/skills/magi-debate/SKILL.md)・[Codex](dist/codex/skills/magi-debate/SKILL.md)・[Antigravity](dist/antigravity/skills/magi-debate/SKILL.md) | 3 社のモデル（既定: Astra・Opus・Neon、上位: Astra・Fable・Carbon）で複数の候補案を相互批評・投票し、最終実装計画にまとめる |
+| magi-vote | [Claude Code](dist/claude-code/skills/magi-vote/SKILL.md)・[Codex](dist/codex/skills/magi-vote/SKILL.md)・[Antigravity](dist/antigravity/skills/magi-vote/SKILL.md) | 3 社のモデル（既定: Astra・Opus・Neon、上位: Astra・Fable・Carbon）で複数の候補案を相互批評・投票し、最終実装計画にまとめる |
 
 ### 導入系
 

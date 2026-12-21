@@ -1,12 +1,12 @@
 ---
-name: magi-debate
-description: "3社のモデルが複数の候補案を相互批評して投票・評決し、最終実装計画にまとめる。"
+name: magi-vote
+description: "3社のモデルが複数の候補案を相互批評・投票して評決し、最終実装計画にまとめる。"
 disable-model-invocation: true
 argument-hint: "[--profile standard|deep] [--from-run <dir>] [--cd <dir>] [--reference <path> ...] [議題]"
-allowed-tools: "Bash(python3 -I -S -B *magi-debate/scripts/magi.py *), Read, Grep, Glob, Write(//**/artifacts/magi-debate/claude-code/**), Write(//**/artifacts/magi-planning/claude-code/**), Edit(//**/artifacts/magi-debate/claude-code/**), Edit(//**/artifacts/magi-planning/claude-code/**)"
+allowed-tools: "Bash(python3 -I -S -B *magi-vote/scripts/magi.py *), Read, Grep, Glob, Write(//**/artifacts/magi-vote/claude-code/**), Write(//**/artifacts/magi-planning/claude-code/**), Edit(//**/artifacts/magi-vote/claude-code/**), Edit(//**/artifacts/magi-planning/claude-code/**)"
 ---
 
-# 3 モデル合議で候補案を相互批評・評決する（MAGI Debate）
+# 3 モデル合議で候補案を相互批評・評決する（MAGI Vote）
 
 3 社のモデル（`CASPER-3`・`BALTHASAR-2`・`MELCHIOR-1`）に課題（`problem.md`）と複数候補案（`candidates.md`）を渡し、相互批評と多数決（`APPROVE` / `CONDITIONAL` / `REJECT` ＋推奨案選択）を行わせて最終計画をまとめる。**プロファイルは単体実行時の既定が `standard`（Opus・Neon・Astra）、`--profile deep` で `deep`（Fable・Carbon・Astra）**を使う。**`--from-run` 指定時は `--profile` を省略すると引き継ぎ元のプロファイルを継承し、`--profile` 明示で変更できる**。**3 ユニットすべてが揃うことを必須（3/3 厳格）**とし、1 体でも欠ける場合は停止する。
 
@@ -14,7 +14,7 @@ allowed-tools: "Bash(python3 -I -S -B *magi-debate/scripts/magi.py *), Read, Gre
 
 1. **直前の `magi-planning` からの引き継ぎ**: `--from-run <planning実行フォルダ>` を指定し、完了済み（3/3）の 3 案を匿名化（`候補案 A` / `B` / `C`）したうえでブラインド相互批評・投票を行う。`run.json` の `candidate_map`（どの案がどのユニット由来か）は資料・プロンプトに含めず、批評中は秘匿する。
 2. **手元の候補案の直接審判**: すでに比較対象がある場合、`problem.md` と `candidates.md` を作成して 1 ラウンドの相互批評・投票を実行する。
-3. **まだ候補案がないゼロベース依頼**: まず `magi-planning`（`planning` ラウンド）を実行して 3/3 完了させ、その結果を `--from-run` で引き継いで `debate` ラウンドを実行する（`--profile` が指定されていれば `planning` に同じ値を渡し、`debate` 側では省略して継承させる）。
+3. **まだ候補案がないゼロベース依頼**: まず `magi-planning`（`planning` ラウンド）を実行して 3/3 完了させ、その結果を `--from-run` で引き継いで `vote` ラウンドを実行する（`--profile` が指定されていれば `planning` に同じ値を渡し、`vote` 側では省略して継承させる）。
 
 ## 進め方
 
@@ -30,17 +30,17 @@ allowed-tools: "Bash(python3 -I -S -B *magi-debate/scripts/magi.py *), Read, Gre
 
 プロファイルは単体時既定が `standard`（`opus`=`opus-reviewer`［`claude-opus-5-5`］、`astra`=Codex CLI、`neon`=`agy` CLI）、`--profile deep` で `deep`（`fable`=`fable-planner`［`claude-fable-5-2`］、`astra`=Codex CLI、`carbon`=`agy` CLI）を使う。`--from-run` 指定時は `--profile` を省略すると引き継ぎ元のプロファイルを継承するため、明示指定がない限り `--profile` を補わない。
 
-入口に応じて次のいずれかで入力を固定する（ゼロベース時は先に `planning` で 3/3 完了フォルダを作り、下の `--from-run` へ渡す。`--profile` が指定されていれば `planning` に同じ値を渡し、`debate` 側では省略して継承させる）。
+入口に応じて次のいずれかで入力を固定する（ゼロベース時は先に `planning` で 3/3 完了フォルダを作り、下の `--from-run` へ渡す。`--profile` が指定されていれば `planning` に同じ値を渡し、`vote` 側では省略して継承させる）。
 
 ```bash
 # 1. 直前の magi-planning からの引き継ぎ（3 案を匿名化。--profile 省略時は引き継ぎ元を継承）
-python3 -I -S -B "${CLAUDE_SKILL_DIR}/scripts/magi.py" exec --product claude-code debate <slug> --from-run <planning実行フォルダ> [--profile <プロファイル>] [--cd <dir>] [--reference <参照ファイル>] --effort "${CLAUDE_EFFORT}" --prepare-only
+python3 -I -S -B "${CLAUDE_SKILL_DIR}/scripts/magi.py" exec --product claude-code vote <slug> --from-run <planning実行フォルダ> [--profile <プロファイル>] [--cd <dir>] [--reference <参照ファイル>] --effort "${CLAUDE_EFFORT}" --prepare-only
 
 # 2. 手元の候補案を直接審判（対象 checkout 外の /tmp/<slug>-problem.md 等に用意するか、片方のみ標準入力 - または段階実行）
-python3 -I -S -B "${CLAUDE_SKILL_DIR}/scripts/magi.py" exec --product claude-code debate <slug> [--profile <プロファイル>] --problem-file <課題ファイル> --candidates-file <候補ファイル> [--cd <dir>] [--reference <参照ファイル>] --effort "${CLAUDE_EFFORT}" --prepare-only
+python3 -I -S -B "${CLAUDE_SKILL_DIR}/scripts/magi.py" exec --product claude-code vote <slug> [--profile <プロファイル>] --problem-file <課題ファイル> --candidates-file <候補ファイル> [--cd <dir>] [--reference <参照ファイル>] --effort "${CLAUDE_EFFORT}" --prepare-only
 
 # 3. 段階実行（単体時は new-run 後に problem.md / candidates.md を編集。--from-run 時は candidates.md を編集せず problem.md のみ確認・編集してから prepare）
-python3 -I -S -B "${CLAUDE_SKILL_DIR}/scripts/magi.py" new-run --product claude-code debate <slug> [--profile <プロファイル>] [--from-run <planning実行フォルダ>]
+python3 -I -S -B "${CLAUDE_SKILL_DIR}/scripts/magi.py" new-run --product claude-code vote <slug> [--profile <プロファイル>] [--from-run <planning実行フォルダ>]
 python3 -I -S -B "${CLAUDE_SKILL_DIR}/scripts/magi.py" prepare <実行フォルダ> [--cd <dir>] [--reference <参照ファイル>] --effort "${CLAUDE_EFFORT}"
 ```
 

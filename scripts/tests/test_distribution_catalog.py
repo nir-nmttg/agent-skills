@@ -282,19 +282,19 @@ class DistributionCatalog(DistributionTestCase):
         )
         # .py には Root 系統判定（resolve_root_family / INPUT_EFFORT_TIERS）で sol・fable・carbon が残るため、
         # スクリプト以外の配布物（SKILL.md / references / agents / yaml 等）で単体残存を禁止する。
-        # MAGI スキル（magi-planning / magi-debate / fable-planner.md）に限り fable・carbon・各モデル ID を許可する。
+        # MAGI スキル（magi-planning / magi-vote / fable-planner.md）に限り fable・carbon・各モデル ID を許可する。
         magi_allowed_non_py = re.compile(r"(?<![A-Za-z0-9_])(?:fable|carbon)(?![A-Za-z0-9_])", re.IGNORECASE)
 
         def is_magi_path(rel: str) -> bool:
             if rel == "dist/claude-code/agents/fable-planner.md":
                 return True
-            return bool(re.fullmatch(r"dist/[^/]+/skills/magi-(?:planning|debate)(?:/.*)?", rel))
+            return bool(re.fullmatch(r"dist/[^/]+/skills/magi-(?:planning|vote)(?:/.*)?", rel))
 
         def is_magi_files_txt_line(line: str) -> bool:
             return (
                 line == "agents/fable-planner.md"
                 or line.startswith("skills/magi-planning/")
-                or line.startswith("skills/magi-debate/")
+                or line.startswith("skills/magi-vote/")
             )
 
         hits = []
