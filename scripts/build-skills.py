@@ -41,6 +41,7 @@ from dist_catalog import (
     TARGET_ENV_RE as ENV_VAR_RE,
     TARGET_PATH_RE as LOCATION_PATH_RE,
 )
+from review_config import _DEFAULT_REVIEWER, _REVIEWERS
 from review_providers import (
     EFFORTS,
     EFFORT_TIERS,
@@ -49,7 +50,7 @@ from review_providers import (
     REVIEWER_SPECS,
     resolve_root_family,
 )
-from safe_env import CLI_PRODUCTS
+from safe_env import CLI_PRODUCTS, PRODUCTS
 
 FORBIDDEN_AGENT_POLICY_KEYS = frozenset({"model", "effort", "model_reasoning_effort"})
 FORBIDDEN_AGENT_MD_KEY_RE = re.compile(r'^["\']?(model|effort|model_reasoning_effort)["\']?\s*:')
@@ -597,11 +598,14 @@ def expand_agent_placeholders(text, target_policies, allowed_agents, label):
     return expanded
 
 
-def copy_resources(directory, destination, *, root=ROOT):
+def copy_resources(directory, destination, *, root=ROOT, exclude_names=()):
+    excluded = set(exclude_names)
     for file in regular_files(directory):
         relative = file.relative_to(directory)
         if any(char in str(relative) for char in "\t\r\n"):
             raise ValueError(f"TSV の区切り文字は配布パスに使えません: {file}")
+        if relative.name in excluded and len(relative.parts) == 1:
+            continue
         if "__pycache__" not in relative.parts and not any(part.startswith(".") for part in relative.parts):
             copy_file(file, destination / relative, root=root)
 
@@ -699,8 +703,26 @@ def render_skill(source, target_config, target, kind, output, target_policies, *
     if ui is not None:
         (dest / "agents").mkdir()
         (dest / "agents/openai.yaml").write_text(ui, encoding="utf-8")
+    is_cli_target = bool(target_config.get("cli_host_commands"))
+    keep_host_scripts = (not is_cli_target) or (name in CLI_FALLBACK_ALLOWED)
+    # CLI 製品ではルート scripts/ に正本があるホストスクリプトのみ dist 複製を省き、
+    # skills/*/scripts/ 固有スクリプト（github-todo.sh 等）は sparse checkout 互換のため dist に残す
+    root_host_script_names = {
+        Path(cmd.split()[0]).name
+        for cmd in host_cmds
+        if (root / "scripts" / Path(cmd.split()[0]).name).is_file()
+        and not (root / "scripts" / Path(cmd.split()[0]).name).is_symlink()
+    }
     for resource in RESOURCE_DIRS:
         for owner in (source, native):
+            if resource == "scripts" and not keep_host_scripts:
+                copy_resources(
+                    owner / resource,
+                    dest / resource,
+                    root=root,
+                    exclude_names=root_host_script_names,
+                )
+                continue
             copy_resources(owner / resource, dest / resource, root=root)
     shared = set(names(meta.get("references", []), "references"))
     shared.update(names(options.get("references", []), "references"))
@@ -708,13 +730,26 @@ def render_skill(source, target_config, target, kind, output, target_policies, *
         copy_file(root / "references" / entry, dest / "references" / entry, root=root)
     shared_scripts = set(names(meta.get("shared_scripts", []), "shared_scripts"))
     shared_scripts.update(names(options.get("shared_scripts", []), "shared_scripts"))
-    for entry in sorted(shared_scripts):
-        copy_file(root / "scripts" / entry, dest / "scripts" / entry, root=root)
-    for entry in names(options.get("target_scripts", []), "target_scripts"):
-        copy_file(target / "scripts" / entry, dest / "scripts" / entry, root=root)
+    if keep_host_scripts:
+        for entry in sorted(shared_scripts):
+            copy_file(root / "scripts" / entry, dest / "scripts" / entry, root=root)
+        for entry in names(options.get("target_scripts", []), "target_scripts"):
+            copy_file(target / "scripts" / entry, dest / "scripts" / entry, root=root)
+    else:
+        for entry in sorted(shared_scripts):
+            cand = root / "scripts" / entry
+            if not cand.is_file() or cand.is_symlink():
+                raise ValueError(f"{name}/{target.name}: shared_scripts のファイルが見つかりません: scripts/{entry}")
+            # スキル固有ホストスクリプト（dist へ残すもの）が参照する非ホスト補助スクリプトは dist にも残す
+            if entry == "repo-root.sh" and (dest / "scripts").is_dir():
+                copy_file(cand, dest / "scripts" / entry, root=root)
+        for entry in names(options.get("target_scripts", []), "target_scripts"):
+            cand = target / "scripts" / entry
+            if not cand.is_file() or cand.is_symlink():
+                raise ValueError(f"{name}/{target.name}: target_scripts のファイルが見つかりません: {entry}")
     for entry in names(options.get("target_references", []), "target_references"):
         ref_src = target / "references" / entry
-        if target_config.get("cli_host_commands"):
+        if is_cli_target:
             validate_cli_markdown(
                 ref_src.read_text(encoding="utf-8"),
                 str(ref_src),
@@ -724,10 +759,27 @@ def render_skill(source, target_config, target, kind, output, target_policies, *
         copy_file(ref_src, dest / "references" / entry, root=root)
     for cmd in host_cmds:
         script_rel = cmd.split()[0]
-        scripts_root = (dest / "scripts").resolve()
-        resolved = (dest / script_rel).resolve()
-        if not resolved.is_relative_to(scripts_root) or not resolved.is_file():
+        rel_parts = Path(script_rel).parts
+        if (
+            len(rel_parts) != 2
+            or rel_parts[0] != "scripts"
+            or rel_parts[1] in ("", ".", "..")
+            or script_rel != f"scripts/{rel_parts[1]}"
+        ):
             raise ValueError(f"{name}/{target.name}: host_commands の対象スクリプトが scripts/ 内にありません: {script_rel}")
+        if keep_host_scripts:
+            scripts_root = (dest / "scripts").resolve()
+            resolved = (dest / script_rel).resolve()
+            if not resolved.is_relative_to(scripts_root) or not resolved.is_file():
+                raise ValueError(f"{name}/{target.name}: host_commands の対象スクリプトが scripts/ 内にありません: {script_rel}")
+        else:
+            fname = rel_parts[1]
+            candidates_host = (
+                root / "scripts" / fname,
+                dest / "scripts" / fname,
+            )
+            if not any(c.is_file() and not c.is_symlink() for c in candidates_host):
+                raise ValueError(f"{name}/{target.name}: host_commands の対象スクリプトが正本に見つかりません: {script_rel}")
     agent_files = names(options.get("agents", []), "agents")
     allowed_agents = {Path(agent).stem for agent in agent_files}
     body = render_execution(
@@ -914,11 +966,59 @@ def main(argv: list[str] | None = None, *, root: Path | None = None) -> int:
         catalog = "\n".join(registry_row(t) for t in targets.values()) + "\n"
         (stage / "targets.tsv").write_text(catalog, encoding="utf-8")
         cli_ids = [t["id"] for t in targets.values() if t.get("cli_host_commands")]
+        if args.target is None and set(PRODUCTS) != set(targets):
+            raise ValueError(
+                f"scripts/safe_env.py の PRODUCTS（{sorted(PRODUCTS)}）が "
+                f"targets/*/target.toml の製品一覧（{sorted(targets)}）と一致しません"
+            )
         if set(CLI_PRODUCTS) != set(cli_ids):
             raise ValueError(
                 f"scripts/safe_env.py の CLI_PRODUCTS（{sorted(CLI_PRODUCTS)}）が "
                 f"cli_host_commands=true の製品一覧（{sorted(cli_ids)}）と一致しません"
             )
+        if args.target is None and set(_DEFAULT_REVIEWER) != set(targets):
+            raise ValueError(
+                f"scripts/review_config.py の _DEFAULT_REVIEWER（{sorted(_DEFAULT_REVIEWER)}）が "
+                f"targets/*/target.toml の製品一覧（{sorted(targets)}）と一致しません"
+            )
+        for prod_id in chosen:
+            if prod_id in PRODUCTS and prod_id not in _DEFAULT_REVIEWER:
+                raise ValueError(
+                    f"scripts/review_config.py の _DEFAULT_REVIEWER に {prod_id} が定義されていません"
+                )
+            if prod_id not in _DEFAULT_REVIEWER:
+                continue
+            expected_default = _DEFAULT_REVIEWER[prod_id]
+            if expected_default not in _REVIEWERS or expected_default not in REVIEWER_SPECS:
+                raise ValueError(
+                    f"scripts/review_config.py の既定担当 {prod_id}={expected_default!r} が未定義です"
+                )
+            has_root_mapped = False
+            for agent_name, agent_policy in policies[prod_id].items():
+                if agent_policy.get("mode") == "root_mapped" and agent_policy.get("reviewer") in _REVIEWERS:
+                    has_root_mapped = True
+                    if expected_default != agent_policy["reviewer"]:
+                        raise ValueError(
+                            f"{prod_id} のネイティブレビュー担当 {agent_name}（reviewer={agent_policy['reviewer']}）が "
+                            f"scripts/review_config.py の既定担当（{expected_default}）と一致しません"
+                        )
+            if not has_root_mapped and prod_id == "antigravity":
+                if REVIEWER_SPECS[expected_default].external_provider != "agy":
+                    raise ValueError(
+                        f"antigravity の既定担当（{expected_default}）は agy プロバイダにしてください"
+                    )
+        root_script_names = {p.name for p in (active_root / "scripts").iterdir() if p.is_file()}
+        skills_root = active_root / "skills"
+        if skills_root.is_dir():
+            for skill_scripts_dir in sorted(skills_root.glob("*/scripts")):
+                if not skill_scripts_dir.is_dir():
+                    continue
+                for script_file in sorted(skill_scripts_dir.iterdir()):
+                    if script_file.is_file() and script_file.name in root_script_names:
+                        raise ValueError(
+                            f"スキル固有スクリプト {script_file.relative_to(active_root)} が "
+                            f"ルート scripts/{script_file.name} と同名衝突しています"
+                        )
         validate_cli_manifest(targets)
         (stage / "cli-targets.txt").write_text(
             ("\n".join(cli_ids) + "\n") if cli_ids else "",

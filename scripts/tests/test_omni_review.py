@@ -37,7 +37,11 @@ class OmniSetup(unittest.TestCase):
         }
 
     def cli(self, product, *args, ok=True):
-        entry = ROOT / "dist" / product / "skills" / NAME / "scripts/omni_review.py"
+        entry = (
+            ROOT / "dist" / product / "skills" / NAME / "scripts/omni_review.py"
+            if product == "claude-code"
+            else ROOT / "scripts/omni_review.py"
+        )
         command = subprocess.run([sys.executable, "-I", "-S", "-B", entry, *args],
                                  env=self.env, cwd=self.work, text=True, capture_output=True)
         if ok:
@@ -51,7 +55,7 @@ class OmniSetup(unittest.TestCase):
 
     def phase_reviewers(self, phase):
         kind = {"plan": "review-implementation-approach", "changes": "review-code-changes"}[phase]
-        script_dir = ROOT / "dist/codex/skills" / kind / "scripts"
+        script_dir = ROOT / "scripts"
         return subprocess.run(
             [sys.executable, "-I", "-S", "-B", "-c",
              "import json, sys; sys.path.insert(0, sys.argv[1]); import review_config; "
@@ -669,17 +673,26 @@ class OmniSetup(unittest.TestCase):
                 self.assertEqual(json.loads(path.read_text(encoding="utf-8")), expected)
                 self.assertIn(notice, result.stderr)
 
-        # 6) PATH に含まれるワークスペース配下のローカル CLI ラッパーも解決できる
+        # 6) PATH に含まれるワークスペース配下のローカル CLI ラッパーも解決でき、--if-missing は既存設定を保持する
         self.config("claude-code", "reset")
         write_executable(self.work / "codex", f"#!{sys.executable}\nraise SystemExit(0)\n")
         local_env = {**self.env, "PATH": str(self.work) + os.pathsep + str(self.bin)}
-        entry = ROOT / "dist/codex/skills/configure-reviews/scripts/omni_review.py"
+        entry = ROOT / "scripts/omni_review.py"
         local_res = subprocess.run([sys.executable, "-B", entry, "auto", "--product", "claude-code"],
                                    env=local_env, cwd=self.work, text=True, capture_output=True)
         self.assertEqual(local_res.returncode, 0, local_res.stderr)
         self.assertEqual(
             json.loads(local_res.stdout),
             {"version": 1, "plan": ["opus", "astra"], "changes": ["opus", "astra"]},
+        )
+        # 手動保存した設定は auto --if-missing で上書きされない
+        self.config("claude-code", "save", "--plan", "opus", "--changes", "opus")
+        kept = subprocess.run([sys.executable, "-B", entry, "auto", "--if-missing", "--product", "claude-code"],
+                              env=local_env, cwd=self.work, text=True, capture_output=True)
+        self.assertEqual(kept.returncode, 0, kept.stderr)
+        self.assertEqual(
+            json.loads(kept.stdout),
+            {"version": 1, "plan": ["opus"], "changes": ["opus"]},
         )
 
     def test_probe_reviewers_parallelizes_prechecks_and_preserves_order_and_errors(self):

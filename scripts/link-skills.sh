@@ -99,7 +99,7 @@ elif $select_installed; then
   while IFS= read -r id; do
     [[ -n $id ]] || continue
     has_selected_id "$id" || selected_ids+=("$id")
-  done < <(dist_detect_installed_products "$registry" true)
+  done < <(dist_detect_installed_products "$registry")
   if (( ${#selected_ids[@]} == 0 )); then
     echo "導入済みの製品が見つかりません。例: \`scripts/link-skills.sh --claude --codex --antigravity\` または \`scripts/link-skills.sh --all\` を実行してください。" >&2
     exit 1
@@ -173,19 +173,15 @@ ensure_python() {
 
 bin_dir=$(dist_bin_dir 2>/dev/null || true)
 cli_cfg=$(dist_cli_config_path 2>/dev/null || true)
-runtime_root=$(dist_runtime_root 2>/dev/null || true)
 launcher_src="$root/scripts/agent-skills"
 entry_link=
 [[ -z $bin_dir ]] || entry_link="$bin_dir/agent-skills"
 
-# 生存リンクは管理マーカー（または既知の旧ランタイム配置）を検証し、管理元不明リンクを保護する
+# 生存リンクは管理マーカーを検証し、管理元不明リンクを保護する
 is_self_managed_entry_link() {
   local link_path=$1 current_target
   [[ -L $link_path ]] || return 1
   current_target=$(readlink "$link_path") || return 1
-  if [[ -n $runtime_root && $current_target == "$runtime_root/current/bin/agent-skills" ]]; then
-    return 0
-  fi
   if [[ $current_target == /*/scripts/agent-skills ]]; then
     if [[ ! -e $link_path ]]; then
       return 0
@@ -198,19 +194,6 @@ is_self_managed_entry_link() {
 
 is_self_managed_dist_link() {
   local dest=$1 current=$2 suffix="/dist/$3/$4/$5" root_dir
-  [[ $current == /*"$suffix" ]] || return 1
-  if [[ -e $dest ]]; then
-    root_dir=${current%"$suffix"}
-    [[ -f "$root_dir/.agent-skills-root" ]] || return 1
-  fi
-  return 0
-}
-
-is_removable_legacy_codex_link() {
-  local dest=$1 name=$2 current suffix root_dir
-  [[ -L $dest ]] || return 1
-  current=$(readlink "$dest") || return 1
-  suffix="/dist/codex/skills/${name}"
   [[ $current == /*"$suffix" ]] || return 1
   if [[ -e $dest ]]; then
     root_dir=${current%"$suffix"}
@@ -301,7 +284,7 @@ sync_cli_runtime() {
     if is_cli_target_cached "$id"; then
       active_cli+=("$id")
     fi
-  done < <(dist_detect_installed_products "$registry" true | LC_ALL=C sort -u)
+  done < <(dist_detect_installed_products "$registry" | LC_ALL=C sort -u)
 
   if (( ${#active_cli[@]} == 0 )); then
     local entry_removed_or_absent=false
@@ -414,40 +397,6 @@ unlink_dir_links() {
   done
 }
 
-clean_legacy_codex_skills_links() {
-  local mode=${1:-migrate} new_skills_dir=${2:-}
-  local legacy_dir dest name removed=0
-  [[ -n ${HOME:-} ]] || return 0
-  legacy_dir="${HOME%/}/.agents/skills"
-  [[ -d $legacy_dir ]] || return 0
-  if [[ -n $new_skills_dir && -d $new_skills_dir && $legacy_dir -ef $new_skills_dir ]]; then
-    echo "エラー: 旧配置（${legacy_dir}）と新配置（${new_skills_dir}）が同一ディレクトリのため旧リンク回収を中止しました。" >&2
-    return 1
-  fi
-  for dest in "$legacy_dir"/*; do
-    [[ -L $dest ]] || continue
-    name=${dest##*/}
-    if is_removable_legacy_codex_link "$dest" "$name"; then
-      if [[ $mode == migrate && -n $new_skills_dir && -e "$root/dist/codex/skills/$name" ]]; then
-        if [[ ! -L "$new_skills_dir/$name" || $(readlink "$new_skills_dir/$name") != "$root/dist/codex/skills/$name" ]]; then
-          echo "警告: 新配置（${new_skills_dir}/${name}）が競合で未リンクのため、旧 ~/.agents/skills/${name} は保持しました。" >&2
-          continue
-        fi
-      fi
-      rm -f "$dest" || return 1
-      if [[ $mode == unlink ]]; then
-        unlink_lines+=("unlinked  ${name}（旧 ~/.agents/skills）")
-      else
-        echo "unlinked  ${name}（旧 ~/.agents/skills から移行）"
-      fi
-      removed=$((removed + 1))
-    fi
-  done
-  legacy_codex_removed=$((legacy_codex_removed + removed))
-}
-
-legacy_codex_removed=0
-
 # === 解除モード（--unlink） ===
 if $unlinking; then
   validate_destination_paths unlink || exit 1
@@ -461,9 +410,6 @@ if $unlinking; then
     header_dir=${skill_dir:-$agent_dir}
     unlink_dir_links "$id" skills "$skill_dir" || return 1
     unlink_dir_links "$id" agents "$agent_dir" || return 1
-    if [[ $id == codex ]]; then
-      clean_legacy_codex_skills_links unlink "$skill_dir" || return 1
-    fi
     if (( ${#unlink_lines[@]} > 0 )); then
       echo "[$id] $header_dir"
       for line in "${unlink_lines[@]}"; do
@@ -522,7 +468,7 @@ fi
 
 # 専用 CLI 事前検証（CLI 対象製品を選択した場合のみ実施）
 if $selected_has_cli; then
-  for cli_file in scripts/agent-skills scripts/agent-skills-dispatch.py scripts/cli_manifest.py scripts/safe_env.py; do
+  for cli_file in scripts/agent-skills scripts/agent-skills-dispatch.py scripts/cli_manifest.py scripts/dist_catalog.py scripts/safe_env.py; do
     if [[ ! -f $root/$cli_file || ! -r $root/$cli_file ]]; then
       echo "専用 CLI の導入に必要なファイルがありません: $cli_file" >&2
       exit 1
@@ -607,39 +553,15 @@ install_product() {
   done < "$plan"
   clean_links "$id" skills "$skill_dir" || return 1
   clean_links "$id" agents "$agent_dir" || return 1
-  if [[ $id == codex ]]; then
-    clean_legacy_codex_skills_links migrate "$skill_dir" || return 1
-  fi
 }
 dist_targets "$registry" install_product || exit 1
-
-if (( legacy_codex_removed > 0 )); then
-  echo "注: 旧 ~/.agents/skills/ から Codex の自管理リンク ${legacy_codex_removed} 件を移行しました。反映のため Codex を再起動してください。" >&2
-fi
-
-# Antigravity 導入時に旧 ~/.agents/skills/ の Codex 自管理リンクが残存していれば警告する
-if has_selected_id antigravity && ! has_selected_id codex && [[ -n ${HOME:-} ]]; then
-  if dist_dir_has_self_managed_links "${HOME%/}/.agents/skills" codex skills false; then
-    echo "警告: 旧 ~/.agents/skills/ に Codex 用の自管理リンクが残っているため Antigravity と競合します。\`scripts/link-skills.sh --codex\`（新配置へ移行）または \`scripts/link-skills.sh --unlink --codex\`（解除）を実行してください。" >&2
-  fi
-fi
 
 # CLI 対象製品を選択した場合のみ専用 CLI 入口と cli.json v2 を同期する
 if $selected_has_cli; then
   sync_cli_runtime install || exit 1
-  # 旧ランタイムスナップショット（g* と current のみ）を安全に掃除
-  if [[ -n $runtime_root && -d $runtime_root && ! -L $runtime_root ]]; then
-    if [[ -L $runtime_root/current ]]; then
-      rm -f "$runtime_root/current"
-    fi
-    for old_gen in "$runtime_root"/g[0-9][0-9][0-9][0-9][0-9][0-9]-*; do
-      [[ -d $old_gen && ! -L $old_gen ]] || continue
-      rm -rf "$old_gen"
-    done
-  fi
 fi
 
-# ログイン済み CLI に合わせたレビュー担当の自動設定（今回導入・更新した全製品を一括設定）
+# ログイン済み CLI に合わせたレビュー担当の自動設定（設定ファイル未作成の製品のみ一括設定）
 configure_reviews_auto_selected() {
   local omni_script="$root/scripts/omni_review.py"
   local review_targets=() id auto_json summary status=0
@@ -657,7 +579,7 @@ configure_reviews_auto_selected() {
   fi
   if (( ${#review_targets[@]} == 1 )); then
     id=${review_targets[0]}
-    if auto_json=$(unset AGENT_SKILLS_PRODUCT; PYTHONSAFEPATH=1 "$py_bin" -B -- "$omni_script" auto --product "$id"); then
+    if auto_json=$(unset AGENT_SKILLS_PRODUCT; PYTHONSAFEPATH=1 "$py_bin" -B -- "$omni_script" auto --if-missing --product "$id"); then
       summary=$(PYTHONSAFEPATH=1 "$py_bin" -B -c '
 import json, sys
 cfg = json.loads(sys.argv[1])
@@ -672,7 +594,7 @@ print(f"plan: {p} / changes: {c}" if (p or c) else "設定済み")
     fi
     return 0
   fi
-  auto_json=$(unset AGENT_SKILLS_PRODUCT; PYTHONSAFEPATH=1 "$py_bin" -B -- "$omni_script" auto --products "${review_targets[@]}") || status=$?
+  auto_json=$(unset AGENT_SKILLS_PRODUCT; PYTHONSAFEPATH=1 "$py_bin" -B -- "$omni_script" auto --if-missing --products "${review_targets[@]}") || status=$?
   if [[ -n $auto_json ]]; then
     PYTHONSAFEPATH=1 "$py_bin" -B -c '
 import json, sys

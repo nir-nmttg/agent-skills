@@ -11,7 +11,7 @@ import sys
 import tempfile
 import unittest
 
-from _helpers import REPO_ROOT, init_git_repo, load_script_module, run_cmd as _run_cmd, write_executable
+from _helpers import REPO_ROOT, clone_tree, init_git_repo, load_script_module, run_cmd as _run_cmd, write_executable
 
 
 def run_cmd(*args: str | Path, env: dict[str, str], cwd: Path | None = None, check: bool = False) -> subprocess.CompletedProcess[str]:
@@ -19,6 +19,32 @@ def run_cmd(*args: str | Path, env: dict[str, str], cwd: Path | None = None, che
 
 
 class AgentSkillsCliIntegrationTests(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls) -> None:
+        cls._tpl_temp = tempfile.TemporaryDirectory(prefix="agent-skills-cli-tpl-")
+        cls._tpl_checkout = Path(cls._tpl_temp.name).resolve() / "checkout"
+        cls._tpl_checkout.mkdir()
+        for rel in (".agent-skills-root", "dist", "scripts", "skills", "targets", "references"):
+            src = REPO_ROOT / rel
+            if src.is_dir():
+                shutil.copytree(src, cls._tpl_checkout / rel, ignore=shutil.ignore_patterns("__pycache__", "*.pyc"))
+            elif src.is_file():
+                shutil.copy2(src, cls._tpl_checkout / rel)
+        tpl_home = Path(cls._tpl_temp.name).resolve() / "home"
+        tpl_home.mkdir()
+        tpl_env = {
+            "HOME": str(tpl_home),
+            "XDG_CONFIG_HOME": str(tpl_home / ".config"),
+            "PATH": os.environ.get("PATH", ""),
+        }
+        init_git_repo(cls._tpl_checkout, branch="main", env=tpl_env, initial_commit=False)
+        run_cmd("git", "add", "-A", cwd=cls._tpl_checkout, env=tpl_env, check=True)
+        run_cmd("git", "commit", "-qm", "init", cwd=cls._tpl_checkout, env=tpl_env, check=True)
+
+    @classmethod
+    def tearDownClass(cls) -> None:
+        cls._tpl_temp.cleanup()
+
     def setUp(self) -> None:
         self.temp = tempfile.TemporaryDirectory(prefix="agent-skills-cli-")
         self.base = Path(self.temp.name).resolve()
@@ -57,17 +83,7 @@ class AgentSkillsCliIntegrationTests(unittest.TestCase):
             write_executable(self.fake_bin / name, content)
 
     def _clone_checkout(self, dst: Path) -> None:
-        dst.mkdir()
-        for rel in (".agent-skills-root", "dist", "scripts", "skills", "targets", "references"):
-            src = REPO_ROOT / rel
-            if src.is_dir():
-                shutil.copytree(src, dst / rel, ignore=shutil.ignore_patterns("__pycache__", "*.pyc"))
-            elif src.is_file():
-                shutil.copy2(src, dst / rel)
-        env = self._base_env()
-        init_git_repo(dst, branch="main", env=env, initial_commit=False)
-        run_cmd("git", "add", "-A", cwd=dst, env=env, check=True)
-        run_cmd("git", "commit", "-qm", "init", cwd=dst, env=env, check=True)
+        clone_tree(self._tpl_checkout, dst)
 
     def _base_env(self, extra: dict[str, str] | None = None) -> dict[str, str]:
         env = {
@@ -133,13 +149,11 @@ class AgentSkillsCliIntegrationTests(unittest.TestCase):
         self.assertEqual(bad_scope.returncode, 1)
         self.assertIn("codex 向け", bad_scope.stderr)
 
-        # 廃止済みサブコマンド switch-skills は終了コード 2 で移行案内を返す
+        # 未定義サブコマンド（旧 switch-skills を含む）は終了コード 2
         retired = run_cmd(cli, "switch-skills", "codex", env=env)
         self.assertEqual(retired.returncode, 2)
-        self.assertIn("廃止されました", retired.stderr)
-        self.assertIn("--unlink", retired.stderr)
+        self.assertIn("未定義のサブコマンド", retired.stderr)
 
-        # 未定義サブコマンドは終了コード 2
         unknown = run_cmd(cli, "no-such-cmd", env=env)
         self.assertEqual(unknown.returncode, 2)
 
@@ -215,12 +229,11 @@ class AgentSkillsCliIntegrationTests(unittest.TestCase):
         both_args = run_cmd(cli, "check-skills", "--product", "codex", "codex", env=env)
         self.assertEqual(both_args.returncode, 2)
 
-        # 6. 旧 v1 形式 cli.json（installed_product 文字列のみ）を後方互換で読み取れ、不整合 v2 は拒否する
+        # 6. 旧 v1 形式 cli.json（schema_version なし）および不整合 v2 は拒否する
         cfg_path.write_text(json.dumps({"installed_product": "codex", "python_bin": sys.executable, "bash_bin": "/bin/bash"}), encoding="utf-8")
-        v1_res = run_cmd(cli, "review", "exec", env=env, check=True)
-        self.assertEqual(json.loads(v1_res.stdout), {"product": "codex", "args": ["exec"]})
-        v1_uninstalled = run_cmd(cli, "review", "--product", "antigravity", "exec", env=env)
-        self.assertEqual(v1_uninstalled.returncode, 1)
+        v1_res = run_cmd(cli, "review", "exec", env=env)
+        self.assertEqual(v1_res.returncode, 1)
+        self.assertIn("未対応 schema_version", v1_res.stderr)
         cfg_path.write_text(
             json.dumps(
                 {
@@ -237,6 +250,28 @@ class AgentSkillsCliIntegrationTests(unittest.TestCase):
         self.assertEqual(bad_v2.returncode, 1)
         self.assertIn("整合していません", bad_v2.stderr)
 
+        # 6b. サブコマンド直後以外に --product を置いた場合は位置ヒントを返す
+        cfg_path.write_text(
+            json.dumps(
+                {
+                    "schema_version": 2,
+                    "installed_products": ["antigravity", "codex"],
+                    "installed_product": None,
+                    "python_bin": sys.executable,
+                    "bash_bin": "/bin/bash",
+                }
+            ),
+            encoding="utf-8",
+        )
+        misplaced = run_cmd(cli, "review", "exec", "--product", "codex", env=env)
+        self.assertEqual(misplaced.returncode, 2)
+        self.assertIn("サブコマンド直後", misplaced.stderr)
+        misplaced_check = run_cmd(cli, "check-skills", "--refresh", "--product", "codex", env=env)
+        self.assertEqual(misplaced_check.returncode, 2)
+        self.assertIn("サブコマンド直後", misplaced_check.stderr)
+        help_check = run_cmd(cli, "check-skills", "--help", env=env, check=True)
+        self.assertIn("--refresh", help_check.stdout)
+
         # 7. safe_env.resolve_product() は --product と AGENT_SKILLS_PRODUCT の不一致をエラーにする
         safe_env_mod = load_script_module("safe_env_mismatch_test", self.checkout / "scripts/safe_env.py")
         old_env = os.environ.get("AGENT_SKILLS_PRODUCT")
@@ -251,21 +286,12 @@ class AgentSkillsCliIntegrationTests(unittest.TestCase):
             else:
                 os.environ["AGENT_SKILLS_PRODUCT"] = old_env
 
-    def test_additive_install_and_unlink_deactivates_cli_and_cleans_legacy_runtime(self) -> None:
+    def test_additive_install_and_unlink_deactivates_cli(self) -> None:
         env = self._base_env()
-        # 旧スナップショット残骸を配置しておく
-        legacy_rt = self.home / ".local/share/agent-skills/runtime"
-        old_gen = legacy_rt / "g000001-20260101000000-deadbeef"
-        (old_gen / "bin").mkdir(parents=True)
-        (old_gen / "bin/agent-skills").write_text("#!/bin/sh\necho old\n", encoding="utf-8")
-        (legacy_rt / "current").symlink_to(old_gen.name)
-        (self.bin_dir / "agent-skills").symlink_to(legacy_rt / "current/bin/agent-skills")
 
-        # --codex 移行で新 CLI に切り替わり、旧ランタイムが掃除される
+        # --codex 導入で CLI が有効化される
         self._link("--codex", env=env, check=True)
         self.assertEqual((self.bin_dir / "agent-skills").resolve(), (self.checkout / "scripts/agent-skills").resolve())
-        self.assertFalse((legacy_rt / "current").exists())
-        self.assertFalse(old_gen.exists())
 
         # --claude を追加導入しても Codex のリンクと CLI は維持される
         add_claude = self._link("--claude", env=env, check=True)
@@ -545,7 +571,6 @@ class AgentSkillsCliIntegrationTests(unittest.TestCase):
             "rename-run",
             "magi",
         })
-        self.assertIn("switch-skills", manifest.RETIRED_COMMANDS)
         self.assertTrue(manifest.requires_product_flag(commands["review"]))
         self.assertFalse(manifest.requires_product_flag(commands["worktree"]))
         self.assertFalse(manifest.requires_product_flag(commands["list-github-todos"]))

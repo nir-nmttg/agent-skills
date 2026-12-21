@@ -3,9 +3,11 @@
 from __future__ import annotations
 
 import json
+import math
 import os
 from pathlib import Path
 import re
+import shutil
 import subprocess
 import sys
 import time
@@ -25,6 +27,8 @@ AGY_STEP_PERMISSION_ERROR_RE = re.compile(
     re.I,
 )
 AGY_MODELS_CACHE_TTL_SECONDS = 86400
+AGY_PROBE_TTL_SECONDS = 300
+DIAGNOSTIC_AGY_TIMEOUT = 30
 
 
 def parse_json_lines(data: bytes | str) -> list[dict]:
@@ -102,11 +106,14 @@ def query_agy_models_with_meta(
             if (
                 isinstance(cached, dict)
                 and cached.get("signature") == sig
-                and time.time() - float(cached.get("timestamp", 0)) <= ttl_seconds
                 and isinstance(cached.get("stdout"), str)
             ):
-                return "ok", cached["stdout"].encode("utf-8"), b"", "", True
-        except (OSError, ValueError, json.JSONDecodeError):
+                raw_ts = cached.get("timestamp")
+                if isinstance(raw_ts, (int, float)) and not isinstance(raw_ts, bool):
+                    age = time.time() - float(raw_ts)
+                    if math.isfinite(age) and 0 <= age <= ttl_seconds:
+                        return "ok", cached["stdout"].encode("utf-8"), b"", "", True
+        except (OSError, ValueError, TypeError, json.JSONDecodeError):
             pass
 
     env = clean_child_env({"GIT_OPTIONAL_LOCKS": "0"})
@@ -168,8 +175,13 @@ def _agy_models_cache_path() -> Path:
 
 
 def _agy_command_signature(command: str) -> str:
+    target = command
+    if not Path(target).is_absolute():
+        resolved_which = shutil.which(target)
+        if resolved_which:
+            target = resolved_which
     try:
-        resolved = Path(command).resolve(strict=True)
+        resolved = Path(target).resolve(strict=True)
         st = resolved.stat()
         return f"{resolved}:{st.st_mtime_ns}:{st.st_size}"
     except OSError:

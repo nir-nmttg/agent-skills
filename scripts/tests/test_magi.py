@@ -20,7 +20,7 @@ try:
 except ImportError:  # Python 3.9 互換フォールバック
     tomllib = None
 
-from _helpers import REPO_ROOT as ROOT, init_git_repo, load_script_module, run_cmd, write_executable
+from _helpers import REPO_ROOT as ROOT, clean_git_env, clone_tree, init_git_repo, load_script_module, run_cmd, write_executable
 
 AGY_STUB = '''#!/usr/bin/env python3
 import json, os, sys
@@ -101,22 +101,49 @@ print(json.dumps({"subtype": "success", "is_error": False, "result": resp, "mode
 
 
 class MagiTests(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls) -> None:
+        cls._tpl_temp = tempfile.TemporaryDirectory(prefix="magi-test-tpl-")
+        cls._tpl_base = Path(cls._tpl_temp.name).resolve()
+        cls._tpl_skills = cls._tpl_base / "agent-skills"
+        cls._build_magi_checkout(cls._tpl_skills)
+        tpl_env = clean_git_env(home=cls._tpl_base / "home")
+        cls._tpl_project = init_git_repo(cls._tpl_base / "project", env=tpl_env, initial_commit=False)
+        (cls._tpl_project / "AGENTS.md").write_text("Project guideline.\n", encoding="utf-8")
+        (cls._tpl_project / "src").mkdir()
+        (cls._tpl_project / "src/app.py").write_text("def run():\n    return 1\n", encoding="utf-8")
+        (cls._tpl_project / "docs").mkdir()
+        (cls._tpl_project / "docs/spec.md").write_text("# Spec\nKeep invariants.\n", encoding="utf-8")
+        run_cmd("git", "add", "-A", cwd=cls._tpl_project, env=tpl_env, check=True)
+        run_cmd("git", "-c", "commit.gpgSign=false", "commit", "-qm", "init", cwd=cls._tpl_project, env=tpl_env, check=True)
+
+    @classmethod
+    def tearDownClass(cls) -> None:
+        cls._tpl_temp.cleanup()
+
+    @classmethod
+    def _build_magi_checkout(cls, skills_root: Path) -> Path:
+        skills_root.mkdir(parents=True, exist_ok=True)
+        (skills_root / ".agent-skills-root").write_text("test\n", encoding="utf-8")
+        scripts_dir = skills_root / "scripts"
+        scripts_dir.mkdir(parents=True, exist_ok=True)
+        for name in ("safe_env.py", "git_state.py", "agy_client.py", "review_providers.py", "review_engine.py", "magi.py"):
+            shutil.copy2(ROOT / "scripts" / name, scripts_dir / name)
+        for kind in ("magi-planning", "magi-debate"):
+            shutil.copytree(ROOT / "skills" / kind / "assets", skills_root / "skills" / kind / "assets")
+        return scripts_dir
+
     def setUp(self) -> None:
         self.temp = tempfile.TemporaryDirectory(prefix="magi-test-")
         self.addCleanup(self.temp.cleanup)
         self.base = Path(self.temp.name).resolve()
         self.skills_root = self.base / "agent-skills"
-        self.scripts_dir = self._setup_magi_checkout(self.skills_root)
+        clone_tree(self._tpl_skills, self.skills_root)
+        self.scripts_dir = self.skills_root / "scripts"
         self.magi_script = self.scripts_dir / "magi.py"
 
-        self.project = init_git_repo(self.base / "project", initial_commit=False)
-        (self.project / "AGENTS.md").write_text("Project guideline.\n", encoding="utf-8")
-        (self.project / "src").mkdir()
-        (self.project / "src/app.py").write_text("def run():\n    return 1\n", encoding="utf-8")
-        (self.project / "docs").mkdir()
-        (self.project / "docs/spec.md").write_text("# Spec\nKeep invariants.\n", encoding="utf-8")
-        run_cmd("git", "add", "-A", cwd=self.project, check=True)
-        run_cmd("git", "commit", "-qm", "init", cwd=self.project, check=True)
+        self.project = self.base / "project"
+        clone_tree(self._tpl_project, self.project)
 
         self.fakebin = self.base / "bin"
         self.fakebin.mkdir()
@@ -135,17 +162,6 @@ class MagiTests(unittest.TestCase):
             "CODEX_THREAD_ID": "",
             "CLAUDE_EFFORT": "",
         }
-
-    def _setup_magi_checkout(self, skills_root: Path) -> Path:
-        skills_root.mkdir(parents=True, exist_ok=True)
-        (skills_root / ".agent-skills-root").write_text("test\n", encoding="utf-8")
-        scripts_dir = skills_root / "scripts"
-        scripts_dir.mkdir(parents=True, exist_ok=True)
-        for name in ("safe_env.py", "git_state.py", "agy_client.py", "review_providers.py", "review_engine.py", "magi.py"):
-            shutil.copy2(ROOT / "scripts" / name, scripts_dir / name)
-        for kind in ("magi-planning", "magi-debate"):
-            shutil.copytree(ROOT / "skills" / kind / "assets", skills_root / "skills" / kind / "assets")
-        return scripts_dir
 
     def _run_magi(
         self,
@@ -1726,12 +1742,21 @@ class MagiTests(unittest.TestCase):
             magi._verify_magi_quorum_preflight("antigravity", "standard", magi.MAGI_PROFILES["standard"])
             magi._verify_magi_quorum_preflight("antigravity", "deep", magi.MAGI_PROFILES["deep"])
             self.assertEqual(int(count_file.read_text(encoding="utf-8")), 1)
-            # 既定の probe_login_states(force_refresh=True) はライブ照会を維持する
+            # 既定の probe_login_states は 300s 短 TTL キャッシュを再利用する
             providers.probe_login_states(
                 ["carbon"],
                 product="antigravity",
                 specs=magi.MAGI_SPECS,
                 effort_table=magi.MAGI_EFFORT_TABLE,
+            )
+            self.assertEqual(int(count_file.read_text(encoding="utf-8")), 1)
+            # force_refresh=True 指定時はライブ照会を行う
+            providers.probe_login_states(
+                ["carbon"],
+                product="antigravity",
+                specs=magi.MAGI_SPECS,
+                effort_table=magi.MAGI_EFFORT_TABLE,
+                force_refresh=True,
             )
             self.assertEqual(int(count_file.read_text(encoding="utf-8")), 2)
 

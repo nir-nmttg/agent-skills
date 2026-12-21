@@ -2,9 +2,11 @@
 """review.py と magi.py で共有する入力固定・検証・プロンプト構築・実行補助エンジン。"""
 from __future__ import annotations
 
+from concurrent.futures import ThreadPoolExecutor, as_completed
 import hashlib
 import os
 from pathlib import Path
+import re
 import shutil
 import sys
 from typing import Callable
@@ -159,9 +161,13 @@ def read_verified_inline_prompt(path: Path, expected_sha256: object) -> str:
     return text
 
 
-def include_repo_instructions(repo: Path, tree: str | None, paths: list[str]) -> dict[str, str]:
+def include_repo_instructions(
+    repo: Path, tree: str | None, paths: list[str], *, tree_texts_fn=None
+) -> dict[str, str]:
     """対象パスに関連するリポジトリ指示ファイルを収集する。"""
-    collected = repo_instructions(repo, tree=tree, paths=paths, max_bytes=MAX_MATERIAL_FILE_BYTES)
+    collected = repo_instructions(
+        repo, tree=tree, paths=paths, max_bytes=MAX_MATERIAL_FILE_BYTES, tree_texts_fn=tree_texts_fn
+    )
     return {f"project-instructions/{relative}": content for relative, content in collected.items()}
 
 
@@ -435,6 +441,8 @@ def with_inlined_flags(base_metadata: dict, *, all_inlined: bool) -> dict:
     ]
     if all_inlined:
         meta["inlined"] = True
+    else:
+        meta.pop("inlined", None)
     return meta
 
 
@@ -487,3 +495,115 @@ def can_send_all_inlined(provider: str, prompt: str, *, task_mode: str = "review
         reserve_path_margin=False,
         task_mode=task_mode,
     ) is None
+
+
+SLUG_RE = re.compile(r"[A-Za-z0-9][A-Za-z0-9_-]{0,59}")
+
+
+def validate_slug(slug: str) -> str:
+    """実行フォルダ名の slug 規約を検証する。"""
+    if not SLUG_RE.fullmatch(slug):
+        raise ValueError("slug は英数字で始まる 60 文字以内の英数字・ハイフン・アンダースコアにしてください")
+    return slug
+
+
+def split_targets(
+    product: str,
+    targets: list[str],
+    *,
+    reviewer_model_fn: Callable[[str, str], tuple[str, str]],
+) -> tuple[list[str], list[str]]:
+    """担当一覧を (ネイティブ担当, 外部 CLI 担当) へ分割する。"""
+    native: list[str] = []
+    cli: list[str] = []
+    for name in targets:
+        provider, _ = reviewer_model_fn(name, product)
+        if provider == "agent":
+            native.append(name)
+        else:
+            cli.append(name)
+    return native, cli
+
+
+def execute_cli_workers(
+    pending: list[str],
+    invoke_fn: Callable[[str], dict],
+    on_result: Callable[[str, dict], None],
+    *,
+    fallback_provider_model_fn: Callable[[str], tuple[str, str]],
+) -> None:
+    """外部 CLI ワーカーを並列実行し、例外時は failed として必ず結果を回収する。"""
+    if not pending:
+        return
+    with ThreadPoolExecutor(max_workers=len(pending)) as pool:
+        tasks = {pool.submit(invoke_fn, name): name for name in pending}
+        for task in as_completed(tasks):
+            name = tasks[task]
+            try:
+                row = task.result()
+            except Exception as error:
+                provider, base_model = fallback_provider_model_fn(name)
+                row = {
+                    "reviewer": name,
+                    "provider": provider,
+                    "model": base_model,
+                    "status": "failed",
+                    "reason": f"ワーカー実行中に予期しない例外が発生しました: {error}",
+                }
+            on_result(name, row)
+
+
+def validate_native_record_flags(failed: bool, answer_source: str | None) -> None:
+    """record サブコマンドの --failed と --answer-file の排他・空値検証を行う。"""
+    if failed and answer_source is not None:
+        raise ValueError("--failed と --answer-file は同時に指定できません")
+    if answer_source is not None and not str(answer_source):
+        raise ValueError("--answer-file にファイルパスまたは - を指定してください")
+
+
+def apply_native_answer_record(
+    run: Path,
+    name: str,
+    *,
+    role_label: str,
+    prev_row: dict,
+    failed: bool,
+    reason: str,
+    default_fail_reason: str,
+    answer_source: str | None,
+    read_answer_fn: Callable[[str], str],
+    write_text_atomic_fn: Callable[[Path, str], None],
+) -> tuple[bool, dict]:
+    """ネイティブ担当の回答ファイル検証・書き込みを行い (idempotent_skip, status_fields) を返す。"""
+    answer_dir = run / name
+    if answer_dir.is_symlink():
+        raise ValueError(f"シンボリックリンクの{role_label}ディレクトリには書き込めません: {name}")
+    answer_dir.mkdir(exist_ok=True)
+    answer_file = answer_dir / "answer.md"
+
+    prev_completed = prev_row.get("status") == "completed"
+    if prev_completed and failed:
+        raise ValueError(f"{name} は既に完了済みのため失敗へ変更できません")
+    if prev_completed and answer_source is not None:
+        incoming = read_answer_fn(answer_source)
+        if not (answer_file.exists() or answer_file.is_symlink()):
+            raise ValueError(
+                f"{name} は既に完了済みですが既存の {name}/answer.md を確認できないため上書きできません"
+            )
+        existing = read_text_file(answer_file, f"{name}/answer.md")
+        if existing != incoming:
+            raise ValueError(f"{name} は既に完了済みのため、異なる内容で上書きできません")
+        return True, {}
+
+    if failed:
+        return False, {"status": "failed", "reason": reason.strip() or default_fail_reason}
+    if answer_source is not None:
+        incoming = read_answer_fn(answer_source)
+        if answer_file.is_symlink() or (answer_file.exists() and not answer_file.is_file()):
+            raise ValueError(f"通常ファイルではありません: {name}/answer.md")
+        write_text_atomic_fn(answer_file, incoming)
+        return False, {"output_chars": len(incoming), "status": "completed"}
+    existing = read_text_file(answer_file, f"{name}/answer.md")
+    if not existing.strip():
+        raise ValueError(f"{name}/answer.md が空です")
+    return False, {"output_chars": len(existing), "status": "completed"}

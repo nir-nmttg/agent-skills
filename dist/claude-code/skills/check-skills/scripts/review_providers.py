@@ -14,14 +14,17 @@ import sys
 import tempfile
 import threading
 import time
-from typing import Optional
+from typing import NamedTuple, Optional
 
 HERE = Path(__file__).resolve().parent
 if str(HERE) not in sys.path:
     sys.path.insert(0, str(HERE))
 from agy_client import (
+    AGY_MODELS_CACHE_TTL_SECONDS,
+    AGY_PROBE_TTL_SECONDS,
     AGY_STDERR_DENIAL_RE,
     AGY_STEP_PERMISSION_ERROR_RE,
+    DIAGNOSTIC_AGY_TIMEOUT,
     format_denied_actions as _format_denied_actions,
     invalidate_agy_models_cache,
     normalize_denied_actions,
@@ -69,6 +72,37 @@ ReviewerSpec = make_dataclass(
     namespace={"provider_for": _reviewer_provider_for},
     frozen=True,
 )
+
+
+class ProviderPolicy(NamedTuple):
+    """プロバイダ定義・推論ティア表・agy 既知モデル一覧を 1 つに束ねる不変ポリシー。"""
+
+    specs: dict[str, ReviewerSpec]
+    effort_table: dict[str, dict[str, EffortTarget]]
+    agy_known_models: dict[str, tuple[EffortTarget, ...]]
+
+
+def _resolve_policy_parts(
+    policy: Optional[ProviderPolicy],
+    specs: Optional[dict[str, ReviewerSpec]] = None,
+    effort_table: Optional[dict[str, dict[str, EffortTarget]]] = None,
+    agy_known_models: Optional[dict[str, tuple[EffortTarget, ...]]] = None,
+) -> tuple[
+    dict[str, ReviewerSpec],
+    dict[str, dict[str, EffortTarget]],
+    dict[str, tuple[EffortTarget, ...]],
+]:
+    if policy is not None:
+        return (
+            policy.specs if specs is None else specs,
+            policy.effort_table if effort_table is None else effort_table,
+            policy.agy_known_models if agy_known_models is None else agy_known_models,
+        )
+    return (
+        REVIEWER_SPECS if specs is None else specs,
+        REVIEWER_EFFORT_TABLE if effort_table is None else effort_table,
+        AGY_KNOWN_MODELS if agy_known_models is None else agy_known_models,
+    )
 
 
 _NEON_MODEL = "gemini-4-neon"
@@ -282,8 +316,9 @@ def reviewer_model(
     product: str = "antigravity",
     *,
     specs: Optional[dict[str, ReviewerSpec]] = None,
+    policy: Optional[ProviderPolicy] = None,
 ) -> tuple[str, str]:
-    active_specs = REVIEWER_SPECS if specs is None else specs
+    active_specs, _, _ = _resolve_policy_parts(policy, specs=specs)
     spec = active_specs[name]
     return spec.provider_for(product), spec.base_model
 
@@ -340,8 +375,10 @@ def plan_reviewer_target(
     root_model: str | None = None,
     specs: Optional[dict[str, ReviewerSpec]] = None,
     effort_table: Optional[dict[str, dict[str, EffortTarget]]] = None,
+    policy: Optional[ProviderPolicy] = None,
 ) -> PlannedTarget:
-    provider, _ = reviewer_model(reviewer, product, specs=specs)
+    active_specs, active_table, _ = _resolve_policy_parts(policy, specs=specs, effort_table=effort_table)
+    provider, _ = reviewer_model(reviewer, product, specs=active_specs)
     normalized = _require_effort(requested_effort)
     cleaned_root_model = root_model.strip() if isinstance(root_model, str) and root_model.strip() else None
     root_family = resolve_root_family(product, cleaned_root_model)
@@ -349,7 +386,6 @@ def plan_reviewer_target(
     if reviewer == FOLLOWUP_NATIVE_REVIEWER:
         target = EffortTarget(cleaned_root_model or FOLLOWUP_NATIVE_REVIEWER, normalized)
     else:
-        active_table = REVIEWER_EFFORT_TABLE if effort_table is None else effort_table
         target = active_table[reviewer][effort_tier]
     return PlannedTarget(
         provider=provider,
@@ -828,8 +864,12 @@ def invoke(
     specs: Optional[dict[str, ReviewerSpec]] = None,
     effort_table: Optional[dict[str, dict[str, EffortTarget]]] = None,
     agy_known_models: Optional[dict[str, tuple[EffortTarget, ...]]] = None,
+    policy: Optional[ProviderPolicy] = None,
     task_mode: str = "review",
 ):
+    specs, effort_table, agy_known_models = _resolve_policy_parts(
+        policy, specs=specs, effort_table=effort_table, agy_known_models=agy_known_models
+    )
     mode = _validate_task_mode(task_mode)
     provider, base_model = reviewer_model(name, product, specs=specs)
     result = {"reviewer": name, "provider": provider, "model": base_model, "status": "unavailable"}
@@ -911,6 +951,7 @@ def invoke(
                 allow_read=effective_allow_read, timeout=effective_timeout,
             )
         elif provider == "claude":
+            # 全インライン時（materials_dir is None）は --tools "" で確実に 1 ターン完結させる意図的仕様
             success, reason = invoke_claude(
                 command, final_target.model, final_target.effort, prompt, workspace, folder,
                 allow_read=materials_dir is not None, timeout=effective_timeout, task_mode=mode,
@@ -988,9 +1029,13 @@ def probe_login_states(
     *,
     specs: Optional[dict[str, ReviewerSpec]] = None,
     effort_table: Optional[dict[str, dict[str, EffortTarget]]] = None,
-    force_refresh: bool = True,
+    policy: Optional[ProviderPolicy] = None,
+    force_refresh: bool = False,
+    ttl_seconds: int = AGY_PROBE_TTL_SECONDS,
+    agy_timeout: int = DIAGNOSTIC_AGY_TIMEOUT,
 ) -> dict[str, tuple[str, str]]:
     """複数担当のログイン・モデル確認をプロバイダ単位で 1 回ずつ実行して返す。"""
+    specs, effort_table, _ = _resolve_policy_parts(policy, specs=specs, effort_table=effort_table)
     by_provider: dict[str, list[str]] = {}
     outcomes: dict[str, tuple[str, str]] = {}
     for name in names:
@@ -1037,12 +1082,12 @@ def probe_login_states(
                     return evaluated, has_missing
 
                 status, stdout, _, error, from_cache = _query_agy_models_with_meta(
-                    command, timeout=20, force_refresh=force_refresh
+                    command, timeout=agy_timeout, force_refresh=force_refresh, ttl_seconds=ttl_seconds
                 )
                 result, has_missing = _evaluate(status, stdout, error)
                 if not force_refresh and from_cache and (status != "ok" or has_missing):
                     status, stdout, _, error, _ = _query_agy_models_with_meta(
-                        command, timeout=20, force_refresh=True
+                        command, timeout=agy_timeout, force_refresh=True, ttl_seconds=ttl_seconds
                     )
                     result, _ = _evaluate(status, stdout, error)
                 return result
@@ -1070,6 +1115,7 @@ def get_agy_availability_with_meta(
     timeout: int = 120,
     *,
     force_refresh: bool = False,
+    ttl_seconds: int = AGY_MODELS_CACHE_TTL_SECONDS,
     specs: Optional[dict[str, ReviewerSpec]] = None,
     agy_known_models: Optional[dict[str, tuple[EffortTarget, ...]]] = None,
 ) -> tuple[set[str], str, bool]:
@@ -1085,7 +1131,7 @@ def get_agy_availability_with_meta(
     if not command:
         return set(), "agy が PATH または ~/.local/bin/agy にありません", False
     status, stdout, stderr, error, from_cache = _query_agy_models_with_meta(
-        command, timeout=timeout, force_refresh=force_refresh
+        command, timeout=timeout, force_refresh=force_refresh, ttl_seconds=ttl_seconds
     )
     if batch is not None and (stdout or stderr or status != "indeterminate"):
         (batch / "agy-models.stdout").write_bytes(stdout)
@@ -1109,14 +1155,18 @@ class AgyCatalog:
         specs: Optional[dict[str, ReviewerSpec]] = None,
         effort_table: Optional[dict[str, dict[str, EffortTarget]]] = None,
         agy_known_models: Optional[dict[str, tuple[EffortTarget, ...]]] = None,
+        policy: Optional[ProviderPolicy] = None,
     ):
+        resolved_specs, resolved_table, resolved_known = _resolve_policy_parts(
+            policy, specs=specs, effort_table=effort_table, agy_known_models=agy_known_models
+        )
         self._reviewers = list(reviewers)
         self._batch = batch
         self._product = product
         self._timeout = timeout
-        self._specs = specs
-        self._effort_table = effort_table
-        self._agy_known_models = agy_known_models
+        self._specs = resolved_specs
+        self._effort_table = resolved_table
+        self._agy_known_models = resolved_known
         self._lock = threading.Lock()
         self._loaded = False
         self._refreshed = False

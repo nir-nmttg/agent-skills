@@ -12,6 +12,8 @@ from unittest.mock import patch
 
 from _helpers import (
     REPO_ROOT as ROOT,
+    clean_git_env,
+    clone_tree,
     init_git_repo,
     load_script_module,
     run_cmd,
@@ -90,23 +92,37 @@ print(json.dumps({
 
 
 class WorkflowSpeedTests(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        cls._tpl_temp = TemporaryDirectory(prefix="workflow-speed-tpl-")
+        cls._tpl_base = Path(cls._tpl_temp.name).resolve()
+        cls._tpl_skills = cls._tpl_base / "skills-root"
+        setup_review_checkout(cls._tpl_skills, marker_text="")
+        tpl_env = clean_git_env(home=cls._tpl_base / "home")
+        cls._tpl_project = init_git_repo(cls._tpl_base / "project", env=tpl_env, initial_commit=False)
+        (cls._tpl_project / ".gitattributes").write_text("dist/** linguist-generated=true\n", encoding="utf-8")
+        (cls._tpl_project / "src").mkdir()
+        (cls._tpl_project / "src/app.py").write_text("x = 1\n", encoding="utf-8")
+        (cls._tpl_project / "dist").mkdir()
+        (cls._tpl_project / "dist/out.txt").write_text("gen0\n", encoding="utf-8")
+        (cls._tpl_project / "package-lock.json").write_text('{"lockfileVersion": 3}\n', encoding="utf-8")
+        run_cmd("git", "-C", cls._tpl_project, "add", "-A", env=tpl_env, check=True)
+        run_cmd("git", "-C", cls._tpl_project, "-c", "commit.gpgSign=false", "commit", "-qm", "base", env=tpl_env, check=True)
+
+    @classmethod
+    def tearDownClass(cls):
+        cls._tpl_temp.cleanup()
+
     def setUp(self):
         temp = TemporaryDirectory(prefix="workflow-speed-test-")
         self.addCleanup(temp.cleanup)
         self.base = Path(temp.name).resolve()
         self.skills_root = self.base / "skills-root"
-        scripts_dir = setup_review_checkout(self.skills_root, marker_text="")
-        self.review_script = scripts_dir / "review.py"
+        clone_tree(self._tpl_skills, self.skills_root)
+        self.review_script = self.skills_root / "scripts/review.py"
 
-        self.project = init_git_repo(self.base / "project", initial_commit=False)
-        (self.project / ".gitattributes").write_text("dist/** linguist-generated=true\n", encoding="utf-8")
-        (self.project / "src").mkdir()
-        (self.project / "src/app.py").write_text("x = 1\n", encoding="utf-8")
-        (self.project / "dist").mkdir()
-        (self.project / "dist/out.txt").write_text("gen0\n", encoding="utf-8")
-        (self.project / "package-lock.json").write_text('{"lockfileVersion": 3}\n', encoding="utf-8")
-        self.git("add", "-A")
-        self.git("commit", "-qm", "base")
+        self.project = self.base / "project"
+        clone_tree(self._tpl_project, self.project)
 
         self.fakebin = self.base / "bin"
         self.fakebin.mkdir()
@@ -1516,6 +1532,180 @@ class WorkflowSpeedTests(unittest.TestCase):
             self.assertIn("| `src/single.py` | +1/-1 | L1 | ", doc)
             self.assertIn("| `src/empty_added.py` | +0/-0 | - | ", doc)
             self.assertIn("| `src/blob.bin` | binary | - | ", doc)
+
+    def test_pr1_review_worker_exception_lock_magi_prevalidation_and_claude_allow_read(self) -> None:
+        """PR 1 回帰: ワーカー例外捕捉・初回 prepare の run.lock・magi 事前検証・invoke_claude の allow_read 仕様。"""
+        import argparse
+        import fcntl
+
+        review_mod = self._load_isolated_review_module("pr1_review")
+        providers_mod = review_mod.review_providers if hasattr(review_mod, "review_providers") else None
+        # ROOT/scripts 配下のモジュールを隔離ロード
+        isolated_names = (
+            "safe_env", "git_state", "agy_client", "review_config",
+            "review_providers", "review_diff", "review_engine", "magi",
+        )
+        saved_modules = {name: sys.modules.get(name) for name in isolated_names}
+        saved_path = list(sys.path)
+        for name in isolated_names:
+            sys.modules.pop(name, None)
+        sys.path.insert(0, str(ROOT / "scripts"))
+        try:
+            providers_mod = load_script_module("pr1_providers", ROOT / "scripts/review_providers.py")
+            magi_mod = load_script_module("pr1_magi", ROOT / "scripts/magi.py")
+        finally:
+            for name, mod in saved_modules.items():
+                if mod is None:
+                    sys.modules.pop(name, None)
+                else:
+                    sys.modules[name] = mod
+            sys.path[:] = saved_path
+
+        # 1. 初回 prepare() が run.lock を取得すること（競合時に ValueError で拒否）
+        res_new = self.review(
+            "new-run", "--product", "antigravity", "review-code-changes", "lock-test",
+            "--team", "neon", "--team", "astra",
+        )
+        self.assertEqual(res_new.returncode, 0, res_new.stderr)
+        rd = Path(res_new.stdout.strip())
+        (rd / "requirements.md").write_text("# 要件\nR1: lock check\n", encoding="utf-8")
+        lock_path = rd / "run.lock"
+        with open(lock_path, "a+", encoding="utf-8") as lock_fh:
+            fcntl.flock(lock_fh.fileno(), fcntl.LOCK_EX | fcntl.LOCK_NB)
+            try:
+                prep_args = argparse.Namespace(
+                    run_dir=str(rd), cd=str(self.project), force=False,
+                    uncommitted=True, base=None, commit=None, staged=False,
+                    path=None, reference=None, include_generated=False, no_inline=False,
+                )
+                with self.assertRaises(ValueError) as ctx:
+                    review_mod.prepare(prep_args)
+                self.assertIn("実行中", str(ctx.exception))
+            finally:
+                fcntl.flock(lock_fh.fileno(), fcntl.LOCK_UN)
+
+        # ロック解放後は正常に prepare できる
+        (self.project / "src/app.py").write_text("x = 2\n", encoding="utf-8")
+        res_prep = self.review("prepare", str(rd), "--uncommitted")
+        self.assertEqual(res_prep.returncode, 0, res_prep.stderr)
+
+        # 2. ワーカー 1 体が例外を送出しても他担当の完了結果が保存され、例外担当は failed になる
+        def fake_invoke(name, *args, **kwargs):
+            if name == "neon":
+                raise RuntimeError("boom-worker-error")
+            return {
+                "reviewer": name,
+                "provider": "codex",
+                "model": "gpt-6.3-astra",
+                "status": "completed",
+                "effective_effort": "xhigh",
+                "requested_effort": "high",
+                "root_family": "gemini",
+                "effort_tier": "T4",
+            }
+
+        run_args = argparse.Namespace(
+            run_dir=str(rd), only=None, effort="high", root_model="Gemini Neon (High)", timeout=None,
+        )
+        with patch.dict(os.environ, self.env, clear=False), \
+             patch.object(review_mod, "invoke", side_effect=fake_invoke):
+            rc = review_mod.run_reviews(run_args)
+        self.assertEqual(rc, 1)
+        status = json.loads((rd / "status.json").read_text(encoding="utf-8"))
+        by_name = {row["reviewer"]: row for row in status["results"]}
+        self.assertEqual(by_name["astra"]["status"], "completed")
+        self.assertEqual(by_name["neon"]["status"], "failed")
+        self.assertIn("boom-worker-error", by_name["neon"]["reason"])
+
+        # 3. magi exec は effort / root_model 欠落時にディレクトリを作成せず失敗する
+        prob_file = self.base / "magi-preval.md"
+        prob_file.write_text("# 課題\n検証\n", encoding="utf-8")
+        magi_args = argparse.Namespace(
+            product="antigravity", kind="planning", slug="preval-fail",
+            profile="standard", from_run=None, problem_file=str(prob_file),
+            candidates_file=None, cd=str(self.project), reference=None,
+            effort="high", root_model=None, timeout=None, prepare_only=True, no_inline=False,
+        )
+        with patch.object(magi_mod, "_create_run_dir") as mock_create:
+            with self.assertRaises(ValueError) as ctx:
+                magi_mod.exec_magi(magi_args)
+            self.assertIn("--root-model", str(ctx.exception))
+            mock_create.assert_not_called()
+
+        # 4. invoke_claude の意図的 allow_read 仕様（materials_dir=None なら allow_read=True でも False）
+        seen_allow_read: list[bool] = []
+
+        def fake_invoke_claude(*args, **kwargs):
+            seen_allow_read.append(bool(kwargs.get("allow_read")))
+            return True, ""
+
+        with patch.object(providers_mod, "resolve_cli", return_value="/usr/bin/claude"), \
+             patch.object(providers_mod, "invoke_claude", side_effect=fake_invoke_claude):
+            providers_mod.invoke(
+                "opus", "prompt", "high", rd, set(), "",
+                product="antigravity", materials_dir=None, allow_read=True,
+                root_model="Gemini Neon (High)",
+            )
+            providers_mod.invoke(
+                "opus", "prompt", "high", rd, set(), "",
+                product="antigravity", materials_dir=rd / "materials", allow_read=True,
+                root_model="Gemini Neon (High)",
+            )
+        self.assertEqual(seen_allow_read, [False, True])
+
+    def test_pr2_pr3_agy_cache_bounds_and_safe_path_parity(self) -> None:
+        """PR 2/3 回帰: agy_client キャッシュ境界（未来時刻・null timestamp）と Bash/Python パス検証一致。"""
+        import time
+
+        agy_client = load_script_module("pr2_agy_client", ROOT / "scripts/agy_client.py")
+        dist_catalog = load_script_module("pr3_dist_catalog", ROOT / "scripts/dist_catalog.py")
+
+        # 1. 未来タイムスタンプおよび timestamp=null / bool / NaN をキャッシュミス扱いにしてクラッシュしないこと
+        agy_bin = str(self.fakebin / "agy")
+        sig = agy_client._agy_command_signature(agy_bin)
+        cache_dir = self.base / "cache-bounds"
+        cache_file = cache_dir / "agent-skills" / "agy-models.json"
+        cache_file.parent.mkdir(parents=True, exist_ok=True)
+        for bad_ts in (time.time() + 3600, None, True, "bad", float("inf")):
+            payload = {"signature": sig, "timestamp": bad_ts, "stdout": "gemini-4-neon-high\n"}
+            if isinstance(bad_ts, float) and not bad_ts < 1e308:
+                cache_file.write_text('{"signature": ' + json.dumps(sig) + ', "timestamp": 1e999, "stdout": "x"}\n', encoding="utf-8")
+            else:
+                cache_file.write_text(json.dumps(payload), encoding="utf-8")
+            with patch.dict(os.environ, {**self.env, "XDG_CACHE_HOME": str(cache_dir), "FAKE_AGY_MODELS": ""}, clear=False):
+                st, _, _, _, from_cache = agy_client.query_agy_models_with_meta(
+                    agy_bin, cwd=self.base, ttl_seconds=300
+                )
+            self.assertEqual(st, "ok")
+            self.assertFalse(from_cache, f"bad_ts={bad_ts!r} でキャッシュヒットしてはならない")
+
+        # 2. dist_catalog.is_safe_rel_path と dist-common.sh の dist_safe_path が同一入力表で一致する
+        cases = [
+            ("skills/review/SKILL.md", True),
+            ("agents/opus.md", True),
+            ("", False),
+            (".", False),
+            ("..", False),
+            ("/abs/path", False),
+            ("a/b/", False),
+            ("a//b", False),
+            ("a/./b", False),
+            ("a/../b", False),
+            ("a\tb", False),
+            ("a\nb", False),
+        ]
+        bash_script = (
+            f'source "{ROOT}/scripts/dist-common.sh"\n'
+            'for p in "$@"; do\n'
+            '  if dist_safe_path "$p" >/dev/null 2>&1; then echo 1; else echo 0; fi\n'
+            'done\n'
+        )
+        res = run_cmd("bash", "-c", bash_script, "_", *(c[0] for c in cases), check=True)
+        bash_results = [line == "1" for line in res.stdout.splitlines()]
+        for (raw, expected), bash_ok in zip(cases, bash_results):
+            py_ok = dist_catalog.is_safe_rel_path(raw)
+            self.assertEqual(py_ok, expected, f"Python mismatch for {raw!r}")
+            self.assertEqual(bash_ok, py_ok, f"Bash/Python mismatch for {raw!r}")
 
 
 if __name__ == "__main__":

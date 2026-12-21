@@ -14,7 +14,7 @@ import tempfile
 import unittest
 from unittest import mock
 
-from _helpers import REPO_ROOT as SOURCE_ROOT, init_git_repo, load_script_module, run_cmd as run, setup_review_checkout, write_executable
+from _helpers import REPO_ROOT as SOURCE_ROOT, clean_git_env, clone_tree, init_git_repo, load_script_module, run_cmd as run, setup_review_checkout, write_executable
 
 AGY_STUB = r'''#!/usr/bin/env python3
 import json, os, pathlib, sys
@@ -82,20 +82,35 @@ print(json.dumps({"type":"turn.completed","model":model}))
 
 
 class AntigravityReviews(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        cls._tpl_temp = tempfile.TemporaryDirectory(prefix="antigravity-reviews-tpl-")
+        cls._tpl_base = Path(cls._tpl_temp.name)
+        cls._tpl_skills = cls._tpl_base / "skills checkout"
+        setup_review_checkout(cls._tpl_skills, extra=("omni_review.py",))
+        tpl_env = clean_git_env(home=cls._tpl_base / "home")
+        cls._tpl_project = init_git_repo(cls._tpl_base / "sample project", env=tpl_env, initial_commit=False)
+        (cls._tpl_project / "README.md").write_text("設計と実装の前提\n", encoding="utf-8")
+        (cls._tpl_project / "src").mkdir()
+        (cls._tpl_project / "src/app.py").write_text("value = 1\n", encoding="utf-8")
+        run("git", "-C", cls._tpl_project, "add", "-A", env=tpl_env, check=True)
+        run("git", "-C", cls._tpl_project, "-c", "commit.gpgSign=false", "commit", "-qm", "baseline", env=tpl_env, check=True)
+        cls._tpl_head = run("git", "-C", cls._tpl_project, "rev-parse", "HEAD", env=tpl_env, check=True).stdout.strip()
+
+    @classmethod
+    def tearDownClass(cls):
+        cls._tpl_temp.cleanup()
+
     def setUp(self):
         self.temp = tempfile.TemporaryDirectory(prefix="antigravity-reviews-")
         self.addCleanup(self.temp.cleanup)
         self.base = Path(self.temp.name)
         self.skills = self.base / "skills checkout"
-        runner_dir = setup_review_checkout(self.skills, extra=("omni_review.py",))
-        self.runner = runner_dir / "review.py"
-        self.project = init_git_repo(self.base / "sample project", initial_commit=False)
-        (self.project / "README.md").write_text("設計と実装の前提\n", encoding="utf-8")
-        (self.project / "src").mkdir()
-        (self.project / "src/app.py").write_text("value = 1\n", encoding="utf-8")
-        self.git("add", "-A")
-        self.git("commit", "-qm", "baseline")
-        self.head = self.git("rev-parse", "HEAD").stdout.strip()
+        clone_tree(self._tpl_skills, self.skills)
+        self.runner = self.skills / "scripts/review.py"
+        self.project = self.base / "sample project"
+        clone_tree(self._tpl_project, self.project)
+        self.head = self._tpl_head
         self.fakebin = self.base / "bin"
         self.fakebin.mkdir()
         self.capture = self.base / "captures"

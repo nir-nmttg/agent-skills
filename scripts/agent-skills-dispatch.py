@@ -12,7 +12,8 @@ HERE = Path(__file__).resolve().parent
 CHECKOUT_DIR = HERE.parent
 if str(HERE) not in sys.path:
     sys.path.insert(0, str(HERE))
-from cli_manifest import RETIRED_COMMANDS, command_map, requires_product_flag
+from cli_manifest import command_map, requires_product_flag
+from dist_catalog import CatalogError, parse_targets_tsv
 from safe_env import (
     GIT_ENV_VARS,
     build_safe_path,
@@ -139,20 +140,13 @@ def _load_cli_targets() -> list[str]:
 
 def _load_aliases() -> dict[str, str]:
     path = CHECKOUT_DIR / "dist" / "targets.tsv"
-    aliases: dict[str, str] = {}
     if not path.is_file():
-        return aliases
+        return {}
     try:
-        text = path.read_text(encoding="utf-8")
-    except (OSError, UnicodeDecodeError):
-        return aliases
-    for line in text.splitlines():
-        if not line:
-            continue
-        cols = line.split("\t")
-        if len(cols) >= 2:
-            aliases[cols[0]] = cols[1]
-    return aliases
+        rows = parse_targets_tsv(path)
+    except (OSError, UnicodeDecodeError, CatalogError):
+        return {}
+    return {row["id"]: row["alias"] for row in rows}
 
 
 def _git_commit() -> str:
@@ -184,11 +178,14 @@ def _report_no_cli_products() -> int:
     return 1
 
 
-def _report_ambiguous_product(subcommand: str, installed_products: list[str]) -> int:
+def _report_ambiguous_product(subcommand: str, installed_products: list[str], extra_args: list[str] | None = None) -> int:
     examples = " / ".join(f"`agent-skills {subcommand} --product {p}`" for p in installed_products)
+    hint = ""
+    if extra_args and any(arg == "--product" or arg.startswith("--product=") for arg in extra_args):
+        hint = "（`--product <製品>` はサブコマンド直後に指定してください）"
     print(
         f"エラー: 複数の CLI 製品が導入されているため対象製品を特定できません（導入済み: {', '.join(installed_products)}）。"
-        f"--product を明示してください（例: {examples}）。",
+        f"--product を明示してください（例: {examples}）{hint}。",
         file=sys.stderr,
     )
     return 2
@@ -229,9 +226,6 @@ def main(argv: list[str]) -> int:
 
     subcommand = argv[0]
     sub_args = argv[1:]
-    if subcommand in RETIRED_COMMANDS:
-        print(f"エラー: {RETIRED_COMMANDS[subcommand]}", file=sys.stderr)
-        return 2
     spec = command_map().get(subcommand)
     if spec is None:
         print(f"エラー: 未定義のサブコマンドです: {subcommand}", file=sys.stderr)
@@ -261,22 +255,42 @@ def main(argv: list[str]) -> int:
     if scope == "product":
         if any(arg in ("-h", "--help") for arg in remaining):
             default_label = installed_products[0] if len(installed_products) == 1 else "複数導入時は --product 必須"
-            print(f"使い方: agent-skills {subcommand} --product <製品>")
+            opt_hint = " [--refresh] [--reviews-only]" if subcommand == "check-skills" else ""
+            print(f"使い方: agent-skills {subcommand} --product <製品>{opt_hint}")
             print(f"説明: {desc}")
             print(f"対象製品: {', '.join(cli_products)}（省略時: {default_label}）")
             return 0
-        if explicit_product is not None and remaining:
+        passthrough: list[str] = []
+        positional: list[str] = []
+        if subcommand == "check-skills":
+            for arg in remaining:
+                if arg in ("--refresh", "--reviews-only"):
+                    passthrough.append(arg)
+                else:
+                    positional.append(arg)
+        else:
+            positional = list(remaining)
+        if explicit_product is not None and positional:
             print(f"エラー: --product と位置引数は同時に指定できません。使い方: agent-skills {subcommand} --product <製品>", file=sys.stderr)
             return 2
-        if explicit_product is None and len(remaining) > 1:
+        if explicit_product is None and len(installed_products) > 1:
+            return _report_ambiguous_product(subcommand, installed_products, positional)
+        if explicit_product is None and any(
+            arg == "--product" or arg.startswith("--product=") for arg in positional
+        ):
+            print(
+                f"エラー: `--product <製品>` はサブコマンド直後に指定してください。"
+                f"使い方: agent-skills {subcommand} --product <製品>",
+                file=sys.stderr,
+            )
+            return 2
+        if explicit_product is None and len(positional) > 1:
             print(f"使い方: agent-skills {subcommand} --product <製品>", file=sys.stderr)
             return 2
         if explicit_product is not None:
             target_product = explicit_product
-        elif len(installed_products) > 1:
-            return _report_ambiguous_product(subcommand, installed_products)
-        elif len(remaining) == 1:
-            target_product = remaining[0]
+        elif len(positional) == 1:
+            target_product = positional[0]
             if target_product not in cli_products:
                 print(
                     f"エラー: {subcommand} の対象外の製品です: {target_product}（指定可能: {', '.join(cli_products)}）",
@@ -291,7 +305,7 @@ def main(argv: list[str]) -> int:
             return _report_uninstalled_product(
                 config, target_product, f"{target_product} は現在導入されていません。"
             )
-        exec_args: list[str] = []
+        exec_args = passthrough
     elif scope == "any":
         if explicit_product is not None:
             if explicit_product not in installed_products:
@@ -302,7 +316,7 @@ def main(argv: list[str]) -> int:
         elif not installed_products:
             return _report_no_cli_products()
         elif requires_product_flag(spec) and len(installed_products) > 1:
-            return _report_ambiguous_product(subcommand, installed_products)
+            return _report_ambiguous_product(subcommand, installed_products, remaining)
         else:
             target_product = installed_products[0]
         exec_args = remaining

@@ -49,7 +49,14 @@ class DistributionCatalog(DistributionTestCase):
             self.assertTrue((package / "assets/review-prompt.md").is_file())
             self.assertTrue((package / "assets/followup-prompt.md").is_file())
             self.assertFalse((self.dist / target / "rules/agent-skills.md").exists())
-            created = run(sys.executable, "-I", "-S", "-B", package / "scripts/review.py",
+            review_script = (
+                package / "scripts/review.py"
+                if target == "claude-code"
+                else self.repo / "scripts/review.py"
+            )
+            if target != "claude-code":
+                self.assertFalse((package / "scripts/review.py").exists())
+            created = run(sys.executable, "-I", "-S", "-B", review_script,
                           "new-run", "--product", target, "review-implementation-approach", "smoke", cwd=self.workspace, env=env)
             folder = Path(created.stdout.strip())
             self.assertEqual(folder.parent, self.repo / f"artifacts/review-implementation-approach/{target}")
@@ -57,7 +64,7 @@ class DistributionCatalog(DistributionTestCase):
             self.assertEqual(json.loads((folder / "run.json").read_text(encoding="utf-8"))["reviewers"], expected_default)
             (folder / "requirements.md").write_text("R1: 配布する\n")
             (folder / "design.md").write_text("単体で準備する\n")
-            run(sys.executable, "-I", "-S", "-B", package / "scripts/review.py",
+            run(sys.executable, "-I", "-S", "-B", review_script,
                 "prepare", folder, "--cd", self.workspace, env=env)
             prompt = (folder / "prompt.md").read_text()
             self.assertIn("# 設計レビュー", prompt)

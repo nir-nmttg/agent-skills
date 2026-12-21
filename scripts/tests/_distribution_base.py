@@ -9,7 +9,7 @@ import sys
 from tempfile import TemporaryDirectory
 import unittest
 
-from _helpers import REPO_ROOT as ROOT, load_script_module, run_cmd as run
+from _helpers import REPO_ROOT as ROOT, clone_tree, load_script_module, run_cmd as run
 
 
 class DistributionTestCase(unittest.TestCase):
@@ -38,6 +38,7 @@ class DistributionTestCase(unittest.TestCase):
             "cli_manifest",
             "dist_catalog",
             "agy_client",
+            "review_config",
             "review_providers",
             "safe_env",
         )
@@ -83,7 +84,7 @@ class DistributionTestCase(unittest.TestCase):
         self.addCleanup(self.temp.cleanup)
         self.workspace = Path(self.temp.name).resolve()
         self.repo = self.workspace / "skill sources"
-        shutil.copytree(self._template_repo, self.repo, symlinks=True)
+        clone_tree(self._template_repo, self.repo)
         self.dist = self.repo / "dist"
 
     def build(self, *args, check=True):

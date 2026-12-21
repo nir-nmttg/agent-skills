@@ -20,7 +20,13 @@ if (HERE / "dist_catalog.py").is_symlink():
     sys.exit(1)
 if str(HERE) not in sys.path:
     sys.path.insert(0, str(HERE))
-from agy_client import parse_agy_model_list, query_agy_models, strip_ansi
+from agy_client import (
+    AGY_PROBE_TTL_SECONDS,
+    DIAGNOSTIC_AGY_TIMEOUT,
+    parse_agy_model_list,
+    query_agy_models,
+    strip_ansi,
+)
 from dist_catalog import (
     CatalogError,
     load_target_row,
@@ -103,6 +109,7 @@ def _collect_review_diagnostics(
     *,
     agy_models_result: tuple[str, bytes, str] | None,
     cli_login_states: dict[str, str] | None,
+    force_refresh: bool = False,
 ) -> tuple[dict[str, str], set[str], str]:
     """失敗も照会済みとして扱い、未確認の CLI だけを並列で調べる。"""
     providers = {provider for provider, _ in routes.values()}
@@ -132,7 +139,9 @@ def _collect_review_diagnostics(
                 list(routes),
                 batch=None,
                 product=product,
-                force_refresh=True,
+                timeout=DIAGNOSTIC_AGY_TIMEOUT,
+                force_refresh=force_refresh,
+                ttl_seconds=AGY_PROBE_TTL_SECONDS,
             )
         for provider, future in logins.items():
             checks[provider] = future.result()[0]
@@ -147,6 +156,7 @@ def print_review_diagnostics(
     agy_models_result: tuple[str, bytes, str] | None = None,
     cli_login_states: dict[str, str] | None = None,
     config: dict | None = None,
+    force_refresh: bool = False,
 ) -> None:
     print("\n**現在のレビュー担当**\n")
     if config is None:
@@ -170,6 +180,7 @@ def print_review_diagnostics(
         routes,
         agy_models_result=agy_models_result,
         cli_login_states=cli_login_states,
+        force_refresh=force_refresh,
     )
     for name, (provider, model) in routes.items():
         if provider == "agy":
@@ -275,23 +286,7 @@ def print_runtime_diagnostics(product: str, repo_root: Path, alias: str) -> None
             print(f"  - {item}")
 
 
-def _is_legacy_codex_managed_link(entry: Path) -> bool:
-    if not entry.is_symlink():
-        return False
-    try:
-        target = os.readlink(entry)
-    except OSError:
-        return False
-    suffix = f"/dist/codex/skills/{entry.name}"
-    if not target.startswith("/") or not target.endswith(suffix):
-        return False
-    if entry.exists():
-        root_dir = Path(target[: -len(suffix)])
-        return (root_dir / ".agent-skills-root").is_file()
-    return True
-
-
-def print_shared_skills_conflicts(skill_names: list[str], repo_root: Path) -> None:
+def print_shared_skills_conflicts(skill_names: list[str]) -> None:
     home = os.environ.get("HOME", "").rstrip("/")
     if not home:
         return
@@ -299,7 +294,6 @@ def print_shared_skills_conflicts(skill_names: list[str], repo_root: Path) -> No
     if not shared_dir.is_dir():
         return
     skill_name_set = set(skill_names)
-    legacy_codex: list[str] = []
     unmanaged: list[str] = []
     try:
         entries = sorted(shared_dir.iterdir(), key=lambda p: p.name)
@@ -308,31 +302,15 @@ def print_shared_skills_conflicts(skill_names: list[str], repo_root: Path) -> No
     for entry in entries:
         if entry.name.startswith("."):
             continue
-        if _is_legacy_codex_managed_link(entry):
-            legacy_codex.append(entry.name)
-            continue
         if entry.name in skill_name_set:
             unmanaged.append(entry.name)
-    if not legacy_codex and not unmanaged:
+    if not unmanaged:
         return
-    codex_alias = "codex"
-    try:
-        codex_row = load_target_row(repo_root / "dist/targets.tsv", "codex")
-        if codex_row and codex_row.get("alias"):
-            codex_alias = codex_row["alias"]
-    except CatalogError:
-        pass
     print("\n### 共有ディレクトリ（`~/.agents/skills/`）の衝突確認\n")
-    if legacy_codex:
-        print(
-            f"- ⚠️ 旧配置の Codex 自管理リンクが残存しています（{len(legacy_codex)} 件: {', '.join(legacy_codex)}）。"
-            f"`scripts/link-skills.sh --{codex_alias}`（新配置へ移行）または `scripts/link-skills.sh --unlink --{codex_alias}`（解除）を実行してください。"
-        )
-    if unmanaged:
-        print(
-            f"- ⚠️ 配布スキルと同名の管理外項目があります（{len(unmanaged)} 件: {', '.join(unmanaged)}）。"
-            "Codex・Antigravity の双方で同名競合する可能性があるため、内容と配置を確認してください。"
-        )
+    print(
+        f"- ⚠️ 配布スキルと同名の管理外項目があります（{len(unmanaged)} 件: {', '.join(unmanaged)}）。"
+        "Codex・Antigravity の双方で同名競合する可能性があるため、内容と配置を確認してください。"
+    )
 
 
 def real_skill_path(raw_path: str) -> Path:
@@ -414,7 +392,9 @@ def query_antigravity_skills(agy: str, skills_root: Path, skill_names: list[str]
     return statuses, ""
 
 
-def check_antigravity(repo_root: Path, row: dict[str, str], entries: list[tuple[str, str]]) -> int:
+def check_antigravity(
+    repo_root: Path, row: dict[str, str], entries: list[tuple[str, str]], *, refresh: bool = False
+) -> int:
     print("**Antigravity スキルの基本確認**\n")
     skills_link = resolve_destination(row["skills_env"], row["skills_default"], row["skills_subdir"])
     if skills_link is None:
@@ -437,15 +417,49 @@ def check_antigravity(repo_root: Path, row: dict[str, str], entries: list[tuple[
     adopted_note = ""
     model_list: str | None = None
     agy_models_result: tuple[str, bytes, str] | None = None
-    if agy:
-        with ThreadPoolExecutor(max_workers=2) as pool:
-            models_future = pool.submit(query_agy_models, agy, timeout=120, force_refresh=True)
-            skills_future = pool.submit(query_antigravity_skills, agy, skills_dir, skill_names)
-            state, models_out, _, models_error = models_future.result()
-            adopted_map, adopted_note = skills_future.result()
-        agy_models_result = (state, models_out, models_error)
-        if state == "ok":
-            model_list = strip_ansi(models_out).strip()
+    review_config: dict | None = None
+    cli_login_providers: list[str] = []
+    try:
+        review_config = read_config("antigravity")
+        names = dict.fromkeys(review_config["plan"] + review_config["changes"])
+        cli_login_providers = sorted(
+            {reviewer_model(name, "antigravity")[0] for name in names} & {"codex", "claude"}
+        )
+    except (ValueError, OSError):
+        review_config = None
+    cli_login_states: dict[str, str] = {}
+    workers = (2 if agy else 0) + len(cli_login_providers)
+    if workers:
+        with ThreadPoolExecutor(max_workers=workers) as pool:
+            models_future = (
+                pool.submit(
+                    query_agy_models,
+                    agy,
+                    timeout=DIAGNOSTIC_AGY_TIMEOUT,
+                    force_refresh=refresh,
+                    ttl_seconds=AGY_PROBE_TTL_SECONDS,
+                )
+                if agy
+                else None
+            )
+            skills_future = (
+                pool.submit(query_antigravity_skills, agy, skills_dir, skill_names)
+                if agy
+                else None
+            )
+            login_futures = {
+                provider: pool.submit(cli_login_state, provider)
+                for provider in cli_login_providers
+            }
+            if models_future is not None:
+                state, models_out, _, models_error = models_future.result()
+                agy_models_result = (state, models_out, models_error)
+                if state == "ok":
+                    model_list = strip_ansi(models_out).strip()
+            if skills_future is not None:
+                adopted_map, adopted_note = skills_future.result()
+            for provider, future in login_futures.items():
+                cli_login_states[provider] = future.result()[0]
 
     if adopted_map is not None:
         print("| スキル | 既定位置のリンク | Antigravity の採用状態 |")
@@ -488,13 +502,21 @@ def check_antigravity(repo_root: Path, row: dict[str, str], entries: list[tuple[
             print(f"\n{adopted_note}")
         print("\nモデルの実行権限・実行環境・本体 workflow の動作は未確認です。モデル実行やレビューは行っていません。")
 
-    print_shared_skills_conflicts(skill_names, repo_root)
-    print_review_diagnostics("antigravity", agy_models_result=agy_models_result)
+    print_shared_skills_conflicts(skill_names)
+    print_review_diagnostics(
+        "antigravity",
+        agy_models_result=agy_models_result,
+        cli_login_states=cli_login_states or None,
+        config=review_config,
+        force_refresh=refresh,
+    )
     print_runtime_diagnostics("antigravity", repo_root, row["alias"])
     return 0
 
 
-def check_codex(repo_root: Path, row: dict[str, str], entries: list[tuple[str, str]]) -> int:
+def check_codex(
+    repo_root: Path, row: dict[str, str], entries: list[tuple[str, str]], *, refresh: bool = False
+) -> int:
     print("**Codex 配布スキルの基本確認**\n")
     skills_link = resolve_destination(row["skills_env"], row["skills_default"], row["skills_subdir"])
     agents_link = resolve_destination(row["agents_env"], row["agents_default"], row["agents_subdir"])
@@ -529,8 +551,8 @@ def check_codex(repo_root: Path, row: dict[str, str], entries: list[tuple[str, s
         print(f"| {kind} | {name} | {definition} | {status} |")
 
     print(f"\nリンクを反映する場合はメイン checkout で `scripts/link-skills.sh --{row['alias']}` を実行してください（他製品のリンクは維持されます）。")
-    print_shared_skills_conflicts([name for kind, name in entries if kind == "skills"], repo_root)
-    print_review_diagnostics("codex")
+    print_shared_skills_conflicts([name for kind, name in entries if kind == "skills"])
+    print_review_diagnostics("codex", force_refresh=refresh)
     print_runtime_diagnostics("codex", repo_root, row["alias"])
     return 0
 
@@ -648,7 +670,9 @@ def _claude_skill_needs(name: str, providers: set[str]) -> tuple[str, ...]:
     return needs
 
 
-def check_claude(repo_root: Path, row: dict[str, str], entries: list[tuple[str, str]]) -> int:
+def check_claude(
+    repo_root: Path, row: dict[str, str], entries: list[tuple[str, str]], *, refresh: bool = False
+) -> int:
     skills_dir = repo_root / "dist" / row["id"] / "skills"
     agents_src = repo_root / "dist" / row["id"] / "agents"
     link_alias = row["alias"]
@@ -709,7 +733,13 @@ def check_claude(repo_root: Path, row: dict[str, str], entries: list[tuple[str, 
         codex_login_future = pool.submit(_claude_codex_login_status, codex_path) if codex_path else None
         gh_login_future = pool.submit(_claude_gh_login_status) if gh_path else None
         agy_models_future = (
-            pool.submit(query_agy_models, agy_path, timeout=120, force_refresh=True)
+            pool.submit(
+                query_agy_models,
+                agy_path,
+                timeout=DIAGNOSTIC_AGY_TIMEOUT,
+                force_refresh=refresh,
+                ttl_seconds=AGY_PROBE_TTL_SECONDS,
+            )
             if agy_path
             else None
         )
@@ -804,6 +834,7 @@ def check_claude(repo_root: Path, row: dict[str, str], entries: list[tuple[str, 
             agy_models_result=agy_models_result,
             cli_login_states=cli_login_states or None,
             config=review_cfg,
+            force_refresh=refresh,
         )
 
         gh_login_res = gh_login_future.result() if gh_login_future is not None else None
@@ -969,6 +1000,7 @@ def main(argv: list[str]) -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--product", choices=PRODUCTS, help="対象製品（省略時は配置先または環境変数から自動解決）")
     parser.add_argument("--reviews-only", action="store_true", help="現在のレビュー担当と経路のみを診断する")
+    parser.add_argument("--refresh", action="store_true", help="キャッシュを使わず外部 CLI のモデル一覧を再取得する")
     args = parser.parse_args(argv)
 
     try:
@@ -978,7 +1010,7 @@ def main(argv: list[str]) -> int:
         return 2
 
     if args.reviews_only:
-        print_review_diagnostics(product)
+        print_review_diagnostics(product, force_refresh=args.refresh)
         return 0
 
     try:
@@ -1007,10 +1039,10 @@ def main(argv: list[str]) -> int:
         return 0
 
     if product == "antigravity":
-        return check_antigravity(repo_root, row, entries)
+        return check_antigravity(repo_root, row, entries, refresh=args.refresh)
     if product == "codex":
-        return check_codex(repo_root, row, entries)
-    return check_claude(repo_root, row, entries)
+        return check_codex(repo_root, row, entries, refresh=args.refresh)
+    return check_claude(repo_root, row, entries, refresh=args.refresh)
 
 
 if __name__ == "__main__":
