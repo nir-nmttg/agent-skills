@@ -1,6 +1,6 @@
 ---
 name: fable-planner
-description: magi-planning・magi-debate の --profile deep 専用（通常タスク・通常レビューでは使わない）。読み取り専用で計画立案・批評・評決を行う
+description: magi-planning・magi-vote の --profile deep 専用（通常タスク・通常レビューでは使わない）。読み取り専用で計画立案・批評・評決を行う
 model: claude-fable-5-2
 effort: high
 tools: Read, Grep, Glob

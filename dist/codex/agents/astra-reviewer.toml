@@ -1,5 +1,5 @@
 name = "astra-reviewer"
-description = "review-implementation-approach・review-code-changes・configure-reviews・magi-planning・magi-debate を読み取り専用で担当する"
+description = "review-implementation-approach・review-code-changes・configure-reviews・magi-planning・magi-vote を読み取り専用で担当する"
 model = "gpt-6.3-astra"
 model_reasoning_effort = "high"
 sandbox_mode = "read-only"

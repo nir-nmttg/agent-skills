@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""MAGI（magi-planning / magi-debate）と review_providers 非破壊拡張のテスト。"""
+"""MAGI（magi-planning / magi-vote）と review_providers 非破壊拡張のテスト。"""
 from __future__ import annotations
 
 import hashlib
@@ -129,7 +129,7 @@ class MagiTests(unittest.TestCase):
         scripts_dir.mkdir(parents=True, exist_ok=True)
         for name in ("safe_env.py", "git_state.py", "agy_client.py", "review_providers.py", "review_engine.py", "magi.py"):
             shutil.copy2(ROOT / "scripts" / name, scripts_dir / name)
-        for kind in ("magi-planning", "magi-debate"):
+        for kind in ("magi-planning", "magi-vote"):
             shutil.copytree(ROOT / "skills" / kind / "assets", skills_root / "skills" / kind / "assets")
         return scripts_dir
 
@@ -935,7 +935,7 @@ class MagiTests(unittest.TestCase):
             "fable": "max",
         })
 
-    def test_magi_debate_from_run_anonymization_and_standalone(self) -> None:
+    def test_magi_vote_from_run_anonymization_and_standalone(self) -> None:
         # 1. 未完了の planning run からの --from-run は拒否される
         incomplete_plan = Path(
             self._run_magi(
@@ -949,7 +949,7 @@ class MagiTests(unittest.TestCase):
             "new-run",
             "--product",
             "antigravity",
-            "debate",
+            "vote",
             "bad-from-inc",
             "--from-run",
             incomplete_plan,
@@ -963,7 +963,7 @@ class MagiTests(unittest.TestCase):
         # 2. 完了済み planning run を作成（自己名乗り・モデル名を含む回答を返す）
         self._run_magi("run", incomplete_plan)
         extra_doc = self.project / "docs/extra.md"
-        extra_doc.write_text("# Extra\nAdded for debate.\n", encoding="utf-8")
+        extra_doc.write_text("# Extra\nAdded for vote.\n", encoding="utf-8")
         run_cmd("git", "add", "docs/extra.md", cwd=self.project, check=True)
         run_cmd("git", "commit", "-qm", "extra-doc", cwd=self.project, check=True)
 
@@ -1020,7 +1020,7 @@ class MagiTests(unittest.TestCase):
             "new-run",
             "--product",
             "antigravity",
-            "debate",
+            "vote",
             "bad-ctx",
             "--from-run",
             complete_plan,
@@ -1036,7 +1036,7 @@ class MagiTests(unittest.TestCase):
             "new-run",
             "--product",
             "antigravity",
-            "debate",
+            "vote",
             "bad-mat",
             "--from-run",
             complete_plan,
@@ -1047,12 +1047,12 @@ class MagiTests(unittest.TestCase):
         (complete_plan / "materials/problem.md").write_text(orig_mat_prob, encoding="utf-8")
 
         # 3. 正常 --from-run 引き継ぎ（standard 継承）と匿名化・マージ・prepare --force 検証
-        debate_dir = Path(
+        vote_dir = Path(
             self._run_magi(
                 "new-run",
                 "--product",
                 "antigravity",
-                "debate",
+                "vote",
                 "from-ok-plan",
                 "--from-run",
                 complete_plan,
@@ -1065,32 +1065,32 @@ class MagiTests(unittest.TestCase):
             key=lambda u: hashlib.sha256(f"{prev_ctx}:{u}".encode("utf-8")).hexdigest(),
         )
         expected_map = dict(zip(("A", "B", "C"), expected_order))
-        debate_info = json.loads((debate_dir / "run.json").read_text(encoding="utf-8"))
-        self.assertEqual(debate_info["profile"], "standard")
-        self.assertEqual(debate_info["from_profile"], "standard")
-        self.assertEqual(debate_info["units"], ["astra", "neon", "opus"])
-        self.assertEqual(debate_info["candidate_map"], expected_map)
-        self.assertEqual(debate_info["inherited_reference_paths"], ["docs/spec.md"])
-        self.assertEqual(debate_info["reference_paths"], ["docs/spec.md"])
-        self.assertEqual(debate_info["source"], str(self.project))
+        vote_info = json.loads((vote_dir / "run.json").read_text(encoding="utf-8"))
+        self.assertEqual(vote_info["profile"], "standard")
+        self.assertEqual(vote_info["from_profile"], "standard")
+        self.assertEqual(vote_info["units"], ["astra", "neon", "opus"])
+        self.assertEqual(vote_info["candidate_map"], expected_map)
+        self.assertEqual(vote_info["inherited_reference_paths"], ["docs/spec.md"])
+        self.assertEqual(vote_info["reference_paths"], ["docs/spec.md"])
+        self.assertEqual(vote_info["source"], str(self.project))
 
-        candidates_text = (debate_dir / "candidates.md").read_text(encoding="utf-8")
+        candidates_text = (vote_dir / "candidates.md").read_text(encoding="utf-8")
         self.assertTrue(candidates_text.startswith("# 候補案一覧（匿名）\n\n## 候補案 A\n"))
         self.assertIn("\n## 候補案 B\n", candidates_text)
         self.assertIn("\n## 候補案 C\n", candidates_text)
 
         # --from-run で生成された candidates.md の改変は prepare で拒否される
         orig_candidates = candidates_text
-        (debate_dir / "candidates.md").write_text(orig_candidates + "\n追記\n", encoding="utf-8")
-        tampered_cand = self._run_magi("prepare", debate_dir, "--effort", "high", check=False)
+        (vote_dir / "candidates.md").write_text(orig_candidates + "\n追記\n", encoding="utf-8")
+        tampered_cand = self._run_magi("prepare", vote_dir, "--effort", "high", check=False)
         self.assertEqual(tampered_cand.returncode, 2)
-        self.assertIn("new-run debate", tampered_cand.stderr)
-        (debate_dir / "candidates.md").write_text(orig_candidates, encoding="utf-8")
+        self.assertIn("new-run vote", tampered_cand.stderr)
+        (vote_dir / "candidates.md").write_text(orig_candidates, encoding="utf-8")
 
         # 重複 reference と追加 reference を渡して prepare、続けて --force で追加分を解除
         self._run_magi(
             "prepare",
-            debate_dir,
+            vote_dir,
             "--reference",
             "docs/spec.md",
             "--reference",
@@ -1098,14 +1098,14 @@ class MagiTests(unittest.TestCase):
             "--effort",
             "high",
         )
-        prepared_info = json.loads((debate_dir / "run.json").read_text(encoding="utf-8"))
+        prepared_info = json.loads((vote_dir / "run.json").read_text(encoding="utf-8"))
         self.assertEqual(prepared_info["reference_paths"], ["docs/spec.md", "docs/extra.md"])
 
-        self._run_magi("prepare", debate_dir, "--effort", "high", "--force")
-        forced_info = json.loads((debate_dir / "run.json").read_text(encoding="utf-8"))
+        self._run_magi("prepare", vote_dir, "--effort", "high", "--force")
+        forced_info = json.loads((vote_dir / "run.json").read_text(encoding="utf-8"))
         self.assertEqual(forced_info["reference_paths"], ["docs/spec.md"])
-        self.assertFalse((debate_dir / "materials/reference/docs/extra.md").exists())
-        self._run_magi("prepare", debate_dir, "--reference", "docs/extra.md", "--effort", "high", "--force")
+        self.assertFalse((vote_dir / "materials/reference/docs/extra.md").exists())
+        self._run_magi("prepare", vote_dir, "--reference", "docs/extra.md", "--effort", "high", "--force")
 
         # candidates.md・materials/・prompt-*.md のいずれにも元の自己名乗り/モデル名/レンズ文言が漏れず、技術用語は保持される
         _, magi_mod = self._load_modules()
@@ -1119,7 +1119,7 @@ class MagiTests(unittest.TestCase):
             r")(?![A-Za-z0-9_-])",
             re.IGNORECASE,
         )
-        for text_path in (debate_dir / "candidates.md", debate_dir / "materials/candidates.md"):
+        for text_path in (vote_dir / "candidates.md", vote_dir / "materials/candidates.md"):
             content = text_path.read_text(encoding="utf-8")
             self.assertEqual(leak_re.findall(content), [], text_path)
             self.assertNotIn("重点レンズ:", content)
@@ -1133,9 +1133,9 @@ class MagiTests(unittest.TestCase):
 
         # prompt-<unit>.md は冒頭の自分自身ヘッダを除いた共通本文に一切のリークがない
         for unit in ("astra", "neon", "opus"):
-            prompt_text = (debate_dir / f"prompt-{unit}.md").read_text(encoding="utf-8")
+            prompt_text = (vote_dir / f"prompt-{unit}.md").read_text(encoding="utf-8")
             self.assertNotIn("candidate_map", prompt_text)
-            common_part = prompt_text.split("# MAGI 相互批評・多数決（Debate）", 1)[1]
+            common_part = prompt_text.split("# MAGI 相互批評・多数決（Vote）", 1)[1]
             self.assertEqual(leak_re.findall(common_part), [], unit)
             self.assertNotIn("重点レンズ:", common_part)
             for lens in magi_mod.MAGI_UNIT_LENSES.values():
@@ -1145,17 +1145,17 @@ class MagiTests(unittest.TestCase):
             self.assertIn("Neon Postgres", common_part)
             self.assertIn("Opus codec", common_part)
 
-        self._run_magi("run", debate_dir)
-        debate_status = json.loads((debate_dir / "status.json").read_text(encoding="utf-8"))
-        self.assertEqual(debate_status["status"], "completed")
-        self.assertEqual(debate_status["profile"], "standard")
+        self._run_magi("run", vote_dir)
+        vote_status = json.loads((vote_dir / "status.json").read_text(encoding="utf-8"))
+        self.assertEqual(vote_status["status"], "completed")
+        self.assertEqual(vote_status["profile"], "standard")
 
-        # 3b. クロスプロファイル審判（standard planning -> --profile deep debate）
+        # 3b. クロスプロファイル審判（standard planning -> --profile deep vote）
         self._run_magi(
             "exec",
             "--product",
             "antigravity",
-            "debate",
+            "vote",
             "cross-std-to-deep",
             "--from-run",
             complete_plan,
@@ -1166,7 +1166,7 @@ class MagiTests(unittest.TestCase):
             "--root-model",
             "gemini-4-neon-high",
         )
-        cross_dirs = sorted((self.skills_root / "artifacts/magi-debate/antigravity").glob("*cross-std-to-deep*"))
+        cross_dirs = sorted((self.skills_root / "artifacts/magi-vote/antigravity").glob("*cross-std-to-deep*"))
         self.assertEqual(len(cross_dirs), 1)
         cross_info = json.loads((cross_dirs[0] / "run.json").read_text(encoding="utf-8"))
         self.assertEqual(cross_info["profile"], "deep")
@@ -1177,7 +1177,7 @@ class MagiTests(unittest.TestCase):
         self.assertEqual(cross_status["status"], "completed")
         self.assertEqual(cross_status["units"], ["astra", "carbon", "fable"])
 
-        # 3c. Claude Code で deep planning -> --profile 省略の exec debate --from-run で deep 継承＋ネイティブ案内が fable になる
+        # 3c. Claude Code で deep planning -> --profile 省略の exec vote --from-run で deep 継承＋ネイティブ案内が fable になる
         cl_deep_plan = Path(
             self._run_magi("new-run", "--product", "claude-code", "planning", "cl-deep-seed", "--profile", "deep").stdout.strip()
         )
@@ -1189,7 +1189,7 @@ class MagiTests(unittest.TestCase):
             "exec",
             "--product",
             "claude-code",
-            "debate",
+            "vote",
             "cl-inherit-deep",
             "--from-run",
             cl_deep_plan,
@@ -1200,7 +1200,7 @@ class MagiTests(unittest.TestCase):
         self.assertIn("プロファイル: deep (astra・carbon・fable)", cl_inherit.stdout)
         self.assertIn("ネイティブ担当（fable）", cl_inherit.stdout)
         self.assertIn("prompt-fable.md", cl_inherit.stdout)
-        cl_inherit_dir = sorted((self.skills_root / "artifacts/magi-debate/claude-code").glob("*cl-inherit-deep*"))[0]
+        cl_inherit_dir = sorted((self.skills_root / "artifacts/magi-vote/claude-code").glob("*cl-inherit-deep*"))[0]
         cl_inherit_info = json.loads((cl_inherit_dir / "run.json").read_text(encoding="utf-8"))
         self.assertEqual(cl_inherit_info["profile"], "deep")
         self.assertEqual(cl_inherit_info["from_profile"], "deep")
@@ -1211,7 +1211,7 @@ class MagiTests(unittest.TestCase):
             "exec",
             "--product",
             "claude-code",
-            "debate",
+            "vote",
             "cl-deep-to-std",
             "--from-run",
             cl_deep_plan,
@@ -1225,7 +1225,7 @@ class MagiTests(unittest.TestCase):
         self.assertIn("ネイティブ担当（opus）", cl_cross.stdout)
         self.assertIn("prompt-opus.md", cl_cross.stdout)
 
-        # 4. 単体 candidates.md での magi-debate 実行（既定 standard）
+        # 4. 単体 candidates.md での magi-vote 実行（既定 standard）
         standalone_prob = self.base / "standalone-problem.md"
         standalone_prob.write_text("設定保存形式の比較\n", encoding="utf-8")
         standalone_cand = self.base / "standalone-candidates.md"
@@ -1234,8 +1234,8 @@ class MagiTests(unittest.TestCase):
             "exec",
             "--product",
             "antigravity",
-            "debate",
-            "standalone-debate",
+            "vote",
+            "standalone-vote",
             "--problem-file",
             str(standalone_prob),
             "--candidates-file",
@@ -1247,7 +1247,7 @@ class MagiTests(unittest.TestCase):
             "--root-model",
             "gemini-4-neon-medium",
         )
-        standalone_dirs = sorted((self.skills_root / "artifacts/magi-debate/antigravity").glob("*standalone-debate*"))
+        standalone_dirs = sorted((self.skills_root / "artifacts/magi-vote/antigravity").glob("*standalone-vote*"))
         self.assertEqual(len(standalone_dirs), 1)
         standalone_info = json.loads((standalone_dirs[0] / "run.json").read_text(encoding="utf-8"))
         self.assertEqual(standalone_info["profile"], "standard")
@@ -1316,7 +1316,7 @@ class MagiTests(unittest.TestCase):
                 "new-run",
                 "--product",
                 "antigravity",
-                "debate",
+                "vote",
                 "from-legacy",
                 "--from-run",
                 legacy_dir,
@@ -1367,7 +1367,7 @@ class MagiTests(unittest.TestCase):
                     "new-run",
                     "--product",
                     "antigravity",
-                    "debate",
+                    "vote",
                     "bad-from-status",
                     "--from-run",
                     std_dir,
@@ -1452,7 +1452,7 @@ class MagiTests(unittest.TestCase):
         valid_cand.write_text("## 候補案 A\n方式 A\n\n## 候補案 B\n方式 B\n", encoding="utf-8")
 
         plan_artifacts = self.skills_root / "artifacts/magi-planning/antigravity"
-        debate_artifacts = self.skills_root / "artifacts/magi-debate/antigravity"
+        vote_artifacts = self.skills_root / "artifacts/magi-vote/antigravity"
 
         # 1. allow_abbrev=False 回帰検証: 実在ファイルパスを渡しても --problem / --candidates の短縮を許さず run_dir を作らない
         before_plan = set(plan_artifacts.iterdir()) if plan_artifacts.is_dir() else set()
@@ -1477,12 +1477,12 @@ class MagiTests(unittest.TestCase):
         self.assertIn("unrecognized arguments: --problem ", bad_prob.stderr)
         self.assertEqual(set(plan_artifacts.iterdir()) if plan_artifacts.is_dir() else set(), before_plan)
 
-        before_debate = set(debate_artifacts.iterdir()) if debate_artifacts.is_dir() else set()
+        before_vote = set(vote_artifacts.iterdir()) if vote_artifacts.is_dir() else set()
         bad_cand = self._run_magi(
             "exec",
             "--product",
             "antigravity",
-            "debate",
+            "vote",
             "abbrev-cand",
             "--problem-file",
             str(valid_prob),
@@ -1499,7 +1499,7 @@ class MagiTests(unittest.TestCase):
         )
         self.assertEqual(bad_cand.returncode, 2)
         self.assertIn("unrecognized arguments: --candidates ", bad_cand.stderr)
-        self.assertEqual(set(debate_artifacts.iterdir()) if debate_artifacts.is_dir() else set(), before_debate)
+        self.assertEqual(set(vote_artifacts.iterdir()) if vote_artifacts.is_dir() else set(), before_vote)
 
         # 2. --from-run と --candidates-file の同時指定拒否
         self._run_magi(
@@ -1518,12 +1518,12 @@ class MagiTests(unittest.TestCase):
             "gemini-4-neon-high",
         )
         seed_run_dir = sorted(plan_artifacts.glob("*seed-plan*"))[0]
-        before_dup_debate = set(debate_artifacts.iterdir()) if debate_artifacts.is_dir() else set()
+        before_dup_vote = set(vote_artifacts.iterdir()) if vote_artifacts.is_dir() else set()
         dup_cand = self._run_magi(
             "exec",
             "--product",
             "antigravity",
-            "debate",
+            "vote",
             "dup-cand",
             "--from-run",
             str(seed_run_dir),
@@ -1540,7 +1540,7 @@ class MagiTests(unittest.TestCase):
         )
         self.assertEqual(dup_cand.returncode, 2)
         self.assertIn("--from-run と --candidates-file は同時に指定できません", dup_cand.stderr)
-        self.assertEqual(set(debate_artifacts.iterdir()) if debate_artifacts.is_dir() else set(), before_dup_debate)
+        self.assertEqual(set(vote_artifacts.iterdir()) if vote_artifacts.is_dir() else set(), before_dup_vote)
 
         # 3. 必須入力欠落の案内文言が --*-file のみを案内する
         missing_prob = self._run_magi(

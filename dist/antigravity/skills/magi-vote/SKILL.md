@@ -1,10 +1,10 @@
 ---
-name: magi-debate
-description: "3社のモデルが複数の候補案を相互批評して投票・評決し、最終実装計画にまとめる。"
+name: magi-vote
+description: "3社のモデルが複数の候補案を相互批評・投票して評決し、最終実装計画にまとめる。"
 disable-model-invocation: true
 ---
 
-# 3 モデル合議で候補案を相互批評・評決する（MAGI Debate）
+# 3 モデル合議で候補案を相互批評・評決する（MAGI Vote）
 
 3 社のモデル（`CASPER-3`・`BALTHASAR-2`・`MELCHIOR-1`）に課題（`problem.md`）と複数候補案（`candidates.md`）を渡し、相互批評と多数決（`APPROVE` / `CONDITIONAL` / `REJECT` ＋推奨案選択）を行わせて最終計画をまとめる。**プロファイルは単体実行時の既定が `standard`（Opus・Neon・Astra）、`--profile deep` で `deep`（Fable・Carbon・Astra）**を使う。**`--from-run` 指定時は `--profile` を省略すると引き継ぎ元のプロファイルを継承し、`--profile` 明示で変更できる**。**3 ユニットすべてが揃うことを必須（3/3 厳格）**とし、1 体でも欠ける場合は停止する。
 
@@ -12,7 +12,7 @@ disable-model-invocation: true
 
 1. **直前の `magi-planning` からの引き継ぎ**: `--from-run <planning実行フォルダ>` を指定し、完了済み（3/3）の 3 案を匿名化（`候補案 A` / `B` / `C`）したうえでブラインド相互批評・投票を行う。`run.json` の `candidate_map`（どの案がどのユニット由来か）は資料・プロンプトに含めず、批評中は秘匿する。
 2. **手元の候補案の直接審判**: すでに比較対象がある場合、`problem.md` と `candidates.md` を作成して 1 ラウンドの相互批評・投票を実行する。
-3. **まだ候補案がないゼロベース依頼**: まず `magi-planning`（`planning` ラウンド）を実行して 3/3 完了させ、その結果を `--from-run` で引き継いで `debate` ラウンドを実行する（`--profile` が指定されていれば `planning` に同じ値を渡し、`debate` 側では省略して継承させる）。
+3. **まだ候補案がないゼロベース依頼**: まず `magi-planning`（`planning` ラウンド）を実行して 3/3 完了させ、その結果を `--from-run` で引き継いで `vote` ラウンドを実行する（`--profile` が指定されていれば `planning` に同じ値を渡し、`vote` 側では省略して継承させる）。
 
 ## 進め方
 
@@ -28,17 +28,17 @@ disable-model-invocation: true
 
 単体時既定の `standard` では `astra`（Codex CLI）・`neon`（`agy` CLI）・`opus`（Claude Code CLI）、`--profile deep` では `astra`（Codex CLI）・`carbon`（`agy` CLI）・`fable`（Claude Code CLI）の 3 体を外部 CLI で並列実行する。`--from-run` 指定時は `--profile` を省略すると引き継ぎ元のプロファイルを継承するため、明示指定がない限り `--profile` を補わない。`--effort <Rootの推論レベル>` と `--root-model <Rootのモデル名>` を必ず指定し、事前確認（3/3 必須）を通過した 3 ユニットの完了を必須とする。
 
-入口に応じて `exec` で作成・固定・3 CLI 並列実行を 1 コマンドで完走できる（ゼロベース時は先に `planning` で 3/3 完了フォルダを作り、下の `--from-run` へ渡す。`--profile` が指定されていれば `planning` に同じ値を渡し、`debate` 側では省略して継承させる。手元の候補案を直接渡す場合は対象 checkout 外の一時ファイル `/tmp/<slug>-problem.md`・`/tmp/<slug>-candidates.md` 等を用意する）。
+入口に応じて `exec` で作成・固定・3 CLI 並列実行を 1 コマンドで完走できる（ゼロベース時は先に `planning` で 3/3 完了フォルダを作り、下の `--from-run` へ渡す。`--profile` が指定されていれば `planning` に同じ値を渡し、`vote` 側では省略して継承させる。手元の候補案を直接渡す場合は対象 checkout 外の一時ファイル `/tmp/<slug>-problem.md`・`/tmp/<slug>-candidates.md` 等を用意する）。
 
 ```bash
-agent-skills magi --product antigravity exec debate <slug> --from-run <planning実行フォルダ> [--profile <プロファイル>] [--cd <dir>] [--reference <参照ファイル>] --effort <Rootの推論レベル> --root-model <Rootのモデル名> [--timeout <秒>] [--prepare-only]
-agent-skills magi --product antigravity exec debate <slug> [--profile <プロファイル>] --problem-file <課題ファイル> --candidates-file <候補ファイル> [--cd <dir>] [--reference <参照ファイル>] --effort <Rootの推論レベル> --root-model <Rootのモデル名> [--timeout <秒>] [--prepare-only]
+agent-skills magi --product antigravity exec vote <slug> --from-run <planning実行フォルダ> [--profile <プロファイル>] [--cd <dir>] [--reference <参照ファイル>] --effort <Rootの推論レベル> --root-model <Rootのモデル名> [--timeout <秒>] [--prepare-only]
+agent-skills magi --product antigravity exec vote <slug> [--profile <プロファイル>] --problem-file <課題ファイル> --candidates-file <候補ファイル> [--cd <dir>] [--reference <参照ファイル>] --effort <Rootの推論レベル> --root-model <Rootのモデル名> [--timeout <秒>] [--prepare-only]
 ```
 
 段階実行（`new-run` 後に編集して `prepare`）・一部失敗時の再試行（同じ `<実行フォルダ>` へ `run`）は次を使う。
 
 ```bash
-agent-skills magi --product antigravity new-run debate <slug> [--profile <プロファイル>] [--from-run <planning実行フォルダ>] --root-model <Rootのモデル名>
+agent-skills magi --product antigravity new-run vote <slug> [--profile <プロファイル>] [--from-run <planning実行フォルダ>] --root-model <Rootのモデル名>
 agent-skills magi --product antigravity prepare <実行フォルダ> [--cd <dir>] [--reference <参照ファイル>] --effort <Rootの推論レベル> --root-model <Rootのモデル名>
 agent-skills magi --product antigravity run <実行フォルダ> [--only <ユニット>] --effort <Rootの推論レベル> --root-model <Rootのモデル名> [--timeout <秒>]
 ```

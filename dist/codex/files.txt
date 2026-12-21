@@ -28,12 +28,12 @@ skills/delegate-implementation/references/recovery.md
 skills/list-github-todos/SKILL.md
 skills/list-github-todos/agents/openai.yaml
 skills/list-github-todos/scripts/github-todo.sh
-skills/magi-debate/SKILL.md
-skills/magi-debate/agents/openai.yaml
-skills/magi-debate/assets/debate-prompt.md
 skills/magi-planning/SKILL.md
 skills/magi-planning/agents/openai.yaml
 skills/magi-planning/assets/planning-prompt.md
+skills/magi-vote/SKILL.md
+skills/magi-vote/agents/openai.yaml
+skills/magi-vote/assets/vote-prompt.md
 skills/refactor-codebase/SKILL.md
 skills/refactor-codebase/agents/openai.yaml
 skills/refactor-codebase/references/pr-merge.md

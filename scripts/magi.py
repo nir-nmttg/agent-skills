@@ -78,10 +78,10 @@ from safe_env import (
 )
 
 PLANNING_KIND = "magi-planning"
-DEBATE_KIND = "magi-debate"
-KINDS = (PLANNING_KIND, DEBATE_KIND)
-KIND_ALIASES = {"planning": PLANNING_KIND, "debate": DEBATE_KIND}
-KIND_CHOICES = ("planning", "debate", PLANNING_KIND, DEBATE_KIND)
+VOTE_KIND = "magi-vote"
+KINDS = (PLANNING_KIND, VOTE_KIND)
+KIND_ALIASES = {"planning": PLANNING_KIND, "vote": VOTE_KIND}
+KIND_CHOICES = ("planning", "vote", PLANNING_KIND, VOTE_KIND)
 
 DEFAULT_PROFILE = "standard"
 MAGI_PROFILES: dict[str, tuple[str, ...]] = {
@@ -174,7 +174,7 @@ INITIAL_TEMPLATES = {
     PLANNING_KIND: {
         "problem.md": "# 課題・計画対象\n\n",
     },
-    DEBATE_KIND: {
+    VOTE_KIND: {
         "problem.md": "# 課題・計画対象\n\n",
         "candidates.md": "# 候補案一覧\n\n## 候補案 A\n\n## 候補案 B\n\n",
     },
@@ -182,7 +182,7 @@ INITIAL_TEMPLATES = {
 
 REQUIRED_INPUTS = {
     PLANNING_KIND: ("problem.md",),
-    DEBATE_KIND: ("problem.md", "candidates.md"),
+    VOTE_KIND: ("problem.md", "candidates.md"),
 }
 
 _EXEC_INPUT_FIELDS = (
@@ -344,7 +344,7 @@ def load_frozen_context(
 
 
 def prompt_template(kind: str, product: str = "") -> str:
-    filename = "planning-prompt.md" if kind == PLANNING_KIND else "debate-prompt.md"
+    filename = "planning-prompt.md" if kind == PLANNING_KIND else "vote-prompt.md"
     return _engine_prompt_template(__file__, kind, filename, KINDS, product=product)
 
 
@@ -496,8 +496,8 @@ def _create_run_dir(
     loaded_inputs: dict[str, str] | None = None,
 ) -> tuple[Path, dict]:
     validate_slug(slug)
-    if from_run is not None and kind != DEBATE_KIND:
-        raise ValueError("--from-run は magi-debate でのみ指定できます")
+    if from_run is not None and kind != VOTE_KIND:
+        raise ValueError("--from-run は magi-vote でのみ指定できます")
     if profile is not None:
         valid_profile(profile)
 
@@ -837,13 +837,13 @@ def prepare(args: argparse.Namespace, *, resolved_effort: str | None = None) -> 
             if not text.strip():
                 raise ValueError(f"{name} が空です。内容を記入してから prepare してください")
             materials[name] = text
-        if kind == DEBATE_KIND and info.get("from_run"):
+        if kind == VOTE_KIND and info.get("from_run"):
             expected_cand_sha = info.get("generated_candidates_sha256")
             actual_cand_sha = hashlib.sha256(materials["candidates.md"].encode("utf-8")).hexdigest()
             if not isinstance(expected_cand_sha, str) or actual_cand_sha != expected_cand_sha:
                 raise ValueError(
                     "`--from-run` で匿名生成された candidates.md は改変できません（candidate_map との不整合を防ぐため）。"
-                    "候補案を編集する場合は `--from-run` を使わず `new-run debate` を実行してください"
+                    "候補案を編集する場合は `--from-run` を使わず `new-run vote` を実行してください"
                 )
         if kind == PLANNING_KIND:
             cand_path = run / "candidates.md"
@@ -1157,8 +1157,8 @@ def record_native(args: argparse.Namespace) -> int:
 
 def _load_exec_inputs(args: argparse.Namespace, kind: str) -> dict[str, str]:
     from_run = getattr(args, "from_run", None)
-    if from_run is not None and kind != DEBATE_KIND:
-        raise ValueError("--from-run は magi-debate でのみ指定できます")
+    if from_run is not None and kind != VOTE_KIND:
+        raise ValueError("--from-run は magi-vote でのみ指定できます")
     if from_run is not None and getattr(args, "candidates_file", None) is not None:
         raise ValueError("--from-run と --candidates-file は同時に指定できません")
     return load_exec_file_inputs(
@@ -1256,8 +1256,8 @@ def _add_new_run_args(parser: argparse.ArgumentParser) -> None:
     parser.add_argument(
         "kind",
         choices=KIND_CHOICES,
-        metavar="{planning,debate,magi-planning,magi-debate}",
-        help="種別（planning / magi-planning: 独立計画立案、debate / magi-debate: 相互批評・多数決）",
+        metavar="{planning,vote,magi-planning,magi-vote}",
+        help="種別（planning / magi-planning: 独立計画立案、vote / magi-vote: 相互批評・多数決）",
     )
     parser.add_argument("slug")
     parser.add_argument(
@@ -1266,7 +1266,7 @@ def _add_new_run_args(parser: argparse.ArgumentParser) -> None:
         default=None,
         help="モデル構成（standard: Astra・Opus・Neon［既定］、deep: Astra・Fable・Carbon。--from-run 指定時に省略すると引き継ぎ元を継承）",
     )
-    parser.add_argument("--from-run", help="完了済みの magi-planning 実行フォルダを引き継ぐ（magi-debate 用）")
+    parser.add_argument("--from-run", help="完了済みの magi-planning 実行フォルダを引き継ぐ（magi-vote 用）")
     parser.add_argument("--root-model", help="現在の Root モデル名（Antigravity で必須）")
 
 

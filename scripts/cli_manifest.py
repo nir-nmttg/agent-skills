@@ -90,7 +90,7 @@ COMMANDS: tuple[CommandSpec, ...] = (
         scope="any",
         rel_path="skills/magi-planning/scripts/magi.py",
         pass_product_env=True,
-        description="Fable・Carbon・Astra の3モデル並列で計画立案・相互批評・多数決を行う",
+        description="3モデル並列で計画立案・相互批評・多数決を行う",
     ),
 )
 
