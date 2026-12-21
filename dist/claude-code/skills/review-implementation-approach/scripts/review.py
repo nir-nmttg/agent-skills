@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import argparse
-from concurrent.futures import ThreadPoolExecutor, as_completed
 from datetime import datetime, timezone
 import difflib
 import hashlib
@@ -21,6 +20,7 @@ import uuid
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE))
 from git_state import (
+    repo_instruction_paths,
     repository,
     rev as git_rev,
     skills_checkout,
@@ -39,15 +39,18 @@ from review_engine import (
     INLINE_EXTERNAL_MAX_BYTES,
     INLINE_MAX_BYTES,
     MAX_MATERIAL_FILE_BYTES,
+    apply_native_answer_record,
     build_inlined_materials_block,
     can_send_all_inlined,
     cli_label,
     encode_materials,
     exceeds_native_inline_caps,
+    execute_cli_workers,
     include_repo_instructions,
     load_exec_file_inputs,
     load_references as _engine_load_references,
     lock_file,
+    normalize_reference_path,
     print_summary as _engine_print_summary,
     prompt_template as _engine_prompt_template,
     read_answer_input,
@@ -55,7 +58,10 @@ from review_engine import (
     read_text_file,
     read_verified_inline_prompt,
     render_prompt_notes,
+    split_targets,
     valid_product,
+    validate_native_record_flags,
+    validate_slug,
     verify_materials,
     with_inlined_flags,
     write_materials,
@@ -253,8 +259,15 @@ def new_run(args: argparse.Namespace) -> None:
     print(run)
 
 
-def load_references(repo: Path, values: list[str] | tuple[str, ...], tree: str | None) -> list[tuple[str, str]]:
-    return _engine_load_references(repo, values, tree, tree_texts_fn=tree_texts)
+def load_references(
+    repo: Path,
+    values: list[str] | tuple[str, ...],
+    tree: str | None,
+    *,
+    tree_texts_fn=None,
+) -> list[tuple[str, str]]:
+    reader = tree_texts if tree_texts_fn is None else tree_texts_fn
+    return _engine_load_references(repo, values, tree, tree_texts_fn=reader)
 
 
 def prepare_diff_review(
@@ -264,8 +277,19 @@ def prepare_diff_review(
     *,
     is_followup: bool,
     previous_info: dict | None,
-) -> tuple[Path, str, list[str], str, dict, dict[str, str], list[str], dict[str, tuple[str, str]], dict[str, dict]]:
-    """差分レビュー用の差分と変更後ソースを収集して返す。"""
+) -> tuple[
+    Path,
+    str,
+    list[str],
+    str,
+    dict,
+    dict[str, str],
+    list[str],
+    dict[str, tuple[str, str]],
+    dict[str, dict],
+    tuple[dict[str, str], set[str]],
+]:
+    """差分レビュー用の差分と変更後ソース・関連ツリー資材を一括収集して返す。"""
     prev_diff = previous_info.get("diff") if isinstance(previous_info, dict) else None
     collected = collect_diff(
         source,
@@ -289,7 +313,12 @@ def prepare_diff_review(
     repo = Path(collected.metadata["repo"])
     candidate_tree = collected.metadata["candidate_tree"]
 
-    texts, existing = tree_texts(repo, candidate_tree, collected.changed_paths, max_bytes=MAX_MATERIAL_FILE_BYTES)
+    # 同一 candidate_tree に対する変更ファイル・参照資料・指示ファイルを 1 回の tree_texts で一括取得する
+    repo_resolved = repo.resolve()
+    ref_rels = [normalize_reference_path(repo_resolved, v) for v in (getattr(args, "reference", None) or ())]
+    instr_rels = repo_instruction_paths(collected.changed_paths + ref_rels)
+    batch_paths = list(dict.fromkeys([*collected.changed_paths, *ref_rels, *instr_rels]))
+    texts, existing = tree_texts(repo, candidate_tree, batch_paths, max_bytes=MAX_MATERIAL_FILE_BYTES)
     candidate_texts: dict[str, str] = {}
     omitted: list[str] = []
     for relative in collected.changed_paths:
@@ -308,6 +337,7 @@ def prepare_diff_review(
         omitted,
         collected.numstat,
         collected.split_info,
+        (texts, existing),
     )
 
 
@@ -376,156 +406,186 @@ def prepare_plan_review(
 
 def prepare(args: argparse.Namespace) -> None:
     prep_started = time.monotonic()
-    run, info = run_path(args.run_dir)
-    product = info["product"]
-    kind = valid_kind(info["kind"])
-    roster = frozen_roster(run, info)
-    if info.get("prompt_sha256"):
-        _reset_if_forced(run, args)
+    run, _ = run_path(args.run_dir)
+    with lock_file(run / "run.lock", blocking=False):
+        info = _load_run_info(run)
+        product = info["product"]
+        kind = valid_kind(info["kind"])
+        roster = frozen_roster(run, info)
+        if info.get("prompt_sha256"):
+            _reset_if_forced(run, args)
 
-    previous_path: Path | None = None
-    previous_info: dict | None = None
-    if info.get("followup_of"):
-        previous_path, previous_info = run_path(info["followup_of"], product=product, kind=kind)
+        previous_path: Path | None = None
+        previous_info: dict | None = None
+        if info.get("followup_of"):
+            previous_path, previous_info = run_path(info["followup_of"], product=product, kind=kind)
 
-    source = Path(args.cd or info.get("source") or Path.cwd()).resolve(strict=True)
-    if not source.is_dir():
-        raise ValueError("--cd はディレクトリを指定してください")
+        source = Path(args.cd or info.get("source") or Path.cwd()).resolve(strict=True)
+        if not source.is_dir():
+            raise ValueError("--cd はディレクトリを指定してください")
 
-    materials: dict[str, str] = {}
-    for name in REQUIRED_INPUTS[kind]:
-        materials[name] = read_text_file(run / name, name)
-    is_followup = previous_path is not None
-    if is_followup:
-        fixes = read_text_file(run / "fixes.md", "fixes.md")
-        normalized_fixes = fixes.replace("\r\n", "\n").replace("\r", "\n").strip()
-        if not normalized_fixes or normalized_fixes == FIXES_TEMPLATE.strip():
-            raise ValueError("fixes.md に対応した指摘と修正内容を書いてください")
-        materials["fixes.md"] = fixes
+        materials: dict[str, str] = {}
+        for name in REQUIRED_INPUTS[kind]:
+            materials[name] = read_text_file(run / name, name)
+        is_followup = previous_path is not None
+        if is_followup:
+            fixes = read_text_file(run / "fixes.md", "fixes.md")
+            normalized_fixes = fixes.replace("\r\n", "\n").replace("\r", "\n").strip()
+            if not normalized_fixes or normalized_fixes == FIXES_TEMPLATE.strip():
+                raise ValueError("fixes.md に対応した指摘と修正内容を書いてください")
+            materials["fixes.md"] = fixes
 
-    candidate_texts: dict[str, str] = {}
-    omitted_sources: list[str] = []
-    numstat: dict[str, tuple[str, str]] = {}
-    split_info: dict[str, dict] = {}
-    if kind == PLAN_KIND:
-        repo, candidate_tree, changed_paths, scope, diff_metadata = prepare_plan_review(
-            source, args, materials, is_followup=is_followup, previous_path=previous_path
+        candidate_texts: dict[str, str] = {}
+        omitted_sources: list[str] = []
+        numstat: dict[str, tuple[str, str]] = {}
+        split_info: dict[str, dict] = {}
+        tree_cache: tuple[dict[str, str], set[str]] | None = None
+        if kind == PLAN_KIND:
+            repo, candidate_tree, changed_paths, scope, diff_metadata = prepare_plan_review(
+                source, args, materials, is_followup=is_followup, previous_path=previous_path
+            )
+        else:
+            (
+                repo,
+                candidate_tree,
+                changed_paths,
+                scope,
+                diff_metadata,
+                candidate_texts,
+                omitted_sources,
+                numstat,
+                split_info,
+                tree_cache,
+            ) = prepare_diff_review(
+                source, args, materials, is_followup=is_followup, previous_info=previous_info
+            )
+
+        def _cached_tree_texts(r, t, rels, *, max_bytes=MAX_MATERIAL_FILE_BYTES):
+            if tree_cache is not None and t == candidate_tree:
+                c_texts, c_existing = tree_cache
+                filtered_texts = {
+                    rel: c_texts[rel]
+                    for rel in rels
+                    if rel in c_texts and len(c_texts[rel].encode("utf-8")) <= max_bytes
+                }
+                filtered_existing = {rel for rel in rels if rel in c_existing}
+                return filtered_texts, filtered_existing
+            return tree_texts(r, t, rels, max_bytes=max_bytes)
+
+        reference_paths = []
+        for name, content in load_references(repo, args.reference, candidate_tree, tree_texts_fn=_cached_tree_texts):
+            reference_paths.append(name)
+            materials[f"reference/{name}"] = content
+        materials.update(
+            include_repo_instructions(
+                repo, candidate_tree, changed_paths + reference_paths, tree_texts_fn=_cached_tree_texts
+            )
         )
-    else:
-        repo, candidate_tree, changed_paths, scope, diff_metadata, candidate_texts, omitted_sources, numstat, split_info = prepare_diff_review(
-            source, args, materials, is_followup=is_followup, previous_info=previous_info
-        )
 
-    reference_paths = []
-    for name, content in load_references(repo, args.reference, candidate_tree):
-        reference_paths.append(name)
-        materials[f"reference/{name}"] = content
-    materials.update(include_repo_instructions(repo, candidate_tree, changed_paths + reference_paths))
-
-    excluded_generated: list[dict] = list(diff_metadata.get("excluded_generated") or [])
-    diff_summary_for_prompt = ""
-    if kind != PLAN_KIND:
-        diff_summary_for_prompt = build_diff_summary_text(
-            changed_paths,
-            numstat,
-            split_info,
-            excluded_generated,
-            max_entries=PROMPT_SUMMARY_MAX_ENTRIES,
-            max_excluded=PROMPT_EXCLUDED_MAX_ENTRIES,
-        )
-        if len(changed_paths) > PROMPT_SUMMARY_MAX_ENTRIES or excluded_generated:
-            full_summary = build_diff_summary_text(
+        excluded_generated: list[dict] = list(diff_metadata.get("excluded_generated") or [])
+        diff_summary_for_prompt = ""
+        if kind != PLAN_KIND:
+            diff_summary_for_prompt = build_diff_summary_text(
                 changed_paths,
                 numstat,
                 split_info,
                 excluded_generated,
-                max_entries=None,
-                max_excluded=None,
+                max_entries=PROMPT_SUMMARY_MAX_ENTRIES,
+                max_excluded=PROMPT_EXCLUDED_MAX_ENTRIES,
             )
-            if full_summary:
-                materials["diff-summary.md"] = full_summary + "\n"
-        for relative, content in candidate_texts.items():
-            materials[f"source/{relative}"] = content
+            if len(changed_paths) > PROMPT_SUMMARY_MAX_ENTRIES or excluded_generated:
+                full_summary = build_diff_summary_text(
+                    changed_paths,
+                    numstat,
+                    split_info,
+                    excluded_generated,
+                    max_entries=None,
+                    max_excluded=None,
+                )
+                if full_summary:
+                    materials["diff-summary.md"] = full_summary + "\n"
+            for relative, content in candidate_texts.items():
+                materials[f"source/{relative}"] = content
 
-    encoded_materials, material_hashes, material_entries, regular_inline_entries = encode_materials(materials)
-    write_materials(run, encoded_materials)
+        encoded_materials, material_hashes, material_entries, regular_inline_entries = encode_materials(materials)
+        write_materials(run, encoded_materials)
 
-    base_metadata: dict = {
-        "kind": info["kind"],
-        "followup": is_followup,
-        "scope": scope,
-        "candidate_files": changed_paths if kind != PLAN_KIND else [],
-        "materials": material_entries,
-    }
-    if omitted_sources:
-        base_metadata["omitted_sources"] = omitted_sources
-    if excluded_generated:
-        base_metadata["excluded_generated_count"] = len(excluded_generated)
+        base_metadata: dict = {
+            "kind": info["kind"],
+            "followup": is_followup,
+            "scope": scope,
+            "candidate_files": changed_paths if kind != PLAN_KIND else [],
+            "materials": material_entries,
+        }
+        if omitted_sources:
+            base_metadata["omitted_sources"] = omitted_sources
+        if excluded_generated:
+            base_metadata["excluded_generated_count"] = len(excluded_generated)
 
-    prompt, all_inlined, inline_prompt = _plan_prompt(
-        product=product,
-        kind=kind,
-        roster=roster,
-        is_followup=is_followup,
-        no_inline=bool(getattr(args, "no_inline", False)),
-        diff_summary_for_prompt=diff_summary_for_prompt,
-        base_metadata=base_metadata,
-        regular_inline_entries=regular_inline_entries,
-    )
+        prompt, all_inlined, inline_prompt = _plan_prompt(
+            product=product,
+            kind=kind,
+            roster=roster,
+            is_followup=is_followup,
+            no_inline=bool(getattr(args, "no_inline", False)),
+            diff_summary_for_prompt=diff_summary_for_prompt,
+            base_metadata=base_metadata,
+            regular_inline_entries=regular_inline_entries,
+        )
 
-    _warn_prompt_limits(product, roster, prompt, reserve_path_margin=not all_inlined)
+        _warn_prompt_limits(product, roster, prompt, reserve_path_margin=not all_inlined)
 
-    if kind == PLAN_KIND:
-        diff_bytes = len(encoded_materials.get("design.diff", b""))
-    else:
-        diff_key_for_size = "fix-diff.patch" if is_followup else "diff.patch"
-        diff_bytes = len(encoded_materials.get(diff_key_for_size, b"")) + len(encoded_materials.get("staged-diff.patch", b""))
-    prepare_seconds = round(time.monotonic() - prep_started, 2)
+        if kind == PLAN_KIND:
+            diff_bytes = len(encoded_materials.get("design.diff", b""))
+        else:
+            diff_key_for_size = "fix-diff.patch" if is_followup else "diff.patch"
+            diff_bytes = len(encoded_materials.get(diff_key_for_size, b"")) + len(encoded_materials.get("staged-diff.patch", b""))
+        prepare_seconds = round(time.monotonic() - prep_started, 2)
 
-    encoded = prompt.encode("utf-8")
-    write_text_atomic(run / "prompt.md", prompt)
-    (run / "prompt.inline.md").unlink(missing_ok=True)
-    if inline_prompt is not None:
-        inline_encoded = inline_prompt.encode("utf-8")
-        write_text_atomic(run / "prompt.inline.md", inline_prompt)
-        info["inline_prompt_sha256"] = hashlib.sha256(inline_encoded).hexdigest()
-    else:
-        info.pop("inline_prompt_sha256", None)
+        encoded = prompt.encode("utf-8")
+        write_text_atomic(run / "prompt.md", prompt)
+        (run / "prompt.inline.md").unlink(missing_ok=True)
+        if inline_prompt is not None:
+            inline_encoded = inline_prompt.encode("utf-8")
+            write_text_atomic(run / "prompt.inline.md", inline_prompt)
+            info["inline_prompt_sha256"] = hashlib.sha256(inline_encoded).hexdigest()
+        else:
+            info.pop("inline_prompt_sha256", None)
 
-    info.update(
-        source=str(repo),
-        scope=scope,
-        source_repository=diff_metadata.get("repo", str(repo)),
-        source_head=diff_metadata.get("source_head"),
-        target_commit=diff_metadata.get("target_commit"),
-        candidate_tree=diff_metadata.get("candidate_tree"),
-        candidate_files=base_metadata["candidate_files"],
-        prompt_sha256=hashlib.sha256(encoded).hexdigest(),
-        materials=material_hashes,
-        diff=diff_metadata,
-        prepare_generation=int(info.get("prepare_generation", 0)) + 1,
-        prepare_seconds=prepare_seconds,
-        diff_bytes=diff_bytes,
-        excluded_generated_count=len(excluded_generated),
-        inline_mode=all_inlined,
-        all_inlined=all_inlined,
-    )
-    info.pop("repo", None)
-    info.pop("repo_snapshot", None)
-    info.pop("repo_candidate_materials", None)
-    write_json_atomic(run / "run.json", info)
-    _print_prepare_summary(
-        run=run,
-        kind=kind,
-        info=info,
-        material_count=len(material_entries),
-        inline_mode=all_inlined,
-        prepare_seconds=prepare_seconds,
-        scope=scope,
-        changed_paths=changed_paths,
-        diff_bytes=diff_bytes,
-        excluded_generated_count=len(excluded_generated),
-    )
+        info.update(
+            source=str(repo),
+            scope=scope,
+            source_repository=diff_metadata.get("repo", str(repo)),
+            source_head=diff_metadata.get("source_head"),
+            target_commit=diff_metadata.get("target_commit"),
+            candidate_tree=diff_metadata.get("candidate_tree"),
+            candidate_files=base_metadata["candidate_files"],
+            prompt_sha256=hashlib.sha256(encoded).hexdigest(),
+            materials=material_hashes,
+            diff=diff_metadata,
+            prepare_generation=int(info.get("prepare_generation", 0)) + 1,
+            prepare_seconds=prepare_seconds,
+            diff_bytes=diff_bytes,
+            excluded_generated_count=len(excluded_generated),
+            inline_mode=all_inlined,
+            all_inlined=all_inlined,
+        )
+        info.pop("repo", None)
+        info.pop("repo_snapshot", None)
+        info.pop("repo_candidate_materials", None)
+        write_json_atomic(run / "run.json", info)
+        _print_prepare_summary(
+            run=run,
+            kind=kind,
+            info=info,
+            material_count=len(material_entries),
+            inline_mode=all_inlined,
+            prepare_seconds=prepare_seconds,
+            scope=scope,
+            changed_paths=changed_paths,
+            diff_bytes=diff_bytes,
+            excluded_generated_count=len(excluded_generated),
+        )
 
 
 def load_status_results(run: Path, team: list[str], digest: str) -> dict[str, dict]:
@@ -587,15 +647,7 @@ def run_reviews(args: argparse.Namespace, *, resolved_effort: str | None = None)
 
 
 def _split_review_targets(product: str, targets: list[str]) -> tuple[list[str], list[str]]:
-    native = []
-    cli = []
-    for name in targets:
-        provider, _ = reviewer_model(name, product)
-        if provider == "agent":
-            native.append(name)
-        else:
-            cli.append(name)
-    return native, cli
+    return split_targets(product, targets, reviewer_model_fn=reviewer_model)
 
 
 def run_selected(
@@ -672,13 +724,17 @@ def run_selected(
             row["inline_prompt_sha256"] = inline_digest
         return row
 
-    if pending_cli:
-        with ThreadPoolExecutor(max_workers=len(pending_cli)) as pool:
-            tasks = [pool.submit(_invoke_worker, name) for name in pending_cli]
-            for task in as_completed(tasks):
-                row = task.result()
-                row["prompt_sha256"] = digest
-                results, report = update_status(run, info, team, digest, {row["reviewer"]: row})
+    def _on_worker_result(reviewer_name: str, row: dict) -> None:
+        nonlocal results, report
+        row["prompt_sha256"] = digest
+        results, report = update_status(run, info, team, digest, {reviewer_name: row})
+
+    execute_cli_workers(
+        pending_cli,
+        _invoke_worker,
+        _on_worker_result,
+        fallback_provider_model_fn=lambda name: reviewer_model(name, product),
+    )
 
     print_summary(report, status_path)
     ran_ok = all(results[name]["status"] in ("completed", "excluded") for name in cli_all)
@@ -774,10 +830,7 @@ def _read_answer_input(answer_source: str) -> str:
 
 def record_native(args: argparse.Namespace) -> int:
     answer_source = getattr(args, "answer_file", None)
-    if args.failed and answer_source is not None:
-        raise ValueError("--failed と --answer-file は同時に指定できません")
-    if answer_source is not None and not str(answer_source):
-        raise ValueError("--answer-file にファイルパスまたは - を指定してください")
+    validate_native_record_flags(bool(args.failed), answer_source)
 
     run, info = run_path(args.run_dir)
     product = info["product"]
@@ -799,23 +852,20 @@ def record_native(args: argparse.Namespace) -> int:
         team, results = _load_locked_reviewer_status(run, latest_info, reviewer, digest)
         check_existing_completed_limits(product, results, prompt)
 
-        answer_dir = run / reviewer
-        if answer_dir.is_symlink():
-            raise ValueError(f"シンボリックリンクの担当ディレクトリには書き込めません: {reviewer}")
-        answer_dir.mkdir(exist_ok=True)
-        answer_file = answer_dir / "answer.md"
-
         prev_row = results.get(reviewer, {})
-        prev_completed = prev_row.get("status") == "completed"
-        if prev_completed and args.failed:
-            raise ValueError(f"{reviewer} は既に完了済みのため失敗へ変更できません")
-        if prev_completed and answer_source is not None:
-            incoming = _read_answer_input(answer_source)
-            if not (answer_file.exists() or answer_file.is_symlink()):
-                raise ValueError(f"{reviewer} は既に完了済みですが既存の {reviewer}/answer.md を確認できないため上書きできません")
-            existing = read_text_file(answer_file, f"{reviewer}/answer.md")
-            if existing != incoming:
-                raise ValueError(f"{reviewer} は既に完了済みのため、異なる内容で上書きできません")
+        idempotent_skip, status_fields = apply_native_answer_record(
+            run,
+            reviewer,
+            role_label="担当",
+            prev_row=prev_row,
+            failed=bool(args.failed),
+            reason=args.reason,
+            default_fail_reason="ネイティブ担当のレビューが完了しませんでした",
+            answer_source=answer_source,
+            read_answer_fn=_read_answer_input,
+            write_text_atomic_fn=write_text_atomic,
+        )
+        if idempotent_skip:
             report = build_report(latest_info, team, digest, results)
             print_summary(report, status_path)
             return 0
@@ -825,6 +875,7 @@ def record_native(args: argparse.Namespace) -> int:
             **planned_row_fields(reviewer, planned, requested_effort, include_root_model=False),
             "effective_effort": planned.target.effort,
             "prompt_sha256": digest,
+            **status_fields,
         }
         if isinstance(prev_started_at, str) and prev_started_at:
             try:
@@ -834,22 +885,6 @@ def record_native(args: argparse.Namespace) -> int:
                     row["elapsed_seconds"] = round(elapsed, 1)
             except ValueError:
                 pass
-        if args.failed:
-            row["status"] = "failed"
-            row["reason"] = args.reason.strip() or "ネイティブ担当のレビューが完了しませんでした"
-        elif answer_source is not None:
-            incoming = _read_answer_input(answer_source)
-            if answer_file.is_symlink() or (answer_file.exists() and not answer_file.is_file()):
-                raise ValueError(f"通常ファイルではありません: {reviewer}/answer.md")
-            write_text_atomic(answer_file, incoming)
-            row["output_chars"] = len(incoming)
-            row["status"] = "completed"
-        else:
-            existing = read_text_file(answer_file, f"{reviewer}/answer.md")
-            if not existing.strip():
-                raise ValueError(f"{reviewer}/answer.md が空です")
-            row["output_chars"] = len(existing)
-            row["status"] = "completed"
 
         results[reviewer] = row
         report = build_report(latest_info, team, digest, results)
@@ -947,8 +982,7 @@ def _resolve_run_setup(
     followup: str | None,
 ) -> tuple[Path | None, dict | None, int, list[str]]:
     """slug・followup・担当一覧を検証して (previous, previous_info, followup_depth, roster) を返す。"""
-    if not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9_-]{0,59}", slug):
-        raise ValueError("slug は英数字で始まる 60 文字以内の英数字・ハイフン・アンダースコアにしてください")
+    validate_slug(slug)
     previous: Path | None = None
     previous_info: dict | None = None
     followup_depth = 0
@@ -1034,7 +1068,7 @@ def _reset_if_forced(run: Path, args: argparse.Namespace) -> None:
         raise ValueError(
             "入力は準備済みです。開始前のやり直しは `prepare --force`、開始後の変更は `new-run` を使ってください"
         )
-    with lock_file(run / "run.lock", blocking=False), lock_file(run / "status.lock", blocking=True):
+    with lock_file(run / "status.lock", blocking=True):
         status_path = run / "status.json"
         if status_path.is_file():
             saved = json.loads(status_path.read_text(encoding="utf-8"))

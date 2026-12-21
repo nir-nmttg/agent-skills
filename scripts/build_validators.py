@@ -107,9 +107,6 @@ def _check_cli_command_line(line, label, *, target_id=None, strict=False):
         )
     if target_id and len(tokens) >= 2:
         sub = tokens[1]
-        if sub in cli_manifest.RETIRED_COMMANDS:
-            warn_or_raise(f"{label}: 廃止済みサブコマンド '{sub}' が含まれています: {line}", strict)
-            return
         spec = cli_manifest.command_map().get(sub)
         if spec is None:
             if sub not in ("help", "version", "-h", "--help"):
@@ -278,10 +275,24 @@ def validate_root_runtime_imports(root: Path, *, strict=False):
     _check_python_file_imports(root / "scripts/dist_catalog.py", set(), "scripts/dist_catalog.py", strict=strict)
     _check_python_file_imports(
         root / "scripts/agent-skills-dispatch.py",
-        {"safe_env", "cli_manifest"},
+        {"safe_env", "cli_manifest", "dist_catalog"},
         "scripts/agent-skills-dispatch.py",
         strict=strict,
     )
+    root_scripts_dir = root / "scripts"
+    dev_only_modules = {"build-skills", "build_validators", "run-tests"}
+    root_py_present = {
+        p.stem
+        for p in root_scripts_dir.glob("*.py")
+        if p.is_file() and not p.is_symlink() and p.stem not in dev_only_modules
+    }
+    for spec in cli_manifest.COMMANDS:
+        if spec.interpreter != "python":
+            continue
+        script_name = Path(spec.rel_path).name
+        cand = root_scripts_dir / script_name
+        if cand.is_file() and not cand.is_symlink():
+            _check_python_file_imports(cand, root_py_present, f"scripts/{script_name}", strict=strict)
 
 
 def _assert_resource_parity(product_roots, skill_name, subdir, label, *, exclude_fn=None, show_diff=False, strict=False):
@@ -376,16 +387,25 @@ def validate_cli_shared_parity(stage, targets, chosen, write_mode, root: Path, d
     """配布物内の実行先実在と CLI 製品間の共通リソース一致を検証する。"""
     cli_ids = [tid for tid, cfg in targets.items() if cfg.get("cli_host_commands")]
 
-    # include_skills 未設定の CLI 製品では COMMANDS の全実行先が stage 内に実在することを確認
+    # include_skills 未設定の CLI 製品では COMMANDS の全実行先が正本または配布物に実在することを確認
     for tid in cli_ids:
         if tid not in chosen or "include_skills" in targets[tid]:
             continue
         prod_stage = stage / tid
         for spec in cli_manifest.COMMANDS:
             if spec.scope in ("any", "product") or spec.scope == tid:
-                target_file = prod_stage / spec.rel_path
-                if not target_file.is_file():
-                    raise ValueError(f"{tid}: cli_manifest[{spec.name}] の実行先が配布物にありません: {spec.rel_path}")
+                parts = Path(spec.rel_path).parts
+                skill_name = parts[1] if len(parts) >= 4 else ""
+                script_name = Path(*parts[3:]) if len(parts) >= 4 else Path(spec.rel_path)
+                root_cand = root / "scripts" / script_name
+                if skill_name in CLI_FALLBACK_ALLOWED or not (root_cand.is_file() and not root_cand.is_symlink()):
+                    target_file = prod_stage / spec.rel_path
+                    if not target_file.is_file() or target_file.is_symlink():
+                        raise ValueError(f"{tid}: cli_manifest[{spec.name}] の実行先が配布物にありません: {spec.rel_path}")
+                elif (prod_stage / spec.rel_path).exists():
+                    raise ValueError(
+                        f"{tid}: cli_manifest[{spec.name}] のホスト専用スクリプトが不要に配布物へ複製されています: {spec.rel_path}"
+                    )
 
     if len(cli_ids) < 2:
         return

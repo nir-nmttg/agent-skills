@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import argparse
-from concurrent.futures import ThreadPoolExecutor, as_completed
 from datetime import datetime, timezone
 import hashlib
 import json
@@ -27,11 +26,13 @@ from git_state import (
 from review_engine import (
     INLINE_EXTERNAL_MAX_BYTES,
     INLINE_MAX_BYTES,
+    apply_native_answer_record,
     build_inlined_materials_block,
     can_send_all_inlined,
     cli_label,
     encode_materials,
     exceeds_native_inline_caps,
+    execute_cli_workers,
     include_repo_instructions as _engine_include_repo_instructions,
     load_exec_file_inputs,
     load_references as _engine_load_references,
@@ -43,7 +44,10 @@ from review_engine import (
     read_text_file,
     read_verified_inline_prompt,
     render_prompt_notes,
+    split_targets,
     valid_product,
+    validate_native_record_flags,
+    validate_slug,
     verify_materials,
     with_inlined_flags,
     write_materials,
@@ -53,6 +57,7 @@ from review_providers import (
     AgyCatalog,
     EffortTarget,
     LOGIN_COMMANDS,
+    ProviderPolicy,
     REVIEWER_EFFORT_TABLE,
     REVIEWER_SPECS,
     ReviewerSpec,
@@ -116,6 +121,11 @@ MAGI_EFFORT_TABLE: dict[str, dict[str, EffortTarget]] = {
         "T6": _CARBON_BY_EFFORT["high"],
     },
 }
+MAGI_PROVIDER_POLICY = ProviderPolicy(
+    specs=MAGI_SPECS,
+    effort_table=MAGI_EFFORT_TABLE,
+    agy_known_models=MAGI_AGY_KNOWN_MODELS,
+)
 
 _LENS_SCIENTIST: dict[str, str] = {
     "persona": "MELCHIOR-1",
@@ -485,8 +495,7 @@ def _create_run_dir(
     root_model: str | None = None,
     loaded_inputs: dict[str, str] | None = None,
 ) -> tuple[Path, dict]:
-    if not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9_-]{0,59}", slug):
-        raise ValueError("slug は英数字で始まる 60 文字以内の英数字・ハイフン・アンダースコアにしてください")
+    validate_slug(slug)
     if from_run is not None and kind != DEBATE_KIND:
         raise ValueError("--from-run は magi-debate でのみ指定できます")
     if profile is not None:
@@ -667,7 +676,7 @@ def _plan_prompts(
         )
         full_inline_unit_prompts = _build_unit_prompts(full_inline_common, roster)
 
-    providers = {unit: reviewer_model(unit, product, specs=MAGI_SPECS)[0] for unit in roster}
+    providers = {unit: reviewer_model(unit, product, policy=MAGI_PROVIDER_POLICY)[0] for unit in roster}
     has_native = any(provider == "agent" for provider in providers.values())
     if (
         full_inline_common is not None
@@ -714,8 +723,7 @@ def _verify_magi_quorum_preflight(product: str, profile: str, roster: tuple[str,
     outcomes = probe_login_states(
         list(roster),
         product=product,
-        specs=MAGI_SPECS,
-        effort_table=MAGI_EFFORT_TABLE,
+        policy=MAGI_PROVIDER_POLICY,
         force_refresh=False,
     )
     problems: list[str] = []
@@ -723,7 +731,7 @@ def _verify_magi_quorum_preflight(product: str, profile: str, roster: tuple[str,
         state, detail = outcomes.get(unit, ("indeterminate", "状態を確認できませんでした"))
         if state == "logged_in":
             continue
-        provider, base_model = reviewer_model(unit, product, specs=MAGI_SPECS)
+        provider, base_model = reviewer_model(unit, product, policy=MAGI_PROVIDER_POLICY)
         login_cmd = LOGIN_COMMANDS.get(provider, "")
         if detail == "not_installed":
             problems.append(f"{unit} ({provider}): CLI が未導入です（導入・ログイン: `{login_cmd}`）")
@@ -782,8 +790,7 @@ def _resolve_planned_targets(
             product,
             requested_effort,
             root_model=root_model,
-            specs=MAGI_SPECS,
-            effort_table=MAGI_EFFORT_TABLE,
+            policy=MAGI_PROVIDER_POLICY,
         )
         row = {
             "provider": planned.provider,
@@ -799,7 +806,7 @@ def _resolve_planned_targets(
     return planned_targets
 
 
-def prepare(args: argparse.Namespace) -> None:
+def prepare(args: argparse.Namespace, *, resolved_effort: str | None = None) -> None:
     prep_started = time.monotonic()
     run, _ = run_path(args.run_dir)
     with lock_file(run / "run.lock", blocking=False):
@@ -810,10 +817,11 @@ def prepare(args: argparse.Namespace) -> None:
         if info.get("context_sha256"):
             _reset_if_forced(run, args)
 
+        raw_effort_arg = resolved_effort if resolved_effort is not None else getattr(args, "effort", None)
         requested_effort, effective_root_model = _resolve_prepare_effort_and_root_model(
             product,
             info,
-            getattr(args, "effort", None),
+            raw_effort_arg,
             getattr(args, "root_model", None),
         )
         planned_targets = _resolve_planned_targets(product, requested_effort, effective_root_model, roster)
@@ -928,15 +936,11 @@ def prepare(args: argparse.Namespace) -> None:
 
 
 def _split_targets(product: str, targets: list[str]) -> tuple[list[str], list[str]]:
-    native: list[str] = []
-    cli: list[str] = []
-    for unit in targets:
-        provider, _ = reviewer_model(unit, product, specs=MAGI_SPECS)
-        if provider == "agent":
-            native.append(unit)
-        else:
-            cli.append(unit)
-    return native, cli
+    return split_targets(
+        product,
+        targets,
+        reviewer_model_fn=lambda unit, prod: reviewer_model(unit, prod, policy=MAGI_PROVIDER_POLICY),
+    )
 
 
 def _resolve_runtime_effort(product: str, raw_effort: str | None, info: dict) -> str | None:
@@ -1014,14 +1018,14 @@ def _run_selected(
         write_json_atomic(status_path, report)
 
     if pending_cli:
-        agy_pending = [unit for unit in pending_cli if reviewer_model(unit, product, specs=MAGI_SPECS)[0] == "agy"]
+        agy_pending = [
+            unit for unit in pending_cli if reviewer_model(unit, product, policy=MAGI_PROVIDER_POLICY)[0] == "agy"
+        ]
         agy_catalog = AgyCatalog(
             agy_pending,
             run,
             product=product,
-            specs=MAGI_SPECS,
-            effort_table=MAGI_EFFORT_TABLE,
-            agy_known_models=MAGI_AGY_KNOWN_MODELS,
+            policy=MAGI_PROVIDER_POLICY,
         )
         all_inlined = bool(info.get("all_inlined", False))
         inline_unit_prompts, inline_hashes = (
@@ -1030,7 +1034,7 @@ def _run_selected(
 
         def _invoke_worker(unit: str) -> dict:
             avail, cat_err = agy_catalog.available_for(unit, effort, root_model=effective_root_model)
-            provider, _ = reviewer_model(unit, product, specs=MAGI_SPECS)
+            provider, _ = reviewer_model(unit, product, policy=MAGI_PROVIDER_POLICY)
             candidate_inline = inline_unit_prompts.get(unit)
             promoted = (
                 not all_inlined
@@ -1052,9 +1056,7 @@ def _run_selected(
                 root_model=effective_root_model,
                 timeout=getattr(args, "timeout", None),
                 allow_read=worker_allow_read,
-                specs=MAGI_SPECS,
-                effort_table=MAGI_EFFORT_TABLE,
-                agy_known_models=MAGI_AGY_KNOWN_MODELS,
+                policy=MAGI_PROVIDER_POLICY,
                 task_mode="plan",
             )
             if promoted:
@@ -1062,27 +1064,21 @@ def _run_selected(
                 row["inline_prompt_sha256"] = inline_hashes[unit]
             return row
 
-        with ThreadPoolExecutor(max_workers=len(pending_cli)) as pool:
-            tasks = {pool.submit(_invoke_worker, unit): unit for unit in pending_cli}
-            for task in as_completed(tasks):
-                unit_name = tasks[task]
-                try:
-                    row = task.result()
-                except Exception as error:
-                    provider, base_model = reviewer_model(unit_name, product, specs=MAGI_SPECS)
-                    row = {
-                        "unit": unit_name,
-                        "reviewer": unit_name,
-                        "provider": provider,
-                        "model": base_model,
-                        "status": "failed",
-                        "reason": f"ワーカー実行中に予期しない例外が発生しました: {error}",
-                    }
-                else:
-                    row["unit"] = unit_name
-                row["context_sha256"] = context_sha256
-                row["prompt_sha256"] = prompt_hashes[unit_name]
-                results, report = update_status(run, info, context_sha256, {unit_name: row}, profile, roster)
+        def _on_unit_result(unit_name: str, row: dict) -> None:
+            nonlocal results, report
+            row["unit"] = unit_name
+            row["context_sha256"] = context_sha256
+            row["prompt_sha256"] = prompt_hashes[unit_name]
+            results, report = update_status(run, info, context_sha256, {unit_name: row}, profile, roster)
+
+        execute_cli_workers(
+            pending_cli,
+            _invoke_worker,
+            _on_unit_result,
+            fallback_provider_model_fn=lambda unit_name: reviewer_model(
+                unit_name, product, policy=MAGI_PROVIDER_POLICY
+            ),
+        )
 
     print_summary(report, status_path)
     ran_ok = all(results[unit]["status"] == "completed" for unit in cli_all)
@@ -1095,10 +1091,7 @@ def _read_answer_input(answer_source: str) -> str:
 
 def record_native(args: argparse.Namespace) -> int:
     answer_source = getattr(args, "answer_file", None)
-    if args.failed and answer_source is not None:
-        raise ValueError("--failed と --answer-file は同時に指定できません")
-    if answer_source is not None and not str(answer_source):
-        raise ValueError("--answer-file にファイルパスまたは - を指定してください")
+    validate_native_record_flags(bool(args.failed), answer_source)
 
     run, info = run_path(args.run_dir)
     product = info["product"]
@@ -1107,7 +1100,7 @@ def record_native(args: argparse.Namespace) -> int:
     unit = args.unit
     if unit not in roster:
         raise ValueError("ユニットは " + "・".join(roster) + " から選んでください")
-    provider, _ = reviewer_model(unit, product, specs=MAGI_SPECS)
+    provider, _ = reviewer_model(unit, product, policy=MAGI_PROVIDER_POLICY)
     if provider != "agent":
         raise ValueError(f"{unit} は外部 CLI 担当です。run で実行してください")
 
@@ -1120,31 +1113,27 @@ def record_native(args: argparse.Namespace) -> int:
         product,
         requested_effort,
         root_model=info.get("root_model"),
-        specs=MAGI_SPECS,
-        effort_table=MAGI_EFFORT_TABLE,
+        policy=MAGI_PROVIDER_POLICY,
     )
 
     status_path = run / "status.json"
     with lock_file(run / "status.lock", blocking=True):
         latest_info = _load_run_info(run)
         results = load_status_results(run, context_sha256, profile, roster)
-        answer_dir = run / unit
-        if answer_dir.is_symlink():
-            raise ValueError(f"シンボリックリンクのユニットディレクトリには書き込めません: {unit}")
-        answer_dir.mkdir(exist_ok=True)
-        answer_file = answer_dir / "answer.md"
-
         prev_row = results.get(unit, {})
-        prev_completed = prev_row.get("status") == "completed"
-        if prev_completed and args.failed:
-            raise ValueError(f"{unit} は既に完了済みのため失敗へ変更できません")
-        if prev_completed and answer_source is not None:
-            incoming = _read_answer_input(answer_source)
-            if not (answer_file.exists() or answer_file.is_symlink()):
-                raise ValueError(f"{unit} は既に完了済みですが既存の {unit}/answer.md を確認できないため上書きできません")
-            existing = read_text_file(answer_file, f"{unit}/answer.md")
-            if existing != incoming:
-                raise ValueError(f"{unit} は既に完了済みのため、異なる内容で上書きできません")
+        idempotent_skip, status_fields = apply_native_answer_record(
+            run,
+            unit,
+            role_label="ユニット",
+            prev_row=prev_row,
+            failed=bool(args.failed),
+            reason=args.reason,
+            default_fail_reason="ネイティブ担当の実行が完了しませんでした",
+            answer_source=answer_source,
+            read_answer_fn=_read_answer_input,
+            write_text_atomic_fn=write_text_atomic,
+        )
+        if idempotent_skip:
             report = build_report(latest_info, context_sha256, results, profile, roster)
             print_summary(report, status_path)
             return 0
@@ -1155,23 +1144,8 @@ def record_native(args: argparse.Namespace) -> int:
             "effective_effort": planned.target.effort,
             "context_sha256": context_sha256,
             "prompt_sha256": prompt_hashes[unit],
+            **status_fields,
         }
-        if args.failed:
-            row["status"] = "failed"
-            row["reason"] = args.reason.strip() or "ネイティブ担当の実行が完了しませんでした"
-        elif answer_source is not None:
-            incoming = _read_answer_input(answer_source)
-            if answer_file.is_symlink() or (answer_file.exists() and not answer_file.is_file()):
-                raise ValueError(f"通常ファイルではありません: {unit}/answer.md")
-            write_text_atomic(answer_file, incoming)
-            row["output_chars"] = len(incoming)
-            row["status"] = "completed"
-        else:
-            existing = read_text_file(answer_file, f"{unit}/answer.md")
-            if not existing.strip():
-                raise ValueError(f"{unit}/answer.md が空です")
-            row["output_chars"] = len(existing)
-            row["status"] = "completed"
 
         results[unit] = row
         report = build_report(latest_info, context_sha256, results, profile, roster)
@@ -1211,6 +1185,9 @@ def exec_magi(args: argparse.Namespace) -> int:
 
     if args.timeout is not None and args.timeout <= 0:
         raise ValueError("--timeout には 1 以上の整数（秒）を指定してください")
+    resolved_effort, _ = _resolve_prepare_effort_and_root_model(
+        product, {}, getattr(args, "effort", None), root_model
+    )
 
     run, info = _create_run_dir(
         product,
@@ -1226,7 +1203,7 @@ def exec_magi(args: argparse.Namespace) -> int:
     try:
         args.run_dir = str(run)
         args.force = False
-        prepare(args)
+        prepare(args, resolved_effort=resolved_effort)
     except BaseException:
         committed = False
         try:
@@ -1258,7 +1235,7 @@ def exec_magi(args: argparse.Namespace) -> int:
 
     args.only = None
     try:
-        rc = run_units(args)
+        rc = run_units(args, resolved_effort=resolved_effort)
     except (OSError, ValueError, KeyError, subprocess.CalledProcessError, json.JSONDecodeError) as error:
         print(f"エラー: {error}", file=sys.stderr)
         print(f"再試行（未完了のユニットのみ）: {_retry_hint()}")

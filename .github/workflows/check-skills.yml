@@ -15,7 +15,23 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: '3.13'
-      - run: python3 scripts/build-skills.py --check
-      - run: scripts/check-descriptions.sh
+      - run: python3 scripts/build-skills.py --check --strict
+      - run: scripts/check-descriptions.sh --strict
+      - name: Check Python 3.9 syntax compatibility for runtime scripts
+        run: |
+          python3 -B - <<'PY'
+          import ast
+          from pathlib import Path
+
+          build_only = {"build-skills.py", "build_validators.py"}
+          targets = [
+              p for p in sorted(Path("scripts").glob("*.py"))
+              if p.name not in build_only
+          ] + sorted(Path("skills").glob("*/scripts/*.py"))
+          for path in targets:
+              ast.parse(path.read_text(encoding="utf-8"), filename=str(path), feature_version=(3, 9))
+          print(f"Python 3.9 syntax OK: {len(targets)} files")
+          PY
       - run: python3 -B scripts/run-tests.py -v
+      # pull_request では GitHub Actions の合成マージコミットに対し HEAD^..HEAD が PR 全体差分となる
       - run: git diff --check HEAD^ HEAD

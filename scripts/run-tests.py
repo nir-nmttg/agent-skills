@@ -32,7 +32,7 @@ _HEAVY_MODULE_PRIORITY = {
 }
 
 
-def _run_module(test_file: Path, *, verbose: bool) -> dict:
+def _run_module(test_file: Path, *, verbose: bool, durations: int | None = None) -> dict:
     started = time.monotonic()
     cmd = [
         sys.executable,
@@ -47,12 +47,15 @@ def _run_module(test_file: Path, *, verbose: bool) -> dict:
     ]
     if verbose:
         cmd.append("-v")
+    if durations is not None and sys.version_info >= (3, 12):
+        cmd.append(f"--durations={durations}")
     with TemporaryDirectory(prefix=f"agent-skills-test-{test_file.stem}-") as td:
         base = Path(td)
         env = os.environ.copy()
         for key in ("PYTHONPATH", "PYTHONHOME"):
             env.pop(key, None)
         env.update(
+            HOME=str(base / "home"),
             XDG_CACHE_HOME=str(base / "cache"),
             XDG_CONFIG_HOME=str(base / "config"),
             XDG_DATA_HOME=str(base / "data"),
@@ -60,6 +63,7 @@ def _run_module(test_file: Path, *, verbose: bool) -> dict:
             AGENT_SKILLS_BIN_DIR=str(base / "bin"),
             TMPDIR=str(base / "tmp"),
         )
+        (base / "home").mkdir(parents=True, exist_ok=True)
         (base / "tmp").mkdir(parents=True, exist_ok=True)
         proc = subprocess.run(
             cmd,
@@ -88,8 +92,12 @@ def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description="scripts/tests/ のテストモジュールを並列実行する")
     parser.add_argument("-v", "--verbose", action="store_true", help="各テストモジュールの詳細出力を表示する")
     parser.add_argument("-j", "--jobs", type=int, default=0, help="並列数（0 は自動）")
+    parser.add_argument("--durations", type=int, default=None, help="遅いテスト上位 N 件を表示する（Python 3.12+）")
     parser.add_argument("modules", nargs="*", help="実行するテストファイル名（省略時は test_*.py 全件）")
     args = parser.parse_args(argv)
+    if args.durations is not None and args.durations < 0:
+        print("エラー: --durations には 0 以上の整数を指定してください", file=sys.stderr)
+        return 2
 
     tests_root = TESTS_DIR.resolve()
     if args.modules:
@@ -119,7 +127,7 @@ def main(argv: list[str] | None = None) -> int:
     started = time.monotonic()
     results: list[dict] = []
     with ThreadPoolExecutor(max_workers=workers) as pool:
-        futures = {pool.submit(_run_module, f, verbose=args.verbose): f for f in files}
+        futures = {pool.submit(_run_module, f, verbose=args.verbose, durations=args.durations): f for f in files}
         for future in as_completed(futures):
             results.append(future.result())
 
@@ -131,10 +139,18 @@ def main(argv: list[str] | None = None) -> int:
     for r in results:
         status = "OK" if r["ok"] else ("FAIL(0 tests)" if r["returncode"] == 0 and r["tests"] == 0 else f"FAIL(exit={r['returncode']})")
         print(f"  {r['name']:34s} {status:14s} {r['tests']:3d} tests  {r['elapsed']:5.2f}s")
-        if args.verbose and r["ok"] and r["stderr"].strip():
-            for line in r["stderr"].splitlines():
-                if line.strip():
-                    print(f"    {line}")
+        if r["ok"] and r["stderr"].strip():
+            if args.verbose:
+                for line in r["stderr"].splitlines():
+                    if line.strip():
+                        print(f"    {line}")
+            elif args.durations is not None:
+                in_durations = False
+                for line in r["stderr"].splitlines():
+                    if line.startswith("Slowest test durations"):
+                        in_durations = True
+                    if in_durations and line.strip():
+                        print(f"    {line}")
 
     if failed:
         print("\n=== 失敗したテストの詳細 ===", file=sys.stderr)

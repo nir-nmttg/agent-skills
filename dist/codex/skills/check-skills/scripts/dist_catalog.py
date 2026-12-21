@@ -107,11 +107,19 @@ def resolve_bin_dir() -> Path | None:
 
 
 def is_safe_rel_path(rel: str) -> bool:
-    """配布物内の相対パスが安全（絶対パス・トラバーサル・制御文字なし）か判定する。"""
-    if not rel or rel.startswith("/") or "\t" in rel or "\r" in rel or "\0" in rel:
+    """配布物内の相対パスが安全（絶対パス・空要素・トラバーサル・制御文字なし）か判定する。"""
+    if (
+        not rel
+        or rel.startswith("/")
+        or rel.endswith("/")
+        or "\t" in rel
+        or "\r" in rel
+        or "\n" in rel
+        or "\0" in rel
+    ):
         return False
-    parts = Path(rel).parts
-    return bool(parts) and all(part not in ("", ".", "..") for part in parts)
+    parts = rel.split("/")
+    return all(part not in ("", ".", "..") for part in parts)
 
 
 def package_entries(repo_root: Path, target_id: str) -> list[tuple[str, str]] | None:

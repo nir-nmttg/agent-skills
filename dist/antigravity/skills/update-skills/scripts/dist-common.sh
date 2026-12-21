@@ -34,7 +34,7 @@ dist_safe_id() {
 # dist_safe_path <relative path>
 dist_safe_path() {
   local rest=$1 part
-  [[ -n $rest && $rest != /* && $rest != *$'\t'* && $rest != *$'\r'* ]] || return 1
+  [[ -n $rest && $rest != /* && $rest != *$'\t'* && $rest != *$'\r'* && $rest != *$'\n'* ]] || return 1
   while [[ $rest == */* ]]; do
     part=${rest%%/*}
     [[ -n $part && $part != . && $part != .. ]] || return 1
@@ -171,19 +171,15 @@ dist_dir_has_self_managed_links() {
   return 1
 }
 
-# 実リンク走査により現在導入済みの製品 ID を 1 行ずつ出力する（Codex は旧 ~/.agents/skills も検出）。
+# 実リンク走査により現在導入済みの製品 ID を 1 行ずつ出力する。
 dist_detect_installed_products() {
-  local registry=$1 include_legacy=${2:-true}
+  local registry=$1
   _dist_detect_installed_cb() {
-    local id=$1 skill_dir agent_dir legacy_dir=""
+    local id=$1 skill_dir agent_dir
     skill_dir=$(dist_destination "$3" "$4" "$5" 2>/dev/null || true)
     agent_dir=$(dist_destination "$6" "$7" "$8" 2>/dev/null || true)
-    if [[ $id == codex ]] && $include_legacy && [[ -n ${HOME:-} ]]; then
-      legacy_dir="${HOME%/}/.agents/skills"
-    fi
     if dist_dir_has_self_managed_links "$skill_dir" "$id" skills true ||
-       dist_dir_has_self_managed_links "$agent_dir" "$id" agents true ||
-       { [[ -n $legacy_dir ]] && dist_dir_has_self_managed_links "$legacy_dir" "$id" skills true; }; then
+       dist_dir_has_self_managed_links "$agent_dir" "$id" agents true; then
       printf '%s\n' "$id"
     fi
   }
@@ -240,23 +236,45 @@ dist_package_ready() {
 
 # 公開ディレクトリの checker と、そこから読み込むファイルを実行前に照合する。
 dist_preflight_script() {
-  local root=$1 id=$2 unit="dist/$2/skills/check-skills/scripts" file entry
+  local root=$1 id=$2 unit="dist/$2/skills/check-skills/scripts" file entry manifest line
   local required=()
   if dist_is_cli_target "$root" "$id"; then
     entry="check_skills.py"
-    required=(check_skills.py safe_env.py dist_catalog.py agy_client.py review_config.py review_providers.py)
   else
     entry="check.sh"
-    required=(check.sh check_skills.py safe_env.py dist_catalog.py agy_client.py review_config.py omni_review.py review_providers.py)
+  fi
+  manifest="$root/dist/$id/files.txt"
+  if [[ ! -f $manifest || ! -r $manifest || -L $manifest ]] || ! dist_is_tracked "dist/$id/files.txt"; then
+    echo "導入確認の配布目録を確認してください: dist/$id/files.txt" >&2; return 1
   fi
   if [[ $(cd -P "$root/$unit" 2>/dev/null && pwd) != "$root/$unit" ]]; then
     echo "導入確認に使える実ディレクトリがありません: $unit" >&2; return 1
   fi
+  required=("$entry")
+  while IFS= read -r line || [[ -n $line ]]; do
+    case "$line" in
+      skills/check-skills/scripts/*)
+        file=${line#skills/check-skills/scripts/}
+        [[ -n $file && $file != */* && $file != "$entry" ]] && required+=("$file")
+        ;;
+    esac
+  done < "$manifest"
   for file in "${required[@]}"; do
     if [[ ! -f $root/$unit/$file || ! -r $root/$unit/$file || -L $root/$unit/$file ]] ||
       ! dist_is_tracked "$unit/$file" ||
-      ! grep -Fqx -- "skills/check-skills/scripts/$file" "$root/dist/$id/files.txt"; then
+      ! grep -Fqx -- "skills/check-skills/scripts/$file" "$manifest"; then
       echo "導入確認のファイルを確認してください: $unit/$file" >&2; return 1
+    fi
+  done
+  local actual_entry actual_name
+  for actual_entry in "$root/$unit"/* "$root/$unit"/.*; do
+    [[ -e $actual_entry || -L $actual_entry ]] || continue
+    actual_name=${actual_entry##*/}
+    [[ $actual_name == . || $actual_name == .. || $actual_name == __pycache__ ]] && continue
+    if [[ -L $actual_entry || ! -f $actual_entry || ! -r $actual_entry ]] ||
+      ! dist_is_tracked "$unit/$actual_name" ||
+      ! grep -Fqx -- "skills/check-skills/scripts/$actual_name" "$manifest"; then
+      echo "導入確認の目録にないファイルが混在しています: $unit/$actual_name" >&2; return 1
     fi
   done
   printf '%s/%s/%s' "$root" "$unit" "$entry"
@@ -289,17 +307,7 @@ dist_cli_config_path() {
   fi
 }
 
-# 旧ランタイムと入口バイナリの配置先を解決する（HOME 未設定時は失敗を返す）。
-dist_runtime_root() {
-  if [[ -n ${XDG_DATA_HOME:-} ]]; then
-    printf '%s/agent-skills/runtime' "${XDG_DATA_HOME%/}"
-  elif [[ -n ${HOME:-} ]]; then
-    printf '%s/.local/share/agent-skills/runtime' "${HOME%/}"
-  else
-    return 1
-  fi
-}
-
+# 入口バイナリの配置先を解決する（HOME 未設定時は失敗を返す）。
 dist_bin_dir() {
   if [[ -n ${AGENT_SKILLS_BIN_DIR:-} ]]; then
     printf '%s' "${AGENT_SKILLS_BIN_DIR%/}"

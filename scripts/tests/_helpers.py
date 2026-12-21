@@ -9,6 +9,12 @@ import subprocess
 from types import ModuleType
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
+
+
+def clone_tree(src: Path, dst: Path) -> Path:
+    """テンプレートディレクトリを独立複製する。"""
+    shutil.copytree(src, dst, symlinks=True)
+    return dst
 REVIEW_SCRIPT_FILES = (
     "git_state.py",
     "safe_env.py",
@@ -55,6 +61,30 @@ def load_script_module(name: str, path: Path) -> ModuleType:
     return module
 
 
+_GIT_ENV_STRIP = (
+    "GIT_CONFIG",
+    "GIT_CONFIG_GLOBAL",
+    "GIT_CONFIG_SYSTEM",
+    "GIT_DIR",
+    "GIT_WORK_TREE",
+    "GIT_INDEX_FILE",
+    "GIT_OBJECT_DIRECTORY",
+    "GIT_ALTERNATE_OBJECT_DIRECTORIES",
+    "GIT_COMMON_DIR",
+)
+
+
+def clean_git_env(home: Path | None = None, env: dict[str, str] | None = None) -> dict[str, str]:
+    git_env = dict(os.environ if env is None else env)
+    for key in _GIT_ENV_STRIP:
+        git_env.pop(key, None)
+    if home is not None:
+        home.mkdir(parents=True, exist_ok=True)
+        git_env["HOME"] = str(home)
+        git_env["XDG_CONFIG_HOME"] = str(home / ".config")
+    return git_env
+
+
 def init_git_repo(
     repo: Path,
     *,
@@ -63,8 +93,7 @@ def init_git_repo(
     initial_commit: bool = True,
 ) -> Path:
     repo.mkdir(parents=True, exist_ok=True)
-    git_env = dict(os.environ if env is None else env)
-    git_env.pop("GIT_CONFIG", None)
+    git_env = clean_git_env(env=env)
     init_args: list[str] = ["git", "init", "-q"]
     if branch:
         init_args.extend(["-b", branch])

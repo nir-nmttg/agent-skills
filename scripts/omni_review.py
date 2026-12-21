@@ -16,6 +16,7 @@ if str(HERE) not in sys.path:
 from review_config import (
     PHASES,
     candidates,
+    config_path,
     read_config,
     reset,
     save,
@@ -49,24 +50,66 @@ def _apply_auto_outcomes(product: str, outcomes: dict[str, tuple[str, str]]) -> 
     return read_config(product)
 
 
-def auto_configure(product: str) -> dict:
+def _existing_config_state(product: str) -> tuple[bool, dict | None, str]:
+    """既存設定ファイルの有無と読み込み結果を (exists, config, error) で返す。"""
+    path = config_path(product)
+    if not path.exists() and not path.is_symlink():
+        return False, None, ""
+    try:
+        return True, read_config(product), ""
+    except (OSError, ValueError) as error:
+        return True, None, str(error)
+
+
+def auto_configure(product: str, *, force_refresh: bool = False, if_missing: bool = False) -> dict:
     if product not in PRODUCTS:
         raise ValueError("未対応の製品です")
+    if if_missing:
+        exists, existing, err = _existing_config_state(product)
+        if exists:
+            if existing is not None:
+                return existing
+            raise ValueError(
+                f"既存の設定ファイルを読み込めないため上書きせず保持しました（{err}）。"
+                "再生成する場合は configure-reviews の auto または reset を実行してください"
+            )
     _, *externals = candidates(product)
     try:
-        outcomes = review_providers.probe_login_states(externals, product)
+        outcomes = review_providers.probe_login_states(externals, product, force_refresh=force_refresh)
     except Exception as error:
         outcomes = {name: ("indeterminate", str(error)) for name in externals}
     return _apply_auto_outcomes(product, outcomes)
 
 
-def auto_configure_many(products: list[str]) -> tuple[dict[str, dict], dict[str, str]]:
+def auto_configure_many(
+    products: list[str], *, force_refresh: bool = False, if_missing: bool = False
+) -> tuple[dict[str, dict], dict[str, str]]:
     ordered = list(dict.fromkeys(products))
     for product in ordered:
         if product not in PRODUCTS:
             raise ValueError(f"未対応の製品です: {product}")
-    all_externals: list[str] = []
+    results: dict[str, dict] = {}
+    errors: dict[str, str] = {}
+    targets_to_configure: list[str] = []
     for product in ordered:
+        if if_missing:
+            exists, existing, err = _existing_config_state(product)
+            if exists:
+                if existing is not None:
+                    results[product] = existing
+                else:
+                    msg = (
+                        f"既存の設定ファイルを読み込めないため上書きせず保持しました（{err}）。"
+                        "再生成する場合は configure-reviews の auto または reset を実行してください"
+                    )
+                    errors[product] = msg
+                    print(f"警告: {product} の{msg}", file=sys.stderr)
+                continue
+        targets_to_configure.append(product)
+    if not targets_to_configure:
+        return results, errors
+    all_externals: list[str] = []
+    for product in targets_to_configure:
         _, *externals = candidates(product)
         for name in externals:
             if name not in all_externals:
@@ -75,7 +118,7 @@ def auto_configure_many(products: list[str]) -> tuple[dict[str, dict], dict[str,
     # （probe_login_states は provider 判定に product を使うため、各担当が外部扱いになる製品を割り当てる）
     outcomes: dict[str, tuple[str, str]] = {}
     if all_externals:
-        probe_product = ordered[0]
+        probe_product = targets_to_configure[0]
         # すべての候補が外部プロバイダになるわけではないため、プロバイダ単位で照会する
         for name in all_externals:
             ext_product = next(
@@ -89,7 +132,9 @@ def auto_configure_many(products: list[str]) -> tuple[dict[str, dict], dict[str,
         resolved: dict[str, tuple[str, str]] = {}
         with ThreadPoolExecutor(max_workers=max(1, len(by_product))) as pool:
             futures = {
-                ext_prod: pool.submit(review_providers.probe_login_states, names, ext_prod)
+                ext_prod: pool.submit(
+                    review_providers.probe_login_states, names, ext_prod, force_refresh=force_refresh
+                )
                 for ext_prod, names in by_product.items()
             }
             for ext_prod, future in futures.items():
@@ -99,9 +144,7 @@ def auto_configure_many(products: list[str]) -> tuple[dict[str, dict], dict[str,
                     for name in by_product[ext_prod]:
                         resolved[name] = ("indeterminate", str(error))
         outcomes = resolved
-    results: dict[str, dict] = {}
-    errors: dict[str, str] = {}
-    for product in ordered:
+    for product in targets_to_configure:
         try:
             results[product] = _apply_auto_outcomes(product, outcomes)
         except (OSError, ValueError) as error:
@@ -230,6 +273,8 @@ def main() -> None:
         command.add_argument("--product", choices=PRODUCTS, help="対象製品（CLI 経由時は省略可）")
         if action == "auto":
             command.add_argument("--products", nargs="+", choices=PRODUCTS, help="複数製品を一括自動設定する")
+            command.add_argument("--refresh", action="store_true", help="キャッシュを使わず外部 CLI のモデル一覧を再取得する")
+            command.add_argument("--if-missing", action="store_true", help="設定ファイルが未作成の製品のみ自動設定する")
         if action == "probe":
             command.add_argument("--effort", help="現在の Root の推論レベル")
             command.add_argument("--root-model", help="現在の Root モデル名（Antigravity で指定。省略時は 4 段階の Gemini 既定扱い）")
@@ -242,7 +287,11 @@ def main() -> None:
             raise ValueError("--products は専用 CLI 経由では指定できません")
         if args.product:
             raise ValueError("--product と --products は同時に指定できません")
-        results, errors = auto_configure_many(args.products)
+        results, errors = auto_configure_many(
+            args.products,
+            force_refresh=bool(getattr(args, "refresh", False)),
+            if_missing=bool(getattr(args, "if_missing", False)),
+        )
         print(json.dumps(results, ensure_ascii=False))
         if errors:
             sys.exit(1)
@@ -257,7 +306,16 @@ def main() -> None:
     elif args.action == "save":
         save(product, args.plan, args.changes)
     elif args.action == "auto":
-        print(json.dumps(auto_configure(product), ensure_ascii=False))
+        print(
+            json.dumps(
+                auto_configure(
+                    product,
+                    force_refresh=bool(getattr(args, "refresh", False)),
+                    if_missing=bool(getattr(args, "if_missing", False)),
+                ),
+                ensure_ascii=False,
+            )
+        )
         return
     print(json.dumps(read_config(product), ensure_ascii=False))
 

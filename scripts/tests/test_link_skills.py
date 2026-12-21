@@ -12,21 +12,16 @@ import tempfile
 from typing import Optional
 import unittest
 
-from _helpers import REPO_ROOT, write_executable
+from _helpers import REPO_ROOT, clean_git_env, clone_tree, init_git_repo, write_executable
 
 
 class ProductLinkTests(unittest.TestCase):
-    def setUp(self) -> None:
-        self.temp = tempfile.TemporaryDirectory(prefix="product-links-")
-        self.base = Path(self.temp.name).resolve()
-        self.root = self.base / "repo"
-        self.home = self.base / "home"
-        self.claude_config = self.base / "claude-config"
-        self.codex_home = self.base / "codex-home"
-        self.root.mkdir()
-        self.home.mkdir()
-
-        scripts = self.root / "scripts"
+    @classmethod
+    def setUpClass(cls) -> None:
+        cls._tpl_temp = tempfile.TemporaryDirectory(prefix="product-links-tpl-")
+        cls._tpl_root = Path(cls._tpl_temp.name).resolve() / "repo"
+        cls._tpl_root.mkdir()
+        scripts = cls._tpl_root / "scripts"
         scripts.mkdir()
         for name in (
             "link-skills.sh",
@@ -35,57 +30,85 @@ class ProductLinkTests(unittest.TestCase):
             "agent-skills",
             "agent-skills-dispatch.py",
             "cli_manifest.py",
+            "dist_catalog.py",
             "safe_env.py",
         ):
             shutil.copy2(REPO_ROOT / "scripts" / name, scripts / name)
-        (self.root / ".agent-skills-root").write_text("root marker\n", encoding="utf-8")
-        (self.root / "dist").mkdir()
-        self.write(
+        (cls._tpl_root / ".agent-skills-root").write_text("root marker\n", encoding="utf-8")
+
+        def _w(rel: str, content: str) -> None:
+            p = cls._tpl_root / rel
+            p.parent.mkdir(parents=True, exist_ok=True)
+            p.write_text(content, encoding="utf-8")
+
+        _w(
             "dist/targets.tsv",
             "claude-code\tclaude\tCLAUDE_CONFIG_DIR\t.claude\tskills\tCLAUDE_CONFIG_DIR\t.claude\tagents\n"
             "codex\tcodex\tCODEX_HOME\t.codex\tskills\tCODEX_HOME\t.codex\tagents\n"
             "antigravity\tantigravity\t-\t.gemini\tconfig/skills\t-\t.gemini\tconfig/agents\n",
         )
-        self.write("dist/cli-targets.txt", "antigravity\ncodex\n")
-
-        self.skill("claude-code", "review-code-changes")
-        self.skill("claude-code", "delegate-codebase-exploration")
-        self.skill("claude-code", "suggest-next-step")
-        self.agent("claude-code", "haiku-explorer.md")
-        self.agent("claude-code", "opus-reviewer.md")
-        self.file_list(
-            "claude-code",
-            [
+        _w("dist/cli-targets.txt", "antigravity\ncodex\n")
+        for s in ("review-code-changes", "delegate-codebase-exploration", "suggest-next-step"):
+            _w(f"dist/claude-code/skills/{s}/SKILL.md", f"{s}\n")
+        for a in ("haiku-explorer.md", "opus-reviewer.md"):
+            _w(f"dist/claude-code/agents/{a}", f"{a}\n")
+        _w(
+            "dist/claude-code/files.txt",
+            "\n".join([
                 "skills/review-code-changes/SKILL.md",
                 "skills/delegate-codebase-exploration/SKILL.md",
                 "skills/suggest-next-step/SKILL.md",
                 "agents/haiku-explorer.md",
                 "agents/opus-reviewer.md",
-            ],
+            ]) + "\n",
         )
-        self.skill("codex", "list-github-todos")
-        self.skill("codex", "suggest-next-step")
-        self.agent("codex", "luna-explorer.toml")
-        self.file_list(
-            "codex",
-            [
+        for s in ("list-github-todos", "suggest-next-step"):
+            _w(f"dist/codex/skills/{s}/SKILL.md", f"{s}\n")
+        _w("dist/codex/agents/luna-explorer.toml", "luna-explorer.toml\n")
+        _w(
+            "dist/codex/files.txt",
+            "\n".join([
                 "skills/list-github-todos/SKILL.md",
                 "skills/suggest-next-step/SKILL.md",
                 "agents/luna-explorer.toml",
-            ],
+            ]) + "\n",
         )
-        self.skill("antigravity", "review-code-changes")
-        self.skill("antigravity", "suggest-next-step")
-        self.file_list("antigravity", [
-            "skills/review-code-changes/SKILL.md",
-            "skills/suggest-next-step/SKILL.md",
-        ])
+        for s in ("review-code-changes", "suggest-next-step"):
+            _w(f"dist/antigravity/skills/{s}/SKILL.md", f"{s}\n")
+        _w(
+            "dist/antigravity/files.txt",
+            "\n".join([
+                "skills/review-code-changes/SKILL.md",
+                "skills/suggest-next-step/SKILL.md",
+            ]) + "\n",
+        )
+        tpl_env = clean_git_env(home=Path(cls._tpl_temp.name).resolve() / "home")
+        init_git_repo(cls._tpl_root, branch="main", env=tpl_env, initial_commit=False)
+        for args in (
+            ("add", "-A"),
+            ("-c", "commit.gpgSign=false", "commit", "-qm", "fixture"),
+        ):
+            subprocess.run(
+                ["git", "-C", str(cls._tpl_root), *args],
+                check=True,
+                capture_output=True,
+                text=True,
+                env=tpl_env,
+            )
 
-        self.git("init", "-q", "-b", "main")
-        self.git("config", "user.name", "Product link tests")
-        self.git("config", "user.email", "product-link-tests@example.test")
-        self.git("add", "-A")
-        self.git("commit", "-qm", "fixture")
+    @classmethod
+    def tearDownClass(cls) -> None:
+        cls._tpl_temp.cleanup()
+
+    def setUp(self) -> None:
+        self.temp = tempfile.TemporaryDirectory(prefix="product-links-")
+        self.base = Path(self.temp.name).resolve()
+        self.root = self.base / "repo"
+        self.home = self.base / "home"
+        self.claude_config = self.base / "claude-config"
+        self.codex_home = self.base / "codex-home"
+        self.home.mkdir()
+        clone_tree(self._tpl_root, self.root)
 
     def tearDown(self) -> None:
         self.temp.cleanup()
@@ -106,6 +129,13 @@ class ProductLinkTests(unittest.TestCase):
         self.write(f"dist/{target}/files.txt", "\n".join(files) + "\n")
 
     def git(self, *args: str) -> None:
+        if args and args[0] == "sparse-checkout":
+            subprocess.run(
+                ["git", "-C", str(self.root), "update-index", "-q", "--refresh"],
+                check=False,
+                capture_output=True,
+                text=True,
+            )
         subprocess.run(
             ["git", "-C", str(self.root), *args],
             check=True,
@@ -239,50 +269,29 @@ class ProductLinkTests(unittest.TestCase):
         self.assertFalse((self.home / ".config/agent-skills/cli.json").exists())
         self.link_is(self.claude_config / "skills/review-code-changes", self.root / "dist/claude-code/skills/review-code-changes")
 
-    def test_legacy_dot_agents_codex_links_are_safely_migrated_and_unmanaged_preserved(self) -> None:
-        legacy_dir = self.home / ".agents/skills"
-        legacy_dir.mkdir(parents=True)
-        # 自管理リンク（有効・リンク切れ）と管理外項目を混在させる
-        (legacy_dir / "list-github-todos").symlink_to(self.root / "dist/codex/skills/list-github-todos")
-        (legacy_dir / "retired-codex-skill").symlink_to(self.root / "dist/codex/skills/retired-codex-skill")
+    def test_dot_agents_skills_entries_are_untouched_when_linking_codex_and_antigravity(self) -> None:
+        shared_dir = self.home / ".agents/skills"
+        shared_dir.mkdir(parents=True)
         ext_skill = self.write("external-audit/security-audit/SKILL.md", "audit\n").parent
-        (legacy_dir / "security-audit").symlink_to(ext_skill)
-        (legacy_dir / "regular-note").write_text("keep\n", encoding="utf-8")
+        (shared_dir / "security-audit").symlink_to(ext_skill)
+        (shared_dir / "regular-note").write_text("keep\n", encoding="utf-8")
 
-        # Antigravity のみ先に導入すると旧 ~/.agents/skills の Codex 自管理リンク残存を警告し、cli.json にも codex を維持する
         ag_first = self.run_linker("--antigravity")
         self.assertEqual(ag_first.returncode, 0, ag_first.stderr)
-        self.assertIn("旧 ~/.agents/skills/", ag_first.stderr)
-        self.assertTrue((legacy_dir / "list-github-todos").is_symlink())
         cfg_mid = json.loads((self.home / ".config/agent-skills/cli.json").read_text(encoding="utf-8"))
-        self.assertEqual(cfg_mid["installed_products"], ["antigravity", "codex"])
-        self.assertIsNone(cfg_mid["installed_product"])
+        self.assertEqual(cfg_mid["installed_products"], ["antigravity"])
+        self.assertEqual(cfg_mid["installed_product"], "antigravity")
 
-        # 新配置に同名管理外ファイルがあると、そのスキルの旧リンクは削除せず保持して警告する
-        (self.codex_home / "skills").mkdir(parents=True, exist_ok=True)
-        (self.codex_home / "skills/list-github-todos").write_text("user local\n", encoding="utf-8")
-        partial_mig = self.run_linker("--codex")
-        self.assertEqual(partial_mig.returncode, 0, partial_mig.stderr)
-        self.assertIn("競合で未リンクのため、旧 ~/.agents/skills/list-github-todos は保持しました", partial_mig.stderr)
-        self.assertTrue((legacy_dir / "list-github-todos").is_symlink())
-        self.assertFalse((legacy_dir / "retired-codex-skill").is_symlink())
-        (self.codex_home / "skills/list-github-todos").unlink()
-
-        # 競合解消後に --codex を実行すると新配置 ~/.codex/skills へリンク後に旧自管理リンクだけを回収し、管理外は無傷
-        migrated = self.run_linker("--codex")
-        self.assertEqual(migrated.returncode, 0, migrated.stderr)
+        codex_link = self.run_linker("--codex")
+        self.assertEqual(codex_link.returncode, 0, codex_link.stderr)
         self.link_is(self.codex_home / "skills/list-github-todos", self.root / "dist/codex/skills/list-github-todos")
-        self.assertFalse((legacy_dir / "list-github-todos").is_symlink())
-        self.link_is(legacy_dir / "security-audit", ext_skill)
-        self.assertEqual((legacy_dir / "regular-note").read_text(encoding="utf-8"), "keep\n")
-        self.assertIn("Codex を再起動", migrated.stderr)
+        self.link_is(shared_dir / "security-audit", ext_skill)
+        self.assertEqual((shared_dir / "regular-note").read_text(encoding="utf-8"), "keep\n")
 
-        # --unlink --codex でも旧 ~/.agents/skills の自管理リンクを回収し、管理外は保護する
-        (legacy_dir / "list-github-todos").symlink_to(self.root / "dist/codex/skills/list-github-todos")
         unlinked = self.run_linker("--unlink", "--codex")
         self.assertEqual(unlinked.returncode, 0, unlinked.stderr)
-        self.assertFalse((legacy_dir / "list-github-todos").is_symlink())
-        self.link_is(legacy_dir / "security-audit", ext_skill)
+        self.link_is(shared_dir / "security-audit", ext_skill)
+        self.assertEqual((shared_dir / "regular-note").read_text(encoding="utf-8"), "keep\n")
 
     def test_claude_only_install_does_not_touch_other_checkout_cli_entry(self) -> None:
         self.assertEqual(self.run_linker("--codex").returncode, 0)
@@ -810,24 +819,19 @@ class ProductLinkTests(unittest.TestCase):
             },
         )
 
-        # 2) 旧設計担当（fable）や旧キー（diff）入りの設定も再リンク時に現行 2 区分へ上書き復旧される
+        # 2) 旧設計担当（fable）や旧キー（diff）入りの既存設定ファイルは再リンク時に無言上書きせず保持して警告する
         codex_cfg = self.home / ".config/agent-skills/reviews/codex.json"
         codex_cfg.parent.mkdir(parents=True, exist_ok=True)
-        codex_cfg.write_text(json.dumps({"version": 1, "plan": ["astra", "fable"], "diff": ["astra", "carbon"]}), encoding="utf-8")
+        legacy_payload = json.dumps({"version": 1, "plan": ["astra", "fable"], "diff": ["astra", "carbon"]})
+        codex_cfg.write_text(legacy_payload, encoding="utf-8")
         write_executable(
             fake_bin / "agy",
             "#!/bin/sh\nif [ \"$1\" = models ]; then echo other-model; exit 0; fi\nexit 1\n",
         )
         res_codex = self.run_linker("--codex", overrides=path_override)
         self.assertEqual(res_codex.returncode, 0, res_codex.stderr)
-        self.assertEqual(
-            json.loads(codex_cfg.read_text(encoding="utf-8")),
-            {
-                "version": 1,
-                "plan": ["astra", "opus"],
-                "changes": ["astra", "opus"],
-            },
-        )
+        self.assertEqual(codex_cfg.read_text(encoding="utf-8"), legacy_payload)
+        self.assertIn("上書きせず保持しました", res_codex.stderr)
 
         # 2b) 別 checkout に実体が残っている配布終了リンク（review-architecture / sonnet-reviewer.md）も自動除去される
         other_checkout = self.base / "legacy-checkout"
@@ -873,7 +877,8 @@ class ProductLinkTests(unittest.TestCase):
         self.assertEqual(res_auto_fail.returncode, 0, res_auto_fail.stderr)
         self.assertIn("警告: claude-code のレビュー担当を自動設定できませんでした", res_auto_fail.stderr)
 
-        # 4) AGENT_SKILLS_PRODUCT が別製品を指す環境でも単一製品の自動設定が成功し、--all では各外部 CLI 照会が 1 回ずつになる
+        # 4) 既存設定ファイルがある場合は上書きせず、未作成の製品のみ自動設定する
+        #    （全製品未作成からの --all では各外部 CLI 照会が 1 回ずつになる）
         cli_counts = self.base / "cli-probe-counts.log"
         write_executable(
             fake_bin / "claude",
@@ -887,11 +892,19 @@ class ProductLinkTests(unittest.TestCase):
             fake_bin / "agy",
             f'#!/bin/sh\nif [ "$1" = models ]; then printf "agy\\n" >> "{cli_counts}"; printf "gemini-4-neon-high\\n"; exit 0; fi\nexit 1\n',
         )
+        # 既設の claude-code 設定を手動構成へ書き換え、再リンクで上書きされないことを確認
+        claude_cfg = self.home / ".config/agent-skills/reviews/claude-code.json"
+        claude_cfg.write_text(json.dumps({"version": 1, "plan": ["opus"], "changes": ["opus"]}), encoding="utf-8")
         res_env_polluted = self.run_linker("--claude", overrides={**path_override, "AGENT_SKILLS_PRODUCT": "codex"})
         self.assertEqual(res_env_polluted.returncode, 0, res_env_polluted.stderr)
         self.assertIn("[reviews] claude-code", res_env_polluted.stdout)
+        self.assertEqual(json.loads(claude_cfg.read_text(encoding="utf-8"))["plan"], ["opus"])
+        self.assertFalse(cli_counts.exists(), "既存設定がある製品の再リンクでは外部 CLI プローブを行わない")
 
-        cli_counts.unlink(missing_ok=True)
+        # 全製品の設定を削除した状態で --all を実行すると、各外部 CLI 照会が 1 回ずつに集約される
+        for prod in ("claude-code", "codex", "antigravity"):
+            (self.home / f".config/agent-skills/reviews/{prod}.json").unlink(missing_ok=True)
+        (self.home / ".cache/agent-skills/agy-models.json").unlink(missing_ok=True)
         res_all = self.run_linker("--all", overrides=path_override)
         self.assertEqual(res_all.returncode, 0, res_all.stderr)
         self.assertIn("[reviews] claude-code", res_all.stdout)

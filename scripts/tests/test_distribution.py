@@ -154,7 +154,8 @@ class Distribution(DistributionTestCase):
         orig_impl_settings = impl_settings.read_text()
         for snippet, expected_err in (
             ('\nhost_commands = ["scripts/review.py"]\n', "重複する host_commands"),
-            ('\nhost_commands = ["scripts/missing.py"]\n', "host_commands の対象スクリプトが scripts/ 内にありません"),
+            ('\nhost_commands = ["scripts/missing.py"]\n', "host_commands の対象スクリプトが正本に見つかりません"),
+            ('\nhost_commands = ["scripts/../review.py"]\n', "host_commands の対象スクリプトが scripts/ 内にありません"),
             ('\nhost_commands = ["scripts/../SKILL.md"]\n', "host_commands の対象スクリプトが scripts/ 内にありません"),
         ):
             impl_settings.write_text(orig_impl_settings + snippet)
@@ -162,6 +163,13 @@ class Distribution(DistributionTestCase):
             self.assertNotEqual(res.returncode, 0, snippet)
             self.assertIn(expected_err, res.stderr)
             impl_settings.write_text(orig_impl_settings)
+
+        # CLI 製品のホスト専用スキルにはルート共用スクリプトが重複複製されないこと（check-skills・スキル固有スクリプトは維持）
+        self.assertFalse((self.dist / "antigravity/skills/review-code-changes/scripts").exists())
+        self.assertFalse((self.dist / "codex/skills/magi-planning/scripts").exists())
+        self.assertTrue((self.dist / "antigravity/skills/check-skills/scripts/check_skills.py").is_file())
+        self.assertTrue((self.dist / "codex/skills/list-github-todos/scripts/github-todo.sh").is_file())
+        self.assertTrue((self.dist / "claude-code/skills/review-code-changes/scripts/review.py").is_file())
 
         no_exec_def = self.repo / "skills/simplify-code/definition.md"
         orig_no_exec = no_exec_def.read_text()

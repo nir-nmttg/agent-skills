@@ -184,13 +184,17 @@ class PreflightTests(unittest.TestCase):
         })
         return env
 
-    def check(self, target: str, overrides=None) -> str:
+    def check(self, target: str, overrides=None, *, extra_args=()) -> str:
         env = self.env()
         env.update(overrides or {})
         if target == "claude-code":
-            cmd = ["bash", str(self.repo / f"dist/{target}/skills/check-skills/scripts/check.sh")]
+            cmd = ["bash", str(self.repo / f"dist/{target}/skills/check-skills/scripts/check.sh"), *extra_args]
         else:
-            cmd = [sys.executable, "-I", "-S", "-B", str(self.repo / f"dist/{target}/skills/check-skills/scripts/check_skills.py")]
+            cmd = [
+                sys.executable, "-I", "-S", "-B",
+                str(self.repo / f"dist/{target}/skills/check-skills/scripts/check_skills.py"),
+                *extra_args,
+            ]
         result = subprocess.run(
             cmd,
             check=False,
@@ -273,21 +277,35 @@ class PreflightTests(unittest.TestCase):
         # check_skills.py の 1 回実行で agy models の呼び出しは 1 回のみ
         self.assertEqual(len(models_count_file.read_text(encoding="utf-8").splitlines()), 1)
 
-        # agy models 失敗時も再実行せずエラーを診断結果へ引き継ぐ
+        # 2 回目は 300s 短 TTL キャッシュを再利用し agy models を再起動しない
+        cached_count_file = self.agy_args_capture.parent / "agy-models-cached-count.txt"
+        cached_output = self.check("antigravity", {"AGY_MODELS_COUNT_FILE": str(cached_count_file)})
+        self.assertFalse(cached_count_file.exists())
+        self.assertIn("neon (agy, gemini-4-neon): モデル一覧に掲載（対応: low/medium/high/xhigh）", cached_output)
+
+        # --refresh 指定時はキャッシュを使わず再実行し、失敗時も再実行せずエラーを引き継ぐ
         fail_count_file = self.agy_args_capture.parent / "agy-models-fail-count.txt"
-        fail_output = self.check("antigravity", {"AGY_MODELS_COUNT_FILE": str(fail_count_file), "AGY_MODELS_FAIL": "1"})
+        fail_output = self.check(
+            "antigravity",
+            {"AGY_MODELS_COUNT_FILE": str(fail_count_file), "AGY_MODELS_FAIL": "1"},
+            extra_args=("--refresh",),
+        )
         self.assertEqual(len(fail_count_file.read_text(encoding="utf-8").splitlines()), 1)
         self.assertIn("モデル一覧を確認できませんでした", fail_output)
         self.assertIn("agy models が失敗しました (exit=1)", fail_output)
 
     def test_preflight_reads_saved_reviewers_for_each_product(self) -> None:
         reviewers = ["neon", "opus", "astra"]
-        for product in ("claude-code", "codex", "antigravity"):
+        for idx, product in enumerate(("claude-code", "codex", "antigravity")):
             with self.subTest(product=product):
                 self._write_review_config(product, plan=reviewers, changes=reviewers)
                 models_count = self.base / f"{product}-models-count"
                 output = self.check(product, {"AGY_MODELS_COUNT_FILE": str(models_count)})
-                self.assertEqual(models_count.read_text().splitlines(), ["1"])
+                if idx == 0:
+                    self.assertEqual(models_count.read_text().splitlines(), ["1"])
+                else:
+                    # 2 製品目以降は 300s 短 TTL キャッシュを再利用し agy models を重複起動しない
+                    self.assertFalse(models_count.exists())
                 lowered = output.lower()
                 for name in ("neon", "opus", "astra"):
                     self.assertIn(name, lowered)
@@ -735,7 +753,7 @@ class PreflightTests(unittest.TestCase):
             barrier_all.wait()
             return ("logged_in" if provider == "claude" else "needs_login"), f"/fake/{provider}"
 
-        def fake_agy_avail(command, reviewers, batch, product, force_refresh=False):
+        def fake_agy_avail(command, reviewers, batch=None, product="antigravity", **kwargs):
             barrier_all.wait()
             return {"gemini-4-neon-high"}, "", False
 
@@ -864,6 +882,7 @@ class PreflightTests(unittest.TestCase):
         old_output = self.check(
             "antigravity",
             {"AGY_SYNC_DIR": str(sync_old), "AGY_VERSION": "1.5.13"},
+            extra_args=("--refresh",),
         )
         self.assertIn("| スキル | 既定位置のリンク |\n| --- | --- |\n", old_output)
         self.assertIn("| plain | ✅ 配布先へリンク済み |", old_output.splitlines())
@@ -1009,15 +1028,12 @@ class PreflightTests(unittest.TestCase):
         ag_out = self.check("antigravity", extra_env)
         self.assertIn("状態: ✅ 利用可能", ag_out)
         self.assertIn("導入済み CLI 製品: `antigravity, codex`", ag_out)
-        self.assertIn("旧配置の Codex 自管理リンクが残存しています（2 件: plain, switch-skills）", ag_out)
-        self.assertIn("--codex-runtime", ag_out)
-        self.assertIn("配布スキルと同名の管理外項目があります（2 件: check-skills, update-skills）", ag_out)
+        self.assertIn("配布スキルと同名の管理外項目があります（3 件: check-skills, plain, update-skills）", ag_out)
         self.assertNotIn("security-audit", ag_out)
 
         codex_out = self.check("codex", extra_env)
         self.assertIn("状態: ✅ 利用可能", codex_out)
-        self.assertIn("旧配置の Codex 自管理リンクが残存しています（2 件: plain, switch-skills）", codex_out)
-        self.assertIn("配布スキルと同名の管理外項目があります（2 件: check-skills, update-skills）", codex_out)
+        self.assertIn("配布スキルと同名の管理外項目があります（3 件: check-skills, plain, update-skills）", codex_out)
         self.assertNotIn("security-audit", codex_out)
 
         # 不整合な cli.json v2（複数製品配列に単数値が残存）を要確認として検知する

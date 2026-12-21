@@ -45,8 +45,8 @@ flowchart TD
 
 | レビュー担当の決め方 | 構成 | 設定・変更 |
 | --- | --- | --- |
-| **自動設定（推奨）** | 製品の既定担当に加え、外部 CLI のログインを確認できた担当を選ぶ | 導入・更新時と `configure-reviews` の `auto` で再設定 |
-| **手動設定** | 設計・実装それぞれで 1 体以上を選ぶ | `configure-reviews` の `save` で保存。次の自動設定で上書きされる |
+| **自動設定（推奨）** | 製品の既定担当に加え、外部 CLI のログインを確認できた担当を選ぶ | 初回導入時に自動作成。再検出は `configure-reviews` の `auto` を実行 |
+| **手動設定** | 設計・実装それぞれで 1 体以上を選ぶ | `configure-reviews` の `save` で保存。以後の更新でも維持される |
 | **既定担当のみ** | 上の表の各製品の既定担当 1 体でレビューする | 設定ファイルがないときの動作。`configure-reviews` の `reset` で戻せる |
 
 ### 推論レベルとタイムアウトの決まり方
@@ -151,7 +151,7 @@ flowchart TD
 - **更新**: 進行中の作業を終えてからチャットで `update-skills` を呼ぶと、最新版の取り込み・導入済み全製品の再リンク・呼び出し元製品の導入確認までをまとめて行う。
 - **解除**: ターミナルで `scripts/link-skills.sh --unlink --<製品>`（全解除は `--unlink --all`）を実行する。
 
-導入・更新時は対象全製品のレビュー担当をログイン済み CLI から自動設定して上書きし（他製品の手動設定も含むため必要に応じて `configure-reviews` で調整）、グローバルやプロジェクトの指示ファイルは変更しない。\
+導入・更新時は設定ファイル未作成の製品のみログイン済み CLI からレビュー担当を自動作成し（既存設定は維持。再検出・上書きは `configure-reviews` の `auto` を実行）、グローバルやプロジェクトの指示ファイルは変更しない。\
 `check-skills` と自動設定は推論を実行しないため、実際の応答確認には `configure-reviews` の接続確認（`probe`）を使う。
 
 <details>
@@ -167,7 +167,7 @@ bash scripts/update-skills.sh --installed  # 単一製品基準は --claude / --
 | --- | --- |
 | スキルが表示されない | 新しいセッションを開くか、アプリを再起動する。Antigravity CLI では `/skills reload` も使える |
 | Codex・Antigravity で `agent-skills` が見つからない | 導入時の警告に表示されたディレクトリを `PATH` に追加する。既定の配置で zsh を使う場合は `~/.zshenv` に `export PATH="$HOME/.local/bin:$PATH"` を追加する |
-| Antigravity が別のスキルを読む | `~/.agents/skills/` に旧 Codex 自管理リンクが残っている場合は `scripts/link-skills.sh --codex`（移行）または `--unlink --codex`（解除）を実行する。管理外の同名スキルがある場合は内容を確認して整理する |
+| Antigravity が別のスキルを読む | `~/.agents/skills/` に配布スキルと同名の項目がある場合は内容を確認して整理する |
 
 </details>
 
@@ -215,10 +215,9 @@ Codex・Antigravity では `~/.local/bin/agent-skills` からこのリポジト�
 
 - 既存の同名ファイル・管理外リンク・管理元（`.agent-skills-root`）を確認できない生存リンクは保持する（リンク切れの自管理形式リンクは再リンク・回収対象。専用 CLI の入口で競合した場合は停止、それ以外はスキップ）。\
   退避して置き換える場合は `--backup-replace` を付ける。
-- 旧版の Codex 導入（`~/.agents/skills/`）は、`--codex` 実行時に新配置へ移行したあと自管理リンクだけを自動回収する。\
-  導入済み全製品の再リンクは `--installed` を使い、CLI 対象製品（Codex・Antigravity）が 0 件になる解除時だけ自管理の `agent-skills` リンクと `cli.json` も解除する。
+- 導入済み全製品の再リンクは `--installed` を使い、CLI 対象製品（Codex・Antigravity）が 0 件になる解除時だけ自管理の `agent-skills` リンクと `cli.json` も解除する。
 - 非既定ブランチ・未コミット変更・追加の worktree からの導入は警告付きで続行する。\
-  追加担当のログイン状態を判定できない場合は、その担当を選んでいた工程の設定のみ維持する。
+  `configure-reviews` の `auto` で追加担当のログイン状態を判定できない場合は、その担当を選んでいた工程の設定のみ維持する。
 
 #### 環境変数
 

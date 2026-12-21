@@ -94,13 +94,6 @@ COMMANDS: tuple[CommandSpec, ...] = (
     ),
 )
 
-RETIRED_COMMANDS: dict[str, str] = {
-    "switch-skills": (
-        "switch-skills は複数環境同時導入への移行に伴い廃止されました。"
-        "追加導入は `scripts/link-skills.sh --<製品>`、個別解除は `scripts/link-skills.sh --unlink --<製品>` を使ってください。"
-    ),
-}
-
 
 def requires_product_flag(spec: CommandSpec) -> bool:
     """複数環境同時導入時に --product <製品> の明示が必要なサブコマンドか返す。"""

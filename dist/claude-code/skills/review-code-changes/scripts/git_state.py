@@ -320,15 +320,21 @@ def filter_worktree_readable_paths(repo: Path | str, rels: list[str] | tuple[str
     return structural_ok
 
 
-def repo_instructions(repo, *, tree=None, paths=(), max_bytes=512_000):
-    repo = Path(repo).resolve()
+def repo_instruction_paths(paths=()):
+    """対象パスに関連するリポジトリ指示ファイルの候補相対パス一覧を返す。"""
     names = set(INSTRUCTION_FILES)
     for path in paths:
         for directory in Path(path).parents:
             names.add((directory / "AGENTS.md").as_posix())
-    sorted_names = sorted(names)
+    return sorted(names)
+
+
+def repo_instructions(repo, *, tree=None, paths=(), max_bytes=512_000, tree_texts_fn=None):
+    repo = Path(repo).resolve()
+    sorted_names = repo_instruction_paths(paths)
     if tree:
-        texts, _ = tree_texts(repo, tree, sorted_names, max_bytes=max_bytes)
+        reader = tree_texts if tree_texts_fn is None else tree_texts_fn
+        texts, _ = reader(repo, tree, sorted_names, max_bytes=max_bytes)
         return {rel: texts[rel] for rel in sorted_names if rel in texts}
     collected = {}
     for relative in filter_worktree_readable_paths(repo, sorted_names, strict=False):
