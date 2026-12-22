@@ -21,7 +21,7 @@ allowed-tools: "Bash(python3 -I -S -B *magi-planning/scripts/magi.py *), Read, G
 
 ## Claude Code での実行
 
-プロファイル既定は `standard`（`opus`=`opus-reviewer`［`claude-opus-5-5`］、`astra`=Codex CLI、`neon`=`agy` CLI）、`--profile deep` 指定時は `deep`（`fable`=`fable-planner`［`claude-fable-5-2`］、`astra`=Codex CLI、`carbon`=`agy` CLI）を使う。事前確認（3/3 必須）で 1 体でも未ログイン・不在ならエラー停止するため、指示に従ってログイン後に再実行する。
+プロファイル既定は `standard`（`opus`=`opus-reviewer`［`claude-opus-5-6`］、`astra`=Codex CLI、`neon`=`agy` CLI）、`--profile deep` 指定時は `deep`（`fable`=`fable-planner`［`claude-fable-5-2`］、`astra`=Codex CLI、`carbon`=`agy` CLI）を使う。事前確認（3/3 必須）で 1 体でも未ログイン・不在ならエラー停止するため、指示に従ってログイン後に再実行する。
 
 対象 checkout 外の一時ファイル（`/tmp/<slug>-problem.md` 等）で `--problem-file <課題ファイル>`（任意で `--candidates-file <候補ファイル>`、標準入力 `-` は片方のみ可）を渡し、`exec --prepare-only` で作成・事前確認・入力固定を 1 コマンドで行える（実行フォルダのファイルを直接編集する場合は下の段階実行を使う）。
 

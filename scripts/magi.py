@@ -192,11 +192,11 @@ _EXEC_INPUT_FIELDS = (
 
 _ANONYMIZE_PATTERNS: tuple[re.Pattern[str], ...] = (
     re.compile(
-        r"(?<![A-Za-z0-9_-])(?:claude-(?:opus-5-5|fable-5-2)|gemini-4-(?:neon|carbon)(?:-(?:low|medium|high|xhigh|max|ultra))?|gpt-6\.3-astra)(?![A-Za-z0-9_-])",
+        r"(?<![A-Za-z0-9_-])(?:claude-(?:opus-5-6|fable-5-2)|gemini-4-(?:neon|carbon)(?:-(?:low|medium|high|xhigh|max|ultra))?|gpt-6\.3-astra)(?![A-Za-z0-9_-])",
         re.IGNORECASE,
     ),
     re.compile(
-        r"(?<![A-Za-z0-9_-])(?:(?:astra|neon|opus|carbon|fable)-(?:planner|reviewer)|Claude\s+(?:Opus(?:\s+5(?:\.5)?)?|Fable(?:\s+5(?:\.2)?)?)|Gemini(?:\s+4)?\s+(?:Neon|Carbon)|GPT(?:-6(?:\.3)?)?\s+Astra)(?![A-Za-z0-9_-])",
+        r"(?<![A-Za-z0-9_-])(?:(?:astra|neon|opus|carbon|fable)-(?:planner|reviewer)|Claude\s+(?:Opus(?:\s+5(?:\.6)?)?|Fable(?:\s+5(?:\.2)?)?)|Gemini(?:\s+4)?\s+(?:Neon|Carbon)|GPT(?:-6(?:\.3)?)?\s+Astra)(?![A-Za-z0-9_-])",
         re.IGNORECASE,
     ),
     re.compile(

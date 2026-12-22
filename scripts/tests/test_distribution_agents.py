@@ -69,7 +69,7 @@ class DistributionAgents(DistributionTestCase):
         orig_providers = providers_file.read_text(encoding="utf-8")
         updated_providers = (
             orig_providers
-            .replace('_OPUS_MODEL = "claude-opus-5-5"', '_OPUS_MODEL = "claude-opus-5-6"')
+            .replace('_OPUS_MODEL = "claude-opus-5-6"', '_OPUS_MODEL = "claude-opus-5-7"')
             .replace('_ASTRA_MODEL = "gpt-6.3-astra"', '_ASTRA_MODEL = "gpt-6.4-astra"')
             .replace('"T3": EffortTarget(model, "high"),', '"T3": EffortTarget(model, "xhigh"),')
         )
@@ -81,7 +81,7 @@ class DistributionAgents(DistributionTestCase):
         self.build("--write")
         self.build("--check")
         opus_dist = (self.dist / "claude-code/agents/opus-reviewer.md").read_text(encoding="utf-8")
-        self.assertIn("model: claude-opus-5-6\neffort: xhigh\n", opus_dist)
+        self.assertIn("model: claude-opus-5-7\neffort: xhigh\n", opus_dist)
         astra_dist = tomllib.loads((self.dist / "codex/agents/astra-reviewer.toml").read_text(encoding="utf-8"))
         self.assertEqual(astra_dist["model"], "gpt-6.4-astra")
         self.assertEqual(astra_dist["model_reasoning_effort"], "xhigh")

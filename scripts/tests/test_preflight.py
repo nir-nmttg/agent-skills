@@ -313,12 +313,12 @@ class PreflightTests(unittest.TestCase):
                 self.assertNotIn("carbon (agy", lowered)
                 self.assertIn("対応: low/medium/high/xhigh", output)
                 if product == "claude-code":
-                    self.assertIn("opus (agent, claude-opus-5-5): Claude Code の Agent 一覧で opus-reviewer を確認", output)
+                    self.assertIn("opus (agent, claude-opus-5-6): Claude Code の Agent 一覧で opus-reviewer を確認", output)
                 elif product == "antigravity":
-                    self.assertIn("opus (claude, claude-opus-5-5): ログイン済み", output)
+                    self.assertIn("opus (claude, claude-opus-5-6): ログイン済み", output)
                 elif product == "codex":
                     self.assertIn("astra (agent, gpt-6.3-astra): Codex のサブエージェント一覧で astra-reviewer を確認", output)
-                    self.assertIn("opus (claude, claude-opus-5-5): ログイン済み", output)
+                    self.assertIn("opus (claude, claude-opus-5-6): ログイン済み", output)
 
     def test_antigravity_preflight_reports_a_same_name_source_conflict(self) -> None:
         skill_link = self._skills_destination("antigravity") / "plain"
@@ -776,7 +776,7 @@ class PreflightTests(unittest.TestCase):
                 "設計: astra・opus",
                 "実装: astra・neon",
                 "- astra (codex, gpt-6.3-astra): 未ログインまたは確認できません",
-                "- opus (claude, claude-opus-5-5): ログイン済み",
+                "- opus (claude, claude-opus-5-6): ログイン済み",
                 "- neon (agy, gemini-4-neon): モデル一覧に掲載（対応: high）",
                 "実際の応答は configure-reviews で確認できます。",
             ],
