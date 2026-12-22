@@ -1008,7 +1008,7 @@ class WorkflowSpeedTests(unittest.TestCase):
         self.assertEqual(rec_res.returncode, 0, rec_res.stderr + rec_res.stdout)
         self.assertIn("状態: completed", rec_res.stdout)
         self.assertIn(f"prompt_sha256={info['prompt_sha256']}", rec_res.stdout)
-        self.assertIn("opus: completed (claude-opus-5-5, effort=high)", rec_res.stdout)
+        self.assertIn("opus: completed (claude-opus-5-6, effort=high)", rec_res.stdout)
         self.assertIn(f"answer: {(rd / 'opus/answer.md').resolve()}", rec_res.stdout)
         self.assertIn(f"answer: {(rd / 'neon/answer.md').resolve()}", rec_res.stdout)
         self.assertIn(f"answer: {(rd / 'astra/answer.md').resolve()}", rec_res.stdout)

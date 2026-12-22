@@ -351,7 +351,7 @@ class AntigravityReviews(unittest.TestCase):
         self.assertEqual(final_status["results"][0]["root_family"], "gemini-carbon")
         self.assertEqual(final_status["results"][0]["effort_tier"], "T2")
         self.assertEqual(final_status["results"][0]["effective_effort"], "low")
-        self.assertEqual(final_status["results"][1]["model"], "claude-opus-5-5")
+        self.assertEqual(final_status["results"][1]["model"], "claude-opus-5-6")
         self.assertEqual(final_status["results"][1]["root_family"], "gemini-carbon")
         self.assertEqual(final_status["results"][1]["effort_tier"], "T5")
         self.assertEqual(final_status["results"][1]["effective_effort"], "max")
@@ -378,7 +378,7 @@ class AntigravityReviews(unittest.TestCase):
         self.assertIn("command(*)", agy_settings["permissions"]["deny"])
         self.assertNotIn("read_file(*)", agy_settings["permissions"]["deny"])
         self.assertIn("--tools", by_provider["claude"]["args"])
-        self.assertEqual(by_provider["claude"]["args"][by_provider["claude"]["args"].index("--model") + 1], "claude-opus-5-5")
+        self.assertEqual(by_provider["claude"]["args"][by_provider["claude"]["args"].index("--model") + 1], "claude-opus-5-6")
         # 全同梱（all_inlined=True）のため Claude CLI は --tools ""、全プロバイダ空 workspace で起動する
         self.assertEqual(by_provider["claude"]["args"][by_provider["claude"]["args"].index("--tools") + 1], "")
         self.assertEqual(by_provider["claude"]["args"][by_provider["claude"]["args"].index("--effort") + 1], "max")
@@ -471,7 +471,7 @@ class AntigravityReviews(unittest.TestCase):
         self.assertEqual(plan_status["neon"]["requested_effort"], "xhigh")
         self.assertEqual(plan_status["neon"]["effective_effort"], "xhigh")
         self.assertEqual(plan_status["opus"]["provider"], "claude")
-        self.assertEqual(plan_status["opus"]["model"], "claude-opus-5-5")
+        self.assertEqual(plan_status["opus"]["model"], "claude-opus-5-6")
         self.assertEqual(plan_status["opus"]["effective_effort"], "max")
         self.assertEqual(plan_status["astra"]["effective_effort"], "max")
 
@@ -483,7 +483,7 @@ class AntigravityReviews(unittest.TestCase):
         self.assertEqual(diff_status["neon"]["model"], "gemini-4-neon-xhigh")
         self.assertEqual(diff_status["neon"]["effective_effort"], "xhigh")
         self.assertEqual(diff_status["opus"]["provider"], "claude")
-        self.assertEqual(diff_status["opus"]["model"], "claude-opus-5-5")
+        self.assertEqual(diff_status["opus"]["model"], "claude-opus-5-6")
         self.assertEqual(diff_status["opus"]["effective_effort"], "max")
         self.assertEqual(diff_status["astra"]["model"], "gpt-6.3-astra")
         self.assertEqual(diff_status["astra"]["effective_effort"], "max")
@@ -929,13 +929,13 @@ class AntigravityReviews(unittest.TestCase):
         claude_deny_stub = self.base / "claude-perm-deny"
         claude_deny_stub.write_text(
             f"#!{sys.executable}\nimport json\n"
-            "print(json.dumps({'subtype': 'success', 'is_error': False, 'result': 'ok', 'modelUsage': {'claude-opus-5-5': {}}, 'permission_denials': [{'tool_name': 'Read'}]}))\n",
+            "print(json.dumps({'subtype': 'success', 'is_error': False, 'result': 'ok', 'modelUsage': {'claude-opus-5-6': {}}, 'permission_denials': [{'tool_name': 'Read'}]}))\n",
             encoding="utf-8",
         )
         claude_deny_stub.chmod(0o755)
         att_cd = self.base / "claude-att-cd"
         att_cd.mkdir()
-        ok, reason = providers.invoke_claude(str(claude_deny_stub), "claude-opus-5-5", "high", "p", ws_sp, att_cd, allow_read=True)
+        ok, reason = providers.invoke_claude(str(claude_deny_stub), "claude-opus-5-6", "high", "p", ws_sp, att_cd, allow_read=True)
         self.assertFalse(ok)
         self.assertIn("permission_denials", reason)
 
@@ -1016,7 +1016,7 @@ class AntigravityReviews(unittest.TestCase):
                 # Antigravity(Opus Root, high) → T3 / Neon(medium) なので timeout=900s
                 res_ag_opus = providers.invoke(
                     "neon", "check", "high", out_dir, all_agy, "", product="antigravity",
-                    root_model="claude-opus-5-5",
+                    root_model="claude-opus-5-6",
                 )
                 self.assertEqual(res_ag_opus["effective_effort"], "medium")
                 self.assertEqual(res_ag_opus["root_family"], "claude")
@@ -1077,7 +1077,7 @@ class AntigravityReviews(unittest.TestCase):
         self.env["FAKE_AGY_MODELS"] = "gemini-4-neon-low\ngemini-4-neon-medium\ngemini-4-neon-high\ngemini-4-neon-xhigh"
         run(
             sys.executable, "-I", "-S", "-B", self.runner, "run", cli_run,
-            "--effort", "high", "--root-model", "claude-opus-5-5", "--timeout", "123",
+            "--effort", "high", "--root-model", "claude-opus-5-6", "--timeout", "123",
             cwd=self.project, env=self.env,
         )
         cli_status = json.loads((cli_run / "status.json").read_text())
@@ -1086,7 +1086,7 @@ class AntigravityReviews(unittest.TestCase):
         self.assertEqual(cli_status["results"][0]["root_family"], "claude")
         self.assertEqual(cli_status["results"][0]["effort_tier"], "T3")
         self.assertNotIn("gemini_root", cli_status["results"][0])
-        self.assertEqual(cli_status["results"][0]["root_model"], "claude-opus-5-5")
+        self.assertEqual(cli_status["results"][0]["root_model"], "claude-opus-5-6")
 
         # 4) Antigravity の --followup は既定で root（ネイティブサブエージェント）になり record で完了する
         self.configure(plan=["neon", "opus", "astra"])
@@ -1230,12 +1230,12 @@ class AntigravityReviews(unittest.TestCase):
 
         # 1. 製品 × Root 系統 × 6 入力 × 担当の全組み合わせ期待値固定
         tier_outputs = {
-            "T1": {"neon": ("gemini-4-neon-low", "low"), "opus": ("claude-opus-5-5", "low"), "astra": ("gpt-6.3-astra", "low")},
-            "T2": {"neon": ("gemini-4-neon-low", "low"), "opus": ("claude-opus-5-5", "medium"), "astra": ("gpt-6.3-astra", "medium")},
-            "T3": {"neon": ("gemini-4-neon-medium", "medium"), "opus": ("claude-opus-5-5", "high"), "astra": ("gpt-6.3-astra", "high")},
-            "T4": {"neon": ("gemini-4-neon-high", "high"), "opus": ("claude-opus-5-5", "xhigh"), "astra": ("gpt-6.3-astra", "xhigh")},
-            "T5": {"neon": ("gemini-4-neon-xhigh", "xhigh"), "opus": ("claude-opus-5-5", "max"), "astra": ("gpt-6.3-astra", "max")},
-            "T6": {"neon": ("gemini-4-neon-xhigh", "xhigh"), "opus": ("claude-opus-5-5", "max"), "astra": ("gpt-6.3-astra", "ultra")},
+            "T1": {"neon": ("gemini-4-neon-low", "low"), "opus": ("claude-opus-5-6", "low"), "astra": ("gpt-6.3-astra", "low")},
+            "T2": {"neon": ("gemini-4-neon-low", "low"), "opus": ("claude-opus-5-6", "medium"), "astra": ("gpt-6.3-astra", "medium")},
+            "T3": {"neon": ("gemini-4-neon-medium", "medium"), "opus": ("claude-opus-5-6", "high"), "astra": ("gpt-6.3-astra", "high")},
+            "T4": {"neon": ("gemini-4-neon-high", "high"), "opus": ("claude-opus-5-6", "xhigh"), "astra": ("gpt-6.3-astra", "xhigh")},
+            "T5": {"neon": ("gemini-4-neon-xhigh", "xhigh"), "opus": ("claude-opus-5-6", "max"), "astra": ("gpt-6.3-astra", "max")},
+            "T6": {"neon": ("gemini-4-neon-xhigh", "xhigh"), "opus": ("claude-opus-5-6", "max"), "astra": ("gpt-6.3-astra", "ultra")},
         }
         family_tiers = {
             "codex": {"low": "T1", "medium": "T2", "high": "T3", "xhigh": "T4", "max": "T5", "ultra": "T6"},
@@ -1251,7 +1251,7 @@ class AntigravityReviews(unittest.TestCase):
             ("antigravity", "gemini-4-hydrogen-high", "gemini"),
             ("antigravity", "gemini-4-carbon-high", "gemini-carbon"),
             ("antigravity", "Gemini 4 Carbon (High)", "gemini-carbon"),
-            ("antigravity", "claude-opus-5-5", "claude"),
+            ("antigravity", "claude-opus-5-6", "claude"),
             ("antigravity", "claude-sonnet-5-5", "claude"),
             ("antigravity", "claude-fable-5-2", "claude"),
             ("antigravity", "gpt-6.3-astra", "codex"),
@@ -1272,15 +1272,15 @@ class AntigravityReviews(unittest.TestCase):
         # 2. resolve_root_family 全経路（優先順位・単語境界・未知文字列）
         for model_name, expected in (
             (None, "gemini"), ("", "gemini"), ("  ", "gemini"), ("root", "gemini"), (" ROOT ", "gemini"),
-            ("claude-opus-5-5", "claude"), ("claude-sonnet-5-5", "claude"), ("claude-fable-5-2", "claude"), ("fable-5-2", "claude"), ("fable", "claude"),
+            ("claude-opus-5-6", "claude"), ("claude-sonnet-5-5", "claude"), ("claude-fable-5-2", "claude"), ("fable-5-2", "claude"), ("fable", "claude"),
             ("Sonnet-4", "claude"), ("haiku", "claude"),
             ("gpt-6.3-astra", "codex"), ("gpt-6.2-astra", "codex"), ("gpt-6.2-sol", "codex"), ("sol", "codex"), ("luna-mini", "codex"), ("codex", "codex"),
             ("gemini-4-carbon-high", "gemini-carbon"), ("Gemini 4 Carbon (Medium)", "gemini-carbon"),
             ("carbon", "gemini-carbon"), ("Orchestrator (Carbon)", "gemini-carbon"),
             ("gemini-4-pro", "gemini"), ("neon", "gemini"), ("hydrogen", "gemini"), ("orchestrator", "gemini"), ("gemini-4-hydrogen-high", "gemini"),
             ("gemini-console", "gemini"), ("neonatal-model", "codex"), ("hydrocarbon-model", "codex"), ("dehydrogenase-model", "codex"),
-            ("Orchestrator (Claude Opus 5.5 / Gemini 4 Hydrogen)", "claude"),
-            ("Orchestrator (Claude Opus 5.5 / Gemini 4 Carbon)", "claude"),
+            ("Orchestrator (Claude Opus 5.6 / Gemini 4 Hydrogen)", "claude"),
+            ("Orchestrator (Claude Opus 5.6 / Gemini 4 Carbon)", "claude"),
             ("Orchestrator (GPT-6 / Gemini 4 Neon)", "codex"),
             ("Orchestrator (Sol / Gemini 4 Neon)", "codex"),
             ("some-unknown-model", "codex"),
@@ -1387,13 +1387,13 @@ class AntigravityReviews(unittest.TestCase):
         out_dir = self.base / "invoke-meta"
         out_dir.mkdir()
         with mock.patch.dict(os.environ, {**self.env, "PATH": ""}, clear=False):
-            no_cli = providers.invoke("neon", "check", "high", out_dir, set(), "", product="antigravity", root_model="claude-opus-5-5")
+            no_cli = providers.invoke("neon", "check", "high", out_dir, set(), "", product="antigravity", root_model="claude-opus-5-6")
             self.assertEqual(no_cli["status"], "unavailable")
             self.assertEqual(no_cli["model"], "gemini-4-neon-medium")
             self.assertEqual(no_cli["root_family"], "claude")
             self.assertEqual(no_cli["effort_tier"], "T3")
             self.assertEqual(no_cli["requested_effort"], "high")
-            self.assertEqual(no_cli["root_model"], "claude-opus-5-5")
+            self.assertEqual(no_cli["root_model"], "claude-opus-5-6")
             self.assertNotIn("effective_effort", no_cli)
             self.assertNotIn("timeout_seconds", no_cli)
             self.assertNotIn("gemini_root", no_cli)
@@ -1497,7 +1497,7 @@ class AntigravityReviews(unittest.TestCase):
         (cl_init / "opus/answer.md").write_text("opus OK\n", encoding="utf-8")
         run(sys.executable, "-I", "-S", "-B", self.runner, "record", cl_init, "opus", "--effort", "ultra", cwd=self.project, env=self.env)
         opus_row = json.loads((cl_init / "status.json").read_text())["results"][0]
-        self.assertEqual(opus_row["model"], "claude-opus-5-5")
+        self.assertEqual(opus_row["model"], "claude-opus-5-6")
         self.assertEqual(opus_row["root_family"], "claude")
         self.assertEqual(opus_row["effort_tier"], "T6")
         self.assertEqual(opus_row["requested_effort"], "ultra")
@@ -1550,7 +1550,7 @@ class AntigravityReviews(unittest.TestCase):
         after_captures = self.fake_capture()[before_captures:]
         self.assertEqual([entry["provider"] for entry in after_captures], ["claude"])
         self.assertIn("neon: completed (gemini-4-neon-high, effort=high)", res.stdout)
-        self.assertIn("opus: completed (claude-opus-5-5, effort=high→xhigh)", res.stdout)
+        self.assertIn("opus: completed (claude-opus-5-6, effort=high→xhigh)", res.stdout)
         migrated = json.loads((legacy_run / "status.json").read_text())
         self.assertEqual(migrated["status"], "completed")
         self.assertNotIn("effort_tier", migrated["results"][0])

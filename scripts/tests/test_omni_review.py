@@ -196,10 +196,10 @@ class OmniSetup(unittest.TestCase):
         (followup / "root").mkdir(exist_ok=True)
         (followup / "root/answer.md").write_text("修正確認 OK\n", encoding="utf-8")
         run(sys.executable, "-I", "-S", "-B", str(review), "record", str(followup), "root",
-            "--effort", "ultra", "--model", "claude-opus-5-5")
+            "--effort", "ultra", "--model", "claude-opus-5-6")
         followup_status = json.loads((followup / "status.json").read_text())
         self.assertEqual(followup_status["status"], "completed")
-        self.assertEqual(followup_status["results"][0]["model"], "claude-opus-5-5")
+        self.assertEqual(followup_status["results"][0]["model"], "claude-opus-5-6")
         self.assertEqual(followup_status["results"][0]["root_family"], "claude")
         self.assertEqual(followup_status["results"][0]["effort_tier"], "T6")
         self.assertEqual(followup_status["results"][0]["effective_effort"], "ultra")
@@ -272,7 +272,7 @@ class OmniSetup(unittest.TestCase):
             self.assertEqual(set(rows), {"astra", "opus", "neon"})
             if product == "claude-code":
                 self.assertEqual(rows["opus"]["status"], "needs_agent")
-                self.assertEqual(rows["opus"]["model"], "claude-opus-5-5")
+                self.assertEqual(rows["opus"]["model"], "claude-opus-5-6")
                 self.assertEqual(rows["opus"]["root_family"], "claude")
                 self.assertEqual(rows["opus"]["effort_tier"], "T3")
                 self.assertEqual(rows["opus"]["requested_effort"], "high")
@@ -292,7 +292,7 @@ class OmniSetup(unittest.TestCase):
                 self.assertEqual(rows["astra"]["effective_effort"], "high")
                 self.assertEqual(rows["opus"]["provider"], "claude")
                 self.assertEqual(rows["opus"]["status"], "completed")
-                self.assertEqual(rows["opus"]["model"], "claude-opus-5-5")
+                self.assertEqual(rows["opus"]["model"], "claude-opus-5-6")
                 self.assertEqual(rows["opus"]["root_family"], "codex")
                 self.assertEqual(rows["opus"]["effort_tier"], "T3")
                 self.assertEqual(rows["opus"]["requested_effort"], "high")
@@ -303,7 +303,7 @@ class OmniSetup(unittest.TestCase):
             else:
                 self.assertEqual(rows["opus"]["provider"], "claude")
                 self.assertEqual(rows["opus"]["status"], "completed")
-                self.assertEqual(rows["opus"]["model"], "claude-opus-5-5")
+                self.assertEqual(rows["opus"]["model"], "claude-opus-5-6")
                 self.assertEqual(rows["opus"]["root_family"], "gemini")
                 self.assertEqual(rows["opus"]["effort_tier"], "T4")
                 self.assertEqual(rows["opus"]["requested_effort"], "high")
@@ -380,12 +380,12 @@ class OmniSetup(unittest.TestCase):
         self.assertEqual(ag_carbon_high["neon"]["effort_tier"], "T5")
         self.assertEqual(ag_carbon_high["neon"]["root_model"], "gemini-4-carbon-high")
         ag_opus_high = {r["reviewer"]: r for r in map(json.loads, self.config(
-            "antigravity", "probe", "--effort", "high", "--root-model", "claude-opus-5-5").splitlines())}
+            "antigravity", "probe", "--effort", "high", "--root-model", "claude-opus-5-6").splitlines())}
         self.assertEqual(ag_opus_high["neon"]["effective_effort"], "medium")
         self.assertEqual(ag_opus_high["opus"]["effective_effort"], "high")
         self.assertEqual(ag_opus_high["neon"]["root_family"], "claude")
         self.assertEqual(ag_opus_high["neon"]["effort_tier"], "T3")
-        self.assertEqual(ag_opus_high["neon"]["root_model"], "claude-opus-5-5")
+        self.assertEqual(ag_opus_high["neon"]["root_model"], "claude-opus-5-6")
 
         ultra_rows = {r["reviewer"]: r for r in map(json.loads, self.config(
             "antigravity", "probe", "--effort", "ultra").splitlines())}
@@ -412,7 +412,7 @@ class OmniSetup(unittest.TestCase):
         for name, expected_model in (
             ("astra", "gpt-6.3-astra"),
             ("neon", "gemini-4-neon-high"),
-            ("opus", "claude-opus-5-5"),
+            ("opus", "claude-opus-5-6"),
         ):
             self.assertEqual(not_installed[name]["status"], "unavailable")
             self.assertEqual(not_installed[name]["error_kind"], "not_installed")
@@ -423,11 +423,11 @@ class OmniSetup(unittest.TestCase):
             self.assertNotIn("root_model", not_installed[name])
             self.assertNotIn("login_command", not_installed[name])
         not_installed_opus = {r["reviewer"]: r for r in map(json.loads, self.config(
-            "antigravity", "probe", "--effort", "high", "--root-model", "claude-opus-5-5").splitlines())}
+            "antigravity", "probe", "--effort", "high", "--root-model", "claude-opus-5-6").splitlines())}
         self.assertEqual(not_installed_opus["neon"]["model"], "gemini-4-neon-medium")
         self.assertEqual(not_installed_opus["neon"]["root_family"], "claude")
         self.assertEqual(not_installed_opus["neon"]["effort_tier"], "T3")
-        self.assertEqual(not_installed_opus["neon"]["root_model"], "claude-opus-5-5")
+        self.assertEqual(not_installed_opus["neon"]["root_model"], "claude-opus-5-6")
 
         # 2) 各 CLI は導入済みだが未ログイン（claude auth status / codex login status / agy models が失敗）
         claude = write_executable(
@@ -458,7 +458,7 @@ class OmniSetup(unittest.TestCase):
         unlogged = {r["reviewer"]: r for r in map(json.loads, self.config(
             "antigravity", "probe", "--effort", "high").splitlines())}
         for name, cmd, expected_model in (
-            ("opus", "claude auth login", "claude-opus-5-5"),
+            ("opus", "claude auth login", "claude-opus-5-6"),
             ("astra", "codex login", "gpt-6.3-astra"),
             ("neon", "agy", "gemini-4-neon-high"),
         ):
@@ -471,11 +471,11 @@ class OmniSetup(unittest.TestCase):
             self.assertNotIn("effective_effort", unlogged[name])
             self.assertIn(cmd, unlogged[name]["reason"])
         unlogged_opus = {r["reviewer"]: r for r in map(json.loads, self.config(
-            "antigravity", "probe", "--effort", "high", "--root-model", "claude-opus-5-5").splitlines())}
+            "antigravity", "probe", "--effort", "high", "--root-model", "claude-opus-5-6").splitlines())}
         self.assertEqual(unlogged_opus["neon"]["model"], "gemini-4-neon-medium")
         self.assertEqual(unlogged_opus["neon"]["root_family"], "claude")
         self.assertEqual(unlogged_opus["neon"]["effort_tier"], "T3")
-        self.assertEqual(unlogged_opus["neon"]["root_model"], "claude-opus-5-5")
+        self.assertEqual(unlogged_opus["neon"]["root_model"], "claude-opus-5-6")
 
         # 3) ログイン済みだが実行エラー（応答不正）→ failed + error_kind=execution_error
         write_executable(

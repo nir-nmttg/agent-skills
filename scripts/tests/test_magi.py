@@ -228,42 +228,42 @@ class MagiTests(unittest.TestCase):
             "T1": {
                 "astra": ("gpt-6.3-astra", "low"),
                 "neon": ("gemini-4-neon-low", "low"),
-                "opus": ("claude-opus-5-5", "low"),
+                "opus": ("claude-opus-5-6", "low"),
                 "fable": ("claude-fable-5-2", "low"),
                 "carbon": ("gemini-4-carbon-low", "low"),
             },
             "T2": {
                 "astra": ("gpt-6.3-astra", "medium"),
                 "neon": ("gemini-4-neon-low", "low"),
-                "opus": ("claude-opus-5-5", "medium"),
+                "opus": ("claude-opus-5-6", "medium"),
                 "fable": ("claude-fable-5-2", "medium"),
                 "carbon": ("gemini-4-carbon-low", "low"),
             },
             "T3": {
                 "astra": ("gpt-6.3-astra", "high"),
                 "neon": ("gemini-4-neon-medium", "medium"),
-                "opus": ("claude-opus-5-5", "high"),
+                "opus": ("claude-opus-5-6", "high"),
                 "fable": ("claude-fable-5-2", "high"),
                 "carbon": ("gemini-4-carbon-medium", "medium"),
             },
             "T4": {
                 "astra": ("gpt-6.3-astra", "xhigh"),
                 "neon": ("gemini-4-neon-high", "high"),
-                "opus": ("claude-opus-5-5", "xhigh"),
+                "opus": ("claude-opus-5-6", "xhigh"),
                 "fable": ("claude-fable-5-2", "xhigh"),
                 "carbon": ("gemini-4-carbon-medium", "medium"),
             },
             "T5": {
                 "astra": ("gpt-6.3-astra", "max"),
                 "neon": ("gemini-4-neon-xhigh", "xhigh"),
-                "opus": ("claude-opus-5-5", "max"),
+                "opus": ("claude-opus-5-6", "max"),
                 "fable": ("claude-fable-5-2", "max"),
                 "carbon": ("gemini-4-carbon-high", "high"),
             },
             "T6": {
                 "astra": ("gpt-6.3-astra", "ultra"),
                 "neon": ("gemini-4-neon-xhigh", "xhigh"),
-                "opus": ("claude-opus-5-5", "max"),
+                "opus": ("claude-opus-5-6", "max"),
                 "fable": ("claude-fable-5-2", "max"),
                 "carbon": ("gemini-4-carbon-high", "high"),
             },
@@ -279,7 +279,7 @@ class MagiTests(unittest.TestCase):
             ("claude-code", None, "claude"),
             ("antigravity", "gemini-4-neon-high", "gemini"),
             ("antigravity", "gemini-4-carbon-high", "gemini-carbon"),
-            ("antigravity", "claude-opus-5-5", "claude"),
+            ("antigravity", "claude-opus-5-6", "claude"),
             ("antigravity", "gpt-6.3-astra", "codex"),
         )
         all_units = tuple(dict.fromkeys((*magi.MAGI_PROFILES["standard"], *magi.MAGI_PROFILES["deep"])))
@@ -712,7 +712,7 @@ class MagiTests(unittest.TestCase):
         self.assertEqual(agy_cap["model"], "gemini-4-neon-low")
         self.assertIn("計画立案・審議担当", agy_cap["payload"])
         claude_cap = json.loads(captures["opus"].read_text(encoding="utf-8"))
-        self.assertEqual(claude_cap["model"], "claude-opus-5-5")
+        self.assertEqual(claude_cap["model"], "claude-opus-5-6")
         self.assertIn("outer planning and deliberation instructions", claude_cap["query"])
 
         # 2. exec 1 コマンド完走（Antigravity standard 既定 & --profile deep）
@@ -847,7 +847,7 @@ class MagiTests(unittest.TestCase):
         self.assertEqual(status_done["status"], "completed")
         done_by_unit = {r["unit"]: r for r in status_done["results"]}
         self.assertEqual(done_by_unit["opus"]["provider"], "agent")
-        self.assertEqual(done_by_unit["opus"]["model"], "claude-opus-5-5")
+        self.assertEqual(done_by_unit["opus"]["model"], "claude-opus-5-6")
         self.assertEqual(done_by_unit["opus"]["requested_effort"], "xhigh")
         self.assertEqual(done_by_unit["opus"]["effective_effort"], "xhigh")
 
@@ -1002,7 +1002,7 @@ class MagiTests(unittest.TestCase):
                 ),
                 "FAKE_CLAUDE_RESPONSE": (
                     "# CASPER-3（女）の計画案\n"
-                    "opus-reviewer / Claude Opus 5.5 / claude-opus-5-5 / fable-planner / Claude Fable 5.2 / claude-fable-5-2 / カスパー-3 による単純別解\n"
+                    "opus-reviewer / Claude Opus 5.6 / claude-opus-5-6 / fable-planner / Claude Fable 5.2 / claude-fable-5-2 / カスパー-3 による単純別解\n"
                     "本質・前提の問い直し・過剰設計を削る単純な別解・UX/運用上の死角\n"
                     "技術用語: Opus codec で圧縮する"
                 ),
@@ -1114,8 +1114,8 @@ class MagiTests(unittest.TestCase):
             r"MELCHIOR-1|BALTHASAR-2|CASPER-3|"
             r"メルキオール-1|バルタザール-2|カスパー-3|"
             r"astra-reviewer|neon-reviewer|opus-reviewer|fable-planner|carbon-reviewer|"
-            r"GPT-6\.3 Astra|Gemini 4 Neon|Gemini 4 Carbon|Claude Opus 5\.5|Claude Fable 5\.2|"
-            r"gpt-6\.3-astra|gemini-4-(?:neon|carbon)(?:-[a-z]+)?|claude-(?:opus-5-5|fable-5-2)"
+            r"GPT-6\.3 Astra|Gemini 4 Neon|Gemini 4 Carbon|Claude Opus 5\.6|Claude Fable 5\.2|"
+            r"gpt-6\.3-astra|gemini-4-(?:neon|carbon)(?:-[a-z]+)?|claude-(?:opus-5-6|fable-5-2)"
             r")(?![A-Za-z0-9_-])",
             re.IGNORECASE,
         )

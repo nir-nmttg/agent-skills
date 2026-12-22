@@ -106,7 +106,7 @@ def _resolve_policy_parts(
 
 
 _NEON_MODEL = "gemini-4-neon"
-_OPUS_MODEL = "claude-opus-5-5"
+_OPUS_MODEL = "claude-opus-5-6"
 _ASTRA_MODEL = "gpt-6.3-astra"
 
 
