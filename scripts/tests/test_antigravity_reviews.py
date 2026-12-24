@@ -1912,6 +1912,261 @@ class AntigravityReviews(unittest.TestCase):
             self.assertEqual(row_retry["status"], "completed")
             self.assertEqual(row_retry["model"], "gemini-4-neon-low")
             self.assertIn("キャッシュ再取得", row_retry["fallback_reason"])
+            self.assertTrue((run_dir / "neon/stdout.1.jsonl").is_file())
+            self.assertTrue((run_dir / "neon/stdout.2.jsonl").is_file())
+
+    def test_codex_code_mode_events_and_attempt_log_archiving(self):
+        providers = self._load_providers("review_providers")
+
+        def run_codex_lines(label: str, lines: list[str], *, allow_read: bool) -> tuple[bool, str, Path]:
+            stub = self.base / f"codex-cm-{label}"
+            body = "\n".join(f"print({line!r})" for line in lines)
+            stub.write_text(
+                f"#!{sys.executable}\nimport pathlib, sys\n"
+                "ans = pathlib.Path(sys.argv[sys.argv.index('--output-last-message') + 1])\n"
+                "ans.write_text('planned output\\n', encoding='utf-8')\n"
+                f"{body}\n",
+                encoding="utf-8",
+            )
+            stub.chmod(0o755)
+            ws = self.base / f"ws-cm-{label}"
+            ws.mkdir()
+            att = self.base / f"att-cm-{label}"
+            att.mkdir()
+            ok, reason = providers.invoke_codex(
+                str(stub), "gpt-6.3-astra", "high", "p", ws, att, allow_read=allow_read
+            )
+            self.assertFalse((att / "answer.tmp.md").exists())
+            return ok, reason, att
+
+        # 1. allow_read=True: code_mode_only の tool_call(exec/wait) + command_execution + context_compaction + todo_list は成功し、
+        #    tool_calls メトリクスは command_execution 完了件数のみを計上する
+        ok, reason, att_ok = run_codex_lines(
+            "exec-read-ok",
+            [
+                json.dumps({"type": "thread.started", "thread_id": "t1"}),
+                json.dumps({"type": "turn.started"}),
+                json.dumps({"type": "item.started", "item": {"id": "i1", "type": "tool_call", "tool": "exec"}}),
+                json.dumps({"type": "item.started", "item": {"id": "i2", "type": "command_execution", "command": "cat materials/problem.md"}}),
+                json.dumps({"type": "item.completed", "item": {"id": "i2", "type": "command_execution", "command": "cat materials/problem.md"}}),
+                json.dumps({"type": "item.started", "item": {"id": "i3", "type": "command_execution", "command": "ls materials"}}),
+                json.dumps({"type": "item.completed", "item": {"id": "i3", "type": "command_execution", "command": "ls materials"}}),
+                json.dumps({"type": "item.completed", "item": {"id": "i1", "type": "tool_call", "tool": "exec"}}),
+                json.dumps({"type": "item.completed", "item": {"id": "i4", "type": "tool_call", "tool": "wait"}}),
+                json.dumps({"type": "item.completed", "item": {"id": "i5", "type": "context_compaction"}}),
+                json.dumps({"type": "item.completed", "item": {"id": "i6", "type": "todo_list"}}),
+                json.dumps({"type": "item.completed", "item": {"id": "i7", "type": "agent_message", "text": "planned output"}}),
+                json.dumps({"type": "turn.completed", "model": "gpt-6.3-astra", "usage": {"input_tokens": 120, "output_tokens": 30}}),
+            ],
+            allow_read=True,
+        )
+        self.assertTrue(ok, reason)
+        metrics = providers._collect_attempt_metrics("codex", "gpt-6.3-astra", att_ok, success=True)
+        self.assertEqual(metrics["tool_calls"], 2)
+
+        # 2. allow_read=False: 非ツール項目は成功し、tool_call(exec) は拒否される
+        ok_static, reason_static, _ = run_codex_lines(
+            "static-passive-ok",
+            [
+                json.dumps({"type": "item.completed", "item": {"id": "i1", "type": "reasoning"}}),
+                json.dumps({"type": "item.completed", "item": {"id": "i2", "type": "context_compaction"}}),
+                json.dumps({"type": "item.completed", "item": {"id": "i3", "type": "todo_list"}}),
+                json.dumps({"type": "item.completed", "item": {"id": "i4", "type": "agent_message", "text": "ok"}}),
+                json.dumps({"type": "turn.completed", "model": "gpt-6.3-astra"}),
+            ],
+            allow_read=False,
+        )
+        self.assertTrue(ok_static, reason_static)
+
+        ok_static_exec, reason_static_exec, att_static_exec = run_codex_lines(
+            "static-exec-deny",
+            [
+                json.dumps({"type": "item.completed", "item": {"id": "i1", "type": "tool_call", "tool": "exec"}}),
+                json.dumps({"type": "turn.completed", "model": "gpt-6.3-astra"}),
+            ],
+            allow_read=False,
+        )
+        self.assertFalse(ok_static_exec)
+        self.assertIn("読み取り専用以外のツール操作が記録されました: tool_call(exec)", reason_static_exec)
+        self.assertTrue((att_static_exec / "raw-answer.1.md").is_file())
+
+        # 3. allow_read=True でも未許可 tool_call・副作用アイテム・構造不正 item.* はすべて fail-closed（accept-raw 拒否接頭辞を維持）
+        for label, bad_event, expected_token in (
+            ("tool-ask", {"type": "item.completed", "item": {"id": "x", "type": "tool_call", "tool": "request_user_input_async"}}, "tool_call(request_user_input_async)"),
+            ("tool-sleep", {"type": "item.completed", "item": {"id": "x", "type": "tool_call", "tool": "sleep"}}, "tool_call(sleep)"),
+            ("tool-missing", {"type": "item.completed", "item": {"id": "x", "type": "tool_call"}}, "tool_call(unknown)"),
+            ("tool-nonstr", {"type": "item.completed", "item": {"id": "x", "type": "tool_call", "tool": 99}}, "tool_call(unknown)"),
+            ("nested-file-change", {"type": "item.completed", "item": {"id": "x", "type": "file_change"}}, "file_change"),
+            ("nested-mcp", {"type": "item.completed", "item": {"id": "x", "type": "mcp_tool_call"}}, "mcp_tool_call"),
+            ("nested-web", {"type": "item.completed", "item": {"id": "x", "type": "web_search"}}, "web_search"),
+            ("nested-subagent", {"type": "item.completed", "item": {"id": "x", "type": "sub_agent_activity"}}, "sub_agent_activity"),
+            ("malformed-nondict", {"type": "item.completed", "item": "broken"}, "malformed_item"),
+            ("malformed-notype", {"type": "item.completed", "item": {"id": "x"}}, "malformed_item"),
+        ):
+            ok_bad, reason_bad, att_bad = run_codex_lines(
+                label,
+                [
+                    json.dumps({"type": "item.started", "item": {"id": "e1", "type": "tool_call", "tool": "exec"}}),
+                    json.dumps(bad_event),
+                    json.dumps({"type": "item.completed", "item": {"id": "e1", "type": "tool_call", "tool": "exec"}}),
+                    json.dumps({"type": "turn.completed", "model": "gpt-6.3-astra"}),
+                ],
+                allow_read=True,
+            )
+            self.assertFalse(ok_bad, label)
+            self.assertIn("読み取り専用以外のツール操作が記録されました:", reason_bad)
+            self.assertIn(expected_token, reason_bad)
+            self.assertTrue((att_bad / "raw-answer.1.md").is_file())
+
+        # 破損 JSONL 行は黙殺せず失敗として検出し生回答を保全する（accept-raw 拒否対象）
+        ok_corrupt, reason_corrupt, att_corrupt = run_codex_lines(
+            "corrupt-jsonl",
+            [
+                '{"type": "item.completed", "item": {"type": "file_cha',
+                json.dumps({"type": "turn.completed", "model": "gpt-6.3-astra"}),
+            ],
+            allow_read=True,
+        )
+        self.assertFalse(ok_corrupt)
+        self.assertIn("JSONL イベントを読み取れません", reason_corrupt)
+        self.assertIn("読み取り専用以外", reason_corrupt)
+        self.assertTrue((att_corrupt / "raw-answer.1.md").is_file())
+
+        # 破損行や turn.completed 欠落と禁止アイテムが同居する場合、確認できた違反を優先報告する
+        ok_mixed, reason_mixed, att_mixed = run_codex_lines(
+            "corrupt-and-violation",
+            [
+                '{"broken": ',
+                json.dumps({"type": "item.completed", "item": {"id": "x", "type": "file_change"}}),
+            ],
+            allow_read=True,
+        )
+        self.assertFalse(ok_mixed)
+        self.assertIn("読み取り専用以外のツール操作が記録されました: file_change", reason_mixed)
+        self.assertTrue((att_mixed / "raw-answer.1.md").is_file())
+
+        # JSON 文字列内の生 U+2028 / U+2029 は行境界と誤認せず正常に解析し、不正 UTF-8 や NaN は拒否する
+        ok_u2028, reason_u2028, _ = run_codex_lines(
+            "unicode-line-sep-ok",
+            [
+                json.dumps(
+                    {"type": "item.completed", "item": {"id": "m1", "type": "agent_message", "text": "lineA\u2028lineB\u2029lineC"}},
+                    ensure_ascii=False,
+                ),
+                json.dumps({"type": "turn.completed", "model": "gpt-6.3-astra"}),
+            ],
+            allow_read=True,
+        )
+        self.assertTrue(ok_u2028, reason_u2028)
+
+        events_bad_utf8, err_bad_utf8 = providers._parse_codex_json_lines(
+            b'{"type":"item.completed","item":{"id":"m1","type":"agent_message","text":"\xff"}}\n'
+        )
+        self.assertEqual(events_bad_utf8, [])
+        self.assertIsNotNone(err_bad_utf8)
+        events_nan, err_nan = providers._parse_codex_json_lines(
+            b'{"type":"turn.completed","usage":{"score":NaN}}\n'
+        )
+        self.assertEqual(events_nan, [])
+        self.assertIsNotNone(err_nan)
+
+        # 不揃い既存連番（stdout.1.jsonl と stderr.2.log が既存）では共通最小未使用番号 3 へ退避し、
+        # invoke_agy / invoke_claude の TimeoutExpired でも部分出力を保存する
+        skew_dir = self.base / "archive-skew"
+        skew_dir.mkdir()
+        (skew_dir / "stdout.1.jsonl").write_text("old1\n", encoding="utf-8")
+        (skew_dir / "stderr.2.log").write_text("old2\n", encoding="utf-8")
+        (skew_dir / "stdout.jsonl").write_text("cur_out\n", encoding="utf-8")
+        (skew_dir / "stderr.log").write_text("cur_err\n", encoding="utf-8")
+        providers._archive_attempt_logs(skew_dir)
+        self.assertEqual((skew_dir / "stdout.3.jsonl").read_text(encoding="utf-8"), "cur_out\n")
+        self.assertEqual((skew_dir / "stderr.3.log").read_text(encoding="utf-8"), "cur_err\n")
+
+        claude_to_dir = self.base / "claude-timeout-att"
+        claude_to_dir.mkdir()
+        with mock.patch(
+            "subprocess.run",
+            side_effect=providers.subprocess.TimeoutExpired(
+                cmd=["claude"], timeout=1, output=b'{"partial":true}', stderr=b"claude to err"
+            ),
+        ):
+            ok_cto, _ = providers.invoke_claude("claude", "claude-opus-5-6", "high", "p", skew_dir, claude_to_dir, timeout=1)
+        self.assertFalse(ok_cto)
+        self.assertEqual((claude_to_dir / "stdout.json").read_bytes(), b'{"partial":true}')
+        self.assertEqual((claude_to_dir / "stderr.log").read_bytes(), b"claude to err")
+
+        # 4. 再試行時の非破壊ログ連番退避・TimeoutExpired 部分出力保全・メトリクス非混入
+        retry_run = self.base / "codex-retry-archive-run"
+        retry_run.mkdir()
+        mat_src = self.base / "codex-retry-materials"
+        mat_src.mkdir()
+        (mat_src / "problem.md").write_text("problem\n", encoding="utf-8")
+
+        multi_stub = self.base / "codex-multi-attempt"
+        multi_stub.write_text(
+            f"#!{sys.executable}\nimport json, os, pathlib, sys, time\n"
+            "mode = os.environ['FAKE_CODEX_ATTEMPT_MODE']\n"
+            "ans = pathlib.Path(sys.argv[sys.argv.index('--output-last-message') + 1])\n"
+            "if mode == 'attempt1_bad_tool':\n"
+            "    sys.stderr.write('attempt1 stderr\\n')\n"
+            "    ans.write_text('attempt1 raw body\\n', encoding='utf-8')\n"
+            "    print(json.dumps({'type': 'item.completed', 'item': {'id': '1', 'type': 'command_execution', 'command': 'ls'}}))\n"
+            "    print(json.dumps({'type': 'item.completed', 'item': {'id': '2', 'type': 'command_execution', 'command': 'ls'}}))\n"
+            "    print(json.dumps({'type': 'item.completed', 'item': {'id': '3', 'type': 'tool_call', 'tool': 'sleep'}}))\n"
+            "    print(json.dumps({'type': 'turn.completed', 'model': 'gpt-6.3-astra', 'usage': {'input_tokens': 999}}))\n"
+            "elif mode == 'attempt2_timeout':\n"
+            "    ans.write_text('', encoding='utf-8')\n"
+            "    sys.stdout.write(json.dumps({'type': 'thread.started', 'thread_id': 'partial'}) + '\\n')\n"
+            "    sys.stdout.flush()\n"
+            "    sys.stderr.write('attempt2 timeout stderr\\n')\n"
+            "    sys.stderr.flush()\n"
+            "    time.sleep(5)\n"
+            "else:\n"
+            "    sys.stderr.write('attempt3 ok stderr\\n')\n"
+            "    ans.write_text('attempt3 final answer\\n', encoding='utf-8')\n"
+            "    print(json.dumps({'type': 'item.started', 'item': {'id': 'e1', 'type': 'tool_call', 'tool': 'exec'}}))\n"
+            "    print(json.dumps({'type': 'item.completed', 'item': {'id': 'c1', 'type': 'command_execution', 'command': 'cat materials/problem.md'}}))\n"
+            "    print(json.dumps({'type': 'item.completed', 'item': {'id': 'e1', 'type': 'tool_call', 'tool': 'exec'}}))\n"
+            "    print(json.dumps({'type': 'turn.completed', 'model': 'gpt-6.3-astra', 'usage': {'input_tokens': 42, 'output_tokens': 7}}))\n",
+            encoding="utf-8",
+        )
+        multi_stub.chmod(0o755)
+
+        astra_dir = retry_run / "astra"
+        with mock.patch.object(providers, "resolve_cli", return_value=str(multi_stub)):
+            with mock.patch.dict(os.environ, {**self.env, "FAKE_CODEX_ATTEMPT_MODE": "attempt1_bad_tool"}, clear=False):
+                r1 = providers.invoke(
+                    "astra", "prompt", "high", retry_run, set(), "",
+                    product="antigravity", materials_dir=mat_src, root_model="Gemini Carbon (Medium)", timeout=10,
+                )
+            self.assertEqual(r1["status"], "failed")
+            self.assertIn("tool_call(sleep)", r1["reason"])
+            self.assertTrue((astra_dir / "raw-answer.1.md").is_file())
+            self.assertTrue((astra_dir / "stdout.jsonl").is_file())
+
+            with mock.patch.dict(os.environ, {**self.env, "FAKE_CODEX_ATTEMPT_MODE": "attempt2_timeout"}, clear=False):
+                r2 = providers.invoke(
+                    "astra", "prompt", "high", retry_run, set(), "",
+                    product="antigravity", materials_dir=mat_src, root_model="Gemini Carbon (Medium)", timeout=1,
+                )
+            self.assertEqual(r2["status"], "failed")
+            self.assertFalse((astra_dir / "answer.tmp.md").exists())
+            self.assertIn("tool_call", (astra_dir / "stdout.1.jsonl").read_text(encoding="utf-8"))
+            self.assertIn("attempt1 stderr", (astra_dir / "stderr.1.log").read_text(encoding="utf-8"))
+            self.assertIn("partial", (astra_dir / "stdout.jsonl").read_text(encoding="utf-8"))
+            self.assertIn("attempt2 timeout stderr", (astra_dir / "stderr.log").read_text(encoding="utf-8"))
+
+            with mock.patch.dict(os.environ, {**self.env, "FAKE_CODEX_ATTEMPT_MODE": "attempt3_ok"}, clear=False):
+                r3 = providers.invoke(
+                    "astra", "prompt", "high", retry_run, set(), "",
+                    product="antigravity", materials_dir=mat_src, root_model="Gemini Carbon (Medium)", timeout=10,
+                )
+            self.assertEqual(r3["status"], "completed", r3.get("reason"))
+            self.assertEqual(r3["tool_calls"], 1)
+            self.assertEqual(r3["input_tokens"], 42)
+            self.assertIn("attempt1 stderr", (astra_dir / "stderr.1.log").read_text(encoding="utf-8"))
+            self.assertIn("attempt2 timeout stderr", (astra_dir / "stderr.2.log").read_text(encoding="utf-8"))
+            self.assertIn("attempt3 ok stderr", (astra_dir / "stderr.log").read_text(encoding="utf-8"))
 
 
 if __name__ == "__main__":

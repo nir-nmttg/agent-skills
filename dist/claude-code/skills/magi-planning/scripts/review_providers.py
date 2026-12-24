@@ -219,7 +219,9 @@ AGY_MAX_PROMPT_BYTES = 160_000
 CODEX_MAX_PROMPT_CHARS = 1_000_000
 CLAUDE_MAX_PROMPT_BYTES = 2_000_000
 AGY_ALLOWED_TOOLS = frozenset({"read_file", "view_file", "grep_search", "find_by_name", "list_dir"})
-CODEX_ALLOWED_ITEM_TYPES = frozenset({"agent_message", "reasoning", "command_execution"})
+CODEX_PASSIVE_ITEM_TYPES = frozenset({"agent_message", "reasoning", "context_compaction", "todo_list"})
+CODEX_READ_ITEM_TYPES = frozenset({"command_execution"})
+CODEX_ORCHESTRATION_TOOLS = frozenset({"exec", "wait"})
 _AGY_GLOBAL_CUSTOMIZATION_PARENTS = (
     ".agents",
     ".agent",
@@ -636,7 +638,8 @@ def invoke_agy(
             args, cwd=workspace_resolved, env=env, input=payload, capture_output=True, timeout=timeout
         )
     except subprocess.TimeoutExpired as error:
-        return False, failure_detail(str(error), error.stderr or b"")
+        _write_timeout_logs(attempt_dir, "stdout.jsonl", error)
+        return False, failure_detail(str(error), _coerce_log_bytes(error.stderr))
     except OSError as error:
         return False, str(error)
     (attempt_dir / "stdout.jsonl").write_bytes(result.stdout)
@@ -766,7 +769,10 @@ def invoke_claude(
         result = subprocess.run(
             args, cwd=workspace, env=clean_child_env(), input=prompt.encode("utf-8"), capture_output=True, timeout=timeout
         )
-    except (OSError, subprocess.TimeoutExpired) as error:
+    except subprocess.TimeoutExpired as error:
+        _write_timeout_logs(attempt_dir, "stdout.json", error)
+        return False, failure_detail(str(error), _coerce_log_bytes(error.stderr))
+    except OSError as error:
         return False, str(error)
     (attempt_dir / "stdout.json").write_bytes(result.stdout)
     (attempt_dir / "stderr.log").write_bytes(result.stderr)
@@ -789,6 +795,60 @@ def invoke_claude(
         return False, f"Claude CLI の modelUsage で指定モデル {model} を確認できませんでした: {model_usage!r}{suffix}"
     (attempt_dir / "answer.md").write_text(answer, encoding="utf-8")
     return True, ""
+
+
+def _reject_nonstandard_json_constant(token: str) -> None:
+    raise ValueError(f"unsupported JSON constant: {token}")
+
+
+def _parse_codex_json_lines(data: bytes | str) -> tuple[list[dict], str | None]:
+    raw = data.encode("utf-8") if isinstance(data, str) else data
+    events: list[dict] = []
+    parse_error: str | None = None
+    err_msg = "Codex の JSONL イベントを読み取れません（読み取り専用以外のツール操作を否定できません）"
+    for raw_line in raw.split(b"\n"):
+        trimmed = raw_line[:-1] if raw_line.endswith(b"\r") else raw_line
+        if not trimmed.strip():
+            continue
+        try:
+            line = trimmed.decode("utf-8")
+            parsed = json.loads(line, parse_constant=_reject_nonstandard_json_constant)
+        except (UnicodeDecodeError, json.JSONDecodeError, ValueError):
+            if parse_error is None:
+                parse_error = err_msg
+            continue
+        if not isinstance(parsed, dict):
+            if parse_error is None:
+                parse_error = err_msg
+            continue
+        events.append(parsed)
+    return events, parse_error
+
+
+def _codex_event_violation(event: dict, *, allow_read: bool) -> str | None:
+    """許可外または構造不正の Codex アイテムイベントなら識別ラベル、許可なら None を返す。"""
+    event_type = event.get("type")
+    is_item_event = isinstance(event_type, str) and event_type.startswith("item.")
+    has_item_field = "item" in event and event["item"] is not None
+    if not is_item_event and not has_item_field:
+        return None
+    item = event.get("item")
+    if not isinstance(item, dict):
+        return "malformed_item"
+    item_type = item.get("type")
+    if not isinstance(item_type, str) or not item_type.strip():
+        return "malformed_item"
+    if item_type in CODEX_PASSIVE_ITEM_TYPES:
+        return None
+    if allow_read and item_type in CODEX_READ_ITEM_TYPES:
+        return None
+    if item_type == "tool_call":
+        tool = item.get("tool")
+        valid_tool = isinstance(tool, str) and bool(tool.strip())
+        if allow_read and valid_tool and tool in CODEX_ORCHESTRATION_TOOLS:
+            return None
+        return f"tool_call({tool.strip() if valid_tool else 'unknown'})"
+    return item_type
 
 
 def invoke_codex(
@@ -816,36 +876,38 @@ def invoke_codex(
             "--output-last-message", str(tmp_answer), "-"]
     env = clean_child_env({"GIT_CEILING_DIRECTORIES": str(workspace)})
     try:
-        result = subprocess.run(args, cwd=workspace, input=prompt.encode("utf-8"), capture_output=True, timeout=timeout, env=env)
-    except (OSError, subprocess.TimeoutExpired) as error:
-        tmp_answer.unlink(missing_ok=True)
-        return False, str(error)
-    (attempt_dir / "stdout.jsonl").write_bytes(result.stdout)
-    (attempt_dir / "stderr.log").write_bytes(result.stderr)
-    events = parse_json_lines(result.stdout)
-    raw_text = tmp_answer.read_text(encoding="utf-8") if tmp_answer.is_file() else ""
-    if result.returncode or not raw_text.strip():
-        tmp_answer.unlink(missing_ok=True)
-        return False, failure_detail(f"codex exec が有効な応答を返しませんでした (exit={result.returncode})", result.stderr)
-    if not any(event.get("type") == "turn.completed" for event in events):
-        suffix = _save_raw_answer_suffix(attempt_dir, raw_text)
-        tmp_answer.unlink(missing_ok=True)
-        return False, f"Codex の完了イベントを確認できません{suffix}"
-    allowed_types = CODEX_ALLOWED_ITEM_TYPES if allow_read else frozenset({"agent_message", "reasoning"})
-    for event in events:
-        item = event.get("item")
-        item_type = item.get("type") if isinstance(item, dict) else None
-        if item_type and item_type not in allowed_types:
+        try:
+            result = subprocess.run(args, cwd=workspace, input=prompt.encode("utf-8"), capture_output=True, timeout=timeout, env=env)
+        except subprocess.TimeoutExpired as error:
+            _write_timeout_logs(attempt_dir, "stdout.jsonl", error)
+            return False, failure_detail(str(error), _coerce_log_bytes(error.stderr))
+        except OSError as error:
+            return False, str(error)
+        (attempt_dir / "stdout.jsonl").write_bytes(result.stdout)
+        (attempt_dir / "stderr.log").write_bytes(result.stderr)
+        events, parse_error = _parse_codex_json_lines(result.stdout)
+        raw_text = tmp_answer.read_text(encoding="utf-8") if tmp_answer.is_file() else ""
+        if result.returncode or not raw_text.strip():
+            return False, failure_detail(f"codex exec が有効な応答を返しませんでした (exit={result.returncode})", result.stderr)
+        for event in events:
+            violation = _codex_event_violation(event, allow_read=allow_read)
+            if violation is not None:
+                suffix = _save_raw_answer_suffix(attempt_dir, raw_text)
+                return False, f"読み取り専用以外のツール操作が記録されました: {violation}{suffix}"
+        if parse_error:
             suffix = _save_raw_answer_suffix(attempt_dir, raw_text)
-            tmp_answer.unlink(missing_ok=True)
-            return False, f"読み取り専用以外のツール操作が記録されました: {item_type}{suffix}"
-    model_values = [event.get("model") for event in events if event.get("model")]
-    if any(value != model for value in model_values):
-        suffix = _save_raw_answer_suffix(attempt_dir, raw_text)
+            return False, failure_detail(f"{parse_error}{suffix}", result.stderr)
+        if not any(event.get("type") == "turn.completed" for event in events):
+            suffix = _save_raw_answer_suffix(attempt_dir, raw_text)
+            return False, f"Codex の完了イベントを確認できません{suffix}"
+        model_values = [event.get("model") for event in events if event.get("model")]
+        if any(value != model for value in model_values):
+            suffix = _save_raw_answer_suffix(attempt_dir, raw_text)
+            return False, f"指定モデル {model} 以外の実行が記録されました: {model_values}{suffix}"
+        tmp_answer.replace(answer)
+        return True, ""
+    finally:
         tmp_answer.unlink(missing_ok=True)
-        return False, f"指定モデル {model} 以外の実行が記録されました: {model_values}{suffix}"
-    tmp_answer.replace(answer)
-    return True, ""
 
 
 def invoke(
@@ -930,9 +992,8 @@ def invoke(
 
     folder = run / name
     folder.mkdir(exist_ok=True)
-    # 今回の試行のみからメトリクスを計測できるよう前回ログ・確定回答をクリアする
-    for stale in ("answer.md", "stdout.json", "stdout.jsonl"):
-        (folder / stale).unlink(missing_ok=True)
+    # 今回の試行のみからメトリクスを計測しつつ前回証跡を失わないよう旧ログを連番退避する
+    _archive_attempt_logs(folder)
 
     started = time.monotonic()
     with tempfile.TemporaryDirectory(prefix="omni-review-") as temporary:
@@ -1315,7 +1376,7 @@ def _collect_attempt_metrics(provider: str, model: str, folder: Path, *, success
         elif provider == "codex":
             log_file = folder / "stdout.jsonl"
             if log_file.is_file():
-                events = parse_json_lines(log_file.read_bytes())
+                events, _ = _parse_codex_json_lines(log_file.read_bytes())
                 cmd_count = 0
                 for event in events:
                     if event.get("type") != "item.completed":
@@ -1372,8 +1433,7 @@ def _retry_agy_on_model_error(
     result["model"] = retry_target.model
     result["effective_effort"] = retry_target.effort
     result["fallback_reason"] = f"キャッシュ再取得により {retry_target.model} へ切替"
-    for stale in ("answer.md", "stdout.jsonl"):
-        (folder / stale).unlink(missing_ok=True)
+    _archive_attempt_logs(folder)
     success, reason = invoke_agy(
         command,
         retry_target.model,
@@ -1388,11 +1448,52 @@ def _retry_agy_on_model_error(
     return success, reason, retry_target
 
 
+_ATTEMPT_LOG_ARCHIVES: tuple[tuple[str, str], ...] = (
+    ("stdout.jsonl", "stdout.{n}.jsonl"),
+    ("stdout.json", "stdout.{n}.json"),
+    ("stderr.log", "stderr.{n}.log"),
+)
+
+
+def _path_lexists(path: Path) -> bool:
+    return path.exists() or path.is_symlink()
+
+
+def _coerce_log_bytes(data: bytes | str | None) -> bytes:
+    if isinstance(data, bytes):
+        return data
+    if isinstance(data, str):
+        return data.encode("utf-8", errors="replace")
+    return b""
+
+
+def _write_timeout_logs(attempt_dir: Path, stdout_name: str, error: subprocess.TimeoutExpired) -> None:
+    out = _coerce_log_bytes(error.stdout)
+    err = _coerce_log_bytes(error.stderr)
+    if out:
+        (attempt_dir / stdout_name).write_bytes(out)
+    if err:
+        (attempt_dir / "stderr.log").write_bytes(err)
+
+
+def _archive_attempt_logs(folder: Path) -> None:
+    """再試行前に前回の標準出力・標準エラーログを共通の最小未使用連番へ退避し、確定前回答を清掃する。"""
+    present = [(src, tpl) for src, tpl in _ATTEMPT_LOG_ARCHIVES if _path_lexists(folder / src)]
+    if present:
+        n = 1
+        while any(_path_lexists(folder / tpl.format(n=n)) for _, tpl in _ATTEMPT_LOG_ARCHIVES):
+            n += 1
+        for src, tpl in present:
+            (folder / src).replace(folder / tpl.format(n=n))
+    for stale in ("answer.md", "answer.tmp.md"):
+        (folder / stale).unlink(missing_ok=True)
+
+
 def _save_raw_answer(attempt_dir: Path, text: str) -> Path | None:
     if not isinstance(text, str) or not text.strip():
         return None
     n = 1
-    while (attempt_dir / f"raw-answer.{n}.md").exists():
+    while _path_lexists(attempt_dir / f"raw-answer.{n}.md"):
         n += 1
     target = attempt_dir / f"raw-answer.{n}.md"
     target.write_text(text, encoding="utf-8")
