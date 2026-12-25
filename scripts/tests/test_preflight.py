@@ -1068,6 +1068,49 @@ class PreflightTests(unittest.TestCase):
         dup_out = self.check("antigravity", extra_env)
         self.assertIn("同名競合（一覧に 2 件: `/tmp/a/plain/SKILL.md`, `/tmp/b/plain/SKILL.md`）", dup_out)
 
+    def test_codex_preflight_diagnoses_real_file_agent_states(self) -> None:
+        agent_src = self.repo / "dist/codex/agents/checker.toml"
+        agent_src.parent.mkdir(parents=True, exist_ok=True)
+        agent_body = b'name = "checker"\nmodel = "gpt-6.3-astra"\n'
+        agent_src.write_bytes(agent_body)
+        manifest = self.repo / "dist/codex/files.txt"
+        entries = [line for line in manifest.read_text(encoding="utf-8").splitlines() if line]
+        if "agents/checker.toml" not in entries:
+            entries.append("agents/checker.toml")
+            manifest.write_text("\n".join(sorted(entries)) + "\n", encoding="utf-8")
+
+        agents_dir = self._agents_destination("codex")
+        agents_dir.mkdir(parents=True, exist_ok=True)
+        dest = agents_dir / "checker.toml"
+
+        # 1. 未配置
+        self.assertIn("| agents | checker.toml | agent | 未配置 |", self.check("codex"))
+
+        # 2. 旧シンボリックリンク残存は警告（✅ にしない、別名を使用）
+        dest.symlink_to(agent_src)
+        symlink_out = self.check("codex")
+        self.assertIn("| agents | checker.toml | agent | ⚠️ リンク形式（link-skills.sh --codex-runtime", symlink_out)
+        dest.unlink()
+
+        # 3. 管理ヘッダー付き実ファイルで POSIX cksum・本文とも一致 → ✅ 配置済み
+        cksum_out = subprocess.run(["cksum"], input=agent_body, capture_output=True, check=True).stdout.decode("ascii").split()
+        valid_header = f"# agent-skills:managed codex/agents/checker.toml cksum={cksum_out[0]}:{cksum_out[1]}\n".encode("utf-8")
+        dest.write_bytes(valid_header + agent_body)
+        self.assertIn("| agents | checker.toml | agent | ✅ 配置済み |", self.check("codex"))
+
+        # 4. 本文は一致するがヘッダーの cksum が不一致 → ⚠️ 未更新または手動編集
+        bad_header = f"# agent-skills:managed codex/agents/checker.toml cksum=12345:{len(agent_body)}\n".encode("utf-8")
+        dest.write_bytes(bad_header + agent_body)
+        self.assertIn("| agents | checker.toml | agent | ⚠️ 未更新または手動編集", self.check("codex"))
+
+        # 5. 管理ヘッダー付きだが本文不一致 → ⚠️ 未更新または手動編集
+        dest.write_bytes(valid_header + agent_body + b"# edited\n")
+        self.assertIn("| agents | checker.toml | agent | ⚠️ 未更新または手動編集", self.check("codex"))
+
+        # 6. ヘッダーなしの同名ファイル → ⚠️ 同名の項目を確認
+        dest.write_bytes(agent_body)
+        self.assertIn("| agents | checker.toml | agent | ⚠️ 同名の項目を確認 |", self.check("codex"))
+
 
 if __name__ == "__main__":
     unittest.main()

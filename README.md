@@ -211,9 +211,10 @@ bash scripts/update-skills.sh --installed  # 単一製品基準は --claude / --
 | Antigravity | `~/.gemini/config/skills/` | `~/.gemini/config/agents/` |
 
 Codex・Antigravity では `~/.local/bin/agent-skills` からこのリポジトリの `scripts/agent-skills` にリンクする。\
+Codex のサブエージェント（`~/.codex/agents/*.toml`）のみ、シンボリックリンクではなく管理ヘッダー付きの実ファイルコピーとして配置する。\
 リンク先を保つため、導入には追加の worktree を避け、メイン checkout を使う。
 
-- 既存の同名ファイル・管理外リンク・管理元（`.agent-skills-root`）を確認できない生存リンクは保持する（リンク切れの自管理形式リンクは再リンク・回収対象。専用 CLI の入口で競合した場合は停止、それ以外はスキップ）。\
+- 既存の同名ファイル・手動編集した管理コピー・管理外リンク・管理元（`.agent-skills-root`）を確認できない生存リンクは保持する（リンク切れの自管理形式リンクは再リンク・回収対象。専用 CLI の入口で競合した場合は停止、それ以外はスキップ）。\
   退避して置き換える場合は `--backup-replace` を付ける。
 - 導入済み全製品の再リンクは `--installed` を使い、CLI 対象製品（Codex・Antigravity）が 0 件になる解除時だけ自管理の `agent-skills` リンクと `cli.json` も解除する。
 - 非既定ブランチ・未コミット変更・追加の worktree からの導入は警告付きで続行する。\

@@ -202,6 +202,74 @@ is_self_managed_dist_link() {
   return 0
 }
 
+# Codex 0.179.0 以降でエージェントロール TOML のシンボリックリンクが ELOOP で拒否されるため実ファイル配置にする。
+needs_real_file() {
+  [[ $1 == codex && $2 == agents ]]
+}
+
+# 管理付きコピーファイルの先頭 1 行ヘッダーと本文チェックサムから状態（intact / edited / foreign）を判定する。
+classify_managed_copy() {
+  local id=$1 kind=$2 name=$3 dest=$4
+  local first_line="" prefix expected cksum_out actual_crc actual_bytes
+  if [[ -L $dest || ! -f $dest || ! -r $dest ]]; then
+    printf 'foreign'
+    return 0
+  fi
+  IFS= read -r first_line < "$dest" || true
+  prefix="# agent-skills:managed ${id}/${kind}/${name} cksum="
+  if [[ $first_line != "$prefix"* ]]; then
+    printf 'foreign'
+    return 0
+  fi
+  expected=${first_line#"$prefix"}
+  if [[ ! $expected =~ ^[0-9]+:[0-9]+$ ]]; then
+    printf 'foreign'
+    return 0
+  fi
+  if ! cksum_out=$(tail -n +2 "$dest" | LC_ALL=C cksum); then
+    printf 'foreign'
+    return 0
+  fi
+  read -r actual_crc actual_bytes _ <<<"$cksum_out"
+  if [[ ! $actual_crc =~ ^[0-9]+$ || ! $actual_bytes =~ ^[0-9]+$ ]]; then
+    printf 'foreign'
+    return 0
+  fi
+  if [[ "${actual_crc}:${actual_bytes}" == "$expected" ]]; then
+    printf 'intact'
+  else
+    printf 'edited'
+  fi
+}
+
+copy_tmp_files=()
+
+write_managed_copy() {
+  local id=$1 kind=$2 name=$3 source=$4 dest=$5
+  local dir tmp cksum_out src_crc src_bytes
+  dir=$(dirname "$dest")
+  cksum_out=$(LC_ALL=C cksum < "$source") || return 1
+  read -r src_crc src_bytes _ <<<"$cksum_out"
+  if [[ ! $src_crc =~ ^[0-9]+$ || ! $src_bytes =~ ^[0-9]+$ ]]; then
+    echo "エラー: チェックサムを取得できませんでした: $source" >&2
+    return 1
+  fi
+  tmp=$(mktemp "${dir}/.${name}.agent-skills.XXXXXX") || return 1
+  copy_tmp_files+=("$tmp")
+  if ! {
+    printf '# agent-skills:managed %s/%s/%s cksum=%s:%s\n' "$id" "$kind" "$name" "$src_crc" "$src_bytes"
+    cat "$source"
+  } > "$tmp"; then
+    rm -f "$tmp"
+    return 1
+  fi
+  chmod 0644 "$tmp" 2>/dev/null || true
+  if ! mv -f "$tmp" "$dest"; then
+    rm -f "$tmp"
+    return 1
+  fi
+}
+
 # 全登録製品の配置先物理パス衝突検査（導入・解除の両方で変更前に実施）
 validate_destination_paths() {
   local mode=${1:-install}
@@ -257,6 +325,15 @@ validate_destination_paths() {
         phys_a=$(resolve_physical_path "$agents_dest" false 2>/dev/null || true)
       fi
       if [[ -n $phys_a ]]; then
+        if $is_sel && needs_real_file "$id" agents; then
+          local dist_agents_dir="$root/dist/$id/agents" dist_agents_phys=""
+          dist_agents_phys=$(resolve_physical_path "$dist_agents_dir" false 2>/dev/null || true)
+          if [[ -n $dist_agents_phys && $phys_a == "$dist_agents_phys" ]] ||
+             { [[ -d $agents_dest && -d $dist_agents_dir ]] && [[ $agents_dest -ef $dist_agents_dir ]]; }; then
+            echo "エラー: ${alias} のエージェント配置先（${phys_a}）が配布元と同じディレクトリを指しているため停止しました。" >&2
+            return 1
+          fi
+        fi
         all_dest_labels+=("${id}:agents")
         all_dest_phys+=("$phys_a")
       fi
@@ -384,15 +461,25 @@ write_json_atomic(
 }
 
 unlink_dir_links() {
-  local id=$1 kind=$2 dir=$3 dest name current
+  local id=$1 kind=$2 dir=$3 dest name current state
   [[ -n $dir && -d $dir ]] || return 0
   for dest in "$dir"/*; do
-    [[ -L $dest ]] || continue
+    [[ -L $dest || -e $dest ]] || continue
     name=${dest##*/}
-    current=$(readlink "$dest") || continue
-    if is_self_managed_dist_link "$dest" "$current" "$id" "$kind" "$name"; then
-      rm -f "$dest" || return 1
-      unlink_lines+=("unlinked  $name")
+    if [[ -L $dest ]]; then
+      current=$(readlink "$dest") || continue
+      if is_self_managed_dist_link "$dest" "$current" "$id" "$kind" "$name"; then
+        rm -f "$dest" || return 1
+        unlink_lines+=("unlinked  $name")
+      fi
+    elif needs_real_file "$id" "$kind" && [[ -f $dest ]]; then
+      state=$(classify_managed_copy "$id" "$kind" "$name" "$dest")
+      if [[ $state == intact ]]; then
+        rm -f "$dest" || return 1
+        unlink_lines+=("unlinked  $name")
+      elif [[ $state == edited ]]; then
+        echo "skip $name: 手動編集されたファイルを保持します。" >&2
+      fi
     fi
   done
 }
@@ -429,7 +516,12 @@ fi
 
 # === 導入モード（加算型） ===
 plan=$(mktemp "${TMPDIR:-/tmp}/agent-skills-links.XXXXXX")
-cleanup_link_state() { rm -f "$plan"; }
+cleanup_link_state() {
+  rm -f "$plan"
+  if (( ${#copy_tmp_files[@]} > 0 )); then
+    rm -f "${copy_tmp_files[@]}"
+  fi
+}
 trap cleanup_link_state EXIT
 
 # 1. 全登録製品の物理パス衝突検査 + 選択製品の配布物検証
@@ -519,26 +611,92 @@ link_one() {
   fi
 }
 
+copy_one() {
+  local id=$1 kind=$2 name=$3 directory=$4 source="$root/dist/$1/$2/$3" dest="$4/$3"
+  local current state src_dir_phys dest_dir_phys
+  src_dir_phys=$(cd -P "$(dirname "$source")" 2>/dev/null && pwd) || return 1
+  dest_dir_phys=$(cd -P "$directory" 2>/dev/null && pwd) || return 1
+  if [[ $src_dir_phys == "$dest_dir_phys" || $directory -ef $(dirname "$source") ]]; then
+    echo "エラー: 配置先（${dest_dir_phys}）が配布元と同じディレクトリを指しているため停止しました。" >&2
+    return 1
+  fi
+  if [[ -L $dest ]]; then
+    current=$(readlink "$dest") || return 1
+    if is_self_managed_dist_link "$dest" "$current" "$id" "$kind" "$name"; then
+      write_managed_copy "$id" "$kind" "$name" "$source" "$dest" || return 1
+      migrated_real_files=true
+      echo "relinked  $name"
+      return 0
+    fi
+    if $backup_replace; then
+      backup_path "$dest" || return 1
+      write_managed_copy "$id" "$kind" "$name" "$source" "$dest" || return 1
+      echo "added   $name"
+      return 0
+    fi
+    echo "skip $name: 別の場所へのリンクを保持します（${current}）" >&2
+  elif [[ -e $dest ]]; then
+    state=$(classify_managed_copy "$id" "$kind" "$name" "$dest")
+    if [[ $state == intact ]]; then
+      if tail -n +2 "$dest" | cmp -s - "$source"; then
+        echo "linked  $name"
+      else
+        write_managed_copy "$id" "$kind" "$name" "$source" "$dest" || return 1
+        echo "relinked  $name"
+      fi
+      return 0
+    fi
+    if $backup_replace; then
+      backup_path "$dest" || return 1
+      write_managed_copy "$id" "$kind" "$name" "$source" "$dest" || return 1
+      echo "added   $name"
+      return 0
+    fi
+    if [[ $state == edited ]]; then
+      echo "skip $name: 手動編集されたファイルを保持します（退避して置換する場合は --backup-replace を指定してください）。" >&2
+    else
+      echo "skip $name: 同名のファイルまたはディレクトリを保持します。" >&2
+    fi
+  else
+    write_managed_copy "$id" "$kind" "$name" "$source" "$dest" || return 1
+    echo "added   $name"
+  fi
+}
+
 clean_links() {
-  local id=$1 kind=$2 directory=$3 dest name current
+  local id=$1 kind=$2 directory=$3 dest name current state
   for dest in "$directory"/*; do
-    [[ -L $dest ]] || continue
+    [[ -L $dest || -e $dest ]] || continue
     name=${dest##*/}
-    if [[ -e $dest && -e "$root/dist/$id/$kind/$name" ]]; then
-      continue
+    if [[ -L $dest ]]; then
+      if [[ -e $dest && -e "$root/dist/$id/$kind/$name" ]]; then
+        continue
+      fi
+      current=$(readlink "$dest") || continue
+      if ! is_self_managed_dist_link "$dest" "$current" "$id" "$kind" "$name"; then
+        continue
+      fi
+      rm -f "$dest" || return 1
+      echo "removed ${name}（配布終了）"
+    elif needs_real_file "$id" "$kind" && [[ -f $dest ]]; then
+      if [[ -e "$root/dist/$id/$kind/$name" ]]; then
+        continue
+      fi
+      state=$(classify_managed_copy "$id" "$kind" "$name" "$dest")
+      if [[ $state == intact ]]; then
+        rm -f "$dest" || return 1
+        echo "removed ${name}（配布終了）"
+      elif [[ $state == edited ]]; then
+        echo "skip $name: 配布終了しましたが手動編集されているため保持します。" >&2
+      fi
     fi
-    current=$(readlink "$dest") || continue
-    if ! is_self_managed_dist_link "$dest" "$current" "$id" "$kind" "$name"; then
-      continue
-    fi
-    rm -f "$dest" || return 1
-    echo "removed ${name}（配布終了）"
   done
 }
 
 install_product() {
   local id=$1
   local skill_dir agent_dir product kind name
+  local migrated_real_files=false
   has_selected_id "$id" || return 0
   skill_dir=$(dist_destination "$3" "$4" "$5") || return 1
   agent_dir=$(dist_destination "$6" "$7" "$8") || return 1
@@ -548,9 +706,17 @@ install_product() {
     [[ $product == "$id" ]] || continue
     case $kind in
       skills) link_one "$id" "$kind" "$name" "$skill_dir" || return 1 ;;
-      agents) link_one "$id" "$kind" "$name" "$agent_dir" || return 1 ;;
+      agents)
+        if needs_real_file "$id" "$kind"; then
+          copy_one "$id" "$kind" "$name" "$agent_dir" || return 1
+        else
+          link_one "$id" "$kind" "$name" "$agent_dir" || return 1
+        fi ;;
     esac
   done < "$plan"
+  if $migrated_real_files; then
+    echo "注: ${id} のサブエージェント定義を実ファイルへ移行しました。新しいセッションで確認してください。" >&2
+  fi
   clean_links "$id" skills "$skill_dir" || return 1
   clean_links "$id" agents "$agent_dir" || return 1
 }
