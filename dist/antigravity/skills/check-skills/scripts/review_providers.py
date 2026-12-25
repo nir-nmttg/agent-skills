@@ -157,7 +157,7 @@ INPUT_EFFORT_TIERS: dict[str, dict[str, str]] = {
 }
 
 
-def _claude_effort_targets(model: str) -> dict[str, EffortTarget]:
+def claude_effort_targets(model: str) -> dict[str, EffortTarget]:
     return {
         "T1": EffortTarget(model, "low"),
         "T2": EffortTarget(model, "medium"),
@@ -192,7 +192,7 @@ def _gemini_4_effort_targets(by_effort: dict[str, EffortTarget]) -> dict[str, Ef
 
 REVIEWER_EFFORT_TABLE: dict[str, dict[str, EffortTarget]] = {
     "neon": _gemini_4_effort_targets(_NEON_BY_EFFORT),
-    "opus": _claude_effort_targets(_OPUS_MODEL),
+    "opus": claude_effort_targets(_OPUS_MODEL),
     "astra": _codex_effort_targets(_ASTRA_MODEL),
 }
 
@@ -252,6 +252,7 @@ AGY_PLAN_STATIC_WORKER_HEADER = (
     "あなたは親エージェントから起動された読み取り専用の静的な計画立案・審議担当です。以下の制約を最優先で厳守してください。\n"
     "- システム一覧にある SKILL.md やルールの read_file を含め、一切のツール呼び出し・ファイル参照・コマンド実行・スキル発動・サブエージェント起動を行わず、このプロンプト本文のみに基づいて回答すること。\n"
 )
+_AGY_PATH_MARGIN_MATERIALS_DIR = Path("/" + "x" * 240) / "materials"
 AGY_TRUNCATED_RE = re.compile(r"<truncated\s+\d+\s+bytes>", re.I)
 
 
@@ -452,6 +453,13 @@ def review_timeout(effort_tier: str) -> int:
     return REVIEW_TIMEOUTS[effort_tier]
 
 
+def _require_effort(value: str) -> str:
+    normalized = normalize_effort(value)
+    if not normalized:
+        raise ValueError(f"推論レベル '{value}' には対応していません（{' / '.join(EFFORTS)}）")
+    return normalized
+
+
 def resolve_requested_effort(product: str, raw: str | None) -> str | None:
     if raw is not None:
         lowered = raw.strip().lower()
@@ -466,9 +474,6 @@ def resolve_requested_effort(product: str, raw: str | None) -> str | None:
             return "high"
         return _require_effort(env_effort)
     return None
-
-
-_AGY_PATH_MARGIN_MATERIALS_DIR = Path("/" + "x" * 240) / "materials"
 
 
 def _agy_worker_header(
@@ -1290,13 +1295,6 @@ class AgyCatalog:
                         self._error = ""
                         self._from_cache = False
             return set(self._available), self._error
-
-
-def _require_effort(value: str) -> str:
-    normalized = normalize_effort(value)
-    if not normalized:
-        raise ValueError(f"推論レベル '{value}' には対応していません（{' / '.join(EFFORTS)}）")
-    return normalized
 
 
 def _int_or_none(value: object) -> int | None:

@@ -123,10 +123,6 @@ def print_version(config: dict) -> None:
     print(f"bash: {config['bash_bin']}")
 
 
-def product_alias(config: dict, product: str) -> str:
-    return (config.get("aliases") or {}).get(product, product)
-
-
 def _load_cli_targets() -> list[str]:
     path = CHECKOUT_DIR / "dist" / "cli-targets.txt"
     if not path.is_file():
@@ -164,7 +160,7 @@ def _git_commit() -> str:
 
 
 def _report_uninstalled_product(config: dict, target_product: str, reason: str) -> int:
-    alias = product_alias(config, target_product)
+    alias = (config.get("aliases") or {}).get(target_product, target_product)
     print(f"エラー: {reason}`scripts/link-skills.sh --{alias}` を実行してください。", file=sys.stderr)
     return 1
 

@@ -181,6 +181,16 @@ class ProductLinkTests(unittest.TestCase):
         self.assertTrue(path.is_symlink(), f"expected symlink: {path}")
         self.assertEqual(os.readlink(path), str(target.resolve()))
 
+    def managed_copy_is(self, path: Path, source: Path, name: str) -> None:
+        self.assertFalse(path.is_symlink(), f"expected regular file, got symlink: {path}")
+        self.assertTrue(path.is_file(), f"expected regular file: {path}")
+        raw = path.read_bytes()
+        header, sep, body = raw.partition(b"\n")
+        self.assertTrue(sep, f"missing header newline in {path}")
+        prefix = f"# agent-skills:managed codex/agents/{name} cksum=".encode("utf-8")
+        self.assertTrue(header.startswith(prefix), f"unexpected header: {header!r}")
+        self.assertEqual(body, source.read_bytes())
+
     def test_invalid_argument_combinations_and_retired_options_are_rejected(self) -> None:
         for args in (
             (),
@@ -208,16 +218,6 @@ class ProductLinkTests(unittest.TestCase):
         res = self.run_linker(root=worktree)
         self.assertEqual(res.returncode, 2)
         self.assertIn("使い方:", res.stderr)
-
-    def managed_copy_is(self, path: Path, source: Path, name: str) -> None:
-        self.assertFalse(path.is_symlink(), f"expected regular file, got symlink: {path}")
-        self.assertTrue(path.is_file(), f"expected regular file: {path}")
-        raw = path.read_bytes()
-        header, sep, body = raw.partition(b"\n")
-        self.assertTrue(sep, f"missing header newline in {path}")
-        prefix = f"# agent-skills:managed codex/agents/{name} cksum=".encode("utf-8")
-        self.assertTrue(header.startswith(prefix), f"unexpected header: {header!r}")
-        self.assertEqual(body, source.read_bytes())
 
     def test_additive_multi_env_install_and_explicit_unlink_preserve_other_products_and_unmanaged(self) -> None:
         # 1. --codex → --antigravity → --claude を逐次加算導入しても他製品のリンクは維持される

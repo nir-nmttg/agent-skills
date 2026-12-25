@@ -45,6 +45,6 @@ agent-skills magi --product codex run <実行フォルダ> [--only <ユニット
 agent-skills magi --product codex record <実行フォルダ> astra [--answer-file <回答ファイル>] [--effort <level>]
 ```
 
-`status.json` で選択プロファイルの 3/3 完了を確認後、外部 CLI 2 体の `<unit>/answer.md`・（引き継ぎ時は `<実行フォルダ>/run.json` の `candidate_map`）を確認して評決を集計し、実コードと照合した統合計画を返してこのターンで停止する。
+失敗を記録する場合は `record <実行フォルダ> astra --failed --reason "<理由>"` を使う。`status.json` で選択プロファイルの 3/3 完了を確認後、外部 CLI 2 体の `<unit>/answer.md`・（引き継ぎ時は `<実行フォルダ>/run.json` の `candidate_map`）を確認して評決を集計し、実コードと照合した統合計画を返してこのターンで停止する。
 
 以下はネットワーク・認証・ホーム配下の設定・Git 一時領域へのアクセスが必要なため、サンドボックス外（ホスト）で実行する: `agent-skills magi`

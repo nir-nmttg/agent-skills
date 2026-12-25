@@ -66,7 +66,6 @@ def disable_filters(repo):
 
 
 disable_filters.cache_clear = _disable_filters_cached.cache_clear
-disable_filters.cache_info = _disable_filters_cached.cache_info
 
 
 def snapshot(repo, *, literal=False, allow_unmerged=False, exclude=()):
@@ -164,6 +163,38 @@ def check_attr_for_tree(repo, tree, attr, paths):
         result[rel] = val
         i += 3
     return result
+
+
+def _cat_file_batch_blobs(repo, oids):
+    """OID リストを git cat-file --batch 1 プロセスで一括取得する。"""
+    if not oids:
+        return {}
+    stdin_data = "".join(f"{oid}\n" for oid in oids).encode("ascii")
+    raw = git(repo, "cat-file", "--batch", input=stdin_data)
+    blobs = {}
+    pos = 0
+    length = len(raw)
+    for oid in oids:
+        nl = raw.find(b"\n", pos)
+        if nl < 0:
+            break
+        header = raw[pos:nl].decode("ascii", errors="replace")
+        pos = nl + 1
+        tokens = header.split()
+        if len(tokens) == 2 and tokens[1] == "missing":
+            continue
+        if len(tokens) < 3:
+            break
+        try:
+            size = int(tokens[2])
+        except ValueError:
+            break
+        data = raw[pos:pos + size]
+        pos += size
+        if pos < length and raw[pos:pos + 1] == b"\n":
+            pos += 1
+        blobs[oid] = data
+    return blobs
 
 
 def tree_texts(repo, tree, paths, *, max_bytes=512_000):
@@ -352,35 +383,3 @@ def repo_instructions(repo, *, tree=None, paths=(), max_bytes=512_000, tree_text
         if text.strip():
             collected[relative] = text
     return collected
-
-
-def _cat_file_batch_blobs(repo, oids):
-    """OID リストを git cat-file --batch 1 プロセスで一括取得する。"""
-    if not oids:
-        return {}
-    stdin_data = "".join(f"{oid}\n" for oid in oids).encode("ascii")
-    raw = git(repo, "cat-file", "--batch", input=stdin_data)
-    blobs = {}
-    pos = 0
-    length = len(raw)
-    for oid in oids:
-        nl = raw.find(b"\n", pos)
-        if nl < 0:
-            break
-        header = raw[pos:nl].decode("ascii", errors="replace")
-        pos = nl + 1
-        tokens = header.split()
-        if len(tokens) == 2 and tokens[1] == "missing":
-            continue
-        if len(tokens) < 3:
-            break
-        try:
-            size = int(tokens[2])
-        except ValueError:
-            break
-        data = raw[pos:pos + size]
-        pos += size
-        if pos < length and raw[pos:pos + 1] == b"\n":
-            pos += 1
-        blobs[oid] = data
-    return blobs

@@ -9,7 +9,7 @@ import sys
 from tempfile import TemporaryDirectory
 import unittest
 
-from _helpers import REPO_ROOT as ROOT, clone_tree, load_script_module, run_cmd as run
+from _helpers import REPO_ROOT as ROOT, clone_tree, isolated_sys_modules, load_script_module, run_cmd as run
 
 
 class DistributionTestCase(unittest.TestCase):
@@ -42,23 +42,8 @@ class DistributionTestCase(unittest.TestCase):
             "review_providers",
             "safe_env",
         )
-        saved_modules = {name: sys.modules.get(name) for name in helper_names}
-        saved_path = list(sys.path)
-        prev_dont_write = sys.dont_write_bytecode
-        for name in helper_names:
-            sys.modules.pop(name, None)
-        sys.path.insert(0, str(script_path.parent))
-        sys.dont_write_bytecode = True
-        try:
+        with isolated_sys_modules(helper_names, script_path.parent, dont_write_bytecode=True):
             return load_script_module("build_skills_inproc", script_path)
-        finally:
-            sys.dont_write_bytecode = prev_dont_write
-            for name, mod in saved_modules.items():
-                if mod is None:
-                    sys.modules.pop(name, None)
-                else:
-                    sys.modules[name] = mod
-            sys.path[:] = saved_path
 
     @staticmethod
     def _snapshot_scripts(scripts_dir: Path) -> dict[str, bytes] | None:

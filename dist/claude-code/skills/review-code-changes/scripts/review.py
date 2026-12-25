@@ -58,6 +58,7 @@ from review_engine import (
     read_text_file,
     read_verified_inline_prompt,
     render_prompt_notes,
+    reset_if_forced,
     split_targets,
     valid_product,
     validate_native_record_flags,
@@ -117,8 +118,6 @@ _EXEC_INPUT_FIELDS = (
     ("design", "design.md"),
     ("fixes", "fixes.md"),
 )
-
-_read_stdin_utf8 = read_stdin_utf8
 
 
 def valid_kind(kind: str) -> str:
@@ -413,7 +412,12 @@ def prepare(args: argparse.Namespace) -> None:
         kind = valid_kind(info["kind"])
         roster = frozen_roster(run, info)
         if info.get("prompt_sha256"):
-            _reset_if_forced(run, args)
+            reset_if_forced(
+                run,
+                force=bool(getattr(args, "force", False)),
+                subject_label="担当",
+                lock_fn=lock_file,
+            )
 
         previous_path: Path | None = None
         previous_info: dict | None = None
@@ -825,7 +829,7 @@ def accept_raw_answer(args: argparse.Namespace) -> int:
 
 
 def _read_answer_input(answer_source: str) -> str:
-    return read_answer_input(answer_source, read_stdin_fn=_read_stdin_utf8)
+    return read_answer_input(answer_source, read_stdin_fn=read_stdin_utf8)
 
 
 def record_native(args: argparse.Namespace) -> int:
@@ -949,7 +953,7 @@ def exec_review(args: argparse.Namespace) -> int:
         return 0
 
     def _retry_hint() -> str:
-        cmd_parts = [_cli_label(), "run", shlex.quote(str(run))]
+        cmd_parts = [cli_label("review"), "run", shlex.quote(str(run))]
         for name in requested_only:
             cmd_parts.extend(["--only", shlex.quote(name)])
         if args.effort:
@@ -1061,27 +1065,6 @@ def _create_run_dir(
         shutil.rmtree(run, ignore_errors=True)
         raise
     return run, info
-
-
-def _reset_if_forced(run: Path, args: argparse.Namespace) -> None:
-    if not getattr(args, "force", False):
-        raise ValueError(
-            "入力は準備済みです。開始前のやり直しは `prepare --force`、開始後の変更は `new-run` を使ってください"
-        )
-    with lock_file(run / "status.lock", blocking=True):
-        status_path = run / "status.json"
-        if status_path.is_file():
-            saved = json.loads(status_path.read_text(encoding="utf-8"))
-            started = [
-                row.get("reviewer")
-                for row in saved.get("results", [])
-                if isinstance(row, dict) and row.get("status") not in (None, "pending")
-            ]
-            if started:
-                raise ValueError(
-                    f"すでに開始済みの担当（{'・'.join(started)}）があるため `prepare --force` できません。new-run からやり直してください"
-                )
-            status_path.unlink(missing_ok=True)
 
 
 def _render_prompt(
@@ -1218,12 +1201,8 @@ def _load_exec_inputs(args: argparse.Namespace, kind: str, *, is_followup: bool)
         required_files=required,
         templates=templates,
         kind_label=f"{kind}（followup={is_followup}）",
-        read_stdin_fn=_read_stdin_utf8,
+        read_stdin_fn=read_stdin_utf8,
     )
-
-
-def _cli_label() -> str:
-    return cli_label("review")
 
 
 def _add_new_run_args(parser: argparse.ArgumentParser) -> None:

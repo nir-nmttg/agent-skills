@@ -11,7 +11,7 @@ from tempfile import TemporaryDirectory
 import unittest
 from unittest import mock
 
-from _helpers import REPO_ROOT as ROOT, init_git_repo, load_script_module, write_executable
+from _helpers import REPO_ROOT as ROOT, init_git_repo, isolated_sys_modules, load_script_module, write_executable
 
 NAME = "configure-reviews"
 
@@ -122,9 +122,14 @@ class OmniSetup(unittest.TestCase):
             self.env.pop("AGENT_SKILLS_PRODUCT", None)
 
     def test_show_reports_obsolete_and_duplicate_settings(self):
+        with isolated_sys_modules(("safe_env", "review_config"), ROOT / "scripts"):
+            review_config_mod = load_script_module("review_config_immut", ROOT / "scripts/review_config.py")
+            with self.assertRaises(TypeError):
+                review_config_mod.DEFAULT_REVIEWER["codex"] = "neon"
+
         path = self.root / "config/agent-skills/reviews/claude-code.json"
         path.parent.mkdir(parents=True, exist_ok=True)
-        reset_hint = "scripts/link-skills.sh"
+        reset_hint = "configure-reviews"
         for config, expected in (
             ({"version": 1, "plan": ["opus"], "architecture": ["opus"], "changes": ["opus"]}, reset_hint),
             ({"version": 1, "plan": ["opus", "carbon"], "changes": ["opus", "neon"]}, reset_hint),
@@ -138,8 +143,29 @@ class OmniSetup(unittest.TestCase):
                 path.write_text(json.dumps(config), encoding="utf-8")
                 result = self.cli("claude-code", "show", "--product", "claude-code", ok=False)
                 self.assertIn(expected, result.stderr)
+                self.assertNotIn("scripts/link-skills.sh", result.stderr)
+
+        # 破損設定がある状態で auto --if-missing は上書きせずエラー保持し、auto または reset で復旧できる
+        path.write_text("{", encoding="utf-8")
+        kept = self.cli("claude-code", "auto", "--if-missing", "--product", "claude-code", ok=False)
+        self.assertIn("上書きせず保持しました", kept.stderr)
+        self.assertIn("configure-reviews", kept.stderr)
+        self.assertEqual(path.read_text(encoding="utf-8"), "{")
+
+        recovered = json.loads(self.config("claude-code", "auto"))
+        self.assertEqual(recovered, {"version": 1, "plan": ["opus"], "changes": ["opus"]})
+
+        path.write_text("{", encoding="utf-8")
+        kept_again = self.cli("claude-code", "auto", "--if-missing", "--product", "claude-code", ok=False)
+        self.assertIn("上書きせず保持しました", kept_again.stderr)
+        self.assertEqual(path.read_text(encoding="utf-8"), "{")
+
         self.config("claude-code", "reset")
         self.assertFalse(path.exists())
+        self.assertEqual(
+            json.loads(self.config("claude-code", "show")),
+            {"version": 1, "plan": ["opus"], "changes": ["opus"]},
+        )
 
     def test_claude_diff_and_fix_include_selected_sources(self):
         project = self.root / "project"

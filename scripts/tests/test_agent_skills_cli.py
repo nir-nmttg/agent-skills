@@ -11,11 +11,7 @@ import sys
 import tempfile
 import unittest
 
-from _helpers import REPO_ROOT, clone_tree, init_git_repo, load_script_module, run_cmd as _run_cmd, write_executable
-
-
-def run_cmd(*args: str | Path, env: dict[str, str], cwd: Path | None = None, check: bool = False) -> subprocess.CompletedProcess[str]:
-    return _run_cmd(*args, cwd=cwd, env=env, check=check, errors="replace")
+from _helpers import REPO_ROOT, clone_tree, init_git_repo, load_script_module, run_cmd, write_executable
 
 
 class AgentSkillsCliIntegrationTests(unittest.TestCase):
@@ -145,16 +141,16 @@ class AgentSkillsCliIntegrationTests(unittest.TestCase):
         self.assertIn(f"commit: {expected_head}", ver_polluted.stdout)
 
         # Antigravity 導入中に codex 専用 worktree を呼ぶと拒否される
-        bad_scope = run_cmd(cli, "worktree", "--help", env=env)
+        bad_scope = run_cmd(cli, "worktree", "--help", env=env, check=False)
         self.assertEqual(bad_scope.returncode, 1)
         self.assertIn("codex 向け", bad_scope.stderr)
 
         # 未定義サブコマンド（旧 switch-skills を含む）は終了コード 2
-        retired = run_cmd(cli, "switch-skills", "codex", env=env)
+        retired = run_cmd(cli, "switch-skills", "codex", env=env, check=False)
         self.assertEqual(retired.returncode, 2)
         self.assertIn("未定義のサブコマンド", retired.stderr)
 
-        unknown = run_cmd(cli, "no-such-cmd", env=env)
+        unknown = run_cmd(cli, "no-such-cmd", env=env, check=False)
         self.assertEqual(unknown.returncode, 2)
 
         # checkout 正本スクリプトの編集が再リンクなしで即反映される
@@ -198,16 +194,16 @@ class AgentSkillsCliIntegrationTests(unittest.TestCase):
 
         # 2. 複数 CLI 製品導入時に製品依存コマンドで --product を省略すると終了コード 2 でフェイルクローズする（位置引数迂回も不可）
         for sub in ("review", "configure-reviews", "magi", "check-skills", "update-skills"):
-            ambiguous = run_cmd(cli, sub, env=env)
+            ambiguous = run_cmd(cli, sub, env=env, check=False)
             self.assertEqual(ambiguous.returncode, 2, f"{sub}: {ambiguous.stderr}")
             self.assertIn("--product", ambiguous.stderr)
         for sub, pos in (("check-skills", "codex"), ("update-skills", "antigravity")):
-            bypass = run_cmd(cli, sub, pos, env=env)
+            bypass = run_cmd(cli, sub, pos, env=env, check=False)
             self.assertEqual(bypass.returncode, 2, f"{sub} {pos}: {bypass.stderr}")
             self.assertIn("--product", bypass.stderr)
 
         # 2b. 専用 CLI 経由では configure-reviews auto --products で別製品を上書きできない
-        cross_prod = run_cmd(cli, "configure-reviews", "--product", "codex", "auto", "--products", "claude-code", env=env)
+        cross_prod = run_cmd(cli, "configure-reviews", "--product", "codex", "auto", "--products", "claude-code", env=env, check=False)
         self.assertEqual(cross_prod.returncode, 2)
         self.assertIn("--products", cross_prod.stderr)
 
@@ -220,18 +216,18 @@ class AgentSkillsCliIntegrationTests(unittest.TestCase):
         self.assertEqual(json.loads(wt_default.stdout), {"product": "codex", "args": ["status"]})
         wt_explicit = run_cmd(cli, "worktree", "--product", "codex", "status", env=env, check=True)
         self.assertEqual(json.loads(wt_explicit.stdout), {"product": "codex", "args": ["status"]})
-        wt_wrong = run_cmd(cli, "worktree", "--product", "antigravity", "status", env=env)
+        wt_wrong = run_cmd(cli, "worktree", "--product", "antigravity", "status", env=env, check=False)
         self.assertEqual(wt_wrong.returncode, 2)
 
         # 5. 不正な製品・--product と位置引数の併用は終了コード 2
-        bad_prod = run_cmd(cli, "review", "--product", "claude-code", "exec", env=env)
+        bad_prod = run_cmd(cli, "review", "--product", "claude-code", "exec", env=env, check=False)
         self.assertEqual(bad_prod.returncode, 2)
-        both_args = run_cmd(cli, "check-skills", "--product", "codex", "codex", env=env)
+        both_args = run_cmd(cli, "check-skills", "--product", "codex", "codex", env=env, check=False)
         self.assertEqual(both_args.returncode, 2)
 
         # 6. 旧 v1 形式 cli.json（schema_version なし）および不整合 v2 は拒否する
         cfg_path.write_text(json.dumps({"installed_product": "codex", "python_bin": sys.executable, "bash_bin": "/bin/bash"}), encoding="utf-8")
-        v1_res = run_cmd(cli, "review", "exec", env=env)
+        v1_res = run_cmd(cli, "review", "exec", env=env, check=False)
         self.assertEqual(v1_res.returncode, 1)
         self.assertIn("未対応 schema_version", v1_res.stderr)
         cfg_path.write_text(
@@ -246,7 +242,7 @@ class AgentSkillsCliIntegrationTests(unittest.TestCase):
             ),
             encoding="utf-8",
         )
-        bad_v2 = run_cmd(cli, "version", env=env)
+        bad_v2 = run_cmd(cli, "version", env=env, check=False)
         self.assertEqual(bad_v2.returncode, 1)
         self.assertIn("整合していません", bad_v2.stderr)
 
@@ -263,10 +259,10 @@ class AgentSkillsCliIntegrationTests(unittest.TestCase):
             ),
             encoding="utf-8",
         )
-        misplaced = run_cmd(cli, "review", "exec", "--product", "codex", env=env)
+        misplaced = run_cmd(cli, "review", "exec", "--product", "codex", env=env, check=False)
         self.assertEqual(misplaced.returncode, 2)
         self.assertIn("サブコマンド直後", misplaced.stderr)
-        misplaced_check = run_cmd(cli, "check-skills", "--refresh", "--product", "codex", env=env)
+        misplaced_check = run_cmd(cli, "check-skills", "--refresh", "--product", "codex", env=env, check=False)
         self.assertEqual(misplaced_check.returncode, 2)
         self.assertIn("サブコマンド直後", misplaced_check.stderr)
         help_check = run_cmd(cli, "check-skills", "--help", env=env, check=True)

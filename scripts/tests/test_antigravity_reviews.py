@@ -1574,7 +1574,8 @@ class AntigravityReviews(unittest.TestCase):
             "review-implementation-approach", "legacy-config-plan", cwd=self.project, env=self.env, check=False,
         )
         self.assertEqual(legacy_err.returncode, 2)
-        self.assertIn("scripts/link-skills.sh", legacy_err.stderr)
+        self.assertIn("configure-reviews", legacy_err.stderr)
+        self.assertNotIn("scripts/link-skills.sh", legacy_err.stderr)
         self.assertEqual((self.xdg / "agent-skills/reviews/antigravity.json").read_text(encoding="utf-8"), legacy_raw)
 
         # 2. 未設定時は Root モデルに依らず review-implementation-approach / review-code-changes とも既定（neon）を使う
