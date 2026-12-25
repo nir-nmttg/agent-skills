@@ -103,6 +103,51 @@ def link_status(dest: Path, source: Path, *, linked_label: str = "✅ リンク�
     return "未リンク"
 
 
+_MANAGED_COPY_CKSUM_RE = re.compile(rb"^[0-9]+:[0-9]+$")
+
+
+def _posix_cksum(data: bytes) -> tuple[int, int]:
+    """POSIX cksum と同じ CRC-32（多項式 0x04C11DB7・MSB-first・末尾に長さ付与）とバイト長を返す。"""
+    crc = 0
+    for byte in data:
+        crc ^= byte << 24
+        for _ in range(8):
+            crc = ((crc << 1) ^ 0x04C11DB7) & 0xFFFFFFFF if (crc & 0x80000000) else (crc << 1) & 0xFFFFFFFF
+    length = len(data)
+    rem = length
+    while rem:
+        crc ^= (rem & 0xFF) << 24
+        for _ in range(8):
+            crc = ((crc << 1) ^ 0x04C11DB7) & 0xFFFFFFFF if (crc & 0x80000000) else (crc << 1) & 0xFFFFFFFF
+        rem >>= 8
+    return (~crc) & 0xFFFFFFFF, length
+
+
+def codex_agent_status(dest: Path, source: Path, name: str, alias: str = "codex") -> str:
+    if dest.is_symlink():
+        return f"⚠️ リンク形式（link-skills.sh --{alias} で実ファイルへ移行。skip 時はリンク先を確認）"
+    if not dest.exists():
+        return "未配置"
+    if not dest.is_file():
+        return "⚠️ 同名の項目を確認"
+    try:
+        raw = dest.read_bytes()
+        expected_body = source.read_bytes()
+    except OSError:
+        return "⚠️ 読み取り不可"
+    header, sep, body = raw.partition(b"\n")
+    prefix = f"# agent-skills:managed codex/agents/{name} cksum=".encode("utf-8")
+    if not sep or not header.startswith(prefix):
+        return "⚠️ 同名の項目を確認"
+    recorded = header[len(prefix) :]
+    if not _MANAGED_COPY_CKSUM_RE.fullmatch(recorded):
+        return "⚠️ 同名の項目を確認"
+    actual_crc, actual_bytes = _posix_cksum(body)
+    if recorded == f"{actual_crc}:{actual_bytes}".encode("ascii") and body == expected_body:
+        return "✅ 配置済み"
+    return f"⚠️ 未更新または手動編集（link-skills.sh --{alias} を実行し、skip 時は内容を確認）"
+
+
 def _collect_review_diagnostics(
     product: str,
     routes: dict[str, tuple[str, str]],
@@ -538,7 +583,7 @@ def check_codex(
     print(f"| Python | {py_ver} |")
     print(f"| Git | {git_status} |\n")
 
-    print("| 種類 | 名前 | 配布定義 | ユーザー用リンク |")
+    print("| 種類 | 名前 | 配布定義 | ユーザー用配置 |")
     print("| --- | --- | --- | --- |")
     for kind, name in entries:
         src = repo_root / "dist" / row["id"] / kind / name
@@ -547,10 +592,10 @@ def check_codex(
             status = link_status(skills_link / name, src)
         else:
             definition = "agent"
-            status = link_status(agents_link / name, src)
+            status = codex_agent_status(agents_link / name, src, name, row["alias"])
         print(f"| {kind} | {name} | {definition} | {status} |")
 
-    print(f"\nリンクを反映する場合はメイン checkout で `scripts/link-skills.sh --{row['alias']}` を実行してください（他製品のリンクは維持されます）。")
+    print(f"\n配置を反映する場合はメイン checkout で `scripts/link-skills.sh --{row['alias']}` を実行してください（他製品のリンクは維持されます）。")
     print_shared_skills_conflicts([name for kind, name in entries if kind == "skills"])
     print_review_diagnostics("codex", force_refresh=refresh)
     print_runtime_diagnostics("codex", repo_root, row["alias"])

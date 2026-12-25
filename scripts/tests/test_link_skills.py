@@ -209,12 +209,26 @@ class ProductLinkTests(unittest.TestCase):
         self.assertEqual(res.returncode, 2)
         self.assertIn("使い方:", res.stderr)
 
+    def managed_copy_is(self, path: Path, source: Path, name: str) -> None:
+        self.assertFalse(path.is_symlink(), f"expected regular file, got symlink: {path}")
+        self.assertTrue(path.is_file(), f"expected regular file: {path}")
+        raw = path.read_bytes()
+        header, sep, body = raw.partition(b"\n")
+        self.assertTrue(sep, f"missing header newline in {path}")
+        prefix = f"# agent-skills:managed codex/agents/{name} cksum=".encode("utf-8")
+        self.assertTrue(header.startswith(prefix), f"unexpected header: {header!r}")
+        self.assertEqual(body, source.read_bytes())
+
     def test_additive_multi_env_install_and_explicit_unlink_preserve_other_products_and_unmanaged(self) -> None:
         # 1. --codex → --antigravity → --claude を逐次加算導入しても他製品のリンクは維持される
         res_codex = self.run_linker("--codex")
         self.assertEqual(res_codex.returncode, 0, res_codex.stderr)
         self.link_is(self.codex_home / "skills/list-github-todos", self.root / "dist/codex/skills/list-github-todos")
-        self.link_is(self.codex_home / "agents/luna-explorer.toml", self.root / "dist/codex/agents/luna-explorer.toml")
+        self.managed_copy_is(
+            self.codex_home / "agents/luna-explorer.toml",
+            self.root / "dist/codex/agents/luna-explorer.toml",
+            "luna-explorer.toml",
+        )
         self.assertFalse((self.home / ".agents/skills").exists())
         self.assertFalse(self.claude_config.exists())
         self.assertFalse((self.home / ".gemini/config/skills").exists())
@@ -230,9 +244,13 @@ class ProductLinkTests(unittest.TestCase):
         res_ag = self.run_linker("--antigravity")
         self.assertEqual(res_ag.returncode, 0, res_ag.stderr)
         self.link_is(self.home / ".gemini/config/skills/review-code-changes", self.root / "dist/antigravity/skills/review-code-changes")
-        # Codex リンクは維持され、cli.json は 2 製品（installed_product: None）になる
+        # Codex リンク・実ファイル配置は維持され、cli.json は 2 製品（installed_product: None）になる
         self.link_is(self.codex_home / "skills/list-github-todos", self.root / "dist/codex/skills/list-github-todos")
-        self.link_is(self.codex_home / "agents/luna-explorer.toml", self.root / "dist/codex/agents/luna-explorer.toml")
+        self.managed_copy_is(
+            self.codex_home / "agents/luna-explorer.toml",
+            self.root / "dist/codex/agents/luna-explorer.toml",
+            "luna-explorer.toml",
+        )
         cfg = json.loads((self.home / ".config/agent-skills/cli.json").read_text(encoding="utf-8"))
         self.assertEqual(cfg["installed_products"], ["antigravity", "codex"])
         self.assertIsNone(cfg["installed_product"])
@@ -244,10 +262,11 @@ class ProductLinkTests(unittest.TestCase):
         self.link_is(self.home / ".gemini/config/skills/review-code-changes", self.root / "dist/antigravity/skills/review-code-changes")
         self.link_is(self.codex_home / "skills/list-github-todos", self.root / "dist/codex/skills/list-github-todos")
 
-        # 2. --unlink --codex は Codex の自管理リンクだけを解除し、管理外と他製品を維持する
+        # 2. --unlink --codex は Codex の自管理リンク・コピーだけを解除し、管理外と他製品を維持する
         unlinked_codex = self.run_linker("--unlink", "--codex")
         self.assertEqual(unlinked_codex.returncode, 0, unlinked_codex.stderr)
         self.assertFalse((self.codex_home / "skills/list-github-todos").is_symlink())
+        self.assertFalse((self.codex_home / "agents/luna-explorer.toml").exists())
         self.assertFalse((self.codex_home / "agents/luna-explorer.toml").is_symlink())
         self.link_is(self.codex_home / "skills/custom-link", personal_skill)
         self.link_is(self.codex_home / "skills/broken-foreign", broken_foreign)
@@ -553,6 +572,7 @@ class ProductLinkTests(unittest.TestCase):
         unlinked = self.run_linker("--unlink", "--codex")
         self.assertEqual(unlinked.returncode, 0, unlinked.stderr)
         self.assertFalse((self.codex_home / "skills/list-github-todos").is_symlink())
+        self.assertFalse((self.codex_home / "agents/luna-explorer.toml").exists())
         self.assertFalse((self.codex_home / "agents/luna-explorer.toml").is_symlink())
         self.assertEqual(codex_agents.read_text(encoding="utf-8"), original_agents)
 
@@ -936,6 +956,130 @@ class ProductLinkTests(unittest.TestCase):
             )
         finally:
             manifest.write_bytes(backup)
+
+    def test_codex_agents_copy_migration_update_protection_and_cleanup(self) -> None:
+        src = self.root / "dist/codex/agents/luna-explorer.toml"
+        dest_dir = self.codex_home / "agents"
+        dest = dest_dir / "luna-explorer.toml"
+        dest_dir.mkdir(parents=True, exist_ok=True)
+
+        # 1. 旧自管理 symlink からの自動移行で dist 側を書き換えず実ファイル化し、注記と relinked を出力する
+        original_src_bytes = src.read_bytes()
+        dest.symlink_to(src)
+        migrated = self.run_linker("--codex")
+        self.assertEqual(migrated.returncode, 0, migrated.stderr)
+        self.managed_copy_is(dest, src, "luna-explorer.toml")
+        self.assertEqual(src.read_bytes(), original_src_bytes)
+        self.assertIn("relinked  luna-explorer.toml", migrated.stdout)
+        self.assertIn("注: codex のサブエージェント定義を実ファイルへ移行しました", migrated.stderr)
+
+        # 2. 再実行時は冪等（linked）でファイル内容も更新されない
+        mtime_before = dest.stat().st_mtime_ns
+        second = self.run_linker("--codex")
+        self.assertEqual(second.returncode, 0, second.stderr)
+        self.assertIn("linked  luna-explorer.toml", second.stdout.splitlines())
+        self.assertEqual(dest.stat().st_mtime_ns, mtime_before)
+
+        # 3. 配布元更新時に未編集（intact）コピーが relinked で最新化される
+        src.write_text('name = "luna-explorer"\nmodel = "gpt-6-luna"\n', encoding="utf-8")
+        updated = self.run_linker("--codex")
+        self.assertEqual(updated.returncode, 0, updated.stderr)
+        self.assertIn("relinked  luna-explorer.toml", updated.stdout)
+        self.managed_copy_is(dest, src, "luna-explorer.toml")
+
+        # 4. 管理コピーを別名複製したファイルは配布終了掃除や --unlink で削除されない
+        duplicated = dest_dir / "my-explorer.toml"
+        duplicated.write_bytes(dest.read_bytes())
+
+        # 5. 手動編集（edited）ファイルは通常同期・--unlink でも保持され、--backup-replace 時のみ退避置換される
+        edited_bytes = dest.read_bytes() + b"# user edit\n"
+        dest.write_bytes(edited_bytes)
+        skipped = self.run_linker("--codex")
+        self.assertEqual(skipped.returncode, 0, skipped.stderr)
+        self.assertIn("skip luna-explorer.toml: 手動編集されたファイルを保持します", skipped.stderr)
+        self.assertEqual(dest.read_bytes(), edited_bytes)
+
+        unlinked_with_edit = self.run_linker("--unlink", "--codex")
+        self.assertEqual(unlinked_with_edit.returncode, 0, unlinked_with_edit.stderr)
+        self.assertIn("skip luna-explorer.toml: 手動編集されたファイルを保持します", unlinked_with_edit.stderr)
+        self.assertEqual(dest.read_bytes(), edited_bytes)
+        self.assertTrue(duplicated.is_file())
+        # スキルリンク解除済みのため、編集済みエージェントが残っても CLI は解除される
+        self.assertFalse((self.home / ".local/bin/agent-skills").exists())
+        self.assertFalse((self.home / ".config/agent-skills/cli.json").exists())
+
+        replaced = self.run_linker("--codex", "--backup-replace")
+        self.assertEqual(replaced.returncode, 0, replaced.stderr)
+        self.managed_copy_is(dest, src, "luna-explorer.toml")
+        backups = list((self.home / ".local/state/agent-skills/backup").rglob("luna-explorer.toml"))
+        self.assertEqual(len(backups), 1)
+        self.assertEqual(backups[0].read_bytes(), edited_bytes)
+
+        # 6. 配布終了時に未編集（intact）の管理コピーだけが削除され、編集済み・別名複製は残る
+        retired_src = self.root / "dist/codex/agents/retired-agent.toml"
+        retired_edited_src = self.root / "dist/codex/agents/retired-edited.toml"
+        retired_src.write_text('name = "retired-agent"\n', encoding="utf-8")
+        retired_edited_src.write_text('name = "retired-edited"\n', encoding="utf-8")
+        self.file_list("codex", [
+            "skills/list-github-todos/SKILL.md",
+            "skills/suggest-next-step/SKILL.md",
+            "agents/luna-explorer.toml",
+            "agents/retired-agent.toml",
+            "agents/retired-edited.toml",
+        ])
+        add_retired = self.run_linker("--codex")
+        self.assertEqual(add_retired.returncode, 0, add_retired.stderr)
+        retired_dest = dest_dir / "retired-agent.toml"
+        retired_edited_dest = dest_dir / "retired-edited.toml"
+        self.managed_copy_is(retired_dest, retired_src, "retired-agent.toml")
+        self.managed_copy_is(retired_edited_dest, retired_edited_src, "retired-edited.toml")
+        retired_edited_bytes = retired_edited_dest.read_bytes() + b"# keep retired edit\n"
+        retired_edited_dest.write_bytes(retired_edited_bytes)
+
+        retired_src.unlink()
+        retired_edited_src.unlink()
+        self.file_list("codex", [
+            "skills/list-github-todos/SKILL.md",
+            "skills/suggest-next-step/SKILL.md",
+            "agents/luna-explorer.toml",
+        ])
+        cleaned = self.run_linker("--codex")
+        self.assertEqual(cleaned.returncode, 0, cleaned.stderr)
+        self.assertIn("removed retired-agent.toml（配布終了）", cleaned.stdout)
+        self.assertIn("skip retired-edited.toml: 配布終了しましたが手動編集されているため保持します", cleaned.stderr)
+        self.assertFalse(retired_dest.exists())
+        self.assertEqual(retired_edited_dest.read_bytes(), retired_edited_bytes)
+        self.assertTrue(duplicated.is_file())
+
+        # 7. ヘッダーなしの既存実ファイル（本文が dist と完全一致でも）は未管理として skip される
+        dest.write_bytes(src.read_bytes())
+        unmanaged_res = self.run_linker("--codex")
+        self.assertEqual(unmanaged_res.returncode, 0, unmanaged_res.stderr)
+        self.assertIn("skip luna-explorer.toml: 同名のファイルまたはディレクトリを保持します", unmanaged_res.stderr)
+        self.assertEqual(dest.read_bytes(), src.read_bytes())
+
+        # 8. 管理外 symlink は通常時 skip され、--backup-replace 時のみ退避置換される
+        foreign_target = self.write("personal/agents/luna-explorer.toml", "personal\n")
+        dest.unlink()
+        dest.symlink_to(foreign_target)
+        foreign_skip = self.run_linker("--codex")
+        self.assertEqual(foreign_skip.returncode, 0, foreign_skip.stderr)
+        self.assertIn("skip luna-explorer.toml: 別の場所へのリンクを保持します", foreign_skip.stderr)
+        self.link_is(dest, foreign_target)
+        foreign_replace = self.run_linker("--codex", "--backup-replace")
+        self.assertEqual(foreign_replace.returncode, 0, foreign_replace.stderr)
+        self.managed_copy_is(dest, src, "luna-explorer.toml")
+
+    def test_codex_agents_copy_rejects_same_physical_dir_as_dist(self) -> None:
+        # CODEX_HOME/agents が dist/codex/agents 自身を指す場合は変更前に停止し、他製品も変更しない
+        self.codex_home.mkdir(parents=True, exist_ok=True)
+        (self.codex_home / "agents").symlink_to(self.root / "dist/codex/agents")
+        original = (self.root / "dist/codex/agents/luna-explorer.toml").read_bytes()
+        blocked = self.run_linker("--claude", "--codex", "--backup-replace")
+        self.assertNotEqual(blocked.returncode, 0)
+        self.assertIn("同じディレクトリ", blocked.stderr)
+        self.assertFalse(self.claude_config.exists())
+        self.assertEqual((self.root / "dist/codex/agents/luna-explorer.toml").read_bytes(), original)
 
 
 if __name__ == "__main__":
