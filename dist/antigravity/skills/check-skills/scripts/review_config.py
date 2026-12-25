@@ -5,6 +5,7 @@ from __future__ import annotations
 import json
 from pathlib import Path
 import sys
+from types import MappingProxyType
 
 HERE = Path(__file__).resolve().parent
 if str(HERE) not in sys.path:
@@ -13,18 +14,18 @@ from safe_env import PRODUCTS, write_json_atomic, xdg_dir
 
 KINDS = {"review-implementation-approach": "plan", "review-code-changes": "changes"}
 PHASES = tuple(KINDS.values())
-_DEFAULT_REVIEWER = {
+DEFAULT_REVIEWER = MappingProxyType({
     "claude-code": "opus",
     "codex": "astra",
     "antigravity": "neon",
-}
-_REVIEWERS = ("astra", "opus", "neon")
+})
+REVIEWERS = ("astra", "opus", "neon")
 _EXPECTED_CONFIG_KEYS = frozenset({"version", *PHASES})
 
 
 def candidates(product: str) -> list[str]:
     """設計・実装共通の候補を、製品の既定担当を先頭にして返す。"""
-    return list(dict.fromkeys((_DEFAULT_REVIEWER[product], *_REVIEWERS)))
+    return list(dict.fromkeys((DEFAULT_REVIEWER[product], *REVIEWERS)))
 
 
 def config_path(product: str) -> Path:
@@ -43,7 +44,7 @@ def validate(product: str, config: object) -> dict:
 def read_config(product: str) -> dict:
     path, raw = _load_raw_config(product)
     if raw is None:
-        return {"version": 1, **{phase: [_DEFAULT_REVIEWER[product]] for phase in PHASES}}
+        return {"version": 1, **{phase: [DEFAULT_REVIEWER[product]] for phase in PHASES}}
     try:
         return validate(product, raw)
     except ValueError as error:
@@ -54,7 +55,7 @@ def reviewers(product: str, kind: str) -> list[str]:
     phase = KINDS[kind]
     path, raw = _load_raw_config(product)
     if raw is None:
-        return [_DEFAULT_REVIEWER[product]]
+        return [DEFAULT_REVIEWER[product]]
     try:
         return _validate_phase(product, phase, raw)
     except ValueError as error:
@@ -74,7 +75,7 @@ def saved_reviewers(product: str) -> dict[str, set[str]]:
     for phase in PHASES:
         team = config.get(phase)
         if isinstance(team, list):
-            saved[phase] = {name for name in team if isinstance(name, str) and name in _REVIEWERS}
+            saved[phase] = {name for name in team if isinstance(name, str) and name in REVIEWERS}
     return saved
 
 
@@ -94,7 +95,7 @@ def reset(product: str) -> bool:
 
 def _config_error(path: Path, detail: object) -> ValueError:
     return ValueError(
-        f"{path} を読み取れません。scripts/link-skills.sh または configure-reviews で再設定してください: {detail}"
+        f"{path} を読み取れません。configure-reviews の auto・save・reset で再設定してください: {detail}"
     )
 
 

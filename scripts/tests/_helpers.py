@@ -1,20 +1,17 @@
 """scripts/tests/ 配下で共有するテスト用ヘルパー。"""
 from __future__ import annotations
 
+from collections.abc import Iterator
+from contextlib import contextmanager
 import importlib.util
 import os
 from pathlib import Path
 import shutil
 import subprocess
+import sys
 from types import ModuleType
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
-
-
-def clone_tree(src: Path, dst: Path) -> Path:
-    """テンプレートディレクトリを独立複製する。"""
-    shutil.copytree(src, dst, symlinks=True)
-    return dst
 REVIEW_SCRIPT_FILES = (
     "git_state.py",
     "safe_env.py",
@@ -25,6 +22,23 @@ REVIEW_SCRIPT_FILES = (
     "review_engine.py",
     "review.py",
 )
+_GIT_ENV_STRIP = (
+    "GIT_CONFIG",
+    "GIT_CONFIG_GLOBAL",
+    "GIT_CONFIG_SYSTEM",
+    "GIT_DIR",
+    "GIT_WORK_TREE",
+    "GIT_INDEX_FILE",
+    "GIT_OBJECT_DIRECTORY",
+    "GIT_ALTERNATE_OBJECT_DIRECTORIES",
+    "GIT_COMMON_DIR",
+)
+
+
+def clone_tree(src: Path, dst: Path) -> Path:
+    """テンプレートディレクトリを独立複製する。"""
+    shutil.copytree(src, dst, symlinks=True)
+    return dst
 
 
 def run_cmd(
@@ -61,17 +75,34 @@ def load_script_module(name: str, path: Path) -> ModuleType:
     return module
 
 
-_GIT_ENV_STRIP = (
-    "GIT_CONFIG",
-    "GIT_CONFIG_GLOBAL",
-    "GIT_CONFIG_SYSTEM",
-    "GIT_DIR",
-    "GIT_WORK_TREE",
-    "GIT_INDEX_FILE",
-    "GIT_OBJECT_DIRECTORY",
-    "GIT_ALTERNATE_OBJECT_DIRECTORIES",
-    "GIT_COMMON_DIR",
-)
+@contextmanager
+def isolated_sys_modules(
+    module_names: tuple[str, ...],
+    extra_sys_path: Path | None = None,
+    *,
+    dont_write_bytecode: bool | None = None,
+) -> Iterator[None]:
+    """指定モジュール群と sys.path（任意で dont_write_bytecode）を退避・復元する。"""
+    saved_modules = {name: sys.modules.get(name) for name in module_names}
+    saved_path = list(sys.path)
+    prev_dont_write = sys.dont_write_bytecode
+    for name in module_names:
+        sys.modules.pop(name, None)
+    if extra_sys_path is not None:
+        sys.path.insert(0, str(extra_sys_path))
+    if dont_write_bytecode is not None:
+        sys.dont_write_bytecode = dont_write_bytecode
+    try:
+        yield
+    finally:
+        if dont_write_bytecode is not None:
+            sys.dont_write_bytecode = prev_dont_write
+        for name, mod in saved_modules.items():
+            if mod is None:
+                sys.modules.pop(name, None)
+            else:
+                sys.modules[name] = mod
+        sys.path[:] = saved_path
 
 
 def clean_git_env(home: Path | None = None, env: dict[str, str] | None = None) -> dict[str, str]:

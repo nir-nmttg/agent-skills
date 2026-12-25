@@ -61,6 +61,13 @@ def _existing_config_state(product: str) -> tuple[bool, dict | None, str]:
         return True, None, str(error)
 
 
+def _unreadable_existing_config_message(err: str) -> str:
+    return (
+        f"既存の設定ファイルを読み込めないため上書きせず保持しました（{err}）。"
+        "再生成する場合は configure-reviews の auto または reset を実行してください"
+    )
+
+
 def auto_configure(product: str, *, force_refresh: bool = False, if_missing: bool = False) -> dict:
     if product not in PRODUCTS:
         raise ValueError("未対応の製品です")
@@ -69,10 +76,7 @@ def auto_configure(product: str, *, force_refresh: bool = False, if_missing: boo
         if exists:
             if existing is not None:
                 return existing
-            raise ValueError(
-                f"既存の設定ファイルを読み込めないため上書きせず保持しました（{err}）。"
-                "再生成する場合は configure-reviews の auto または reset を実行してください"
-            )
+            raise ValueError(_unreadable_existing_config_message(err))
     _, *externals = candidates(product)
     try:
         outcomes = review_providers.probe_login_states(externals, product, force_refresh=force_refresh)
@@ -98,10 +102,7 @@ def auto_configure_many(
                 if existing is not None:
                     results[product] = existing
                 else:
-                    msg = (
-                        f"既存の設定ファイルを読み込めないため上書きせず保持しました（{err}）。"
-                        "再生成する場合は configure-reviews の auto または reset を実行してください"
-                    )
+                    msg = _unreadable_existing_config_message(err)
                     errors[product] = msg
                     print(f"警告: {product} の{msg}", file=sys.stderr)
                 continue
@@ -120,16 +121,13 @@ def auto_configure_many(
     if all_externals:
         probe_product = targets_to_configure[0]
         # すべての候補が外部プロバイダになるわけではないため、プロバイダ単位で照会する
+        by_product: dict[str, list[str]] = {}
         for name in all_externals:
             ext_product = next(
                 (p for p in PRODUCTS if review_providers.reviewer_model(name, p)[0] != "agent"),
                 probe_product,
             )
-            outcomes.setdefault(name, ("", ext_product))
-        by_product: dict[str, list[str]] = {}
-        for name, (_, ext_prod) in outcomes.items():
-            by_product.setdefault(ext_prod, []).append(name)
-        resolved: dict[str, tuple[str, str]] = {}
+            by_product.setdefault(ext_product, []).append(name)
         with ThreadPoolExecutor(max_workers=max(1, len(by_product))) as pool:
             futures = {
                 ext_prod: pool.submit(
@@ -139,11 +137,10 @@ def auto_configure_many(
             }
             for ext_prod, future in futures.items():
                 try:
-                    resolved.update(future.result())
+                    outcomes.update(future.result())
                 except Exception as error:
                     for name in by_product[ext_prod]:
-                        resolved[name] = ("indeterminate", str(error))
-        outcomes = resolved
+                        outcomes[name] = ("indeterminate", str(error))
     for product in targets_to_configure:
         try:
             results[product] = _apply_auto_outcomes(product, outcomes)

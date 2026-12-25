@@ -44,6 +44,7 @@ from review_engine import (
     read_text_file,
     read_verified_inline_prompt,
     render_prompt_notes,
+    reset_if_forced,
     split_targets,
     valid_product,
     validate_native_record_flags,
@@ -61,8 +62,8 @@ from review_providers import (
     REVIEWER_EFFORT_TABLE,
     REVIEWER_SPECS,
     ReviewerSpec,
-    _claude_effort_targets,
     check_prompt_limit,
+    claude_effort_targets,
     invoke,
     plan_reviewer_target,
     planned_row_fields,
@@ -111,7 +112,7 @@ MAGI_EFFORT_TABLE: dict[str, dict[str, EffortTarget]] = {
     "astra": REVIEWER_EFFORT_TABLE["astra"],
     "neon": REVIEWER_EFFORT_TABLE["neon"],
     "opus": REVIEWER_EFFORT_TABLE["opus"],
-    "fable": _claude_effort_targets("claude-fable-5-2"),
+    "fable": claude_effort_targets("claude-fable-5-2"),
     "carbon": {
         "T1": _CARBON_BY_EFFORT["low"],
         "T2": _CARBON_BY_EFFORT["low"],
@@ -167,9 +168,6 @@ MAGI_UNIT_LENSES: dict[str, dict[str, str]] = {
 }
 
 ARTIFACTS = skills_checkout() / "artifacts"
-
-_read_stdin_utf8 = read_stdin_utf8
-
 INITIAL_TEMPLATES = {
     PLANNING_KIND: {
         "problem.md": "# 課題・計画対象\n\n",
@@ -597,27 +595,6 @@ def _resolve_prepare_source_repo(source: Path) -> Path:
         return source
 
 
-def _reset_if_forced(run: Path, args: argparse.Namespace) -> None:
-    if not getattr(args, "force", False):
-        raise ValueError(
-            "入力は準備済みです。開始前のやり直しは `prepare --force`、開始後の変更は `new-run` を使ってください"
-        )
-    with lock_file(run / "status.lock", blocking=True):
-        status_path = run / "status.json"
-        if status_path.is_file():
-            saved = json.loads(status_path.read_text(encoding="utf-8"))
-            started = [
-                row.get("unit") or row.get("reviewer")
-                for row in saved.get("results", [])
-                if isinstance(row, dict) and row.get("status") not in (None, "pending")
-            ]
-            if started:
-                raise ValueError(
-                    f"すでに開始済みのユニット（{'・'.join(started)}）があるため `prepare --force` できません。new-run からやり直してください"
-                )
-            status_path.unlink(missing_ok=True)
-
-
 def _render_common_body(
     guidance: str,
     meta_block: dict,
@@ -815,7 +792,12 @@ def prepare(args: argparse.Namespace, *, resolved_effort: str | None = None) -> 
         kind = valid_kind(info["kind"])
         profile, roster = frozen_profile(run, info)
         if info.get("context_sha256"):
-            _reset_if_forced(run, args)
+            reset_if_forced(
+                run,
+                force=bool(getattr(args, "force", False)),
+                subject_label="ユニット",
+                lock_fn=lock_file,
+            )
 
         raw_effort_arg = resolved_effort if resolved_effort is not None else getattr(args, "effort", None)
         requested_effort, effective_root_model = _resolve_prepare_effort_and_root_model(
@@ -1086,7 +1068,7 @@ def _run_selected(
 
 
 def _read_answer_input(answer_source: str) -> str:
-    return read_answer_input(answer_source, read_stdin_fn=_read_stdin_utf8)
+    return read_answer_input(answer_source, read_stdin_fn=read_stdin_utf8)
 
 
 def record_native(args: argparse.Namespace) -> int:
@@ -1168,12 +1150,8 @@ def _load_exec_inputs(args: argparse.Namespace, kind: str) -> dict[str, str]:
         required_files=() if from_run is not None else REQUIRED_INPUTS[kind],
         templates=INITIAL_TEMPLATES[kind],
         kind_label=kind,
-        read_stdin_fn=_read_stdin_utf8,
+        read_stdin_fn=read_stdin_utf8,
     )
-
-
-def _cli_label() -> str:
-    return cli_label("magi")
 
 
 def exec_magi(args: argparse.Namespace) -> int:
@@ -1224,7 +1202,7 @@ def exec_magi(args: argparse.Namespace) -> int:
         return 0
 
     def _retry_hint() -> str:
-        cmd_parts = [_cli_label(), "run", shlex.quote(str(run))]
+        cmd_parts = [cli_label("magi"), "run", shlex.quote(str(run))]
         if args.effort:
             cmd_parts.extend(["--effort", shlex.quote(args.effort)])
         if args.root_model:

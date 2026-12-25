@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from concurrent.futures import ThreadPoolExecutor, as_completed
 import hashlib
+import json
 import os
 from pathlib import Path
 import re
@@ -260,6 +261,34 @@ def lock_file(
         lock.close()
         raise ValueError(busy_message) from error
     return lock
+
+
+def reset_if_forced(
+    run: Path,
+    *,
+    force: bool,
+    subject_label: str,
+    lock_fn: Callable[..., object] = lock_file,
+) -> None:
+    """prepare --force 時に全項目が未開始であることをロック下で検証し status.json を削除する。"""
+    if not force:
+        raise ValueError(
+            "入力は準備済みです。開始前のやり直しは `prepare --force`、開始後の変更は `new-run` を使ってください"
+        )
+    with lock_fn(run / "status.lock", blocking=True):
+        status_path = run / "status.json"
+        if status_path.is_file():
+            saved = json.loads(status_path.read_text(encoding="utf-8"))
+            started = [
+                row.get("unit") or row.get("reviewer")
+                for row in saved.get("results", [])
+                if isinstance(row, dict) and row.get("status") not in (None, "pending")
+            ]
+            if started:
+                raise ValueError(
+                    f"すでに開始済みの{subject_label}（{'・'.join(started)}）があるため `prepare --force` できません。new-run からやり直してください"
+                )
+            status_path.unlink(missing_ok=True)
 
 
 def prompt_template(

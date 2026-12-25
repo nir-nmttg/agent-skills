@@ -41,7 +41,7 @@ from dist_catalog import (
     TARGET_ENV_RE as ENV_VAR_RE,
     TARGET_PATH_RE as LOCATION_PATH_RE,
 )
-from review_config import _DEFAULT_REVIEWER, _REVIEWERS
+from review_config import DEFAULT_REVIEWER, REVIEWERS
 from review_providers import (
     EFFORTS,
     EFFORT_TIERS,
@@ -179,7 +179,7 @@ def _validate_policy_model_effort(fmt, model, effort, label):
         raise ValueError(f"{label}: エージェントポリシー未対応の配布形式です: {fmt}")
 
 
-def _parse_fixed_policy(role, agent, fmt, entry, label):
+def _parse_fixed_policy(agent, fmt, entry, label):
     unknown_keys = set(entry.keys()) - {"agent", "mode", "model", "effort"}
     if unknown_keys:
         raise ValueError(f"{label}: mode=fixed に不要なキーがあります: {sorted(unknown_keys)}")
@@ -192,18 +192,18 @@ def _parse_fixed_policy(role, agent, fmt, entry, label):
     model = entry["model"]
     effort = entry.get("effort")
     _validate_policy_model_effort(fmt, model, effort, label)
-    return {"role": role, "agent": agent, "mode": "fixed", "model": model, "effort": effort}
+    return {"agent": agent, "mode": "fixed", "model": model, "effort": effort}
 
 
-def _parse_inherit_policy(role, agent, fmt, entry, label):
+def _parse_inherit_policy(agent, fmt, entry, label):
     if set(entry.keys()) != {"agent", "mode"}:
         raise ValueError(f"{label}: mode=inherit では agent と mode のみ指定できます")
     if fmt not in {"claude-code", "codex", "antigravity"}:
         raise ValueError(f"{label}: エージェントポリシー未対応の配布形式です: {fmt}")
-    return {"role": role, "agent": agent, "mode": "inherit", "model": None, "effort": None}
+    return {"agent": agent, "mode": "inherit", "model": None, "effort": None}
 
 
-def _parse_root_mapped_policy(role, target_id, agent, fmt, entry, effort_tiers_set, label):
+def _parse_root_mapped_policy(target_id, agent, fmt, entry, effort_tiers_set, label):
     if set(entry.keys()) != {"agent", "mode", "reviewer", "default_tier"}:
         raise ValueError(f"{label}: mode=root_mapped では agent, mode, reviewer, default_tier が必須です")
     if fmt not in {"claude-code", "codex"}:
@@ -227,7 +227,6 @@ def _parse_root_mapped_policy(role, target_id, agent, fmt, entry, effort_tiers_s
     resolved = REVIEWER_EFFORT_TABLE[reviewer][default_tier]
     _validate_policy_model_effort(fmt, resolved.model, resolved.effort, label)
     return {
-        "role": role,
         "agent": agent,
         "mode": "root_mapped",
         "reviewer": reviewer,
@@ -280,11 +279,11 @@ def load_agent_policies(targets, *, root=ROOT):
 
             fmt = targets[target_id]["format"]
             if mode == "fixed":
-                policy = _parse_fixed_policy(role, agent, fmt, entry, label)
+                policy = _parse_fixed_policy(agent, fmt, entry, label)
             elif mode == "inherit":
-                policy = _parse_inherit_policy(role, agent, fmt, entry, label)
+                policy = _parse_inherit_policy(agent, fmt, entry, label)
             else:
-                policy = _parse_root_mapped_policy(role, target_id, agent, fmt, entry, effort_tiers_set, label)
+                policy = _parse_root_mapped_policy(target_id, agent, fmt, entry, effort_tiers_set, label)
             by_target[target_id][agent] = policy
 
         if len(role_modes) != 1:
@@ -976,26 +975,26 @@ def main(argv: list[str] | None = None, *, root: Path | None = None) -> int:
                 f"scripts/safe_env.py の CLI_PRODUCTS（{sorted(CLI_PRODUCTS)}）が "
                 f"cli_host_commands=true の製品一覧（{sorted(cli_ids)}）と一致しません"
             )
-        if args.target is None and set(_DEFAULT_REVIEWER) != set(targets):
+        if args.target is None and set(DEFAULT_REVIEWER) != set(targets):
             raise ValueError(
-                f"scripts/review_config.py の _DEFAULT_REVIEWER（{sorted(_DEFAULT_REVIEWER)}）が "
+                f"scripts/review_config.py の DEFAULT_REVIEWER（{sorted(DEFAULT_REVIEWER)}）が "
                 f"targets/*/target.toml の製品一覧（{sorted(targets)}）と一致しません"
             )
         for prod_id in chosen:
-            if prod_id in PRODUCTS and prod_id not in _DEFAULT_REVIEWER:
+            if prod_id in PRODUCTS and prod_id not in DEFAULT_REVIEWER:
                 raise ValueError(
-                    f"scripts/review_config.py の _DEFAULT_REVIEWER に {prod_id} が定義されていません"
+                    f"scripts/review_config.py の DEFAULT_REVIEWER に {prod_id} が定義されていません"
                 )
-            if prod_id not in _DEFAULT_REVIEWER:
+            if prod_id not in DEFAULT_REVIEWER:
                 continue
-            expected_default = _DEFAULT_REVIEWER[prod_id]
-            if expected_default not in _REVIEWERS or expected_default not in REVIEWER_SPECS:
+            expected_default = DEFAULT_REVIEWER[prod_id]
+            if expected_default not in REVIEWERS or expected_default not in REVIEWER_SPECS:
                 raise ValueError(
                     f"scripts/review_config.py の既定担当 {prod_id}={expected_default!r} が未定義です"
                 )
             has_root_mapped = False
             for agent_name, agent_policy in policies[prod_id].items():
-                if agent_policy.get("mode") == "root_mapped" and agent_policy.get("reviewer") in _REVIEWERS:
+                if agent_policy.get("mode") == "root_mapped" and agent_policy.get("reviewer") in REVIEWERS:
                     has_root_mapped = True
                     if expected_default != agent_policy["reviewer"]:
                         raise ValueError(

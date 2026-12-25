@@ -45,6 +45,22 @@ from review_providers import (
 )
 from safe_env import CLI_PRODUCTS, PRODUCTS, clean_child_env, cli_config_path, parse_cli_config, resolve_cli, resolve_skills_root
 
+_MANAGED_COPY_CKSUM_RE = re.compile(rb"^[0-9]+:[0-9]+$")
+# タプルの順に不足項目を表示する。スキル自身のリンクは個別に判定する。
+_CLAUDE_SKILL_NEEDS = {
+    "delegate-codebase-exploration": ("agents-link",),
+    "delegate-implementation": ("git", "python3", "perl", "agents-link"),
+    "delegate-automated-checks": ("git", "agents-link"),
+    "review-implementation-approach": ("python3", "agents-link", "review-settings"),
+    "review-code-changes": ("python3", "git", "agents-link", "review-settings"),
+    "refactor-codebase": ("git", "python3", "agents-link", "review-settings"),
+    "configure-reviews": ("python3",),
+    "list-github-todos": ("gh", "gh-login"),
+    "rename-files": ("python3",),
+    "suggest-next-step": ("git",),
+    "update-skills": ("git",),
+}
+
 
 def detect_product_from_path() -> str | None:
     # dist/<product>/skills/check-skills/scripts/check_skills.py
@@ -101,9 +117,6 @@ def link_status(dest: Path, source: Path, *, linked_label: str = "✅ リンク�
     if dest.is_symlink() or dest.exists():
         return "⚠️ 同名の項目を確認"
     return "未リンク"
-
-
-_MANAGED_COPY_CKSUM_RE = re.compile(rb"^[0-9]+:[0-9]+$")
 
 
 def _posix_cksum(data: bytes) -> tuple[int, int]:
@@ -690,22 +703,6 @@ def _claude_gh_login_status() -> tuple[bool, str]:
     if res.returncode == 0:
         return True, _first_line(["gh", "api", "user", "--jq", ".login"])
     return False, ""
-
-
-# タプルの順に不足項目を表示する。スキル自身のリンクは個別に判定する。
-_CLAUDE_SKILL_NEEDS = {
-    "delegate-codebase-exploration": ("agents-link",),
-    "delegate-implementation": ("git", "python3", "perl", "agents-link"),
-    "delegate-automated-checks": ("git", "agents-link"),
-    "review-implementation-approach": ("python3", "agents-link", "review-settings"),
-    "review-code-changes": ("python3", "git", "agents-link", "review-settings"),
-    "refactor-codebase": ("git", "python3", "agents-link", "review-settings"),
-    "configure-reviews": ("python3",),
-    "list-github-todos": ("gh", "gh-login"),
-    "rename-files": ("python3",),
-    "suggest-next-step": ("git",),
-    "update-skills": ("git",),
-}
 
 
 def _claude_skill_needs(name: str, providers: set[str]) -> tuple[str, ...]:

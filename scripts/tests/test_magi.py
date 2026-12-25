@@ -20,7 +20,16 @@ try:
 except ImportError:  # Python 3.9 互換フォールバック
     tomllib = None
 
-from _helpers import REPO_ROOT as ROOT, clean_git_env, clone_tree, init_git_repo, load_script_module, run_cmd, write_executable
+from _helpers import (
+    REPO_ROOT as ROOT,
+    clean_git_env,
+    clone_tree,
+    init_git_repo,
+    isolated_sys_modules,
+    load_script_module,
+    run_cmd,
+    write_executable,
+)
 
 AGY_STUB = '''#!/usr/bin/env python3
 import json, os, sys
@@ -188,22 +197,11 @@ class MagiTests(unittest.TestCase):
 
     def _load_modules(self):
         isolated_names = ("safe_env", "git_state", "agy_client", "review_providers", "review_engine", "magi")
-        saved_modules = {name: sys.modules.get(name) for name in isolated_names}
-        saved_path = list(sys.path)
-        for name in isolated_names:
-            sys.modules.pop(name, None)
-        sys.path.insert(0, str(self.scripts_dir))
-        try:
+        with isolated_sys_modules(isolated_names, self.scripts_dir):
             providers = load_script_module("review_providers", self.scripts_dir / "review_providers.py")
             sys.modules["review_providers"] = providers
             magi = load_script_module("magi", self.magi_script)
             return providers, magi
-        finally:
-            for name in isolated_names:
-                sys.modules.pop(name, None)
-                if saved_modules[name] is not None:
-                    sys.modules[name] = saved_modules[name]
-            sys.path[:] = saved_path
 
     def test_effort_table_matrix_and_agent_policy_sync(self) -> None:
         providers, magi = self._load_modules()

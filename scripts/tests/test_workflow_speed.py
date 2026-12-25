@@ -15,6 +15,7 @@ from _helpers import (
     clean_git_env,
     clone_tree,
     init_git_repo,
+    isolated_sys_modules,
     load_script_module,
     run_cmd,
     setup_review_checkout,
@@ -167,19 +168,8 @@ class WorkflowSpeedTests(unittest.TestCase):
         isolated_names = (
             "safe_env", "git_state", "agy_client", "review_config", "review_providers", "review_diff", "review_engine", "review",
         )
-        saved_modules = {name: sys.modules.get(name) for name in isolated_names}
-        saved_path = list(sys.path)
-        for name in isolated_names:
-            sys.modules.pop(name, None)
-        try:
+        with isolated_sys_modules(isolated_names):
             return load_script_module(label, self.review_script)
-        finally:
-            for name, mod in saved_modules.items():
-                if mod is None:
-                    sys.modules.pop(name, None)
-                else:
-                    sys.modules[name] = mod
-            sys.path[:] = saved_path
 
     def test_generated_and_lockfile_auto_exclusion_and_edge_cases(self):
         # 通常変更 + dist/* (linguist-generated) + package-lock.json
@@ -911,7 +901,7 @@ class WorkflowSpeedTests(unittest.TestCase):
 
         events = []
         orig_lock = review_mod.lock_file
-        orig_read_stdin = review_mod._read_stdin_utf8
+        orig_read_stdin = review_mod.read_stdin_utf8
         orig_write_atomic = review_mod.write_text_atomic
         orig_write_json = review_mod.write_json_atomic
 
@@ -946,7 +936,7 @@ class WorkflowSpeedTests(unittest.TestCase):
             patch.dict(os.environ, self.env, clear=False),
             patch.object(sys, "stdin", io.StringIO("ロック内 stdin 回答\n")),
             patch.object(review_mod, "lock_file", side_effect=wrapped_lock),
-            patch.object(review_mod, "_read_stdin_utf8", side_effect=wrapped_stdin),
+            patch.object(review_mod, "read_stdin_utf8", side_effect=wrapped_stdin),
             patch.object(review_mod, "write_text_atomic", side_effect=wrapped_write_atomic),
             patch.object(review_mod, "write_json_atomic", side_effect=wrapped_write_json),
         ):
@@ -1545,21 +1535,9 @@ class WorkflowSpeedTests(unittest.TestCase):
             "safe_env", "git_state", "agy_client", "review_config",
             "review_providers", "review_diff", "review_engine", "magi",
         )
-        saved_modules = {name: sys.modules.get(name) for name in isolated_names}
-        saved_path = list(sys.path)
-        for name in isolated_names:
-            sys.modules.pop(name, None)
-        sys.path.insert(0, str(ROOT / "scripts"))
-        try:
+        with isolated_sys_modules(isolated_names, ROOT / "scripts"):
             providers_mod = load_script_module("pr1_providers", ROOT / "scripts/review_providers.py")
             magi_mod = load_script_module("pr1_magi", ROOT / "scripts/magi.py")
-        finally:
-            for name, mod in saved_modules.items():
-                if mod is None:
-                    sys.modules.pop(name, None)
-                else:
-                    sys.modules[name] = mod
-            sys.path[:] = saved_path
 
         # 1. 初回 prepare() が run.lock を取得すること（競合時に ValueError で拒否）
         res_new = self.review(
