@@ -19,16 +19,14 @@ import uuid
 HERE = Path(__file__).resolve().parent
 if str(HERE) not in sys.path:
     sys.path.insert(0, str(HERE))
-from git_state import (
-    repository,
-    skills_checkout,
-)
+from git_state import skills_checkout
 from review_engine import (
     INLINE_EXTERNAL_MAX_BYTES,
     INLINE_MAX_BYTES,
     apply_native_answer_record,
     build_inlined_materials_block,
     can_send_all_inlined,
+    cleanup_unprepared_run,
     cli_label,
     encode_materials,
     exceeds_native_inline_caps,
@@ -45,6 +43,8 @@ from review_engine import (
     read_verified_inline_prompt,
     render_prompt_notes,
     reset_if_forced,
+    resolve_source_repo,
+    select_worker_input,
     split_targets,
     valid_product,
     validate_native_record_flags,
@@ -334,10 +334,6 @@ def load_frozen_context(
     expected_materials = info.get("materials")
     if expected_materials is None:
         return unit_prompts, context_sha256, dict(prompt_hashes), None
-    if not isinstance(expected_materials, dict) or not all(
-        isinstance(k, str) and isinstance(v, str) for k, v in expected_materials.items()
-    ):
-        raise ValueError("run.json の資材ハッシュ一覧が不正です")
     return unit_prompts, context_sha256, dict(prompt_hashes), verify_materials(run, expected_materials)
 
 
@@ -452,12 +448,11 @@ def _validate_and_load_from_run(
     if set(by_unit) != set(prev_roster) or any(by_unit[u].get("status") != "completed" for u in prev_roster):
         raise ValueError("引き継ぎ元の magi-planning は 3 ユニットすべての完了が必要です")
 
-    prev_materials = prev_info.get("materials")
-    if not isinstance(prev_materials, dict) or not all(
-        isinstance(k, str) and isinstance(v, str) for k, v in prev_materials.items()
-    ):
-        raise ValueError("引き継ぎ元の資材ハッシュ一覧が不正です")
-    prev_materials_dir = verify_materials(prev_run, prev_materials)
+    prev_materials_dir = verify_materials(
+        prev_run,
+        prev_info.get("materials"),
+        invalid_message="引き継ぎ元の資材ハッシュ一覧が不正です",
+    )
 
     answers: dict[str, str] = {}
     for unit in prev_roster:
@@ -585,16 +580,6 @@ def include_repo_instructions(repo: Path, paths: list[str]) -> dict[str, str]:
     return _engine_include_repo_instructions(repo, None, paths)
 
 
-def _resolve_prepare_source_repo(source: Path) -> Path:
-    has_git_marker = any(os.path.lexists(parent / ".git") for parent in (source, *source.parents))
-    try:
-        return repository(source)
-    except subprocess.CalledProcessError as error:
-        if has_git_marker:
-            raise ValueError(f"Git リポジトリの解決に失敗しました: {source}") from error
-        return source
-
-
 def _render_common_body(
     guidance: str,
     meta_block: dict,
@@ -639,7 +624,7 @@ def _plan_prompts(
     regular_inline_entries: list[tuple[str, str]],
 ) -> tuple[str, dict[str, str], bool, dict[str, str]]:
     guidance = prompt_template(kind, product=product)
-    raw_bytes = sum(len(content.encode("utf-8")) for _, content in regular_inline_entries)
+    raw_bytes = sum(entry["bytes"] for entry in base_metadata["materials"])
 
     full_inline_common: str | None = None
     full_inline_unit_prompts: dict[str, str] | None = None
@@ -811,7 +796,7 @@ def prepare(args: argparse.Namespace, *, resolved_effort: str | None = None) -> 
         source = Path(getattr(args, "cd", None) or info.get("source") or Path.cwd()).resolve(strict=True)
         if not source.is_dir():
             raise ValueError("--cd はディレクトリを指定してください")
-        repo = _resolve_prepare_source_repo(source)
+        repo, _ = resolve_source_repo(source)
 
         materials: dict[str, str] = {}
         for name in REQUIRED_INPUTS[kind]:
@@ -1017,15 +1002,15 @@ def _run_selected(
         def _invoke_worker(unit: str) -> dict:
             avail, cat_err = agy_catalog.available_for(unit, effort, root_model=effective_root_model)
             provider, _ = reviewer_model(unit, product, policy=MAGI_PROVIDER_POLICY)
-            candidate_inline = inline_unit_prompts.get(unit)
-            promoted = (
-                not all_inlined
-                and candidate_inline is not None
-                and can_send_all_inlined(provider, candidate_inline, task_mode="plan")
+            worker_prompt, worker_materials, worker_allow_read, promotion_fields = select_worker_input(
+                provider,
+                base_prompt=unit_prompts[unit],
+                materials_dir=materials_dir,
+                all_inlined=all_inlined,
+                inline_prompt=inline_unit_prompts.get(unit),
+                inline_digest=inline_hashes.get(unit),
+                task_mode="plan",
             )
-            worker_prompt = candidate_inline if promoted else unit_prompts[unit]
-            worker_materials = None if (all_inlined or promoted) else materials_dir
-            worker_allow_read = True if (all_inlined or promoted) else None
             row = invoke(
                 unit,
                 worker_prompt,
@@ -1041,9 +1026,7 @@ def _run_selected(
                 policy=MAGI_PROVIDER_POLICY,
                 task_mode="plan",
             )
-            if promoted:
-                row["inline_promoted"] = True
-                row["inline_prompt_sha256"] = inline_hashes[unit]
+            row.update(promotion_fields)
             return row
 
         def _on_unit_result(unit_name: str, row: dict) -> None:
@@ -1183,14 +1166,7 @@ def exec_magi(args: argparse.Namespace) -> int:
         args.force = False
         prepare(args, resolved_effort=resolved_effort)
     except BaseException:
-        committed = False
-        try:
-            saved = json.loads((run / "run.json").read_text(encoding="utf-8"))
-            committed = bool(isinstance(saved, dict) and saved.get("context_sha256"))
-        except Exception:
-            committed = False
-        if not committed:
-            shutil.rmtree(run, ignore_errors=True)
+        cleanup_unprepared_run(run, hash_key="context_sha256")
         raise
 
     if args.prepare_only or not cli_targets:

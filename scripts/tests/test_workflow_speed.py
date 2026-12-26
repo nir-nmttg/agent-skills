@@ -413,6 +413,40 @@ class WorkflowSpeedTests(unittest.TestCase):
         self.assertTrue((rd_no / "materials/source/src/app.py").is_file())
         self.assertFalse((rd_no / "materials/repo").exists())
 
+    def test_plan_distinguishes_non_git_source_from_broken_git_marker(self):
+        source = self.base / "plain" / "subdir"
+        source.mkdir(parents=True)
+        doc = self.base / "input.md"
+        doc.write_text("確認項目\n", encoding="utf-8")
+        args = (
+            "exec", "--product", "codex", "plan", "plain", "--cd", source,
+            "--requirements-file", doc, "--design-file", doc, "--prepare-only",
+        )
+        success = self.review(*args)
+        self.assertEqual(success.returncode, 0, success.stderr)
+        run = self._extract_run_dir(success)
+        self.assertEqual(json.loads((run / "run.json").read_text())["source_repository"], str(source))
+
+        (source.parent / ".git").write_text("gitdir: missing\n", encoding="utf-8")
+        failed = self.review(*args)
+        self.assertEqual(failed.returncode, 2)
+        self.assertIn("Git リポジトリの解決に失敗しました", failed.stderr)
+        self.assertEqual(list(run.parent.iterdir()), [run])
+
+    def test_plan_can_resume_after_output_fails_with_inputs_saved(self):
+        review = self._load_isolated_review_module("interrupted_review")
+        doc = self.base / "plan.md"
+        doc.write_text("入力\n", encoding="utf-8")
+        args = review.build_parser().parse_args([
+            "exec", "--product", "codex", "plan", "interrupted", "--cd", str(self.project),
+            "--requirements-file", str(doc), "--design-file", str(doc), "--team", "astra", "--prepare-only",
+        ])
+        with patch("sys.stdout.write", side_effect=BrokenPipeError), self.assertRaises(BrokenPipeError):
+            review.exec_review(args)
+
+        result = self.review("record", args.run_dir, "astra", "--effort", "high", "--answer-file", "-", input_text="OK")
+        self.assertEqual(result.returncode, 0, result.stderr)
+
     def test_exec_validation_cleanup_and_metrics_and_nonblocking_agy(self):
         # 必須入力未指定・空・テンプレート一致は run_dir を作らず exit 2
         artifacts_parent = self.skills_root / "artifacts/review-code-changes/antigravity"
@@ -799,6 +833,33 @@ class WorkflowSpeedTests(unittest.TestCase):
                     )
             self.assertEqual(row["status"], "skipped_oversized")
             self.assertIn("実パス超過", row["reason"])
+
+    def test_record_accepts_legacy_missing_materials_but_checks_present_mapping(self):
+        doc = self.base / "plan.md"
+        doc.write_text("入力\n", encoding="utf-8")
+        result = self.review(
+            "exec", "--product", "codex", "plan", "legacy", "--cd", self.project,
+            "--requirements-file", doc, "--design-file", doc, "--team", "astra", "--prepare-only",
+        )
+        self.assertEqual(result.returncode, 0, result.stderr)
+        run = self._extract_run_dir(result)
+        manifest = run / "run.json"
+        info = json.loads(manifest.read_text(encoding="utf-8"))
+        del info["materials"]
+        for fields, error in (
+            ({"materials": {}}, "準備済みの資材が変更されています"),
+            ({"materials": []}, "run.json の資材ハッシュ一覧が不正です"),
+            ({}, None),
+            ({"materials": None}, None),
+        ):
+            with self.subTest(fields=fields):
+                manifest.write_text(json.dumps({**info, **fields}), encoding="utf-8")
+                recorded = self.review("record", run, "astra", "--effort", "high", "--answer-file", "-", input_text="OK")
+                if error is None:
+                    self.assertEqual(recorded.returncode, 0, recorded.stderr)
+                else:
+                    self.assertEqual(recorded.returncode, 2)
+                    self.assertIn(error, recorded.stderr)
 
     def test_record_answer_file_stdin_atomic_idempotent_and_guards(self):
         # claude-code review-code-changes でネイティブ担当 opus を用意
@@ -1238,6 +1299,30 @@ class WorkflowSpeedTests(unittest.TestCase):
                 self.assertEqual(err_git.call_count, 2)
             git_state.disable_filters.cache_clear()
 
+    def test_inline_thresholds_use_total_utf8_bytes(self):
+        # 外部 CLI のみの構成で、ネイティブ担当の上限を避けて資材合計の境界を確認する。
+        requirement = self.base / "requirements.md"
+        requirement.write_text("要件\n", encoding="utf-8")
+        for total, inlined, has_alternative in (
+            (120_000, True, False),
+            (120_001, False, True),
+            (200_000, False, True),
+            (200_001, False, False),
+        ):
+            with self.subTest(total=total):
+                chars, padding = divmod(total - requirement.stat().st_size - 1, 3)
+                result = self.review(
+                    "exec", "--product", "antigravity", "plan", "inline-limit", "--team", "astra",
+                    "--requirements-file", requirement, "--design-file", "-", "--prepare-only",
+                    input_text="日" * chars + "x" * padding + "\n",
+                )
+                self.assertEqual(result.returncode, 0, result.stderr)
+                run = self._extract_run_dir(result)
+                info = json.loads((run / "run.json").read_text(encoding="utf-8"))
+                self.assertEqual(sum(p.stat().st_size for p in (run / "materials").iterdir()), total)
+                self.assertIs(info["all_inlined"], inlined)
+                self.assertEqual((run / "prompt.inline.md").exists(), has_alternative)
+
     def test_large_diff_two_state_inline_and_external_promotion(self):
         # 1. 130KB〜190KB の資材（例: diff + source で ~165KB、agy 160KB 上限超過・200KB 以下）では:
         #    メイン prompt.md は非インライン（inline_mode=False, all_inlined=False）になり、prompt.inline.md が同時固定される
@@ -1523,22 +1608,11 @@ class WorkflowSpeedTests(unittest.TestCase):
             self.assertIn("| `src/empty_added.py` | +0/-0 | - | ", doc)
             self.assertIn("| `src/blob.bin` | binary | - | ", doc)
 
-    def test_pr1_review_worker_exception_lock_magi_prevalidation_and_claude_allow_read(self) -> None:
-        """PR 1 回帰: ワーカー例外捕捉・初回 prepare の run.lock・magi 事前検証・invoke_claude の allow_read 仕様。"""
+    def test_prepare_takes_run_lock_and_worker_failures_are_isolated(self) -> None:
         import argparse
         import fcntl
 
-        review_mod = self._load_isolated_review_module("pr1_review")
-        providers_mod = review_mod.review_providers if hasattr(review_mod, "review_providers") else None
-        # ROOT/scripts 配下のモジュールを隔離ロード
-        isolated_names = (
-            "safe_env", "git_state", "agy_client", "review_config",
-            "review_providers", "review_diff", "review_engine", "magi",
-        )
-        with isolated_sys_modules(isolated_names, ROOT / "scripts"):
-            providers_mod = load_script_module("pr1_providers", ROOT / "scripts/review_providers.py")
-            magi_mod = load_script_module("pr1_magi", ROOT / "scripts/magi.py")
-
+        review_mod = self._load_isolated_review_module("locked_review")
         # 1. 初回 prepare() が run.lock を取得すること（競合時に ValueError で拒否）
         res_new = self.review(
             "new-run", "--product", "antigravity", "review-code-changes", "lock-test",
@@ -1595,22 +1669,11 @@ class WorkflowSpeedTests(unittest.TestCase):
         self.assertEqual(by_name["neon"]["status"], "failed")
         self.assertIn("boom-worker-error", by_name["neon"]["reason"])
 
-        # 3. magi exec は effort / root_model 欠落時にディレクトリを作成せず失敗する
-        prob_file = self.base / "magi-preval.md"
-        prob_file.write_text("# 課題\n検証\n", encoding="utf-8")
-        magi_args = argparse.Namespace(
-            product="antigravity", kind="planning", slug="preval-fail",
-            profile="standard", from_run=None, problem_file=str(prob_file),
-            candidates_file=None, cd=str(self.project), reference=None,
-            effort="high", root_model=None, timeout=None, prepare_only=True, no_inline=False,
-        )
-        with patch.object(magi_mod, "_create_run_dir") as mock_create:
-            with self.assertRaises(ValueError) as ctx:
-                magi_mod.exec_magi(magi_args)
-            self.assertIn("--root-model", str(ctx.exception))
-            mock_create.assert_not_called()
-
-        # 4. invoke_claude の意図的 allow_read 仕様（materials_dir=None なら allow_read=True でも False）
+    def test_claude_reads_only_when_materials_are_available(self) -> None:
+        rd = self.base / "run"
+        (rd / "materials").mkdir(parents=True)
+        with isolated_sys_modules(("safe_env", "agy_client", "review_providers"), ROOT / "scripts"):
+            providers_mod = load_script_module("claude_providers", ROOT / "scripts/review_providers.py")
         seen_allow_read: list[bool] = []
 
         def fake_invoke_claude(*args, **kwargs):
@@ -1631,14 +1694,9 @@ class WorkflowSpeedTests(unittest.TestCase):
             )
         self.assertEqual(seen_allow_read, [False, True])
 
-    def test_pr2_pr3_agy_cache_bounds_and_safe_path_parity(self) -> None:
-        """PR 2/3 回帰: agy_client キャッシュ境界（未来時刻・null timestamp）と Bash/Python パス検証一致。"""
+    def test_invalid_agy_cache_timestamps_are_misses(self) -> None:
         import time
 
-        agy_client = load_script_module("pr2_agy_client", ROOT / "scripts/agy_client.py")
-        dist_catalog = load_script_module("pr3_dist_catalog", ROOT / "scripts/dist_catalog.py")
-
-        # 1. 未来タイムスタンプおよび timestamp=null / bool / NaN をキャッシュミス扱いにしてクラッシュしないこと
         agy_bin = str(self.fakebin / "agy")
         sig = agy_client._agy_command_signature(agy_bin)
         cache_dir = self.base / "cache-bounds"
@@ -1657,7 +1715,8 @@ class WorkflowSpeedTests(unittest.TestCase):
             self.assertEqual(st, "ok")
             self.assertFalse(from_cache, f"bad_ts={bad_ts!r} でキャッシュヒットしてはならない")
 
-        # 2. dist_catalog.is_safe_rel_path と dist-common.sh の dist_safe_path が同一入力表で一致する
+    def test_bash_and_python_check_relative_paths_consistently(self) -> None:
+        dist_catalog = load_script_module("dist_catalog", ROOT / "scripts/dist_catalog.py")
         cases = [
             ("skills/review/SKILL.md", True),
             ("agents/opus.md", True),

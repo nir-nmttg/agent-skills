@@ -389,12 +389,14 @@ flowchart LR
 
 ### 配布物を生成・確認する
 
-全体を展開した checkout で Python 3.11 以降を使って実行し、確認が通ったら原稿と配布物を一緒にコミットする。
+全体を展開した checkout で Python 3.11 以降を使い、配布物を再生成してからテストする。\
+配布物の照合と説明文の検査には [CI](.github/workflows/check-skills.yml) と同じ `--strict` を付け、警告もエラーとして扱う。\
+確認が通ったら原稿と配布物を一緒にコミットする。
 
 ```bash
 python3 scripts/build-skills.py --write
-python3 scripts/build-skills.py --check
-scripts/check-descriptions.sh
+python3 scripts/build-skills.py --check --strict
+scripts/check-descriptions.sh --strict
 python3 -B scripts/run-tests.py
 git diff --check
 ```

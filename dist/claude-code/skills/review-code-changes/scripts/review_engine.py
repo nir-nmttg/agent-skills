@@ -9,6 +9,7 @@ import os
 from pathlib import Path
 import re
 import shutil
+import subprocess
 import sys
 from typing import Callable
 
@@ -18,6 +19,7 @@ if str(HERE) not in sys.path:
 from git_state import (
     filter_worktree_readable_paths,
     repo_instructions,
+    repository,
     tree_texts,
 )
 from review_providers import check_prompt_limit
@@ -33,6 +35,7 @@ INLINE_EXTERNAL_MAX_BYTES = 200_000
 INLINE_NATIVE_MAX_PROMPT_BYTES = 42_000
 INLINE_NATIVE_MAX_PROMPT_LINES = 760
 INLINE_NATIVE_MAX_LINE_CHARS = 1800
+SLUG_RE = re.compile(r"[A-Za-z0-9][A-Za-z0-9_-]{0,59}")
 
 _INPUT_TAMPER_ERROR = "準備済みの入力が変更されています。new-run から作り直してください"
 
@@ -124,8 +127,17 @@ def write_materials(run: Path, encoded_materials: dict[str, bytes]) -> Path:
     return final_dir
 
 
-def verify_materials(run: Path, expected: dict[str, str]) -> Path:
+def verify_materials(
+    run: Path,
+    expected: object,
+    *,
+    invalid_message: str = "run.json の資材ハッシュ一覧が不正です",
+) -> Path:
     """固定済み materials/ のファイル構成と SHA-256 を検証してディレクトリを返す。"""
+    if not isinstance(expected, dict) or not all(
+        isinstance(key, str) and isinstance(digest, str) for key, digest in expected.items()
+    ):
+        raise ValueError(invalid_message)
     materials_dir = run / "materials"
     if materials_dir.is_symlink() or not materials_dir.is_dir():
         raise ValueError("固定済みの materials/ が見つかりません。new-run から作り直してください")
@@ -144,6 +156,17 @@ def verify_materials(run: Path, expected: dict[str, str]) -> Path:
     if actual != expected:
         raise ValueError("準備済みの資材が変更されています。new-run から作り直してください")
     return materials_dir
+
+
+def cleanup_unprepared_run(run: Path, *, hash_key: str) -> None:
+    """入力固定前に失敗した exec の run フォルダだけを削除する。"""
+    try:
+        saved = json.loads((run / "run.json").read_text(encoding="utf-8"))
+    except Exception:
+        saved = None
+    if isinstance(saved, dict) and saved.get(hash_key):
+        return
+    shutil.rmtree(run, ignore_errors=True)
 
 
 def read_verified_inline_prompt(path: Path, expected_sha256: object) -> str:
@@ -170,6 +193,17 @@ def include_repo_instructions(
         repo, tree=tree, paths=paths, max_bytes=MAX_MATERIAL_FILE_BYTES, tree_texts_fn=tree_texts_fn
     )
     return {f"project-instructions/{relative}": content for relative, content in collected.items()}
+
+
+def resolve_source_repo(source: Path) -> tuple[Path, bool]:
+    """対象のルートと Git 管理の有無を返す。.git があるのに解決できない場合は停止する。"""
+    has_git_marker = any(os.path.lexists(parent / ".git") for parent in (source, *source.parents))
+    try:
+        return repository(source), True
+    except subprocess.CalledProcessError as error:
+        if has_git_marker:
+            raise ValueError(f"Git リポジトリの解決に失敗しました: {source}") from error
+        return source, False
 
 
 def normalize_reference_path(repo_resolved: Path, value: str) -> str:
@@ -526,7 +560,28 @@ def can_send_all_inlined(provider: str, prompt: str, *, task_mode: str = "review
     ) is None
 
 
-SLUG_RE = re.compile(r"[A-Za-z0-9][A-Za-z0-9_-]{0,59}")
+def select_worker_input(
+    provider: str,
+    *,
+    base_prompt: str,
+    materials_dir: Path | None,
+    all_inlined: bool,
+    inline_prompt: str | None,
+    inline_digest: str | None,
+    task_mode: str = "review",
+) -> tuple[str, Path | None, bool | None, dict]:
+    """外部 CLI 用に検証済みの本文を選び、資料の参照先、allow_read、結果に加える項目を返す。
+
+    全量同梱時は資料ディレクトリを渡さず、通常の本文を同梱版に切り替えた場合だけ記録する。
+    """
+    if all_inlined:
+        return base_prompt, None, True, {}
+    if inline_prompt is not None and can_send_all_inlined(provider, inline_prompt, task_mode=task_mode):
+        return inline_prompt, None, True, {
+            "inline_promoted": True,
+            "inline_prompt_sha256": inline_digest,
+        }
+    return base_prompt, materials_dir, None, {}
 
 
 def validate_slug(slug: str) -> str:

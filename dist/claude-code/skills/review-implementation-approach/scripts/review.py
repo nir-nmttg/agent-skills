@@ -7,7 +7,6 @@ from datetime import datetime, timezone
 import difflib
 import hashlib
 import json
-import os
 from pathlib import Path
 import re
 import shlex
@@ -21,7 +20,6 @@ HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE))
 from git_state import (
     repo_instruction_paths,
-    repository,
     rev as git_rev,
     skills_checkout,
     tree_texts,
@@ -42,6 +40,7 @@ from review_engine import (
     apply_native_answer_record,
     build_inlined_materials_block,
     can_send_all_inlined,
+    cleanup_unprepared_run,
     cli_label,
     encode_materials,
     exceeds_native_inline_caps,
@@ -59,6 +58,8 @@ from review_engine import (
     read_verified_inline_prompt,
     render_prompt_notes,
     reset_if_forced,
+    resolve_source_repo,
+    select_worker_input,
     split_targets,
     valid_product,
     validate_native_record_flags,
@@ -217,10 +218,6 @@ def load_frozen_prompt(run: Path, info: dict) -> tuple[str, str, Path | None]:
     expected_materials = info.get("materials")
     if expected_materials is None:
         return prompt, digest, None
-    if not isinstance(expected_materials, dict) or not all(
-        isinstance(k, str) and isinstance(v, str) for k, v in expected_materials.items()
-    ):
-        raise ValueError("run.json の資材ハッシュ一覧が不正です")
     return prompt, digest, verify_materials(run, expected_materials)
 
 
@@ -360,14 +357,7 @@ def prepare_plan_review(
         or getattr(args, "include_generated", False)
     ):
         raise ValueError("設計レビューでは差分範囲オプションを使いません")
-    has_git_marker = any(os.path.lexists(parent / ".git") for parent in (source, *source.parents))
-    try:
-        repo = repository(source)
-        is_git = True
-    except subprocess.CalledProcessError as error:
-        if has_git_marker:
-            raise ValueError(f"Git リポジトリの解決に失敗しました: {source}") from error
-        repo, is_git = source, False
+    repo, is_git = resolve_source_repo(source)
 
     scope = "要件と設計案の修正確認" if is_followup else "要件と設計案"
     diff_metadata: dict = {}
@@ -702,14 +692,15 @@ def run_selected(
     def _invoke_worker(name: str) -> dict:
         avail, cat_err = agy_catalog.available_for(name, effort, root_model=effective_root_model)
         provider, _ = reviewer_model(name, product)
-        promoted = (
-            not all_inlined
-            and inline_prompt is not None
-            and can_send_all_inlined(provider, inline_prompt, task_mode="review")
+        worker_prompt, worker_materials, worker_allow_read, promotion_fields = select_worker_input(
+            provider,
+            base_prompt=prompt,
+            materials_dir=materials_dir,
+            all_inlined=all_inlined,
+            inline_prompt=inline_prompt,
+            inline_digest=inline_digest,
+            task_mode="review",
         )
-        worker_prompt = inline_prompt if promoted else prompt
-        worker_materials = None if (all_inlined or promoted) else materials_dir
-        worker_allow_read = True if (all_inlined or promoted) else None
         row = invoke(
             name,
             worker_prompt,
@@ -723,9 +714,7 @@ def run_selected(
             timeout=args.timeout,
             allow_read=worker_allow_read,
         )
-        if promoted:
-            row["inline_promoted"] = True
-            row["inline_prompt_sha256"] = inline_digest
+        row.update(promotion_fields)
         return row
 
     def _on_worker_result(reviewer_name: str, row: dict) -> None:
@@ -936,14 +925,7 @@ def exec_review(args: argparse.Namespace) -> int:
         args.force = False
         prepare(args)
     except BaseException:
-        committed = False
-        try:
-            saved = json.loads((run / "run.json").read_text(encoding="utf-8"))
-            committed = bool(isinstance(saved, dict) and saved.get("prompt_sha256"))
-        except Exception:
-            committed = False
-        if not committed:
-            shutil.rmtree(run, ignore_errors=True)
+        cleanup_unprepared_run(run, hash_key="prompt_sha256")
         raise
 
     print(f"実行フォルダ: {run}")
@@ -1111,7 +1093,7 @@ def _plan_prompt(
     guidance = prompt_template(kind, followup=is_followup, product=product)
     summary_section = f"\n\n{diff_summary_for_prompt}" if diff_summary_for_prompt else ""
 
-    raw_bytes = sum(len(content.encode("utf-8")) for _, content in regular_inline_entries)
+    raw_bytes = sum(entry["bytes"] for entry in base_metadata["materials"])
     full_inline_prompt: str | None = None
     if not no_inline and regular_inline_entries and raw_bytes <= INLINE_EXTERNAL_MAX_BYTES:
         nonce, block = build_inlined_materials_block(regular_inline_entries)

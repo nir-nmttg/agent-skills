@@ -64,6 +64,15 @@ class OmniSetup(unittest.TestCase):
             env=self.env, cwd=self.work, text=True, capture_output=True,
         )
 
+    def _copy_claude_review(self):
+        """配布版のスクリプトと assets を一時ルートで実行し、実 checkout に記録を残さない。"""
+        checkout = (self.root / "agent-skills").resolve()
+        checkout.mkdir()
+        shutil.copy2(ROOT / ".agent-skills-root", checkout)
+        skill = Path("dist/claude-code/skills/review-code-changes")
+        shutil.copytree(ROOT / skill, checkout / skill)
+        return checkout / skill / "scripts/review.py", checkout / "artifacts/review-code-changes/claude-code"
+
     def test_persist_change_cancel_and_reset_for_one_product(self):
         for product, team in (
             ("codex", (["astra"], ["astra"])),
@@ -170,7 +179,7 @@ class OmniSetup(unittest.TestCase):
     def test_claude_diff_and_fix_include_selected_sources(self):
         project = self.root / "project"
         env = {**os.environ, "XDG_CONFIG_HOME": self.env["XDG_CONFIG_HOME"]}
-        review = ROOT / "dist/claude-code/skills/review-code-changes/scripts/review.py"
+        review, runs = self._copy_claude_review()
 
         def run(*args):
             result = subprocess.run(args, cwd=project, env=env, capture_output=True, text=True)
@@ -181,7 +190,7 @@ class OmniSetup(unittest.TestCase):
             output = run(sys.executable, "-I", "-S", "-B", str(review),
                          "new-run", "--product", "claude-code", "review-code-changes", slug, *options)
             folder = Path(output.strip())
-            self.addCleanup(lambda p=folder: shutil.rmtree(p, ignore_errors=True))
+            self.assertEqual(folder.parent, runs)
             return folder
 
         init_git_repo(project, env=env)
@@ -236,7 +245,7 @@ class OmniSetup(unittest.TestCase):
 
     def test_claude_mixed_team_combines_external_run_and_native_record(self):
         project = self.root / "project-mixed"
-        review = ROOT / "dist/claude-code/skills/review-code-changes/scripts/review.py"
+        review, runs = self._copy_claude_review()
         write_executable(
             self.bin / "codex",
             f"#!{sys.executable}\nimport json, pathlib, sys\n"
@@ -256,7 +265,7 @@ class OmniSetup(unittest.TestCase):
         self.config("claude-code", "save", "--plan", "opus", "--changes", "opus", "astra")
         folder = Path(run(sys.executable, "-I", "-S", "-B", str(review),
                           "new-run", "--product", "claude-code", "review-code-changes", "mixed").strip())
-        self.addCleanup(lambda p=folder: shutil.rmtree(p, ignore_errors=True))
+        self.assertEqual(folder.parent, runs)
         (folder / "requirements.md").write_text("R1: 混合チーム確認\n")
         run(sys.executable, "-I", "-S", "-B", str(review), "prepare", str(folder),
             "--cd", str(project), "--uncommitted")
