@@ -1028,7 +1028,7 @@ class WorkflowSpeedTests(unittest.TestCase):
         req_file.write_text("# 要件\nR1: summary 検証\n", encoding="utf-8")
 
         # 1. exec 完了時の出力（外部 CLI + ネイティブ混在: claude-code で opus + neon + astra）
-        # neon で中間欠損（gemini-4-neon-medium 不在）させて fallback_reason を発火させる
+        # neon で中間欠損（gemini-4-neon-high 不在）させて fallback_reason を発火させる
         exec_res = self.review(
             "exec", "--product", "claude-code", "review-code-changes", "sum-exec",
             "--team", "opus", "--team", "neon", "--team", "astra",
@@ -1081,7 +1081,7 @@ class WorkflowSpeedTests(unittest.TestCase):
         self.assertIn(f"prompt_sha256={info_u['prompt_sha256']}", run_unavail.stdout)
         self.assertIn("neon: unavailable (gemini-4-neon-high, requested_effort=high)", run_unavail.stdout)
         self.assertIn("root_family=gemini", run_unavail.stdout)
-        self.assertIn("effort_tier=T4", run_unavail.stdout)
+        self.assertIn("effort_tier=T3", run_unavail.stdout)
         self.assertNotIn("answer:", run_unavail.stdout)
         self.assertEqual(Path(run_unavail.stdout.split("結果: ")[-1].strip()), rd_u / "status.json")
 

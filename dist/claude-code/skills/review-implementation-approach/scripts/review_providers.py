@@ -131,15 +131,6 @@ _STANDARD_INPUT_TIERS: dict[str, str] = {
     "ultra": "T6",
 }
 
-_GEMINI_INPUT_TIERS: dict[str, str] = {
-    "low": "T2",
-    "medium": "T3",
-    "high": "T4",
-    "xhigh": "T5",
-    "max": "T5",
-    "ultra": "T6",
-}
-
 _GEMINI_CARBON_INPUT_TIERS: dict[str, str] = {
     "low": "T2",
     "medium": "T3",
@@ -152,7 +143,7 @@ _GEMINI_CARBON_INPUT_TIERS: dict[str, str] = {
 INPUT_EFFORT_TIERS: dict[str, dict[str, str]] = {
     "codex": _STANDARD_INPUT_TIERS,
     "claude": _STANDARD_INPUT_TIERS,
-    "gemini": _GEMINI_INPUT_TIERS,
+    "gemini": _STANDARD_INPUT_TIERS,
     "gemini-carbon": _GEMINI_CARBON_INPUT_TIERS,
 }
 
@@ -182,9 +173,9 @@ def _codex_effort_targets(model: str) -> dict[str, EffortTarget]:
 def _gemini_4_effort_targets(by_effort: dict[str, EffortTarget]) -> dict[str, EffortTarget]:
     return {
         "T1": by_effort["low"],
-        "T2": by_effort["low"],
-        "T3": by_effort["medium"],
-        "T4": by_effort["high"],
+        "T2": by_effort["medium"],
+        "T3": by_effort["high"],
+        "T4": by_effort["xhigh"],
         "T5": by_effort["xhigh"],
         "T6": by_effort["xhigh"],
     }

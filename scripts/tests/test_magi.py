@@ -232,21 +232,21 @@ class MagiTests(unittest.TestCase):
             },
             "T2": {
                 "astra": ("gpt-6.3-astra", "medium"),
-                "neon": ("gemini-4-neon-low", "low"),
+                "neon": ("gemini-4-neon-medium", "medium"),
                 "opus": ("claude-opus-5-6", "medium"),
                 "fable": ("claude-fable-5-2", "medium"),
                 "carbon": ("gemini-4-carbon-low", "low"),
             },
             "T3": {
                 "astra": ("gpt-6.3-astra", "high"),
-                "neon": ("gemini-4-neon-medium", "medium"),
+                "neon": ("gemini-4-neon-high", "high"),
                 "opus": ("claude-opus-5-6", "high"),
                 "fable": ("claude-fable-5-2", "high"),
                 "carbon": ("gemini-4-carbon-medium", "medium"),
             },
             "T4": {
                 "astra": ("gpt-6.3-astra", "xhigh"),
-                "neon": ("gemini-4-neon-high", "high"),
+                "neon": ("gemini-4-neon-xhigh", "xhigh"),
                 "opus": ("claude-opus-5-6", "xhigh"),
                 "fable": ("claude-fable-5-2", "xhigh"),
                 "carbon": ("gemini-4-carbon-medium", "medium"),
@@ -269,7 +269,7 @@ class MagiTests(unittest.TestCase):
         family_tiers = {
             "codex": {"low": "T1", "medium": "T2", "high": "T3", "xhigh": "T4", "max": "T5", "ultra": "T6"},
             "claude": {"low": "T1", "medium": "T2", "high": "T3", "xhigh": "T4", "max": "T5", "ultra": "T6"},
-            "gemini": {"low": "T2", "medium": "T3", "high": "T4", "xhigh": "T5", "max": "T5", "ultra": "T6"},
+            "gemini": {"low": "T1", "medium": "T2", "high": "T3", "xhigh": "T4", "max": "T5", "ultra": "T6"},
             "gemini-carbon": {"low": "T2", "medium": "T3", "high": "T5", "xhigh": "T5", "max": "T5", "ultra": "T6"},
         }
         scenarios = (
@@ -626,7 +626,7 @@ class MagiTests(unittest.TestCase):
         self.assertIn("160,000", oversized_deep.stderr)
 
     def test_magi_planning_antigravity_and_partial_retry(self) -> None:
-        # 1. 既定 standard: new-run -> prepare -> run (Neon Root low -> T2: neon low / opus medium / astra medium)
+        # 1. 既定 standard: new-run -> prepare -> run (Neon Root low -> T1: neon low / opus low / astra low)
         run_dir = Path(
             self._run_magi(
                 "new-run",
@@ -659,9 +659,9 @@ class MagiTests(unittest.TestCase):
         self.assertEqual(run_info["profile"], "standard")
         self.assertEqual(run_info["units"], ["astra", "neon", "opus"])
         self.assertEqual(run_info["planned_targets"]["neon"]["effective_effort"], "low")
-        self.assertEqual(run_info["planned_targets"]["opus"]["effective_effort"], "medium")
-        self.assertEqual(run_info["planned_targets"]["astra"]["effective_effort"], "medium")
-        self.assertEqual(run_info["planned_targets"]["neon"]["effort_tier"], "T2")
+        self.assertEqual(run_info["planned_targets"]["opus"]["effective_effort"], "low")
+        self.assertEqual(run_info["planned_targets"]["astra"]["effective_effort"], "low")
+        self.assertEqual(run_info["planned_targets"]["neon"]["effort_tier"], "T1")
         self.assertEqual(run_info["reference_paths"], ["docs/spec.md"])
 
         # prepare --force で前回の --reference を差し替え・解除できる
@@ -757,9 +757,9 @@ class MagiTests(unittest.TestCase):
         self.assertEqual(one_std_status["profile"], "standard")
         self.assertEqual(one_std_status["status"], "completed")
         self.assertEqual({r["unit"]: r["effective_effort"] for r in one_std_status["results"]}, {
-            "astra": "xhigh",
+            "astra": "high",
             "neon": "high",
-            "opus": "xhigh",
+            "opus": "high",
         })
 
         cap_deep_agy = self.base / "cap-deep-agy.json"
@@ -791,9 +791,9 @@ class MagiTests(unittest.TestCase):
         self.assertEqual(one_deep_status["profile"], "deep")
         self.assertEqual(one_deep_status["status"], "completed")
         self.assertEqual({r["unit"]: r["effective_effort"] for r in one_deep_status["results"]}, {
-            "astra": "xhigh",
+            "astra": "high",
             "carbon": "medium",
-            "fable": "xhigh",
+            "fable": "high",
         })
         self.assertEqual(json.loads(cap_deep_agy.read_text(encoding="utf-8"))["model"], "gemini-4-carbon-medium")
         self.assertEqual(json.loads(cap_deep_claude.read_text(encoding="utf-8"))["model"], "claude-fable-5-2")
@@ -813,7 +813,7 @@ class MagiTests(unittest.TestCase):
         self.assertEqual(mid_by_unit["astra"]["effective_effort"], "xhigh")
         self.assertEqual(mid_by_unit["neon"]["status"], "completed")
         self.assertEqual(mid_by_unit["neon"]["requested_effort"], "xhigh")
-        self.assertEqual(mid_by_unit["neon"]["effective_effort"], "high")
+        self.assertEqual(mid_by_unit["neon"]["effective_effort"], "xhigh")
         self.assertEqual(mid_by_unit["opus"]["status"], "pending")
 
         # exec（--prepare-only なし）でも外部 CLI 2 体のみ実行し、opus pending のまま incomplete で返る
