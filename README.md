@@ -53,16 +53,16 @@ flowchart TD
 
 通常レビューの推論レベルと外部 CLI のタイムアウトは、Root の系統・推論レベルを内部ティア（`T1`〜`T6`）へ変換して決める（定義: [scripts/review_providers.py](scripts/review_providers.py)、委任・フォローアップ方針: [targets/agent-policies.toml](targets/agent-policies.toml)）。
 
-| 内部ティア | Codex・Claude Root | Carbon / その他 Gemini Root | Neon Review | Opus Review | Astra Review | 外部 CLI タイムアウト |
+| 内部ティア | Codex・Claude・その他 Gemini Root | Carbon Root | Neon Review | Opus Review | Astra Review | 外部 CLI タイムアウト |
 | :---: | :---: | :---: | :---: | :---: | :---: | :---: |
-| `T1` | `low` | — / — | `low` | `low` | `low` | 5 分 |
-| `T2` | `medium` | `low` / `low` | `low` | `medium` | `medium` | 10 分 |
-| `T3` | `high` | `medium` / `medium` | `medium` | `high` | `high` | 15 分 |
-| `T4` | `xhigh` | — / `high` | `high` | `xhigh` | `xhigh` | 20 分 |
-| `T5` | `max` | `high` / `xhigh` | `xhigh` | `max` | `max` | 30 分 |
-| `T6` | `ultra` | — / — | `xhigh` | `max` | `ultra` | 30 分 |
+| `T1` | `low` | — | `low` | `low` | `low` | 5 分 |
+| `T2` | `medium` | `low` | `medium` | `medium` | `medium` | 10 分 |
+| `T3` | `high` | `medium` | `high` | `high` | `high` | 15 分 |
+| `T4` | `xhigh` | — | `xhigh` | `xhigh` | `xhigh` | 20 分 |
+| `T5` | `max` | `high` | `xhigh` | `max` | `max` | 30 分 |
+| `T6` | `ultra` | — | `xhigh` | `max` | `ultra` | 30 分 |
 
-表の `—` は該当ティアへの入力がないことを表す（範囲外の値は上下限へ丸め、Antigravity でモデル未指定時はその他 Gemini 列を使う）。
+表の `—` は該当ティアへの入力がないことを表す（Antigravity でモデル未指定時はその他 Gemini 扱い。Gemini 4 に `max`/`ultra` は未提供だが、指定された場合はその他 Gemini は表のとおり変換し、Carbon は `xhigh`/`max` を `T5`、`ultra` を `T6` として扱う）。
 
 ## 導入後の開発フロー例
 
