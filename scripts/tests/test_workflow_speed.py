@@ -1,3 +1,4 @@
+"""レビュー・MAGI・キャッシュ・ロック制御の高速化と境界条件を検証する。"""
 from contextlib import redirect_stdout
 import io
 import json
@@ -7,6 +8,7 @@ import shutil
 import subprocess
 import sys
 from tempfile import TemporaryDirectory
+import time
 import unittest
 from unittest.mock import patch
 
@@ -1695,20 +1697,31 @@ class WorkflowSpeedTests(unittest.TestCase):
         self.assertEqual(seen_allow_read, [False, True])
 
     def test_invalid_agy_cache_timestamps_are_misses(self) -> None:
-        import time
-
         agy_bin = str(self.fakebin / "agy")
-        sig = agy_client._agy_command_signature(agy_bin)
         cache_dir = self.base / "cache-bounds"
         cache_file = cache_dir / "agent-skills" / "agy-models.json"
-        cache_file.parent.mkdir(parents=True, exist_ok=True)
+        probe_env = {**self.env, "XDG_CACHE_HOME": str(cache_dir), "FAKE_AGY_MODELS": ""}
+        with patch.dict(os.environ, probe_env, clear=False):
+            st, _, _, _, from_cache = agy_client.query_agy_models_with_meta(
+                agy_bin, cwd=self.base, ttl_seconds=300
+            )
+            self.assertEqual(st, "ok")
+            self.assertFalse(from_cache)
+            st, _, _, _, from_cache = agy_client.query_agy_models_with_meta(
+                agy_bin, cwd=self.base, ttl_seconds=300
+            )
+            self.assertEqual(st, "ok")
+            self.assertTrue(from_cache)
+        base_payload = json.loads(cache_file.read_text(encoding="utf-8"))
         for bad_ts in (time.time() + 3600, None, True, "bad", float("inf")):
-            payload = {"signature": sig, "timestamp": bad_ts, "stdout": "gemini-4-neon-high\n"}
             if isinstance(bad_ts, float) and not bad_ts < 1e308:
-                cache_file.write_text('{"signature": ' + json.dumps(sig) + ', "timestamp": 1e999, "stdout": "x"}\n', encoding="utf-8")
+                cache_file.write_text(
+                    '{"signature": ' + json.dumps(base_payload["signature"]) + ', "timestamp": 1e999, "stdout": "x"}\n',
+                    encoding="utf-8",
+                )
             else:
-                cache_file.write_text(json.dumps(payload), encoding="utf-8")
-            with patch.dict(os.environ, {**self.env, "XDG_CACHE_HOME": str(cache_dir), "FAKE_AGY_MODELS": ""}, clear=False):
+                cache_file.write_text(json.dumps({**base_payload, "timestamp": bad_ts}), encoding="utf-8")
+            with patch.dict(os.environ, probe_env, clear=False):
                 st, _, _, _, from_cache = agy_client.query_agy_models_with_meta(
                     agy_bin, cwd=self.base, ttl_seconds=300
                 )

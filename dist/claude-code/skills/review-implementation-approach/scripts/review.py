@@ -158,6 +158,8 @@ def frozen_roster(run: Path, info: dict) -> list[str]:
         allow_root=bool(info.get("followup_of")),
     )
     status_path = run / "status.json"
+    if status_path.is_symlink():
+        raise ValueError("status.json にシンボリックリンクは使用できません")
     if status_path.is_file():
         saved = json.loads(status_path.read_text(encoding="utf-8"))
         if isinstance(saved, dict) and saved.get("reviewers") is not None and saved["reviewers"] != roster:
@@ -176,6 +178,8 @@ def verify_previous_record_consistency(previous: Path, previous_info: dict) -> N
     ):
         raise ValueError("前回の run.json の担当一覧が不正です")
     status_path = previous / "status.json"
+    if status_path.is_symlink():
+        raise ValueError("status.json にシンボリックリンクは使用できません")
     if status_path.is_file():
         saved = json.loads(status_path.read_text(encoding="utf-8"))
         if isinstance(saved, dict) and saved.get("reviewers") is not None and saved["reviewers"] != prev_roster:
@@ -585,6 +589,8 @@ def prepare(args: argparse.Namespace) -> None:
 def load_status_results(run: Path, team: list[str], digest: str) -> dict[str, dict]:
     results = {name: {"reviewer": name, "status": "pending"} for name in team}
     status_path = run / "status.json"
+    if status_path.is_symlink():
+        raise ValueError("status.json にシンボリックリンクは使用できません")
     if status_path.is_file():
         saved = json.loads(status_path.read_text(encoding="utf-8"))
         if not isinstance(saved, dict) or saved.get("prompt_sha256") != digest:
@@ -1218,9 +1224,11 @@ def _add_prepare_args(parser: argparse.ArgumentParser) -> None:
 
 def _load_run_info(run: Path, product: str | None = None, kind: str | None = None) -> dict:
     info_file = run / "run.json"
-    if not info_file.is_file():
+    if info_file.is_symlink() or not info_file.is_file():
         raise ValueError(f"実行フォルダではありません: {run}")
     info = json.loads(info_file.read_text(encoding="utf-8"))
+    if not isinstance(info, dict):
+        raise ValueError(f"run.json の形式が不正です: {run}")
     run_product = valid_product(info.get("product", ""))
     # 改名前の記録は元の保存場所で検証し、種別の比較だけ現行名に揃える。
     run_kind = info.get("kind", "")

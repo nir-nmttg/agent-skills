@@ -1068,8 +1068,6 @@ def prepare(args: argparse.Namespace, *, resolved_effort: str | None = None) -> 
 
         for stale in run.glob("prompt-inline-*.md"):
             stale.unlink(missing_ok=True)
-        for unit in roster:
-            (run / f"prompt-inline-{unit}.md").unlink(missing_ok=True)
         if inline_unit_prompts:
             inline_hashes = {
                 unit: hashlib.sha256(text.encode("utf-8")).hexdigest()

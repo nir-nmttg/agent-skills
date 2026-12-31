@@ -23,6 +23,7 @@ if [[ ! -f $lib || ! -r $lib || -L $lib ]] ||
 fi
 source "$lib" || exit 1
 selected_id=""
+linked_other_ids=()
 if [[ $mode == --all ]]; then
   selected_id="__all__"
 elif [[ $mode == --installed ]]; then
@@ -227,7 +228,7 @@ link() {
       if ! _has_tid "$id"; then
         target_ids+=("$id")
       fi
-    done < <(dist_detect_installed_products "$repo_root/dist/targets.tsv" true)
+    done < <(dist_detect_installed_products "$repo_root/dist/targets.tsv")
   fi
 
   if (( ${#target_ids[@]} == 0 )); then
@@ -306,7 +307,7 @@ run_checks() {
   elif [[ $selected_id == "__installed__" ]]; then
     while IFS= read -r id; do
       [[ -n $id ]] && check_target_ids+=("$id")
-    done < <(dist_detect_installed_products "$repo_root/dist/targets.tsv" true)
+    done < <(dist_detect_installed_products "$repo_root/dist/targets.tsv")
   else
     check_target_ids+=("$selected_id")
   fi
@@ -321,7 +322,6 @@ run_checks() {
     echo
   fi
 }
-linked_other_ids=()
 check_target() {
   local id=$1 label checker item found=false check_hint
   (( ${#check_target_ids[@]} > 0 )) || return 0

@@ -620,7 +620,7 @@ def _claude_git_tracked_set(repo_root: Path) -> set[str] | None:
         return None
     res = subprocess.run(
         ["git", "-C", str(repo_root), "ls-files", "-z"],
-        env=clean_child_env(),
+        env=clean_child_env(strip_git=True),
         capture_output=True,
         check=False,
     )
@@ -635,7 +635,7 @@ def _claude_is_worktree(repo_root: Path) -> int:
         return 2
     common = subprocess.run(
         ["git", "-C", str(repo_root), "rev-parse", "--path-format=absolute", "--git-common-dir"],
-        env=clean_child_env(),
+        env=clean_child_env(strip_git=True),
         capture_output=True,
         text=True,
         errors="replace",
@@ -643,7 +643,7 @@ def _claude_is_worktree(repo_root: Path) -> int:
     )
     git_dir = subprocess.run(
         ["git", "-C", str(repo_root), "rev-parse", "--path-format=absolute", "--git-dir"],
-        env=clean_child_env(),
+        env=clean_child_env(strip_git=True),
         capture_output=True,
         text=True,
         errors="replace",
@@ -869,6 +869,8 @@ def check_claude(
             else:
                 codex_login_cmd = "codex login" if shutil.which("codex") else f"{shlex.quote(codex_path)} login"
                 add("codex-login", "ng", "Codex のログイン", "未ログイン", codex_users, f"`{codex_login_cmd}`")
+        elif needs_gpt:
+            cli_login_states["codex"] = "not_installed"
 
         print("\n## クロスレビューの担当と利用経路")
         print_review_diagnostics(

@@ -452,6 +452,52 @@ class CodexReviewRunnerTests(unittest.TestCase):
             self.assertEqual(res.returncode, 2)
             self.assertIn("許可された候補と一致しません", res.stderr)
 
+    def test_rejects_symlinked_or_non_dict_run_and_status_files(self):
+        run_dir = self.prepare_changes("boundary-files", new_args=("--team", "astra"))
+        (run_dir / "astra").mkdir(exist_ok=True)
+        (run_dir / "astra/answer.md").write_text("astra review\n", encoding="utf-8")
+        run_json = run_dir / "run.json"
+        orig_run_json = run_json.read_text(encoding="utf-8")
+        external = self.base / "external.json"
+        external.write_text(orig_run_json, encoding="utf-8")
+
+        # 1. run.json がシンボリックリンク
+        run_json.unlink()
+        run_json.symlink_to(external)
+        res = self.record(run_dir, "astra", check=False)
+        self.assertEqual(res.returncode, 2)
+        self.assertIn("実行フォルダではありません", res.stderr)
+
+        # 2. run.json が非 dict JSON（配列）
+        run_json.unlink()
+        run_json.write_text("[]\n", encoding="utf-8")
+        res = self.record(run_dir, "astra", check=False)
+        self.assertEqual(res.returncode, 2)
+        self.assertIn("run.json の形式が不正です", res.stderr)
+        run_json.write_text(orig_run_json, encoding="utf-8")
+
+        # 3. status.json がシンボリックリンク
+        status_json = run_dir / "status.json"
+        external_status = self.base / "external-status.json"
+        external_status.write_text("{}\n", encoding="utf-8")
+        status_json.symlink_to(external_status)
+
+        res = self.record(run_dir, "astra", check=False)
+        self.assertEqual(res.returncode, 2)
+        self.assertIn("シンボリックリンク", res.stderr)
+
+        followup = run(
+            PYTHON, "-I", "-S", "-B", self.runner, "new-run", "--product", "codex",
+            "review-code-changes", "boundary-followup", "--followup", run_dir,
+            cwd=self.repo, env=self.env, check=False,
+        )
+        self.assertEqual(followup.returncode, 2)
+        self.assertIn("シンボリックリンク", followup.stderr)
+
+        # 通常ファイルに戻せば正常に記録できる
+        status_json.unlink()
+        self.record(run_dir, "astra")
+
 
 if __name__ == "__main__":
     unittest.main()

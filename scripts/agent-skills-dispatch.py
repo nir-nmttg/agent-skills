@@ -36,7 +36,6 @@ def load_config() -> dict:
     cli_products = sorted(_load_cli_targets())
     aliases = _load_aliases()
     installed_products = parse_cli_config(data, cli_products) if data else []
-    installed_single = installed_products[0] if len(installed_products) == 1 else ""
     python_bin = data.get("python_bin") if isinstance(data.get("python_bin"), str) else ""
     if not python_bin or not Path(python_bin).is_absolute() or not Path(python_bin).is_file():
         python_bin = resolve_python((3, 11)) or resolve_python((3, 9)) or sys.executable
@@ -46,7 +45,6 @@ def load_config() -> dict:
     return {
         "checkout_dir": str(CHECKOUT_DIR),
         "installed_products": installed_products,
-        "installed_product": installed_single,
         "cli_products": cli_products,
         "aliases": {p: aliases.get(p, p) for p in cli_products},
         "python_bin": python_bin,
@@ -125,7 +123,7 @@ def print_version(config: dict) -> None:
 
 def _load_cli_targets() -> list[str]:
     path = CHECKOUT_DIR / "dist" / "cli-targets.txt"
-    if not path.is_file():
+    if path.is_symlink() or not path.is_file():
         return []
     try:
         text = path.read_text(encoding="utf-8")

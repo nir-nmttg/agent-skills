@@ -617,6 +617,16 @@ class AgentSkillsCliIntegrationTests(unittest.TestCase):
         help_res = run_cmd(cli, "help", env=env, check=True)
         self.assertIn("設計（plan）・実装（changes）レビュー", help_res.stdout)
 
+        # dist/cli-targets.txt がシンボリックリンクの場合は採用せず拒否する
+        cli_targets = self.checkout / "dist/cli-targets.txt"
+        external_targets = self.base / "external-cli-targets.txt"
+        external_targets.write_text(cli_targets.read_text(encoding="utf-8"), encoding="utf-8")
+        cli_targets.unlink()
+        cli_targets.symlink_to(external_targets)
+        symlink_res = run_cmd(cli, "check-skills", env=env, check=False)
+        self.assertEqual(symlink_res.returncode, 1)
+        self.assertIn("未対応の製品があります: antigravity", symlink_res.stderr)
+
 
 if __name__ == "__main__":
     unittest.main()

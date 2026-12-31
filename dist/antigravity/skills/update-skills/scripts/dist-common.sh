@@ -144,10 +144,9 @@ dist_destination() {
   printf '%s/%s' "${base%/}" "$subdir"
 }
 
-# 指定ディレクトリ内に該当製品の自管理リンク（有効またはリンク切れの dist/<id>/<kind>/<name>）が存在するか判定する。
-# strict_valid=true のときは有効かつ .agent-skills-root 確認可能なリンクだけを対象とする。
+# 指定ディレクトリ内に該当製品の有効かつ .agent-skills-root 確認可能な自管理リンク（dist/<id>/<kind>/<name>）が存在するか判定する。
 dist_dir_has_self_managed_links() {
-  local dir=$1 id=$2 kind=$3 strict_valid=${4:-true}
+  local dir=$1 id=$2 kind=$3
   local dest name current suffix root_dir
   [[ -n $dir && -d $dir ]] || return 1
   for dest in "$dir"/*; do
@@ -156,16 +155,9 @@ dist_dir_has_self_managed_links() {
     current=$(readlink "$dest") || continue
     suffix="/dist/${id}/${kind}/${name}"
     [[ $current == /*"$suffix" ]] || continue
-    if $strict_valid; then
-      [[ -e $dest ]] || continue
-      root_dir=${current%"$suffix"}
-      [[ -f "$root_dir/.agent-skills-root" ]] || continue
-    else
-      if [[ -e $dest ]]; then
-        root_dir=${current%"$suffix"}
-        [[ -f "$root_dir/.agent-skills-root" ]] || continue
-      fi
-    fi
+    [[ -e $dest ]] || continue
+    root_dir=${current%"$suffix"}
+    [[ -f "$root_dir/.agent-skills-root" ]] || continue
     return 0
   done
   return 1
@@ -178,8 +170,8 @@ dist_detect_installed_products() {
     local id=$1 skill_dir agent_dir
     skill_dir=$(dist_destination "$3" "$4" "$5" 2>/dev/null || true)
     agent_dir=$(dist_destination "$6" "$7" "$8" 2>/dev/null || true)
-    if dist_dir_has_self_managed_links "$skill_dir" "$id" skills true ||
-       dist_dir_has_self_managed_links "$agent_dir" "$id" agents true; then
+    if dist_dir_has_self_managed_links "$skill_dir" "$id" skills ||
+       dist_dir_has_self_managed_links "$agent_dir" "$id" agents; then
       printf '%s\n' "$id"
     fi
   }
@@ -334,12 +326,8 @@ dist_default_branch_offline() {
 # 手動で変更検出を外したパスと、sparse checkout が展開していないパスを区別する。
 dist_index_flags_ready() {
   local root=$1 entry path included_bytes tmp_list
-  shift
   local skipped=()
   local ls_cmd=(git -C "$root" -c sparse.expectFilesOutsideOfPatterns=true ls-files -v -z)
-  if (( $# > 0 )); then
-    ls_cmd+=(-- "$@")
-  fi
   tmp_list=$(mktemp "${TMPDIR:-/tmp}/agent-skills-lsfiles.XXXXXX") || return 1
   if ! "${ls_cmd[@]}" >"$tmp_list"; then
     rm -f "$tmp_list"
