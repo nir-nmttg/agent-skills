@@ -1,6 +1,6 @@
 +++
 name = "update-skills"
-description = "agent-skills の既定ブランチを更新し、対象エージェント用リンクと導入確認の結果を報告する。"
+description = "agent-skills の既定ブランチを更新し、導入済み全製品のリンク再同期と対象製品の導入確認の結果を報告する。"
 invocation = "manual"
 requires = ["check-skills"]
 shared_scripts = ["repo-root.sh", "dist-common.sh"]

@@ -570,6 +570,11 @@ class AgentSkillsCliIntegrationTests(unittest.TestCase):
         self.assertTrue(manifest.requires_product_flag(commands["review"]))
         self.assertFalse(manifest.requires_product_flag(commands["worktree"]))
         self.assertFalse(manifest.requires_product_flag(commands["list-github-todos"]))
+        self.assertTrue(manifest.is_command_for_product(commands["review"], "codex"))
+        self.assertTrue(manifest.is_command_for_product(commands["review"], "antigravity"))
+        self.assertTrue(manifest.is_command_for_product(commands["check-skills"], "codex"))
+        self.assertTrue(manifest.is_command_for_product(commands["worktree"], "codex"))
+        self.assertFalse(manifest.is_command_for_product(commands["worktree"], "antigravity"))
         self.assertEqual(commands["review"].script_ref, "scripts/review.py")
         self.assertEqual(commands["review"].interpreter, "python")
         self.assertTrue(commands["review"].pass_product_env)
@@ -577,6 +582,9 @@ class AgentSkillsCliIntegrationTests(unittest.TestCase):
         self.assertEqual(commands["list-github-todos"].interpreter, "bash")
         self.assertFalse(commands["list-github-todos"].pass_product_env)
         self.assertEqual(cli_map["scripts/worktree.py"], "agent-skills worktree")
+        script_map = manifest.script_command_map()
+        self.assertIs(script_map["scripts/worktree.py"], commands["worktree"])
+        self.assertEqual(len(script_map), len(manifest.COMMANDS))
 
         bad_ext = manifest.CommandSpec("bad", "any", "skills/foo/scripts/run.rb", False, "bad")
         with self.assertRaises(ValueError):
@@ -595,6 +603,8 @@ class AgentSkillsCliIntegrationTests(unittest.TestCase):
             manifest.CommandSpec("one", "any", "skills/a/scripts/same.py", False, "a"),
             manifest.CommandSpec("two", "any", "skills/b/scripts/same.py", False, "b"),
         )
+        with self.assertRaises(ValueError):
+            manifest.script_command_map(dup_ref)
         with self.assertRaises(ValueError):
             manifest.cli_commands_map(dup_ref)
 

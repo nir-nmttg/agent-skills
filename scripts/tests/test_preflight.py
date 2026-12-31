@@ -436,6 +436,29 @@ class PreflightTests(unittest.TestCase):
         self.assertIn("review-code-changes（agents-link codex-login）", blocked)
         self.assertIn("refactor-codebase（agents-link codex-login）", blocked)
 
+    def test_claude_magi_planning_requires_agents_link(self) -> None:
+        skills_base = self._skills_destination("claude-code")
+        manifest = self.repo / "dist/claude-code/files.txt"
+        rows = manifest.read_text(encoding="utf-8").splitlines()
+        self.write("dist/claude-code/skills/magi-planning/SKILL.md", "# magi-planning\n")
+        rows.append("skills/magi-planning/SKILL.md")
+        (skills_base / "magi-planning").symlink_to(self.repo / "dist/claude-code/skills/magi-planning")
+        manifest.write_text("\n".join(rows) + "\n", encoding="utf-8")
+        subprocess.run(["git", "add", "-A"], cwd=self.repo, check=True)
+        subprocess.run(["git", "commit", "-qm", "add magi-planning"], cwd=self.repo, check=True)
+
+        agent_link = self._agents_destination("claude-code") / "checker.md"
+        agent_target = agent_link.resolve()
+        agent_link.unlink()
+        output = self.check("claude-code")
+        blocked = self._summary_line(output, "不足あり")
+        self.assertIn("magi-planning（agents-link）", blocked)
+
+        agent_link.symlink_to(agent_target)
+        output = self.check("claude-code")
+        ready = self._summary_line(output, "確認した前提を満たす")
+        self.assertIn("magi-planning", ready)
+
     def test_macos_apple_xcrun_git_shim_emits_warning_across_all_products(self) -> None:
         mod = load_script_module("check_skills_xcrun_unit", ROOT / "scripts/check_skills.py")
         helper_cases = (
@@ -653,7 +676,7 @@ class PreflightTests(unittest.TestCase):
                     [
                         "bash",
                         "-c",
-                        f'source "{repo_phys}/scripts/dist-common.sh" && dist_init_git "{repo_phys}" false && dist_preflight_script "{repo_phys}" "{product}"',
+                        f'source "{repo_phys}/scripts/dist-common.sh" && dist_init_git "{repo_phys}" && dist_preflight_script "{repo_phys}" "{product}"',
                     ],
                     capture_output=True,
                     text=True,
@@ -721,7 +744,7 @@ class PreflightTests(unittest.TestCase):
                         [
                             "bash",
                             "-c",
-                            f'source "{repo_phys}/scripts/dist-common.sh" && dist_init_git "{repo_phys}" false && dist_preflight_script "{repo_phys}" "{product}"',
+                            f'source "{repo_phys}/scripts/dist-common.sh" && dist_init_git "{repo_phys}" && dist_preflight_script "{repo_phys}" "{product}"',
                         ],
                         capture_output=True,
                         text=True,

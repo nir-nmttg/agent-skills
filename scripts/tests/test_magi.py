@@ -1528,7 +1528,7 @@ class MagiTests(unittest.TestCase):
             content = text_path.read_text(encoding="utf-8")
             self.assertEqual(leak_re.findall(content), [], text_path)
             self.assertNotIn("重点レンズ:", content)
-            for lens in magi_mod.MAGI_UNIT_LENSES.values():
+            for lens in magi_mod._CORE_LENSES:
                 self.assertNotIn(lens["focus"], content)
             self.assertIn("Carbon::now()", content)
             self.assertIn("Carbon Design System", content)
@@ -1543,7 +1543,7 @@ class MagiTests(unittest.TestCase):
             common_part = prompt_text.split("# MAGI 相互批評・多数決（Vote）", 1)[1]
             self.assertEqual(leak_re.findall(common_part), [], unit)
             self.assertNotIn("重点レンズ:", common_part)
-            for lens in magi_mod.MAGI_UNIT_LENSES.values():
+            for lens in magi_mod._CORE_LENSES:
                 self.assertNotIn(lens["focus"], common_part)
             self.assertIn("Carbon::now()", common_part)
             self.assertIn("Carbon Design System", common_part)
@@ -2251,14 +2251,18 @@ class MagiTests(unittest.TestCase):
         _, magi = self._load_modules()
         common_body = "# 共通本文\n条件を確認する。\n"
 
-        # 欠席なし時のプロンプト出力は従来の MAGI_UNIT_LENSES[unit] 割り当てと 1 バイトも変わらない
+        # 欠席なし時は席順 (0, 1, 2) に固定ペルソナ見出しが割り当てられ末尾に共通本文が付く
+        expected_headers = (
+            "# あなたの役割: MELCHIOR-1（科学者）",
+            "# あなたの役割: BALTHASAR-2（母）",
+            "# あなたの役割: CASPER-3（女）",
+        )
         for profile, base_roster in magi.MAGI_PROFILES.items():
             prompts = magi._build_unit_prompts(common_body, base_roster)
-            legacy_prompts = {
-                unit: f"{magi.MAGI_UNIT_LENSES[unit]['header']}\n\n{common_body}"
-                for unit in base_roster
-            }
-            self.assertEqual(prompts, legacy_prompts, profile)
+            self.assertEqual(list(prompts.keys()), list(base_roster), profile)
+            for unit, header, lens in zip(base_roster, expected_headers, magi._CORE_LENSES):
+                self.assertTrue(prompts[unit].startswith(header), (profile, unit))
+                self.assertEqual(prompts[unit], f"{lens['header']}\n\n{common_body}", (profile, unit))
 
         # 全 6 パターン × 2 候補 = 全 12 通りの代理構成と席順 3 レンズ一意性
         expected_candidates = {
@@ -2292,6 +2296,29 @@ class MagiTests(unittest.TestCase):
                         self.assertTrue(prompts[unit].startswith(lens["header"] + "\n\n"), (profile, absent, sub, idx))
                         self.assertEqual(prompts[unit], f"{lens['header']}\n\n{common_body}")
         self.assertEqual(count, 12)
+
+    def test_anonymize_patterns_cover_all_registered_models_and_agents(self) -> None:
+        _, magi = self._load_modules()
+        tokens: list[str] = []
+        for unit, spec in magi.MAGI_SPECS.items():
+            tokens.append(spec.base_model)
+            if spec.native_agent:
+                tokens.append(spec.native_agent)
+            tokens.extend((
+                f"{unit}-reviewer",
+                f"{unit}-planner",
+                f"prompt-{unit}.md",
+                f"prompt-inline-{unit}.md",
+            ))
+        for items in magi.MAGI_AGY_KNOWN_MODELS.values():
+            tokens.extend(item.model for item in items)
+        for lens in magi._CORE_LENSES:
+            tokens.extend((lens["persona"], lens["focus"]))
+        for token in dict.fromkeys(tokens):
+            with self.subTest(token=token):
+                anonymized = magi._anonymize_candidate_text(token)
+                self.assertEqual(anonymized, "[匿名ユニット]")
+                self.assertNotIn(token, anonymized)
 
     def test_absence_validation_tamper_guards_and_legacy_compat(self) -> None:
         _, magi = self._load_modules()

@@ -12,7 +12,7 @@ HERE = Path(__file__).resolve().parent
 CHECKOUT_DIR = HERE.parent
 if str(HERE) not in sys.path:
     sys.path.insert(0, str(HERE))
-from cli_manifest import command_map, requires_product_flag
+from cli_manifest import CommandSpec, command_map, requires_product_flag
 from dist_catalog import CatalogError, parse_targets_tsv
 from safe_env import (
     GIT_ENV_VARS,
@@ -76,7 +76,7 @@ def resolve_script_path(target_product: str, rel_path: str) -> Path | None:
     return None
 
 
-def prepare_environment(config: dict, subcommand: str, target_product: str) -> None:
+def prepare_environment(config: dict, spec: CommandSpec, target_product: str) -> None:
     for key in ("PYTHONPATH", "PYTHONHOME", *GIT_ENV_VARS):
         os.environ.pop(key, None)
     os.environ["PATH"] = build_safe_path(
@@ -87,8 +87,7 @@ def prepare_environment(config: dict, subcommand: str, target_product: str) -> N
     os.environ["PYTHONSAFEPATH"] = "1"
     os.environ["AGENT_SKILLS_PYTHON"] = config["python_bin"]
     os.environ["AGENT_SKILLS_BASH"] = config["bash_bin"]
-    spec = command_map().get(subcommand)
-    if spec is not None and spec.pass_product_env:
+    if spec.pass_product_env:
         os.environ["AGENT_SKILLS_PRODUCT"] = target_product
     else:
         os.environ.pop("AGENT_SKILLS_PRODUCT", None)
@@ -139,6 +138,8 @@ def _load_aliases() -> dict[str, str]:
     try:
         rows = parse_targets_tsv(path)
     except (OSError, UnicodeDecodeError, CatalogError):
+        return {}
+    if not rows:
         return {}
     return {row["id"]: row["alias"] for row in rows}
 
@@ -333,7 +334,7 @@ def main(argv: list[str]) -> int:
         print(f"エラー: 実行先スクリプトが見つかりません: {rel_path}", file=sys.stderr)
         return 1
 
-    prepare_environment(config, subcommand, target_product)
+    prepare_environment(config, spec, target_product)
     if interpreter_kind == "python":
         python_bin = config["python_bin"]
         os.execv(python_bin, [python_bin, "-B", "--", str(target_path), *exec_args])

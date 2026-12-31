@@ -55,7 +55,7 @@ if [[ ! -f $lib || ! -r $lib ]]; then
   exit 1
 fi
 source "$lib"
-dist_init_git "$root" false || exit 1
+dist_init_git "$root"
 if $DIST_TRACKED && dist_is_worktree "$root"; then
   echo "警告: git worktree からリンクします（worktree を削除するとリンク切れになります）。" >&2
 fi

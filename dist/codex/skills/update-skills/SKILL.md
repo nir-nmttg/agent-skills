@@ -1,6 +1,6 @@
 ---
 name: update-skills
-description: "agent-skills の既定ブランチを更新し、Codex のリンクと導入確認の結果を表示する。"
+description: "agent-skills の既定ブランチを更新し、導入済み全製品のリンク再同期と Codex の導入確認結果を表示する。"
 ---
 
 # スキル集を更新する

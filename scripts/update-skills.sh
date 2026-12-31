@@ -282,8 +282,8 @@ link() {
   fi
   # どちら向けの変更かわかるよう、[Claude Code] などの見出し行や注意案内も残す
   code_block "$(grep -E '^(\[|(added|relinked|removed|unlinked|skip) |注: |警告: )' <<<"$out")"
-  if grep -qE '^(added |unlinked .*旧 ~/.agents/skills)' <<<"$changes"; then
-    echo "追加・移行したスキル・サブエージェントが表示されない場合は、新しいセッションで確認してください。"
+  if grep -qE '^added ' <<<"$changes"; then
+    echo "追加したスキル・サブエージェントが表示されない場合は、新しいセッションで確認してください。"
     if _has_tid codex; then
       echo "Codex では再起動が必要な場合があります。"
     fi

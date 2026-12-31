@@ -93,14 +93,13 @@ def query_agy_models_with_meta(
     *,
     timeout: int = 120,
     cwd: Path | None = None,
-    use_cache: bool = True,
     force_refresh: bool = False,
     ttl_seconds: int = AGY_MODELS_CACHE_TTL_SECONDS,
 ) -> tuple[str, bytes, bytes, str, bool]:
     """agy models を照会し (status, stdout, stderr, error, from_cache) を返す。"""
     sig = _agy_command_signature(command)
     cache_path = _agy_models_cache_path()
-    if use_cache and not force_refresh and ttl_seconds > 0 and not os.environ.get("FAKE_AGY_MODELS") and cache_path.is_file():
+    if not force_refresh and ttl_seconds > 0 and not os.environ.get("FAKE_AGY_MODELS") and cache_path.is_file():
         try:
             cached = json.loads(cache_path.read_text(encoding="utf-8"))
             if (
@@ -131,10 +130,10 @@ def query_agy_models_with_meta(
     if result.returncode < 0:
         return "indeterminate", result.stdout, result.stderr, f"agy models がシグナル終了しました (exit={result.returncode})", False
     if result.returncode > 0:
-        if (use_cache or force_refresh) and not os.environ.get("FAKE_AGY_MODELS"):
+        if not os.environ.get("FAKE_AGY_MODELS"):
             invalidate_agy_models_cache(command)
         return "nonzero", result.stdout, result.stderr, f"agy models が失敗しました (exit={result.returncode})", False
-    if (use_cache or force_refresh) and ttl_seconds > 0 and not os.environ.get("FAKE_AGY_MODELS"):
+    if ttl_seconds > 0 and not os.environ.get("FAKE_AGY_MODELS"):
         try:
             write_json_atomic(
                 cache_path,
@@ -155,7 +154,6 @@ def query_agy_models(
     *,
     timeout: int = 120,
     cwd: Path | None = None,
-    use_cache: bool = True,
     force_refresh: bool = False,
     ttl_seconds: int = AGY_MODELS_CACHE_TTL_SECONDS,
 ) -> tuple[str, bytes, bytes, str]:
@@ -163,7 +161,6 @@ def query_agy_models(
         command,
         timeout=timeout,
         cwd=cwd,
-        use_cache=use_cache,
         force_refresh=force_refresh,
         ttl_seconds=ttl_seconds,
     )

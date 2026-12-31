@@ -199,7 +199,7 @@ bash scripts/update-skills.sh --installed  # 単一製品基準は --claude / --
 | 追加担当の CLI・認証（Claude Code CLI / Codex CLI / `agy`） | 複数モデル並列レビューの接続確認と実行 |
 | 参加する 3 モデルの経路（通常は Claude Code CLI / Codex CLI / `agy` の 3 社、1 社欠席時は残り 2 社）の認証と対象モデル（既定 `standard` は `agy` 上の Neon、`--profile deep` は Carbon、控えは Sol・Neon・Carbon・Opus・Fable の該当候補。Claude Code・Codex では自社分のみネイティブサブエージェントを併用） | `magi-planning` の 3 モデル合議 |
 | Python 3.11 以降 | 原稿からの配布物生成・照合、description チェック、テスト実行 |
-| Python 3.9 以降 | `rename-files`、専用 CLI（`agent-skills`）の配置・実行・診断 |
+| Python 3.9 以降 | `magi-planning`、`rename-files`、専用 CLI（`agent-skills`）の配置・実行・診断 |
 | `gh` のログイン | `list-github-todos`、`suggest-next-step` の PR 確認、CI ログ確認 |
 | 操作可能なブラウザ（Antigravity CLI は Chrome） | `verify-ui-in-browser` |
 | macOS・Linux（WSL を含む）、並行委任用の Git 作業ツリー | `delegate-implementation` の worktree 補助 |
@@ -230,7 +230,7 @@ Codex のサブエージェント（`~/.codex/agents/*.toml`）のみ、シン�
 
 #### 環境変数
 
-| 環境変数 | 変更する場所 |
+| 環境変数 | 変更する場所・対象 |
 | --- | --- |
 | `CLAUDE_CONFIG_DIR` | Claude Code のスキル・サブエージェント |
 | `CODEX_HOME` | Codex のスキル・サブエージェント |
@@ -238,6 +238,8 @@ Codex のサブエージェント（`~/.codex/agents/*.toml`）のみ、シン�
 | `XDG_CONFIG_HOME` | 専用 CLI とレビューの設定 |
 | `XDG_CACHE_HOME` | `agy` のモデル一覧キャッシュ |
 | `XDG_STATE_HOME` | `--backup-replace` の退避先 |
+| `AGENT_SKILLS_PYTHON` | 導入・更新・導入確認で探索する Python 候補（要求バージョンを満たす範囲で優先。専用 CLI は `cli.json` の `python_bin` を使用） |
+| `DELEGATE_IMPL_LINK_DIRS` | 実装委任の worktree 作成時にリンクする依存ディレクトリ名（`:` 区切りで既定一覧を置換） |
 
 #### 一部だけチェックアウトしている場合（sparse checkout）
 

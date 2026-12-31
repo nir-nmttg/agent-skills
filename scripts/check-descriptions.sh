@@ -5,7 +5,7 @@
 # 使い方: scripts/check-descriptions.sh [--strict]
 #   - 1 行に「種類（auto / manual / agent） 文字数/上限 名前」を出力する
 #   - 上限: 自動で使う・確認されるスキルは 200 文字、明示的に呼び出すスキルとサブエージェント（Claude・Codex・Antigravity）は 120 文字
-#   - サブエージェント（dist/claude-code/agents/*.md・dist/codex/agents/*.toml・dist/antigravity/agents/*.md）は、name とファイル名の一致と、model（Claude・Codex はフルのモデル ID、再レビュー専用の followup-reviewer のみ親継承を許可。Antigravity はモデルティア）も確かめる
+#   - サブエージェント（dist/claude-code/agents/*.md・dist/codex/agents/*.toml・dist/antigravity/agents/*.md）は、name とファイル名の一致と、model（Claude・Codex はフルのモデル ID、Antigravity はモデルティア、いずれも再レビュー専用の followup-reviewer のみ親継承を許可）も確かめる
 #   - Codex の agents/openai.yaml に short_description・default_prompt がないか、display_name があれば指摘する
 #   - 構造エラー（name・model 不正、openai.yaml 必須欠落等）があれば終了コード 1。文字数超過は既定で警告表示（--strict 指定時のみ終了コード 1）
 set -euo pipefail
@@ -39,7 +39,7 @@ AUTO_LIMIT = 200
 MANUAL_LIMIT = 120
 CLAUDE_MODEL_RE = re.compile(r"\Aclaude-[a-z0-9-]+\Z")
 CODEX_MODEL_RE = re.compile(r"\Agpt-[a-z0-9.-]+\Z")
-ANTIGRAVITY_MODEL_RE = re.compile(r"\A(inherit|flash_lite|flash|pro)\Z")
+ANTIGRAVITY_MODEL_RE = re.compile(r"\A(flash_lite|flash|pro)\Z")
 ALLOW_IMPLICIT_FALSE_RE = re.compile(r"^[ \t]*allow_implicit_invocation:[ \t]*false([ \t]*(#.*)?)?$")
 DISABLE_INVOCATION_RE = re.compile(r"^disable-model-invocation:[ \t]*true")
 DISPLAY_NAME_RE = re.compile(r"^[ \t]+display_name:")
@@ -205,7 +205,11 @@ for path in sorted(ag_agents_dir.glob("*.md"), key=lambda p: str(p)) if ag_agent
     if agent_name != file_name:
         mark += f"  ← name（{agent_name or 'なし'}）がファイル名と違う"
         over = 1
-    if not ANTIGRAVITY_MODEL_RE.match(model):
+    if file_name == "followup-reviewer":
+        if model != "inherit":
+            mark += f"  ← followup-reviewer の model は inherit にしてください（{model or 'なし'}）"
+            over = 1
+    elif not ANTIGRAVITY_MODEL_RE.match(model):
         mark += f"  ← model が Antigravity のモデルティアではない（{model or 'なし'}）"
         over = 1
     if subagent_flag != "true":

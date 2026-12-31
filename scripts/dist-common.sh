@@ -43,19 +43,17 @@ dist_safe_path() {
   [[ -n $rest && $rest != . && $rest != .. ]]
 }
 
-# dist_init_git <repo root> [strict]
+# dist_init_git <repo root>
 dist_init_git() {
-  local root=$1 strict=${2:-false}
+  local root=$1
   DIST_TRACKED=false DIST_TRACKED_FILES= DIST_SPARSE=false
   [[ -e $root/.git ]] || return 0
   if ! command -v git >/dev/null 2>&1; then
-    $strict && { echo 'エラー: git がないため追跡状態を確認できません。' >&2; return 1; }
     return 0
   fi
   if ! DIST_TRACKED_FILES=$(git -C "$root" ls-files -z | while IFS= read -r -d '' path; do
     [[ $path == *$'\n'* ]] || printf '%s\n' "$path"
   done); then
-    $strict && { echo 'エラー: git の追跡状態を確認できません。' >&2; return 1; }
     DIST_TRACKED_FILES=
     return 0
   fi
