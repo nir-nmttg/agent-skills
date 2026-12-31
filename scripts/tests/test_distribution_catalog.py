@@ -86,6 +86,8 @@ class DistributionCatalog(DistributionTestCase):
                 self.assertIn("CLI の実行・担当の起動は行わない", offer)
                 self.assertIn("Codex は `$magi-planning`", offer)
                 self.assertIn("Claude Code・Antigravity は `/magi-planning`", offer)
+                self.assertIn("2 ラウンド", offer)
+                self.assertIn("評決のみ", offer)
                 self.assertNotIn("allowed-tools:", offer)
                 self.assertNotIn("agent-skills magi", offer)
                 self.assertNotIn("magi.py", offer)
@@ -95,12 +97,15 @@ class DistributionCatalog(DistributionTestCase):
                 self.assertNotIn("同じ判断につき一度だけ", planning)
                 self.assertIn("共有範囲を守る", planning)
                 self.assertIn("3 者全員", planning)
+                self.assertIn("評決後に一度だけ", planning)
+                self.assertIn("candidate_map", planning)
+                self.assertIn("相互批評", planning)
                 self.assertIn("--from-run", planning)
                 self.assertNotIn("Bash(", planning.split("---\n", 2)[1])
-                vote = (skills / "magi-vote/SKILL.md").read_text()
-                self.assertIn("../magi-planning/SKILL.md", vote)
-                self.assertIn("--from-run", vote)
-                for name, implicit in (("suggest-magi-planning", True), ("magi-planning", False), ("magi-vote", False)):
+                self.assertFalse((skills / "magi-vote").exists())
+                for prompt in ("planning-prompt.md", "vote-prompt.md"):
+                    self.assertTrue((skills / "magi-planning/assets" / prompt).is_file())
+                for name, implicit in (("suggest-magi-planning", True), ("magi-planning", False)):
                     if product == "codex":
                         ui = (skills / name / "agents/openai.yaml").read_text()
                         self.assertIn("allow_implicit_invocation: " + str(implicit).lower(), ui)
@@ -115,9 +120,11 @@ class DistributionCatalog(DistributionTestCase):
         result = self._assert_build_fails_leaving_dist_untouched("--write")
         self.assertIn("不正な依存先: ['magi-planning']", result.stderr)
 
-        profile.write_text('include_skills = ["magi-planning", "magi-vote"]\n' + original)
+        profile.write_text('include_skills = ["magi-planning"]\n' + original)
         self.build("--write")
-        self.assertEqual({p.name for p in (self.dist / "codex/skills").iterdir()}, {"magi-planning", "magi-vote"})
+        skills = self.dist / "codex/skills"
+        self.assertEqual({p.name for p in skills.iterdir()}, {"magi-planning"})
+        self.assertTrue((skills / "magi-planning/assets/vote-prompt.md").is_file())
 
     def test_published_catalog(self):
         readme = (ROOT / "README.md").read_text()
@@ -193,7 +200,7 @@ class DistributionCatalog(DistributionTestCase):
 
     def test_antigravity_packages_all_skills_in_open_skill_format(self):
         packages = sorted((self.dist / "antigravity/skills").glob("*/SKILL.md"))
-        self.assertEqual(len(packages), 22)
+        self.assertEqual(len(packages), 21)
         manual = 0
         for package in packages:
             meta = tomllib.loads((self.repo / "skills" / package.parent.name / "definition.md").read_text().split("+++\n", 2)[1])
@@ -204,7 +211,7 @@ class DistributionCatalog(DistributionTestCase):
             self.assertEqual(is_manual, meta["invocation"] == "manual")
             manual += is_manual
             self.assertFalse((package.parent / "agents/openai.yaml").exists())
-        self.assertEqual(manual, 16)
+        self.assertEqual(manual, 15)
 
     def test_rename_preview_from_public_links(self):
         target = self.workspace / "テスト 資料"
@@ -329,19 +336,18 @@ class DistributionCatalog(DistributionTestCase):
         )
         # .py には Root 系統判定（resolve_root_family / INPUT_EFFORT_TIERS）で sol・fable・carbon が残るため、
         # スクリプト以外の配布物（SKILL.md / references / agents / yaml 等）で単体残存を禁止する。
-        # MAGI スキル（magi-planning / magi-vote / fable-planner.md / sol-planner.toml）に限り sol・fable・carbon・各モデル ID を許可する。
+        # MAGI スキル（magi-planning / fable-planner.md / sol-planner.toml）に限り sol・fable・carbon・各モデル ID を許可する。
         magi_allowed_non_py = re.compile(r"(?<![A-Za-z0-9_])(?:sol|fable|carbon)(?![A-Za-z0-9_])", re.IGNORECASE)
 
         def is_magi_path(rel: str) -> bool:
             if rel in ("dist/claude-code/agents/fable-planner.md", "dist/codex/agents/sol-planner.toml"):
                 return True
-            return bool(re.fullmatch(r"dist/[^/]+/skills/magi-(?:planning|vote)(?:/.*)?", rel))
+            return bool(re.fullmatch(r"dist/[^/]+/skills/magi-planning(?:/.*)?", rel))
 
         def is_magi_files_txt_line(line: str) -> bool:
             return (
                 line in ("agents/fable-planner.md", "agents/sol-planner.toml")
                 or line.startswith("skills/magi-planning/")
-                or line.startswith("skills/magi-vote/")
             )
 
         hits = []
@@ -358,6 +364,7 @@ class DistributionCatalog(DistributionTestCase):
             text = path.read_text(encoding="utf-8", errors="ignore")
             if path.suffix != ".py":
                 self.assertNotIn("review-implementation-approach", text, rel)
+                self.assertNotIn("magi-vote", text, rel)
             if re.fullmatch(r"dist/[^/]+/files\.txt", rel):
                 for line_no, line in enumerate(text.splitlines(), start=1):
                     line_matches = always_retired.findall(line)

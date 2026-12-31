@@ -32,9 +32,7 @@ skills/list-github-todos/scripts/github-todo.sh
 skills/magi-planning/SKILL.md
 skills/magi-planning/agents/openai.yaml
 skills/magi-planning/assets/planning-prompt.md
-skills/magi-vote/SKILL.md
-skills/magi-vote/agents/openai.yaml
-skills/magi-vote/assets/vote-prompt.md
+skills/magi-planning/assets/vote-prompt.md
 skills/polish-instructions/SKILL.md
 skills/polish-instructions/agents/openai.yaml
 skills/refactor-codebase/SKILL.md

@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""MAGI（magi-planning / magi-vote）と review_providers 非破壊拡張のテスト。"""
+"""MAGI（立案・評決）と review_providers 非破壊拡張のテスト。"""
 from __future__ import annotations
 
 import hashlib
@@ -138,8 +138,10 @@ class MagiTests(unittest.TestCase):
         scripts_dir.mkdir(parents=True, exist_ok=True)
         for name in ("safe_env.py", "git_state.py", "agy_client.py", "review_providers.py", "review_engine.py", "magi.py"):
             shutil.copy2(ROOT / "scripts" / name, scripts_dir / name)
-        for kind in ("magi-planning", "magi-vote"):
-            shutil.copytree(ROOT / "skills" / kind / "assets", skills_root / "skills" / kind / "assets")
+        shutil.copytree(
+            ROOT / "skills" / "magi-planning" / "assets",
+            skills_root / "skills" / "magi-planning" / "assets",
+        )
         return scripts_dir
 
     def setUp(self) -> None:
@@ -660,15 +662,17 @@ class MagiTests(unittest.TestCase):
         for product in ("claude-code", "codex", "antigravity"):
             skills = ROOT / "targets" / product / "skills"
             execution = (skills / "magi-planning/execution.md").read_text(encoding="utf-8")
-            for command in ("exec", "prepare"):
-                lines = [line for line in execution.splitlines() if line.startswith(("python3 ", "agent-skills "))
-                         and f" {command} " in line]
-                self.assertTrue(lines, product)
-                self.assertTrue(all("--scope ." in line for line in lines), product)
-            vote = (skills / "magi-vote/execution.md").read_text(encoding="utf-8")
-            self.assertIn("magi-planning", vote)
-            self.assertFalse(any("--scope" in line for line in vote.splitlines()
-                                 if line.startswith(("python3 ", "agent-skills "))))
+            commands = [line for line in execution.splitlines()
+                        if line.startswith(("python3 ", "agent-skills ")) and " exec " in line]
+            planning = [line for line in commands if " planning " in line]
+            votes = [line for line in commands if " vote " in line]
+            self.assertTrue(planning, product)
+            self.assertTrue(all("--scope ." in line for line in planning), product)
+            self.assertTrue(any("--from-run" in line for line in votes), product)
+            self.assertTrue(any("--candidates-file" in line for line in votes), product)
+            for line in votes:
+                self.assertNotIn("--scope", line)
+                self.assertNotEqual("--from-run" in line, "--candidates-file" in line, line)
 
     def test_scope_collects_only_tracked_worktree_and_explicit_files(self):
         for name in (".env.local", "secret.key", "credentials.json", "removed", ".gitignore", ".hidden", "CLAUDE.md"):
@@ -1304,25 +1308,37 @@ class MagiTests(unittest.TestCase):
             "fable": "max",
         })
 
-    def test_claude_vote_package_can_prepare_its_own_candidates(self) -> None:
-        # 候補なしの /magi-vote では同梱の実行コマンドで計画と評決の両方を扱う。
+    def test_claude_planning_package_runs_both_rounds(self) -> None:
+        # 候補なしの /magi-planning は同梱パッケージだけで計画と評決まで進む。
         checkout = self.base / "installed"
         skills = checkout / "dist/claude-code/skills"
-        for name in ("magi-vote", "magi-planning"):
-            shutil.copytree(ROOT / "dist/claude-code/skills" / name, skills / name)
+        shutil.copytree(ROOT / "dist/claude-code/skills/magi-planning", skills / "magi-planning")
         shutil.copy2(ROOT / ".agent-skills-root", checkout)
-        self.magi_script = skills / "magi-vote/scripts/magi.py"
+        self.magi_script = skills / "magi-planning/scripts/magi.py"
 
         plan = self._scope_run("claude-code")
         self._run_magi("prepare", plan, "--cd", self.project, "--scope", "src", "--effort", "high")
         self._run_magi("run", plan, "--effort", "high")
         self._run_magi("record", plan, "opus", "--answer-file", "-", "--effort", "high", input_text="段階的に移行する案\n")
+        original = (plan / "materials/problem.md").read_text(encoding="utf-8")
+        updated = self.base / "updated-problem.md"
+        updated.write_text(original + "追加決定: 旧形式の読み込みを維持する。\n", encoding="utf-8")
         self._run_magi("exec", "--product", "claude-code", "vote", "from-candidates",
-                       "--from-run", plan, "--effort", "high", "--prepare-only")
+                       "--from-run", plan, "--problem-file", updated, "--effort", "high", "--prepare-only")
         vote, = (checkout / "artifacts/magi-vote/claude-code").iterdir()
+        self.assertEqual((vote / "materials/problem.md").read_bytes(), updated.read_bytes())
+        self.assertEqual((plan / "materials/problem.md").read_text(encoding="utf-8"), original)
         self.assertTrue((vote / "materials/codebase/src/app.py").is_file())
         self.assertFalse((vote / "materials/codebase/docs/spec.md").exists())
         self.assertIn("段階的に移行する案", (vote / "materials/candidates.md").read_text())
+        self._run_magi("run", vote, "--effort", "high")
+        self._run_magi("record", vote, "opus", "--answer-file", "-", "--effort", "high", input_text="APPROVE A\n")
+        for folder in (plan, vote):
+            self.assertEqual(json.loads((folder / "status.json").read_text())["status"], "completed")
+        rejected = self._run_magi("new-run", "--product", "claude-code", "vote", "invalid-source",
+                                  "--from-run", vote, check=False)
+        self.assertEqual(rejected.returncode, 2)
+        self.assertIn("magi-planning の実行フォルダを指定", rejected.stderr)
 
     def test_magi_vote_from_run_anonymization_and_standalone(self) -> None:
         # 1. 未完了の planning run からの --from-run は拒否される

@@ -74,20 +74,23 @@ flowchart TD
 有力案が複数残り、仕様やコードで決められず、後戻りが難しいときだけ、`suggest-magi-planning` が合議を一度提案する。\
 辞退すれば通常の開発を続ける。
 
-提案を受けて計画を立てるには、争点と共有範囲を含む呼び出し文をそのまま送る。\
-「はい」だけなら呼び出し方の案内に留まり、合議の準備や外部共有は始まらない。
+合議を開始するには Codex では `$magi-planning`、Claude Code・Antigravity では `/magi-planning` を明示指定する。\
+提案に添えた争点と共有範囲を含む依頼文をそのまま送ってもよい。\
+「はい」だけでは合議の準備や外部共有は始まらない。
 
-提案を待たずに、目的に応じて次のどちらかを明示指定することもできる。
+| 依頼の内容 | 進め方 | モデルの実行回数 |
+| --- | --- | --- |
+| 課題・単一の提案・参考案 | 3 モデルが独立に調査・立案し、匿名化した 3 案を相互批評・投票する | 3 体 × 2 ラウンド |
+| 具体的な 2 案以上を指定して比較 | 指定された案を直接批評・投票する | 3 体 × 1 ラウンド |
+| 完了済みの立案を `--from-run` で指定 | 元の 3 案を匿名化して評決する | 3 体 × 1 ラウンド |
 
-- **計画立案**（Codex は `$magi-planning`、Claude Code・Antigravity は `/magi-planning`）では、外部 CLI を含む 3 モデルが独立に調査・立案する。
-- **評決**（Codex は `$magi-vote`、Claude Code・Antigravity は `/magi-vote`）では、候補案を相互批評・評決する。\
-  候補案がなければ評決の一部として先に 3 案を作成する。
-
-合議は計画の提示で止まり、ユーザーが方針を選んで実装を依頼したら、その方針で進める。\
-どちらのルートでも実装後の差分を採用方針と照らして確認する。
+旧 `magi-vote` の機能を `magi-planning` に統合した。\
+独立立案から始めた場合も、追加の指示を待たずに評決まで進む。\
+評決後に Root が得票と根拠を照合して最終計画を一度だけ提示する。\
+実装はユーザーの依頼を待ち、実装後はどちらのルートでも差分を採用方針と照らして確認する。
 
 MAGI は既定（`standard`: Opus・Astra・Neon）のほか、`--profile deep` で上位モデル構成（Fable・Astra・Carbon）へ切り替えられる。\
-1 社が利用枠不足等で欠席する場合は、残り 2 社の控えモデル（Sol を含む）から代理を 1 体選んで 3 モデル合議を行える。\
+1 社が利用枠不足等で欠席する場合は、残り 2 社の控えモデルから代理を 1 体選んで 3 モデル合議を行える。\
 計画立案と評決はそれぞれ 3 モデルが並列で行う。\
 実装レビューの担当は設定で変わり、下図では 3 体を選んだ例を示す。
 
@@ -96,8 +99,8 @@ flowchart TD
     accTitle: 3 モデルが並列に取り組む計画立案・評決・実装レビュー
     accDescr {
         通常は Root が設計する。有力案が複数残り、仕様やコードで決められず後戻りが難しい場合だけ合議を一度提案する。
-        計画立案を明示指定すると Opus・Astra・Neon が並列に調査・立案し、Root が 3 案を統合する。
-        評決を明示指定すると 3 モデルが並列に批評・投票し、Root が結果を集計する。計画立案・評決ともに deep では Fable・Astra・Carbon が参加する。
+        magi-planning を明示指定すると Opus・Astra・Neon が並列に調査・立案し、匿名化した 3 案を評決する。
+        複数案の直接比較や完了済みの立案を指定した場合は評決から始める。各案を 3 モデルが並列に批評・投票し、Root が得票と根拠を照合して最終計画をまとめる。deep では Fable・Astra・Carbon が参加する。
         合議後はユーザーの実装依頼を待つ。この例では実装・検証後に Opus・Astra・Neon が同じ差分を並列レビューし、Root が指摘を判断する。
     }
 
@@ -109,26 +112,26 @@ flowchart TD
     Route -- "通常" --> Plan["Root が設計"]
     Route -- "複数案に決め手がなく<br/>後戻りが難しい" --> Offer["suggest-magi-planning<br/>合議を提案"]
     Offer -- "辞退" --> Plan
-    Offer -- "ユーザーが明示指定" --> MagiPlan
-    Route -- "計画を明示指定" --> MagiPlan
-
-    MagiPlan["magi-planning<br/>3 モデルが独立に立案"]
+    Offer -- "ユーザーが明示指定" --> Magi
+    Route -- "直接指定" --> Magi
+    Magi{"magi-planning<br/>入力の種類"}
+    Magi -- "課題・参考案" --> MagiPlan["① 独立立案<br/>3 モデルが調査・立案"]
     P1["Opus<br/>deep: Fable"]:::claude
     P2["Astra"]:::gpt
     P3["Neon<br/>deep: Carbon"]:::gemini
     MagiPlan --> P1 & P2 & P3
-    P1 & P2 & P3 --> Merge["Root が実コードと照合し<br/>3 案を統合"]
+    P1 & P2 & P3 --> Anonymous["3 案の完了を確認・匿名化"]
 
-    MagiVote["magi-vote<br/>3 モデルが批評・投票"]
+    MagiVote["② 評決<br/>3 モデルが批評・投票"]
     V1["Opus<br/>deep: Fable"]:::claude
     V2["Astra"]:::gpt
     V3["Neon<br/>deep: Carbon"]:::gemini
-    Merge -. "計画提示後に元の 3 案で<br/>評決を明示指定（任意）" .-> MagiVote
-    Route -- "評決を明示指定" --> MagiVote
+    Anonymous --> MagiVote
+    Magi -- "複数案を直接比較<br/>または --from-run" --> MagiVote
     MagiVote --> V1 & V2 & V3
-    V1 & V2 & V3 --> Tally["Root が投票を集計し<br/>採用条件を確認"]
+    V1 & V2 & V3 --> Tally["Root が得票と根拠を照合し<br/>最終計画をまとめる"]
 
-    Merge & Tally --> Decide["計画提示・ユーザー確認"]
+    Tally --> Decide["計画提示・ユーザー確認"]
     Plan --> Implement["実装・検証"]
     Decide -- "実装依頼" --> Implement
     Implement --> DiffGate["review-code-changes<br/>並列レビュー（3 体の例）"]
@@ -194,7 +197,7 @@ bash scripts/update-skills.sh --installed  # 単一製品基準は --claude / --
 | 前提 | 使う場面 |
 | --- | --- |
 | 追加担当の CLI・認証（Claude Code CLI / Codex CLI / `agy`） | 複数モデル並列レビューの接続確認と実行 |
-| 参加する 3 モデルの経路（通常は Claude Code CLI / Codex CLI / `agy` の 3 社、1 社欠席時は残り 2 社）の認証と対象モデル（既定 `standard` は `agy` 上の Neon、`--profile deep` は Carbon、控えは Sol・Neon・Carbon・Opus・Fable の該当候補。Claude Code・Codex では自社分のみネイティブサブエージェントを併用） | `magi-planning`・`magi-vote` の 3 モデル合議 |
+| 参加する 3 モデルの経路（通常は Claude Code CLI / Codex CLI / `agy` の 3 社、1 社欠席時は残り 2 社）の認証と対象モデル（既定 `standard` は `agy` 上の Neon、`--profile deep` は Carbon、控えは Sol・Neon・Carbon・Opus・Fable の該当候補。Claude Code・Codex では自社分のみネイティブサブエージェントを併用） | `magi-planning` の 3 モデル合議 |
 | Python 3.11 以降 | 原稿からの配布物生成・照合、description チェック、テスト実行 |
 | Python 3.9 以降 | `rename-files`、専用 CLI（`agent-skills`）の配置・実行・診断 |
 | `gh` のログイン | `list-github-todos`、`suggest-next-step` の PR 確認、CI ログ確認 |
@@ -328,8 +331,7 @@ git sparse-checkout add '/.agent-skills-root' '/.gitignore' '/scripts/' '/dist/t
 
 | スキル | エージェント | できること |
 | --- | --- | --- |
-| magi-planning | [Claude Code](dist/claude-code/skills/magi-planning/SKILL.md)・[Codex](dist/codex/skills/magi-planning/SKILL.md)・[Antigravity](dist/antigravity/skills/magi-planning/SKILL.md) | 3 モデルが独立に調査・立案し、必要最小限の実装計画にまとめる |
-| magi-vote | [Claude Code](dist/claude-code/skills/magi-vote/SKILL.md)・[Codex](dist/codex/skills/magi-vote/SKILL.md)・[Antigravity](dist/antigravity/skills/magi-vote/SKILL.md) | 3 モデルが候補案を相互批評・投票し、必要最小限の計画にまとめる |
+| magi-planning | [Claude Code](dist/claude-code/skills/magi-planning/SKILL.md)・[Codex](dist/codex/skills/magi-planning/SKILL.md)・[Antigravity](dist/antigravity/skills/magi-planning/SKILL.md) | 3 モデルの独立立案や指定された候補案を相互批評・投票し、最小限の実装計画にまとめる |
 
 ### 導入系
 
@@ -390,7 +392,8 @@ flowchart LR
 <summary>配布物と実行記録の扱い</summary>
 
 [dist/](dist/) の配布物は Git で追跡する。\
-実行記録はメイン checkout の `artifacts/<スキル名>/<製品>/`（製品に依らないスキルは `artifacts/<スキル名>/`）に保存する。
+実行記録はメイン checkout の `artifacts/<スキル名>/<製品>/`（製品に依らないスキルは `artifacts/<スキル名>/`）に保存する。\
+MAGI は統合前の実行を再開できるよう、内部 CLI の種別と保存先を立案（`planning`、`artifacts/magi-planning/`）と評決（`vote`、`artifacts/magi-vote/`）に分けている。
 
 </details>
 

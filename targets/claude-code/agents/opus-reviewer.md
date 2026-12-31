@@ -1,6 +1,6 @@
 ---
 name: opus-reviewer
-description: review-code-changes・configure-reviews・magi-planning・magi-vote を読み取り専用で担当する
+description: review-code-changes・configure-reviews・magi-planning を読み取り専用で担当する
 tools: Read, Grep, Glob
 omitClaudeMd: true
 background: true

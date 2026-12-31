@@ -1,6 +1,6 @@
 ---
 name: fable-planner
-description: magi-planning・magi-vote から呼ばれ、読み取り専用で計画立案・相互批評・評決を行う
+description: magi-planning から呼ばれ、読み取り専用で計画立案・相互批評・評決を行う
 model: claude-fable-5-2
 effort: high
 tools: Read, Grep, Glob

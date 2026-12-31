@@ -1,17 +1,22 @@
 ## Antigravity での実行
 
-全ユニット（`astra`・`sol`=Codex CLI、`neon`・`carbon`=`agy` CLI、`opus`・`fable`=Claude Code CLI）を外部 CLI で並列実行する。1 社欠席時は `--absent <欠席社> --substitute <代理ユニット>` を指定し、`--effort <Rootの推論レベル>` と `--root-model <Rootのモデル名>` を必ず渡す。
+全ユニット（`astra`・`sol`=Codex CLI、`neon`・`carbon`=`agy` CLI、`opus`・`fable`=Claude Code CLI）を外部 CLI で並列実行する。各ラウンドで `--effort <Rootの推論レベル>` と `--root-model <Rootのモデル名>` を渡す。
 
-通常は `exec` で実行フォルダ作成・3/3 事前確認・入力固定・3 CLI 並列実行までを 1 コマンドで完走する（事前確認のみ時は `--prepare-only`、課題・候補は対象 checkout 外の一時ファイル `/tmp/<slug>-problem.md` 等を用意して `--problem-file <課題ファイル>` / `--candidates-file <候補ファイル>` で渡す）。
+選んだ工程に対応するコマンドを使う。独立立案の `--scope .` は共有範囲に合わせて変更・省略する。
 
 ```bash
+# 独立立案
 agent-skills magi --product antigravity exec planning <slug> [--profile <プロファイル>] [--absent <欠席社>] [--substitute <代理ユニット>] --problem-file <課題ファイル> [--candidates-file <候補ファイル>] [--cd <dir>] --scope . [--reference <参照ファイル>] --effort <Rootの推論レベル> --root-model <Rootのモデル名> [--timeout <秒>] [--prepare-only]
+
+# 立案結果の評決（完了した立案フォルダを指定）
+agent-skills magi --product antigravity exec vote <slug> --from-run <立案の実行フォルダ> [--problem-file <追加決定を反映した課題ファイル>] [--profile <プロファイル>] [--absent <欠席社またはnone>] [--substitute <代理ユニット>] [--cd <dir>] [--reference <参照ファイル>] --effort <Rootの推論レベル> --root-model <Rootのモデル名> [--timeout <秒>] [--prepare-only]
+
+# 指定案の評決（比較する複数案を指定）
+agent-skills magi --product antigravity exec vote <slug> [--profile <プロファイル>] [--absent <欠席社>] [--substitute <代理ユニット>] --problem-file <課題ファイル> --candidates-file <候補ファイル> [--cd <dir>] [--reference <参照ファイル>] --effort <Rootの推論レベル> --root-model <Rootのモデル名> [--timeout <秒>] [--prepare-only]
 ```
 
-段階実行（`new-run` 後に `problem.md` 等を編集して `prepare`）・一部失敗時の再試行（同じ `<実行フォルダ>` に対して未完了ユニットのみ実行）は次を使う。
+`exec` は既定で 1 ラウンド分を並列実行する。`--prepare-only` を付けると入力固定で止まる。入力確認後の起動や未完了分の再試行には、該当ラウンドの実行フォルダを指定して `run` を使う。
 
 ```bash
-agent-skills magi --product antigravity new-run planning <slug> [--profile <プロファイル>] [--absent <欠席社>] [--substitute <代理ユニット>] --root-model <Rootのモデル名>
-agent-skills magi --product antigravity prepare <実行フォルダ> [--cd <dir>] --scope . [--reference <参照ファイル>] --effort <Rootの推論レベル> --root-model <Rootのモデル名>
 agent-skills magi --product antigravity run <実行フォルダ> [--only <ユニット>] --effort <Rootの推論レベル> --root-model <Rootのモデル名> [--timeout <秒>]
 ```
