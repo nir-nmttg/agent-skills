@@ -645,14 +645,14 @@ def render_execution(body, name, target_config, target, kind, execution, host_cm
     host_note = target_config.get("host_execution_note")
     if host_note and host_cmds:
         if use_cli:
-            specs_by_ref = {spec.script_ref: spec for spec in cli_manifest.COMMANDS}
+            specs_by_ref = cli_manifest.script_command_map()
             target_id = target_config["id"]
             converted = []
             for cmd in host_cmds:
                 spec = specs_by_ref.get(cmd)
                 if spec is None:
                     raise ValueError(f"{name}/{target.name}: cli_manifest に未登録の host_commands です: {cmd}")
-                if spec.scope not in ("any", "product", target_id):
+                if not cli_manifest.is_command_for_product(spec, target_id):
                     raise ValueError(
                         f"{name}/{target.name}: cli_manifest[{spec.name}] の scope（{spec.scope}）は "
                         f"{target_id} では利用できません: {cmd}"

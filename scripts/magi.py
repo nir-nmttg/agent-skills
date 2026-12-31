@@ -176,13 +176,6 @@ _LENS_WOMAN: dict[str, str] = {
     ),
 }
 _CORE_LENSES: tuple[dict[str, str], ...] = (_LENS_SCIENTIST, _LENS_MOTHER, _LENS_WOMAN)
-MAGI_UNIT_LENSES: dict[str, dict[str, str]] = {
-    "astra": _LENS_SCIENTIST,
-    "neon": _LENS_MOTHER,
-    "carbon": _LENS_MOTHER,
-    "opus": _LENS_WOMAN,
-    "fable": _LENS_WOMAN,
-}
 
 ARTIFACTS = skills_checkout() / "artifacts"
 INITIAL_TEMPLATES = {
@@ -281,10 +274,6 @@ def resolve_roster(
     if absent is None and substitute is not None:
         raise ValueError("--substitute は --absent と一緒に指定してください")
     assert absent is not None
-    if absent not in ABSENT_PROVIDERS:
-        raise ValueError(
-            f"対象外の欠席プロバイダです: {absent}（{' / '.join(ABSENT_PROVIDERS)} または解除用の none）"
-        )
     candidates = allowed_substitutes(profile, absent)
     choices_label = _format_substitute_choices(candidates)
     if substitute is None:

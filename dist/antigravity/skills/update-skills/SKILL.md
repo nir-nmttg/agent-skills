@@ -1,6 +1,6 @@
 ---
 name: update-skills
-description: "agent-skills の既定ブランチを更新し、Antigravity のリンクとローカル確認の結果を表示する。"
+description: "agent-skills の既定ブランチを更新し、導入済み全製品のリンク再同期と Antigravity の導入確認結果を表示する。"
 disable-model-invocation: true
 ---
 

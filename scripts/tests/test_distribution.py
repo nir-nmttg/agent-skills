@@ -128,11 +128,17 @@ class Distribution(DistributionTestCase):
         bad_ref_file = self.repo / "skills/list-github-todos/definition.md"
         orig_gh = bad_ref_file.read_text()
         bad_ref_file.write_text(orig_gh.replace("{{execution}}", "`references/foo.md`\n\n{{execution}}"))
-        self.assertNotEqual(self.build("--check", check=False).returncode, 0)
+        strict_ref = self._assert_build_fails_leaving_dist_untouched("--write", "--strict")
+        self.assertIn("リファレンス参照は Markdown リンクに統一してください", strict_ref.stderr)
+        warn_build = self.build("--write", check=False)
+        self.assertEqual(warn_build.returncode, 0, warn_build.stderr)
+        self.assertIn("リファレンス参照は Markdown リンクに統一してください", warn_build.stderr)
         bad_ref_file.write_text(orig_gh)
+        self.build("--write")
 
         exec_file.write_text("## Codex での実行\n\n`bash ./scripts/github-todo.sh`\n")
-        self.assertNotEqual(self.build("--check", check=False).returncode, 0)
+        bad_rel = self._assert_build_fails_leaving_dist_untouched("--write")
+        self.assertIn("スクリプト参照はスキル相対の scripts/<ファイル名> に統一してください", bad_rel.stderr)
         exec_file.write_text(original)
 
         # 6. host_execution_note の自動差し込み（Codex / Antigravity は CLI 変換）と重複・不在・パストラバーサル拒否
@@ -203,40 +209,78 @@ class Distribution(DistributionTestCase):
         manifest_file = self.repo / "scripts/cli_manifest.py"
         orig_manifest = manifest_file.read_text(encoding="utf-8")
 
-        # 1. cli_manifest.py の不整合（name重複・script_ref重複・rel_path形式不正・未対応拡張子・未定義scope・実体不在）を拒否
+        # 1. cli_manifest.py の不整合（name重複・script_ref重複・rel_path形式不正・未対応拡張子・未定義scope・host_commands未登録・実体不在）を拒否
         bad_manifest_cases = (
-            orig_manifest.replace('name="configure-reviews",', 'name="review",', 1),
-            orig_manifest.replace(
-                'rel_path="skills/configure-reviews/scripts/omni_review.py",',
-                'rel_path="skills/configure-reviews/scripts/review.py",',
-                1,
+            (
+                orig_manifest.replace('name="configure-reviews",', 'name="review",', 1),
+                "CLI コマンド名が重複しています: review",
             ),
-            orig_manifest.replace(
-                'rel_path="skills/review-code-changes/scripts/review.py",',
-                'rel_path="scripts/review.py",',
-                1,
+            (
+                orig_manifest.replace(
+                    'rel_path="skills/configure-reviews/scripts/omni_review.py",',
+                    'rel_path="skills/configure-reviews/scripts/review.py",',
+                    1,
+                ),
+                "CLI スクリプト参照が重複しています: scripts/review.py",
             ),
-            orig_manifest.replace(
-                'rel_path="skills/review-code-changes/scripts/review.py",',
-                'rel_path="skills/review-code-changes/scripts/../scripts/review.py",',
-                1,
+            (
+                orig_manifest.replace(
+                    'rel_path="skills/review-code-changes/scripts/review.py",',
+                    'rel_path="scripts/review.py",',
+                    1,
+                ),
+                "rel_path は skills/<skill>/scripts/<file> 形式にしてください",
             ),
-            orig_manifest.replace(
-                'rel_path="skills/review-code-changes/scripts/review.py",',
-                'rel_path="skills/review-code-changes/scripts/review.rb",',
-                1,
+            (
+                orig_manifest.replace(
+                    'rel_path="skills/review-code-changes/scripts/review.py",',
+                    'rel_path="skills/review-code-changes/scripts/../scripts/review.py",',
+                    1,
+                ),
+                "rel_path は skills/<skill>/scripts/<file> 形式にしてください",
             ),
-            orig_manifest.replace('scope="codex",', 'scope="unknown-product",', 1),
-            orig_manifest.replace(
-                'rel_path="skills/review-code-changes/scripts/review.py",',
-                'rel_path="skills/review-code-changes/scripts/missing.py",',
-                1,
+            (
+                orig_manifest.replace(
+                    'rel_path="skills/review-code-changes/scripts/review.py",',
+                    'rel_path="skills/review-code-changes/scripts/review.rb",',
+                    1,
+                ),
+                "未対応のスクリプト拡張子です: skills/review-code-changes/scripts/review.rb",
+            ),
+            (
+                orig_manifest.replace('scope="codex",', 'scope="unknown-product",', 1),
+                "未定義の scope が指定されています: unknown-product",
+            ),
+            (
+                orig_manifest.replace(
+                    'rel_path="skills/review-code-changes/scripts/review.py",',
+                    'rel_path="skills/review-code-changes/scripts/missing.py",',
+                    1,
+                ),
+                "cli_manifest に未登録の host_commands です: scripts/review.py",
+            ),
+            (
+                orig_manifest.replace(
+                    ")\n\n\ndef requires_product_flag",
+                    '    CommandSpec(\n'
+                    '        name="missing-cmd",\n'
+                    '        scope="any",\n'
+                    '        rel_path="skills/review-code-changes/scripts/missing.py",\n'
+                    '        pass_product_env=False,\n'
+                    '        description="missing",\n'
+                    '    ),\n'
+                    ")\n\n\ndef requires_product_flag",
+                    1,
+                ),
+                "cli_manifest[missing-cmd] の実行先が配布物にありません: skills/review-code-changes/scripts/missing.py",
             ),
         )
-        for mutated in bad_manifest_cases:
-            self.assertNotEqual(mutated, orig_manifest)
-            manifest_file.write_text(mutated, encoding="utf-8")
-            self._assert_build_fails_leaving_dist_untouched("--write")
+        for idx, (mutated, expected_err) in enumerate(bad_manifest_cases):
+            with self.subTest(case=idx, expected_err=expected_err):
+                self.assertNotEqual(mutated, orig_manifest)
+                manifest_file.write_text(mutated, encoding="utf-8")
+                failed = self._assert_build_fails_leaving_dist_untouched("--write")
+                self.assertIn(expected_err, failed.stderr)
         manifest_file.write_text(orig_manifest, encoding="utf-8")
 
         # 2. CLI_FALLBACK_ALLOWED に cli_manifest 未登録のスクリプトを指定すると拒否

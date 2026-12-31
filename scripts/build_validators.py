@@ -82,7 +82,7 @@ def _strip_optional_bracket_pipes(line):
     return "".join(result)
 
 
-def _check_cli_command_line(line, label, *, target_id=None, strict=False):
+def _check_cli_command_line(line, label, *, target_id=None, strict=False, commands=None):
     if line.startswith("#"):
         return
     if not re.search(r"(?<![A-Za-z0-9_.-])agent-skills(?![A-Za-z0-9_.-])", line):
@@ -105,12 +105,13 @@ def _check_cli_command_line(line, label, *, target_id=None, strict=False):
         )
     if target_id and len(tokens) >= 2:
         sub = tokens[1]
-        spec = cli_manifest.command_map().get(sub)
+        active_commands = cli_manifest.command_map() if commands is None else commands
+        spec = active_commands.get(sub)
         if spec is None:
             if sub not in ("help", "version", "-h", "--help"):
                 warn_or_raise(f"{label}: 未定義の CLI サブコマンド '{sub}' が含まれています: {line}", strict)
             return
-        if spec.scope not in ("any", "product", target_id):
+        if not cli_manifest.is_command_for_product(spec, target_id):
             warn_or_raise(
                 f"{label}: {target_id} では利用できないサブコマンド '{sub}' が含まれています: {line}",
                 strict,
@@ -138,6 +139,7 @@ def _check_cli_command_line(line, label, *, target_id=None, strict=False):
 def validate_cli_markdown(text, label, allowed_direct_scripts=(), *, target_id=None, strict=False):
     """cli_host_commands 対象文書で旧ホスト直接参照・プレフィックス承認阻害構文・製品明示を検査する。"""
     allowed = set(allowed_direct_scripts)
+    commands = cli_manifest.command_map()
     for script_rel in cli_manifest.cli_commands_map():
         if script_rel in allowed:
             continue
@@ -163,16 +165,18 @@ def validate_cli_markdown(text, label, allowed_direct_scripts=(), *, target_id=N
                     if not inline_s.startswith("agent-skills "):
                         continue
                     itokens = inline_s.split()
-                    if len(itokens) >= 2 and itokens[1] in cli_manifest.command_map():
-                        spec = cli_manifest.command_map()[itokens[1]]
-                        if cli_manifest.requires_product_flag(spec) and (
+                    if len(itokens) >= 2:
+                        spec = commands.get(itokens[1])
+                        if spec is not None and cli_manifest.requires_product_flag(spec) and (
                             len(itokens) >= 3 or spec.scope == "product"
                         ):
-                            _check_cli_command_line(inline_s, label, target_id=target_id, strict=strict)
+                            _check_cli_command_line(
+                                inline_s, label, target_id=target_id, strict=strict, commands=commands
+                            )
             continue
         if stripped.startswith(fence_marker) and set(stripped) == {fence_marker[0]}:
             if pending:
-                _check_cli_command_line(pending, label, target_id=target_id, strict=strict)
+                _check_cli_command_line(pending, label, target_id=target_id, strict=strict, commands=commands)
                 pending = ""
             in_fence = False
             fence_marker = ""
@@ -183,9 +187,9 @@ def validate_cli_markdown(text, label, allowed_direct_scripts=(), *, target_id=N
         logical = (pending + " " + stripped).strip() if pending else stripped
         pending = ""
         if logical:
-            _check_cli_command_line(logical, label, target_id=target_id, strict=strict)
+            _check_cli_command_line(logical, label, target_id=target_id, strict=strict, commands=commands)
     if pending:
-        _check_cli_command_line(pending, label, target_id=target_id, strict=strict)
+        _check_cli_command_line(pending, label, target_id=target_id, strict=strict, commands=commands)
 
 
 def validate_links(output, *, strict=False):
@@ -389,7 +393,7 @@ def validate_cli_shared_parity(stage, targets, chosen, write_mode, root: Path, d
             continue
         prod_stage = stage / tid
         for spec in cli_manifest.COMMANDS:
-            if spec.scope in ("any", "product") or spec.scope == tid:
+            if cli_manifest.is_command_for_product(spec, tid):
                 parts = Path(spec.rel_path).parts
                 skill_name = parts[1] if len(parts) >= 4 else ""
                 script_name = Path(*parts[3:]) if len(parts) >= 4 else Path(spec.rel_path)

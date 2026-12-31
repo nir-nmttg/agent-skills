@@ -373,17 +373,16 @@ def prepare(args: argparse.Namespace) -> None:
             source, args, materials, is_followup=is_followup, previous_info=previous_info
         )
 
+        c_texts, c_existing = tree_cache
+
         def _cached_tree_texts(r, t, rels, *, max_bytes=MAX_MATERIAL_FILE_BYTES):
-            if tree_cache is not None and t == candidate_tree:
-                c_texts, c_existing = tree_cache
-                filtered_texts = {
-                    rel: c_texts[rel]
-                    for rel in rels
-                    if rel in c_texts and len(c_texts[rel].encode("utf-8")) <= max_bytes
-                }
-                filtered_existing = {rel for rel in rels if rel in c_existing}
-                return filtered_texts, filtered_existing
-            return tree_texts(r, t, rels, max_bytes=max_bytes)
+            filtered_texts = {
+                rel: c_texts[rel]
+                for rel in rels
+                if rel in c_texts and len(c_texts[rel].encode("utf-8")) <= max_bytes
+            }
+            filtered_existing = {rel for rel in rels if rel in c_existing}
+            return filtered_texts, filtered_existing
 
         reference_paths = []
         for name, content in load_references(repo, args.reference, candidate_tree, tree_texts_fn=_cached_tree_texts):

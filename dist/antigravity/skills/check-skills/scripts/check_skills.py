@@ -58,6 +58,7 @@ _CLAUDE_SKILL_NEEDS = {
     "rename-files": ("python3",),
     "suggest-next-step": ("git",),
     "update-skills": ("git",),
+    "magi-planning": ("python3", "git", "agents-link"),
 }
 
 
@@ -852,9 +853,9 @@ def check_claude(
 
         py_ver = f"Python {sys.version_info.major}.{sys.version_info.minor}.{sys.version_info.micro}"
         if sys.version_info >= (3, 9):
-            add("python3", "ok", "`python3`", py_ver, "レビュー、委任、一括整備、rename-files")
+            add("python3", "ok", "`python3`", py_ver, "レビュー、委任、一括整備、magi-planning、rename-files")
         else:
-            add("python3", "ng", "`python3`", "3.9 以降が必要です", "レビュー、委任、一括整備、rename-files", "Python 3.9 以降の python3 を PATH に通してください")
+            add("python3", "ng", "`python3`", "3.9 以降が必要です", "レビュー、委任、一括整備、magi-planning、rename-files", "Python 3.9 以降の python3 を PATH に通してください")
 
         cli_login_states: dict[str, str] = {}
         if codex_login_res is not None:
@@ -900,7 +901,7 @@ def check_claude(
                     "`gh auth login`",
                 )
 
-    agent_users = "delegate-codebase-exploration, delegate-implementation, delegate-automated-checks, review-code-changes, refactor-codebase"
+    agent_users = "delegate-codebase-exploration, delegate-implementation, delegate-automated-checks, review-code-changes, refactor-codebase, magi-planning"
     occupied_links: list[Path] = []
     can_link = False
 

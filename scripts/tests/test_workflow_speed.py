@@ -677,6 +677,46 @@ class WorkflowSpeedTests(unittest.TestCase):
         self.assertIn("openai.yaml に default_prompt がない", struct_res.stdout)
         self.assertIn("openai.yaml に display_name がある", struct_res.stdout)
 
+        # Antigravity サブエージェント: followup-reviewer は inherit、それ以外はモデルティア必須
+        ag_agents = mini / "dist/antigravity/agents"
+        ag_agents.mkdir(parents=True)
+        (skill_dir / "agents/openai.yaml").write_text(
+            'interface:\n  short_description: "短い"\n  default_prompt: "$sample-skill 実行"\n',
+            encoding="utf-8",
+        )
+        followup_md = ag_agents / "followup-reviewer.md"
+        checker_md = ag_agents / "delegate-checker.md"
+        followup_md.write_text(
+            "---\nname: followup-reviewer\ndescription: 確認\nmodel: inherit\nsubagent: true\nmainAgent: false\n---\n",
+            encoding="utf-8",
+        )
+        checker_md.write_text(
+            "---\nname: delegate-checker\ndescription: 確認\nmodel: flash\nsubagent: true\nmainAgent: false\n---\n",
+            encoding="utf-8",
+        )
+        ag_ok = run_cmd(script, check=False)
+        self.assertEqual(ag_ok.returncode, 0, ag_ok.stderr + ag_ok.stdout)
+
+        checker_md.write_text(
+            "---\nname: delegate-checker\ndescription: 確認\nmodel: inherit\nsubagent: true\nmainAgent: false\n---\n",
+            encoding="utf-8",
+        )
+        ag_bad_checker = run_cmd(script, check=False)
+        self.assertEqual(ag_bad_checker.returncode, 1)
+        self.assertIn("model が Antigravity のモデルティアではない", ag_bad_checker.stdout)
+
+        checker_md.write_text(
+            "---\nname: delegate-checker\ndescription: 確認\nmodel: flash\nsubagent: true\nmainAgent: false\n---\n",
+            encoding="utf-8",
+        )
+        followup_md.write_text(
+            "---\nname: followup-reviewer\ndescription: 確認\nmodel: flash\nsubagent: true\nmainAgent: false\n---\n",
+            encoding="utf-8",
+        )
+        ag_bad_followup = run_cmd(script, check=False)
+        self.assertEqual(ag_bad_followup.returncode, 1)
+        self.assertIn("followup-reviewer の model は inherit にしてください", ag_bad_followup.stdout)
+
     def test_native_cap_falls_back_to_non_inline_and_promotes_external_cli(self):
         # 巨大な AGENTS.md（ネイティブ上限 42KB 超・全体 120KB 未満）がある構成:
         # 1. ネイティブ単独（claude-code opus のみ）では全員非インラインとなり prompt.inline.md も作らない

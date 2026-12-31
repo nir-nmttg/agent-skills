@@ -100,6 +100,11 @@ def requires_product_flag(spec: CommandSpec) -> bool:
     return spec.pass_product_env and spec.scope in ("any", "product")
 
 
+def is_command_for_product(spec: CommandSpec, target_id: str) -> bool:
+    """指定製品で利用可能なサブコマンドか返す。"""
+    return spec.scope in ("any", "product", target_id)
+
+
 def command_map(commands: tuple[CommandSpec, ...] | None = None) -> dict[str, CommandSpec]:
     """サブコマンド名から CommandSpec への辞書を返す（重複時は ValueError）。"""
     specs = COMMANDS if commands is None else commands
@@ -111,12 +116,17 @@ def command_map(commands: tuple[CommandSpec, ...] | None = None) -> dict[str, Co
     return mapping
 
 
-def cli_commands_map(commands: tuple[CommandSpec, ...] | None = None) -> dict[str, str]:
-    """scripts/<file> から `agent-skills <name>` への変換辞書を返す（重複時は ValueError）。"""
-    mapping: dict[str, str] = {}
+def script_command_map(commands: tuple[CommandSpec, ...] | None = None) -> dict[str, CommandSpec]:
+    """scripts/<file> から CommandSpec への辞書を返す（重複時は ValueError）。"""
+    mapping: dict[str, CommandSpec] = {}
     for spec in command_map(commands).values():
         ref = spec.script_ref
         if ref in mapping:
             raise ValueError(f"CLI スクリプト参照が重複しています: {ref}")
-        mapping[ref] = f"agent-skills {spec.name}"
+        mapping[ref] = spec
     return mapping
+
+
+def cli_commands_map(commands: tuple[CommandSpec, ...] | None = None) -> dict[str, str]:
+    """scripts/<file> から `agent-skills <name>` への変換辞書を返す（重複時は ValueError）。"""
+    return {ref: f"agent-skills {spec.name}" for ref, spec in script_command_map(commands).items()}
