@@ -1,5 +1,5 @@
 name = "sol-planner"
-description = "magi-planning・magi-vote の代理担当として呼ばれ、読み取り専用で計画立案・相互批評・評決を行う"
+description = "magi-planning の代理担当として呼ばれ、読み取り専用で計画立案・相互批評・評決を行う"
 model = "gpt-6.2-sol"
 model_reasoning_effort = "high"
 sandbox_mode = "read-only"

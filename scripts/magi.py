@@ -228,7 +228,7 @@ _ANONYMIZE_PATTERNS: tuple[re.Pattern[str], ...] = (
 
 def valid_kind(kind: str) -> str:
     if not isinstance(kind, str) or kind not in KINDS:
-        raise ValueError(f"対象外のスキルです: {kind}")
+        raise ValueError(f"対象外の工程です: {kind}")
     return kind
 
 
@@ -399,7 +399,7 @@ def _load_run_info(run: Path, product: str | None = None, kind: str | None = Non
     if product and run_product != product:
         raise ValueError(f"製品が一致しません: {run_product}")
     if kind and run_kind != kind:
-        raise ValueError(f"スキルが一致しません: {run_kind}")
+        raise ValueError(f"工程が一致しません。{kind} の実行フォルダを指定してください（指定された工程: {run_kind}）")
     expected = (ARTIFACTS / run_kind / run_product).resolve()
     if run.parent != expected:
         raise ValueError(f"実行フォルダは artifacts/{run_kind}/{run_product}/ 内に置いてください")
@@ -498,7 +498,7 @@ def load_frozen_context(
 
 def prompt_template(kind: str, product: str = "") -> str:
     filename = "planning-prompt.md" if kind == PLANNING_KIND else "vote-prompt.md"
-    return _engine_prompt_template(__file__, kind, filename, KINDS, product=product)
+    return _engine_prompt_template(__file__, PLANNING_KIND, filename, KINDS, product=product)
 
 
 def lock_file(path: Path, *, blocking: bool) -> object:
@@ -609,10 +609,10 @@ def _validate_and_load_from_run(
     prev_profile, prev_roster = frozen_profile(prev_run, prev_info)
     prev_context_sha256 = prev_info.get("context_sha256")
     if not isinstance(prev_context_sha256, str) or not prev_context_sha256:
-        raise ValueError("引き継ぎ元の magi-planning が prepare されていません")
+        raise ValueError("引き継ぎ元の立案が prepare されていません")
     status_path = prev_run / "status.json"
     if status_path.is_symlink() or not status_path.is_file():
-        raise ValueError("引き継ぎ元の magi-planning に status.json がありません（3/3 完了後に引き継いでください）")
+        raise ValueError("引き継ぎ元の立案に status.json がありません（3/3 完了後に引き継いでください）")
     saved = json.loads(status_path.read_text(encoding="utf-8"))
     if not isinstance(saved, dict):
         raise ValueError("引き継ぎ元の status.json が不正です")
@@ -627,7 +627,7 @@ def _validate_and_load_from_run(
     if saved.get("context_sha256") != prev_context_sha256:
         raise ValueError("引き継ぎ元の status.json の context_sha256 が run.json と一致しません")
     if saved.get("status") != "completed":
-        raise ValueError("引き継ぎ元の magi-planning が未完了（3/3 completed 未達）のため引き継げません")
+        raise ValueError("引き継ぎ元の立案が未完了（3/3 completed 未達）のため引き継げません")
     by_unit: dict[str, dict] = {}
     for row in saved.get("results", []):
         if isinstance(row, dict):
@@ -635,7 +635,7 @@ def _validate_and_load_from_run(
             if unit in prev_roster:
                 by_unit[unit] = row
     if set(by_unit) != set(prev_roster) or any(by_unit[u].get("status") != "completed" for u in prev_roster):
-        raise ValueError("引き継ぎ元の magi-planning は 3 ユニットすべての完了が必要です")
+        raise ValueError("引き継ぎ元の立案は 3 ユニットすべての完了が必要です")
 
     prev_materials_dir = verify_materials(
         prev_run,
@@ -681,7 +681,7 @@ def _create_run_dir(
 ) -> tuple[Path, dict]:
     validate_slug(slug)
     if from_run is not None and kind != VOTE_KIND:
-        raise ValueError("--from-run は magi-vote でのみ指定できます")
+        raise ValueError("--from-run は評決工程（vote）でのみ指定できます")
     if profile is not None:
         valid_profile(profile)
 
@@ -1550,7 +1550,7 @@ def record_native(args: argparse.Namespace) -> int:
 def _load_exec_inputs(args: argparse.Namespace, kind: str) -> dict[str, str]:
     from_run = getattr(args, "from_run", None)
     if from_run is not None and kind != VOTE_KIND:
-        raise ValueError("--from-run は magi-vote でのみ指定できます")
+        raise ValueError("--from-run は評決工程（vote）でのみ指定できます")
     if from_run is not None and getattr(args, "candidates_file", None) is not None:
         raise ValueError("--from-run と --candidates-file は同時に指定できません")
     return load_exec_file_inputs(
@@ -1640,7 +1640,7 @@ def _add_new_run_args(parser: argparse.ArgumentParser) -> None:
         "kind",
         choices=KIND_CHOICES,
         metavar="{planning,vote,magi-planning,magi-vote}",
-        help="種別（planning / magi-planning: 独立計画立案、vote / magi-vote: 相互批評・多数決）",
+        help="工程（planning: 独立立案、vote: 相互批評・評決。旧名 magi-planning / magi-vote も使用可）",
     )
     parser.add_argument("slug")
     parser.add_argument(
@@ -1661,7 +1661,7 @@ def _add_new_run_args(parser: argparse.ArgumentParser) -> None:
         default=None,
         help="欠席席を埋める代理出席ユニット（sol / neon / carbon / opus / fable のうち残り 2 社の候補。--absent と併用）",
     )
-    parser.add_argument("--from-run", help="完了済みの magi-planning 実行フォルダを引き継ぐ（magi-vote 用）")
+    parser.add_argument("--from-run", help="評決工程（vote）で完了済みの立案フォルダを引き継ぐ")
     parser.add_argument("--root-model", help="現在の Root モデル名（Antigravity で必須）")
 
 

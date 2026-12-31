@@ -415,33 +415,26 @@ class WorkflowSpeedTests(unittest.TestCase):
         self.assertTrue((rd_no / "materials/source/src/app.py").is_file())
         self.assertFalse((rd_no / "materials/repo").exists())
 
-    def test_plan_distinguishes_non_git_source_from_broken_git_marker(self):
-        source = self.base / "plain" / "subdir"
-        source.mkdir(parents=True)
-        doc = self.base / "input.md"
-        doc.write_text("確認項目\n", encoding="utf-8")
-        args = (
-            "exec", "--product", "codex", "plan", "plain", "--cd", source,
-            "--requirements-file", doc, "--design-file", doc, "--prepare-only",
-        )
-        success = self.review(*args)
-        self.assertEqual(success.returncode, 0, success.stderr)
-        run = self._extract_run_dir(success)
-        self.assertEqual(json.loads((run / "run.json").read_text())["source_repository"], str(source))
+    def test_deprecated_plan_review_kinds_direct_users_to_magi(self):
+        for kind in ("plan", "review-plan", "review-implementation-approach"):
+            with self.subTest(kind=kind):
+                result = self.review(
+                    "exec", "--product", "codex", kind, f"deprecated-{kind}",
+                    "--requirements-file", "-", "--design-file", "-", "--prepare-only",
+                    input_text="unused\n",
+                )
+                self.assertEqual(result.returncode, 2)
+                self.assertIn("設計レビューは廃止されました", result.stderr)
+                self.assertIn("magi-planning", result.stderr)
 
-        (source.parent / ".git").write_text("gitdir: missing\n", encoding="utf-8")
-        failed = self.review(*args)
-        self.assertEqual(failed.returncode, 2)
-        self.assertIn("Git リポジトリの解決に失敗しました", failed.stderr)
-        self.assertEqual(list(run.parent.iterdir()), [run])
-
-    def test_plan_can_resume_after_output_fails_with_inputs_saved(self):
+    def test_changes_can_resume_after_output_fails_with_inputs_saved(self):
         review = self._load_isolated_review_module("interrupted_review")
-        doc = self.base / "plan.md"
+        doc = self.base / "requirements.md"
         doc.write_text("入力\n", encoding="utf-8")
+        (self.project / "src/app.py").write_text("x = 2\n", encoding="utf-8")
         args = review.build_parser().parse_args([
-            "exec", "--product", "codex", "plan", "interrupted", "--cd", str(self.project),
-            "--requirements-file", str(doc), "--design-file", str(doc), "--team", "astra", "--prepare-only",
+            "exec", "--product", "codex", "changes", "interrupted", "--cd", str(self.project),
+            "--requirements-file", str(doc), "--team", "astra", "--prepare-only",
         ])
         with patch("sys.stdout.write", side_effect=BrokenPipeError), self.assertRaises(BrokenPipeError):
             review.exec_review(args)
@@ -474,7 +467,7 @@ class WorkflowSpeedTests(unittest.TestCase):
             "--uncommitted", "--effort", "high",
         )
         self.assertEqual(bad_disallowed.returncode, 2)
-        self.assertIn("--design-file を指定できません", bad_disallowed.stderr)
+        self.assertIn("unrecognized arguments: --design-file", bad_disallowed.stderr)
         # 差分なし（prepare 失敗）でも run_dir が削除される
         bad_nodiff = self.review(
             "exec", "--product", "antigravity", "review-code-changes", "bad-nodiff",
@@ -483,14 +476,6 @@ class WorkflowSpeedTests(unittest.TestCase):
         self.assertEqual(bad_nodiff.returncode, 2)
         after_dirs = set(artifacts_parent.iterdir()) if artifacts_parent.is_dir() else set()
         self.assertEqual(before_dirs, after_dirs)
-
-        # 複数 stdin (-) 同時指定は拒否
-        bad_stdin = self.review(
-            "exec", "--product", "antigravity", "review-implementation-approach", "bad-stdin",
-            "--requirements-file", "-", "--design-file", "-", "--prepare-only",
-            input_text="dummy",
-        )
-        self.assertEqual(bad_stdin.returncode, 2)
 
         # 3 社ワンショット実行 + agy models 遅延中に codex がブロックされず先に起動する + メトリクス検証
         (self.project / "src/app.py").write_text("x = 42\n", encoding="utf-8")
@@ -541,15 +526,19 @@ class WorkflowSpeedTests(unittest.TestCase):
         # allow_abbrev=False 回帰検証: 実在ファイルパスを渡しても旧インライン引数の前方一致短縮を許さない
         valid_req_file = self.base / "valid-req.md"
         valid_req_file.write_text("# 要件\nR1: 短縮拒否テスト\n", encoding="utf-8")
-        valid_des_file = self.base / "valid-des.md"
-        valid_des_file.write_text("# 設計\n案A\n", encoding="utf-8")
         valid_fixes_file = self.base / "valid-fixes.md"
         valid_fixes_file.write_text("# 修正\nF1: 修正済み\n", encoding="utf-8")
         (self.project / "src/app.py").write_text("x = 43\n", encoding="utf-8")
 
-        plan_artifacts = self.skills_root / "artifacts/review-implementation-approach/antigravity"
         before_changes_dirs = set(artifacts_parent.iterdir()) if artifacts_parent.is_dir() else set()
-        before_plan_dirs = set(plan_artifacts.iterdir()) if plan_artifacts.is_dir() else set()
+
+        # 再レビューで要件と修正内容の両方に標準入力を割り当てることはできない。
+        bad_stdin = self.review(
+            "exec", "--product", "antigravity", "changes", "bad-stdin", "--followup", str(run_dir),
+            "--requirements-file", "-", "--fixes-file", "-", "--prepare-only", input_text="R1: 確認",
+        )
+        self.assertEqual(bad_stdin.returncode, 2)
+        self.assertIn("1 つの入力オプションにのみ", bad_stdin.stderr)
 
         abbrev_req = self.review(
             "exec", "--product", "antigravity", "changes", "abbrev-req",
@@ -557,13 +546,6 @@ class WorkflowSpeedTests(unittest.TestCase):
         )
         self.assertEqual(abbrev_req.returncode, 2)
         self.assertIn("unrecognized arguments: --requirements ", abbrev_req.stderr)
-
-        abbrev_des = self.review(
-            "exec", "--product", "antigravity", "plan", "abbrev-des",
-            "--requirements-file", str(valid_req_file), "--design", str(valid_des_file), "--prepare-only",
-        )
-        self.assertEqual(abbrev_des.returncode, 2)
-        self.assertIn("unrecognized arguments: --design ", abbrev_des.stderr)
 
         abbrev_fixes = self.review(
             "exec", "--product", "antigravity", "changes", "abbrev-fixes",
@@ -573,9 +555,7 @@ class WorkflowSpeedTests(unittest.TestCase):
         self.assertIn("unrecognized arguments: --fixes ", abbrev_fixes.stderr)
 
         after_changes_dirs = set(artifacts_parent.iterdir()) if artifacts_parent.is_dir() else set()
-        after_plan_dirs = set(plan_artifacts.iterdir()) if plan_artifacts.is_dir() else set()
         self.assertEqual(before_changes_dirs, after_changes_dirs)
-        self.assertEqual(before_plan_dirs, after_plan_dirs)
 
     def test_agy_cache_ttl_and_force_refresh_on_missing_intended_model(self):
         self.assertEqual(agy_client.AGY_MODELS_CACHE_TTL_SECONDS, 86400)
@@ -837,11 +817,12 @@ class WorkflowSpeedTests(unittest.TestCase):
             self.assertIn("実パス超過", row["reason"])
 
     def test_record_accepts_legacy_missing_materials_but_checks_present_mapping(self):
-        doc = self.base / "plan.md"
+        doc = self.base / "requirements.md"
         doc.write_text("入力\n", encoding="utf-8")
+        (self.project / "src/app.py").write_text("x = 2\n", encoding="utf-8")
         result = self.review(
-            "exec", "--product", "codex", "plan", "legacy", "--cd", self.project,
-            "--requirements-file", doc, "--design-file", doc, "--team", "astra", "--prepare-only",
+            "exec", "--product", "codex", "changes", "legacy", "--cd", self.project,
+            "--requirements-file", doc, "--team", "astra", "--uncommitted", "--prepare-only",
         )
         self.assertEqual(result.returncode, 0, result.stderr)
         run = self._extract_run_dir(result)
@@ -1172,17 +1153,6 @@ class WorkflowSpeedTests(unittest.TestCase):
         self.assertTrue(meta_c.get("inlined"))
         self.assertNotIn("inlined_candidate_files", meta_c)
 
-        # 4. review-implementation-approach（変更後ファイルなし）時も inlined_candidate_files は存在しない
-        des_file = self.base / "des-meta.md"
-        des_file.write_text("# 設計\n案A\n", encoding="utf-8")
-        res_plan = self.review(
-            "exec", "--product", "antigravity", "review-implementation-approach", "meta-plan",
-            "--requirements-file", str(req_file), "--design-file", str(des_file), "--prepare-only",
-        )
-        self.assertEqual(res_plan.returncode, 0, res_plan.stderr)
-        prompt_plan = (self._extract_run_dir(res_plan) / "prompt.md").read_text(encoding="utf-8")
-        self.assertNotIn("inlined_candidate_files", self._extract_prompt_metadata(prompt_plan))
-
     def test_dedup_effort_resolution_reference_batch_and_disable_filters_cache(self):
         # 1. exec_review で resolve_requested_effort が 1 回だけ呼ばれる（--prepare-only では 0 回）
         review_mod = self._load_isolated_review_module("review_dedup_test")
@@ -1302,9 +1272,8 @@ class WorkflowSpeedTests(unittest.TestCase):
             git_state.disable_filters.cache_clear()
 
     def test_inline_thresholds_use_total_utf8_bytes(self):
-        # 外部 CLI のみの構成で、ネイティブ担当の上限を避けて資材合計の境界を確認する。
-        requirement = self.base / "requirements.md"
-        requirement.write_text("要件\n", encoding="utf-8")
+        # 外部 CLI のみの構成で、固定資料合計の境界を直接確認する。
+        review_mod = self._load_isolated_review_module("inline_thresholds")
         for total, inlined, has_alternative in (
             (120_000, True, False),
             (120_001, False, True),
@@ -1312,18 +1281,22 @@ class WorkflowSpeedTests(unittest.TestCase):
             (200_001, False, False),
         ):
             with self.subTest(total=total):
-                chars, padding = divmod(total - requirement.stat().st_size - 1, 3)
-                result = self.review(
-                    "exec", "--product", "antigravity", "plan", "inline-limit", "--team", "astra",
-                    "--requirements-file", requirement, "--design-file", "-", "--prepare-only",
-                    input_text="日" * chars + "x" * padding + "\n",
+                chars, padding = divmod(total, 3)
+                payload = "日" * chars + "x" * padding
+                metadata = {"materials": [{"path": "requirements.md", "bytes": total}]}
+                prompt, all_inlined, inline_prompt = review_mod._plan_prompt(
+                    product="antigravity",
+                    kind="review-code-changes",
+                    roster=["opus"],
+                    is_followup=False,
+                    no_inline=False,
+                    diff_summary_for_prompt="",
+                    base_metadata=metadata,
+                    regular_inline_entries=[("requirements.md", payload)],
                 )
-                self.assertEqual(result.returncode, 0, result.stderr)
-                run = self._extract_run_dir(result)
-                info = json.loads((run / "run.json").read_text(encoding="utf-8"))
-                self.assertEqual(sum(p.stat().st_size for p in (run / "materials").iterdir()), total)
-                self.assertIs(info["all_inlined"], inlined)
-                self.assertEqual((run / "prompt.inline.md").exists(), has_alternative)
+                self.assertEqual(len(payload.encode("utf-8")), total)
+                self.assertEqual(all_inlined, inlined, prompt[:300])
+                self.assertEqual(inline_prompt is not None, has_alternative)
 
     def test_large_diff_two_state_inline_and_external_promotion(self):
         # 1. 130KB〜190KB の資材（例: diff + source で ~165KB、agy 160KB 上限超過・200KB 以下）では:

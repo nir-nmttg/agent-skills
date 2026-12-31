@@ -131,8 +131,9 @@ class AntigravityDelegation(unittest.TestCase):
         refactor = (ROOT / "skills/refactor-codebase/definition.md").read_text(encoding="utf-8")
         required = tomllib.loads(refactor.split("+++\n", 2)[1])["requires"]
         delegates = ("delegate-codebase-exploration", "delegate-implementation", "delegate-automated-checks")
-        dependencies = (*delegates, "review-implementation-approach", "review-code-changes")
+        dependencies = (*delegates, "review-code-changes")
         self.assertTrue(set(dependencies).issubset(required))
+        self.assertNotIn("review-implementation-approach", required)
         for product in ("antigravity", "claude-code", "codex"):
             skills = ROOT / "dist" / product / "skills"
             checks = (skills / "delegate-automated-checks/SKILL.md").read_text(encoding="utf-8")

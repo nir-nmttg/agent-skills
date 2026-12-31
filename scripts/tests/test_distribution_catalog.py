@@ -12,40 +12,42 @@ from _helpers import REPO_ROOT as ROOT, init_git_repo, run_cmd as run, write_exe
 
 
 class DistributionCatalog(DistributionTestCase):
-    def test_plan_review_packages_the_runner_for_each_client(self):
+    def test_changes_review_packages_the_runner_for_each_client(self):
         for target in ("claude-code", "codex", "antigravity"):
             profile = self.repo / "targets" / target / "target.toml"
-            profile.write_text('include_skills = ["review-implementation-approach"]\n' + profile.read_text())
+            profile.write_text('include_skills = ["review-code-changes"]\n' + profile.read_text())
         self.build("--write")
+        project = init_git_repo(self.workspace / "project")
+        (project / "example.txt").write_text("単体で準備する\n")
         env = {**os.environ, "XDG_CONFIG_HOME": str(self.workspace / "config")}
         for target in ("claude-code", "codex", "antigravity"):
             skills = self.dist / target / "skills"
-            self.assertEqual([entry.name for entry in skills.iterdir()], ["review-implementation-approach"])
-            package = skills / "review-implementation-approach"
+            self.assertEqual([entry.name for entry in skills.iterdir()], ["review-code-changes"])
+            package = skills / "review-code-changes"
             if target == "codex":
                 for agent in ("astra-reviewer.toml", "followup-reviewer.toml"):
                     self.assertTrue((self.dist / target / "agents" / agent).is_file())
                 for retired_agent in ("terra-reviewer.toml", "sol-reviewer.toml"):
                     self.assertFalse((self.dist / target / "agents" / retired_agent).exists())
-                plan_skill_md = (package / "SKILL.md").read_text(encoding="utf-8")
-                self.assertIn("未設定時の担当は Astra", plan_skill_md)
-                self.assertNotIn("--root-model", plan_skill_md)
-                plan_settings = tomllib.loads((self.repo / "targets/codex/skills/review-implementation-approach/settings.toml").read_text(encoding="utf-8"))
-                self.assertEqual(plan_settings["agents"], ["astra-reviewer.toml", "followup-reviewer.toml"])
+                review_skill_md = (package / "SKILL.md").read_text(encoding="utf-8")
+                self.assertIn("未設定時の担当は Astra", review_skill_md)
+                self.assertNotIn("--root-model", review_skill_md)
+                review_settings = tomllib.loads((self.repo / "targets/codex/skills/review-code-changes/settings.toml").read_text(encoding="utf-8"))
+                self.assertEqual(review_settings["agents"], ["astra-reviewer.toml", "followup-reviewer.toml"])
             if target == "claude-code":
                 for agent in ("opus-reviewer.md", "followup-reviewer.md"):
                     self.assertTrue((self.dist / target / "agents" / agent).is_file())
                 self.assertFalse((self.dist / target / "agents/fable-reviewer.md").exists())
-                plan_skill_md = (package / "SKILL.md").read_text(encoding="utf-8")
-                self.assertIn("未設定時の担当は Opus", plan_skill_md)
-                self.assertNotIn("--root-model", plan_skill_md)
-                plan_settings = tomllib.loads((self.repo / "targets/claude-code/skills/review-implementation-approach/settings.toml").read_text(encoding="utf-8"))
-                self.assertEqual(plan_settings["agents"], ["opus-reviewer.md", "followup-reviewer.md"])
+                review_skill_md = (package / "SKILL.md").read_text(encoding="utf-8")
+                self.assertIn("未設定時の担当は Opus", review_skill_md)
+                self.assertNotIn("--root-model", review_skill_md)
+                review_settings = tomllib.loads((self.repo / "targets/claude-code/skills/review-code-changes/settings.toml").read_text(encoding="utf-8"))
+                self.assertEqual(review_settings["agents"], ["opus-reviewer.md", "followup-reviewer.md"])
             if target == "antigravity":
                 self.assertTrue((self.dist / target / "agents/followup-reviewer.md").is_file())
-                plan_skill_md = (package / "SKILL.md").read_text(encoding="utf-8")
-                self.assertIn("未設定時の担当は Neon", plan_skill_md)
-                self.assertIn("--root-model", plan_skill_md)
+                review_skill_md = (package / "SKILL.md").read_text(encoding="utf-8")
+                self.assertIn("未設定時の担当は Neon", review_skill_md)
+                self.assertIn("--root-model", review_skill_md)
             self.assertTrue((package / "assets/review-prompt.md").is_file())
             self.assertTrue((package / "assets/followup-prompt.md").is_file())
             self.assertFalse((self.dist / target / "rules/agent-skills.md").exists())
@@ -57,19 +59,72 @@ class DistributionCatalog(DistributionTestCase):
             if target != "claude-code":
                 self.assertFalse((package / "scripts/review.py").exists())
             created = run(sys.executable, "-I", "-S", "-B", review_script,
-                          "new-run", "--product", target, "review-implementation-approach", "smoke", cwd=self.workspace, env=env)
+                          "new-run", "--product", target, "review-code-changes", "smoke", cwd=self.workspace, env=env)
             folder = Path(created.stdout.strip())
-            self.assertEqual(folder.parent, self.repo / f"artifacts/review-implementation-approach/{target}")
+            self.assertEqual(folder.parent, self.repo / f"artifacts/review-code-changes/{target}")
             expected_default = {"claude-code": ["opus"], "codex": ["astra"], "antigravity": ["neon"]}[target]
             self.assertEqual(json.loads((folder / "run.json").read_text(encoding="utf-8"))["reviewers"], expected_default)
             (folder / "requirements.md").write_text("R1: 配布する\n")
-            (folder / "design.md").write_text("単体で準備する\n")
             run(sys.executable, "-I", "-S", "-B", review_script,
-                "prepare", folder, "--cd", self.workspace, env=env)
+                "prepare", folder, "--cd", project, "--uncommitted", env=env)
             prompt = (folder / "prompt.md").read_text()
-            self.assertIn("# 設計レビュー", prompt)
-            self.assertIn("materials/design.md", prompt)
-            self.assertIn("単体で準備する", (folder / "materials/design.md").read_text())
+            self.assertIn("# 実装・設計適合レビュー", prompt)
+            self.assertIn("materials/diff.patch", prompt)
+            self.assertIn("単体で準備する", (folder / "materials/diff.patch").read_text())
+
+    def test_only_magi_suggestion_is_implicit(self):
+        for product in ("claude-code", "codex", "antigravity"):
+            with self.subTest(product=product):
+                skills = self.dist / product / "skills"
+                self.assertFalse((skills / "review-implementation-approach").exists())
+                suggestion = skills / "suggest-magi-planning"
+                offer = (suggestion / "SKILL.md").read_text()
+                self.assertIn("同じ判断につき一度だけ", offer)
+                self.assertIn("明示指定が必要", offer)
+                self.assertIn("自然言語だけなら呼び出し方を案内して待つ", offer)
+                self.assertIn("辞退", offer)
+                self.assertIn("CLI の実行・担当の起動は行わない", offer)
+                self.assertIn("Codex は `$magi-planning`", offer)
+                self.assertIn("Claude Code・Antigravity は `/magi-planning`", offer)
+                self.assertIn("2 ラウンド", offer)
+                self.assertIn("評決のみ", offer)
+                self.assertNotIn("allowed-tools:", offer)
+                self.assertNotIn("agent-skills magi", offer)
+                self.assertNotIn("magi.py", offer)
+                self.assertFalse((suggestion / "scripts").exists())
+
+                planning = (skills / "magi-planning/SKILL.md").read_text()
+                self.assertNotIn("同じ判断につき一度だけ", planning)
+                self.assertIn("共有範囲を守る", planning)
+                self.assertIn("3 者全員", planning)
+                self.assertIn("評決後に一度だけ", planning)
+                self.assertIn("candidate_map", planning)
+                self.assertIn("相互批評", planning)
+                self.assertIn("--from-run", planning)
+                self.assertNotIn("Bash(", planning.split("---\n", 2)[1])
+                self.assertFalse((skills / "magi-vote").exists())
+                for prompt in ("planning-prompt.md", "vote-prompt.md"):
+                    self.assertTrue((skills / "magi-planning/assets" / prompt).is_file())
+                for name, implicit in (("suggest-magi-planning", True), ("magi-planning", False)):
+                    if product == "codex":
+                        ui = (skills / name / "agents/openai.yaml").read_text()
+                        self.assertIn("allow_implicit_invocation: " + str(implicit).lower(), ui)
+                    else:
+                        header = (skills / name / "SKILL.md").read_text().split("---\n", 2)[1]
+                        self.assertEqual("disable-model-invocation: true" in header, not implicit)
+
+    def test_magi_suggestion_requires_planning_but_not_the_reverse(self):
+        profile = self.repo / "targets/codex/target.toml"
+        original = profile.read_text()
+        profile.write_text('include_skills = ["suggest-magi-planning"]\n' + original)
+        result = self._assert_build_fails_leaving_dist_untouched("--write")
+        self.assertIn("不正な依存先: ['magi-planning']", result.stderr)
+
+        profile.write_text('include_skills = ["magi-planning"]\n' + original)
+        self.build("--write")
+        skills = self.dist / "codex/skills"
+        self.assertEqual({p.name for p in skills.iterdir()}, {"magi-planning"})
+        self.assertTrue((skills / "magi-planning/assets/vote-prompt.md").is_file())
 
     def test_published_catalog(self):
         readme = (ROOT / "README.md").read_text()
@@ -145,7 +200,7 @@ class DistributionCatalog(DistributionTestCase):
 
     def test_antigravity_packages_all_skills_in_open_skill_format(self):
         packages = sorted((self.dist / "antigravity/skills").glob("*/SKILL.md"))
-        self.assertEqual(len(packages), 22)
+        self.assertEqual(len(packages), 21)
         manual = 0
         for package in packages:
             meta = tomllib.loads((self.repo / "skills" / package.parent.name / "definition.md").read_text().split("+++\n", 2)[1])
@@ -156,7 +211,7 @@ class DistributionCatalog(DistributionTestCase):
             self.assertEqual(is_manual, meta["invocation"] == "manual")
             manual += is_manual
             self.assertFalse((package.parent / "agents/openai.yaml").exists())
-        self.assertEqual(manual, 16)
+        self.assertEqual(manual, 15)
 
     def test_rename_preview_from_public_links(self):
         target = self.workspace / "テスト 資料"
@@ -281,24 +336,24 @@ class DistributionCatalog(DistributionTestCase):
         )
         # .py には Root 系統判定（resolve_root_family / INPUT_EFFORT_TIERS）で sol・fable・carbon が残るため、
         # スクリプト以外の配布物（SKILL.md / references / agents / yaml 等）で単体残存を禁止する。
-        # MAGI スキル（magi-planning / magi-vote / fable-planner.md / sol-planner.toml）に限り sol・fable・carbon・各モデル ID を許可する。
+        # MAGI スキル（magi-planning / fable-planner.md / sol-planner.toml）に限り sol・fable・carbon・各モデル ID を許可する。
         magi_allowed_non_py = re.compile(r"(?<![A-Za-z0-9_])(?:sol|fable|carbon)(?![A-Za-z0-9_])", re.IGNORECASE)
 
         def is_magi_path(rel: str) -> bool:
             if rel in ("dist/claude-code/agents/fable-planner.md", "dist/codex/agents/sol-planner.toml"):
                 return True
-            return bool(re.fullmatch(r"dist/[^/]+/skills/magi-(?:planning|vote)(?:/.*)?", rel))
+            return bool(re.fullmatch(r"dist/[^/]+/skills/magi-planning(?:/.*)?", rel))
 
         def is_magi_files_txt_line(line: str) -> bool:
             return (
                 line in ("agents/fable-planner.md", "agents/sol-planner.toml")
                 or line.startswith("skills/magi-planning/")
-                or line.startswith("skills/magi-vote/")
             )
 
         hits = []
         for path in sorted((ROOT / "dist").rglob("*")):
             rel = path.relative_to(ROOT).as_posix()
+            self.assertNotIn("review-implementation-approach", rel)
             path_matches = always_retired.findall(rel)
             if not is_magi_path(rel):
                 path_matches.extend(magi_allowed_models.findall(rel))
@@ -307,6 +362,9 @@ class DistributionCatalog(DistributionTestCase):
             if not path.is_file():
                 continue
             text = path.read_text(encoding="utf-8", errors="ignore")
+            if path.suffix != ".py":
+                self.assertNotIn("review-implementation-approach", text, rel)
+                self.assertNotIn("magi-vote", text, rel)
             if re.fullmatch(r"dist/[^/]+/files\.txt", rel):
                 for line_no, line in enumerate(text.splitlines(), start=1):
                     line_matches = always_retired.findall(line)

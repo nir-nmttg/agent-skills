@@ -749,9 +749,8 @@ configure_reviews_auto_selected() {
       summary=$(PYTHONSAFEPATH=1 "$py_bin" -B -c '
 import json, sys
 cfg = json.loads(sys.argv[1])
-p = "・".join(cfg.get("plan", []))
 c = "・".join(cfg.get("changes", []))
-print(f"plan: {p} / changes: {c}" if (p or c) else "設定済み")
+print(f"changes: {c}" if c else "設定済み")
 ' "$auto_json" 2>/dev/null || echo "設定済み")
       echo "[reviews] $id"
       echo "configured  $summary"
@@ -769,10 +768,9 @@ for prod in sys.argv[2:]:
     if prod not in data:
         continue
     cfg = data[prod]
-    p = "・".join(cfg.get("plan", []))
     c = "・".join(cfg.get("changes", []))
     print(f"[reviews] {prod}")
-    print("configured  " + (f"plan: {p} / changes: {c}" if (p or c) else "設定済み"))
+    print("configured  " + (f"changes: {c}" if c else "設定済み"))
 ' "$auto_json" "${review_targets[@]}" 2>/dev/null || true
   fi
   if (( status != 0 )) && [[ -z $auto_json ]]; then

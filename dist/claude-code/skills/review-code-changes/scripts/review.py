@@ -4,7 +4,6 @@ from __future__ import annotations
 
 import argparse
 from datetime import datetime, timezone
-import difflib
 import hashlib
 import json
 from pathlib import Path
@@ -20,7 +19,6 @@ HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE))
 from git_state import (
     repo_instruction_paths,
-    rev as git_rev,
     skills_checkout,
     tree_texts,
 )
@@ -58,7 +56,6 @@ from review_engine import (
     read_verified_inline_prompt,
     render_prompt_notes,
     reset_if_forced,
-    resolve_source_repo,
     select_worker_input,
     split_targets,
     valid_product,
@@ -87,41 +84,27 @@ from safe_env import (
 
 KINDS = tuple(REVIEW_CONFIG_KINDS)
 KIND_ALIASES = {phase: kind for kind, phase in REVIEW_CONFIG_KINDS.items()}
-PLAN_KIND = KIND_ALIASES["plan"]
 CHANGES_KIND = KIND_ALIASES["changes"]
-LEGACY_KINDS = {"review-plan": PLAN_KIND, "review-changes": CHANGES_KIND}
+LEGACY_KINDS = {"review-changes": CHANGES_KIND}
+DEPRECATED_PLAN_KINDS = {"plan", "review-plan", "review-implementation-approach"}
+PLAN_REMOVED = "設計レビューは廃止されました。念入りな設計には magi-planning を使ってください"
 KIND_CHOICES = (*KIND_ALIASES, *KINDS, *LEGACY_KINDS)
-MAX_FOLLOWUP_DEPTH = {
-    PLAN_KIND: 3,
-    CHANGES_KIND: 1,
-}
+MAX_FOLLOWUP_DEPTH = 1
 PROMPT_SUMMARY_MAX_ENTRIES = 80
 PROMPT_EXCLUDED_MAX_ENTRIES = 20
 ARTIFACTS = skills_checkout() / "artifacts"
 
-INITIAL_TEMPLATES = {
-    PLAN_KIND: {
-        "requirements.md": "# 要件\n\nR1: \n",
-        "design.md": "# 設計\n\n",
-    },
-    CHANGES_KIND: {
-        "requirements.md": "# 依頼と受け入れ条件\n\nR1: \n",
-    },
-}
+REQUIREMENTS_TEMPLATE = "# 依頼と受け入れ条件\n\nR1: \n"
 FIXES_TEMPLATE = "# 対応した指摘と修正内容\n\n- \n"
-
-REQUIRED_INPUTS = {
-    PLAN_KIND: ("requirements.md", "design.md"),
-    CHANGES_KIND: ("requirements.md",),
-}
 _EXEC_INPUT_FIELDS = (
     ("requirements", "requirements.md"),
-    ("design", "design.md"),
     ("fixes", "fixes.md"),
 )
 
 
 def valid_kind(kind: str) -> str:
+    if isinstance(kind, str) and kind in DEPRECATED_PLAN_KINDS:
+        raise ValueError(PLAN_REMOVED)
     if not isinstance(kind, str) or (kind not in KINDS and kind not in LEGACY_KINDS):
         raise ValueError(f"対象外のスキルです: {kind}")
     return LEGACY_KINDS.get(kind, kind)
@@ -341,62 +324,6 @@ def prepare_diff_review(
     )
 
 
-def prepare_plan_review(
-    source: Path,
-    args: argparse.Namespace,
-    materials: dict[str, str],
-    *,
-    is_followup: bool,
-    previous_path: Path | None,
-) -> tuple[Path, str | None, list[str], str, dict]:
-    """設計レビュー用の設計差分と Git メタデータを収集する。"""
-    if (
-        args.base is not None
-        or args.commit is not None
-        or args.uncommitted
-        or args.candidate_tree is not None
-        or args.source_head is not None
-        or args.path
-        or getattr(args, "exclude_path", None)
-        or getattr(args, "include_generated", False)
-    ):
-        raise ValueError("設計レビューでは差分範囲オプションを使いません")
-    repo, is_git = resolve_source_repo(source)
-
-    scope = "要件と設計案の修正確認" if is_followup else "要件と設計案"
-    diff_metadata: dict = {}
-
-    if is_followup and previous_path is not None and (previous_path / "design.md").is_file():
-        prev_design = read_text_file(previous_path / "design.md", "previous design.md")
-        design_diff = "".join(
-            difflib.unified_diff(
-                prev_design.splitlines(keepends=True),
-                materials["design.md"].splitlines(keepends=True),
-                fromfile="a/design.md",
-                tofile="b/design.md",
-            )
-        )
-        if not design_diff:
-            raise ValueError("前回の design.md からの差分がありません。修正を反映してから prepare してください")
-        materials["design.diff"] = design_diff
-
-    if is_git:
-        try:
-            actual_head = git_rev(repo, "HEAD")
-        except subprocess.CalledProcessError:
-            actual_head = None
-        if actual_head is not None:
-            diff_metadata = {
-                "repo": str(repo),
-                "head": actual_head,
-                "source_head": actual_head,
-                "target_commit": None,
-                "candidate_tree": None,
-            }
-
-    return repo, None, [], scope, diff_metadata
-
-
 def prepare(args: argparse.Namespace) -> None:
     prep_started = time.monotonic()
     run, _ = run_path(args.run_dir)
@@ -422,9 +349,7 @@ def prepare(args: argparse.Namespace) -> None:
         if not source.is_dir():
             raise ValueError("--cd はディレクトリを指定してください")
 
-        materials: dict[str, str] = {}
-        for name in REQUIRED_INPUTS[kind]:
-            materials[name] = read_text_file(run / name, name)
+        materials = {"requirements.md": read_text_file(run / "requirements.md", "requirements.md")}
         is_followup = previous_path is not None
         if is_followup:
             fixes = read_text_file(run / "fixes.md", "fixes.md")
@@ -433,30 +358,20 @@ def prepare(args: argparse.Namespace) -> None:
                 raise ValueError("fixes.md に対応した指摘と修正内容を書いてください")
             materials["fixes.md"] = fixes
 
-        candidate_texts: dict[str, str] = {}
-        omitted_sources: list[str] = []
-        numstat: dict[str, tuple[str, str]] = {}
-        split_info: dict[str, dict] = {}
-        tree_cache: tuple[dict[str, str], set[str]] | None = None
-        if kind == PLAN_KIND:
-            repo, candidate_tree, changed_paths, scope, diff_metadata = prepare_plan_review(
-                source, args, materials, is_followup=is_followup, previous_path=previous_path
-            )
-        else:
-            (
-                repo,
-                candidate_tree,
-                changed_paths,
-                scope,
-                diff_metadata,
-                candidate_texts,
-                omitted_sources,
-                numstat,
-                split_info,
-                tree_cache,
-            ) = prepare_diff_review(
-                source, args, materials, is_followup=is_followup, previous_info=previous_info
-            )
+        (
+            repo,
+            candidate_tree,
+            changed_paths,
+            scope,
+            diff_metadata,
+            candidate_texts,
+            omitted_sources,
+            numstat,
+            split_info,
+            tree_cache,
+        ) = prepare_diff_review(
+            source, args, materials, is_followup=is_followup, previous_info=previous_info
+        )
 
         def _cached_tree_texts(r, t, rels, *, max_bytes=MAX_MATERIAL_FILE_BYTES):
             if tree_cache is not None and t == candidate_tree:
@@ -481,29 +396,27 @@ def prepare(args: argparse.Namespace) -> None:
         )
 
         excluded_generated: list[dict] = list(diff_metadata.get("excluded_generated") or [])
-        diff_summary_for_prompt = ""
-        if kind != PLAN_KIND:
-            diff_summary_for_prompt = build_diff_summary_text(
+        diff_summary_for_prompt = build_diff_summary_text(
+            changed_paths,
+            numstat,
+            split_info,
+            excluded_generated,
+            max_entries=PROMPT_SUMMARY_MAX_ENTRIES,
+            max_excluded=PROMPT_EXCLUDED_MAX_ENTRIES,
+        )
+        if len(changed_paths) > PROMPT_SUMMARY_MAX_ENTRIES or excluded_generated:
+            full_summary = build_diff_summary_text(
                 changed_paths,
                 numstat,
                 split_info,
                 excluded_generated,
-                max_entries=PROMPT_SUMMARY_MAX_ENTRIES,
-                max_excluded=PROMPT_EXCLUDED_MAX_ENTRIES,
+                max_entries=None,
+                max_excluded=None,
             )
-            if len(changed_paths) > PROMPT_SUMMARY_MAX_ENTRIES or excluded_generated:
-                full_summary = build_diff_summary_text(
-                    changed_paths,
-                    numstat,
-                    split_info,
-                    excluded_generated,
-                    max_entries=None,
-                    max_excluded=None,
-                )
-                if full_summary:
-                    materials["diff-summary.md"] = full_summary + "\n"
-            for relative, content in candidate_texts.items():
-                materials[f"source/{relative}"] = content
+            if full_summary:
+                materials["diff-summary.md"] = full_summary + "\n"
+        for relative, content in candidate_texts.items():
+            materials[f"source/{relative}"] = content
 
         encoded_materials, material_hashes, material_entries, regular_inline_entries = encode_materials(materials)
         write_materials(run, encoded_materials)
@@ -512,7 +425,7 @@ def prepare(args: argparse.Namespace) -> None:
             "kind": info["kind"],
             "followup": is_followup,
             "scope": scope,
-            "candidate_files": changed_paths if kind != PLAN_KIND else [],
+            "candidate_files": changed_paths,
             "materials": material_entries,
         }
         if omitted_sources:
@@ -533,11 +446,8 @@ def prepare(args: argparse.Namespace) -> None:
 
         _warn_prompt_limits(product, roster, prompt, reserve_path_margin=not all_inlined)
 
-        if kind == PLAN_KIND:
-            diff_bytes = len(encoded_materials.get("design.diff", b""))
-        else:
-            diff_key_for_size = "fix-diff.patch" if is_followup else "diff.patch"
-            diff_bytes = len(encoded_materials.get(diff_key_for_size, b"")) + len(encoded_materials.get("staged-diff.patch", b""))
+        diff_key_for_size = "fix-diff.patch" if is_followup else "diff.patch"
+        diff_bytes = len(encoded_materials.get(diff_key_for_size, b"")) + len(encoded_materials.get("staged-diff.patch", b""))
         prepare_seconds = round(time.monotonic() - prep_started, 2)
 
         encoded = prompt.encode("utf-8")
@@ -574,7 +484,6 @@ def prepare(args: argparse.Namespace) -> None:
         write_json_atomic(run / "run.json", info)
         _print_prepare_summary(
             run=run,
-            kind=kind,
             info=info,
             material_count=len(material_entries),
             inline_mode=all_inlined,
@@ -1005,7 +914,7 @@ def _create_run_dir(
         setup if setup is not None else _resolve_run_setup(product, kind, slug, team, followup)
     )
     if previous is not None:
-        max_depth = MAX_FOLLOWUP_DEPTH[kind]
+        max_depth = MAX_FOLLOWUP_DEPTH
         if followup_depth > max_depth:
             print(
                 f"注: {kind} の再レビューの目安（{max_depth} 回）を超えて継続します（{followup_depth} 回目）。",
@@ -1033,22 +942,14 @@ def _create_run_dir(
             info["followup_of"] = str(previous)
         write_json_atomic(run / "run.json", info)
 
+        inputs = loaded_inputs or {}
+        requirements = inputs.get("requirements.md", REQUIREMENTS_TEMPLATE)
         if previous is not None:
-            for name in REQUIRED_INPUTS[kind]:
-                if loaded_inputs and name in loaded_inputs:
-                    (run / name).write_text(loaded_inputs[name], encoding="utf-8")
-                else:
-                    prev_file = previous / name
-                    if prev_file.is_file() and not prev_file.is_symlink():
-                        (run / name).write_text(prev_file.read_text(encoding="utf-8"), encoding="utf-8")
-                    else:
-                        (run / name).write_text(INITIAL_TEMPLATES[kind][name], encoding="utf-8")
-            fixes_text = loaded_inputs["fixes.md"] if (loaded_inputs and "fixes.md" in loaded_inputs) else FIXES_TEMPLATE
-            (run / "fixes.md").write_text(fixes_text, encoding="utf-8")
-        else:
-            for name, content in INITIAL_TEMPLATES[kind].items():
-                text = loaded_inputs[name] if (loaded_inputs and name in loaded_inputs) else content
-                (run / name).write_text(text, encoding="utf-8")
+            prev_file = previous / "requirements.md"
+            if "requirements.md" not in inputs and prev_file.is_file() and not prev_file.is_symlink():
+                requirements = prev_file.read_text(encoding="utf-8")
+            (run / "fixes.md").write_text(inputs.get("fixes.md", FIXES_TEMPLATE), encoding="utf-8")
+        (run / "requirements.md").write_text(requirements, encoding="utf-8")
     except BaseException:
         shutil.rmtree(run, ignore_errors=True)
         raise
@@ -1154,7 +1055,6 @@ def _warn_prompt_limits(product: str, roster: list[str], prompt: str, *, reserve
 def _print_prepare_summary(
     *,
     run: Path,
-    kind: str,
     info: dict,
     material_count: int,
     inline_mode: bool,
@@ -1168,20 +1068,19 @@ def _print_prepare_summary(
     print(f"資材: {run / 'materials'} ({material_count} 件, inline={'on' if inline_mode else 'off'}, {prepare_seconds:.2f}s)")
     print(f"担当: {'・'.join(info['reviewers'])}")
     print(f"範囲: {scope}")
-    if kind != PLAN_KIND:
-        preview = ", ".join(changed_paths[:10]) + (f" ... (+{len(changed_paths) - 10}件)" if len(changed_paths) > 10 else "")
-        extra = f", 自動除外生成物 {excluded_generated_count} 件" if excluded_generated_count else ""
-        print(f"対象: {len(changed_paths)} ファイル ({diff_bytes:,}B{extra}): {preview}")
+    preview = ", ".join(changed_paths[:10]) + (f" ... (+{len(changed_paths) - 10}件)" if len(changed_paths) > 10 else "")
+    extra = f", 自動除外生成物 {excluded_generated_count} 件" if excluded_generated_count else ""
+    print(f"対象: {len(changed_paths)} ファイル ({diff_bytes:,}B{extra}): {preview}")
     print(f"SHA-256: {info['prompt_sha256']}")
 
 
 def _load_exec_inputs(args: argparse.Namespace, kind: str, *, is_followup: bool) -> dict[str, str]:
     """exec サブコマンドの入力引数を run_dir 作成前に検証・読み込む。"""
-    allowed_files = set(REQUIRED_INPUTS[kind])
+    allowed_files = {"requirements.md"}
     if is_followup:
         allowed_files.add("fixes.md")
-    templates = {**INITIAL_TEMPLATES[kind], "fixes.md": FIXES_TEMPLATE}
-    required = ("fixes.md",) if is_followup else REQUIRED_INPUTS[kind]
+    templates = {"requirements.md": REQUIREMENTS_TEMPLATE, "fixes.md": FIXES_TEMPLATE}
+    required = ("fixes.md",) if is_followup else ("requirements.md",)
     return load_exec_file_inputs(
         args,
         _EXEC_INPUT_FIELDS,
@@ -1193,13 +1092,21 @@ def _load_exec_inputs(args: argparse.Namespace, kind: str, *, is_followup: bool)
     )
 
 
+def _cli_kind(value: str) -> str:
+    # 旧 exec の廃止案内は、削除した --design-file などの引数エラーより先に出す。
+    if value in DEPRECATED_PLAN_KINDS:
+        raise argparse.ArgumentTypeError(PLAN_REMOVED)
+    return value
+
+
 def _add_new_run_args(parser: argparse.ArgumentParser) -> None:
     parser.add_argument("--product", choices=PRODUCTS, help="対象製品（CLI 経由時は省略可）")
     parser.add_argument(
         "kind",
+        type=_cli_kind,
         choices=KIND_CHOICES,
-        metavar="{plan,changes}",
-        help="レビュー種別（plan: 設計レビュー / changes: 実装レビュー。新旧のスキル名も指定可）",
+        metavar="{changes}",
+        help="実装レビュー（changes、review-code-changes、旧名 review-changes）",
     )
     parser.add_argument("slug")
     parser.add_argument("--team", action="append", help="今回の担当を明示する（複数回指定可）")
@@ -1274,7 +1181,6 @@ def build_parser() -> argparse.ArgumentParser:
     one = sub.add_parser("exec", help="実行フォルダ作成・入力固定・外部 CLI 実行を一括で行う", allow_abbrev=False)
     _add_new_run_args(one)
     one.add_argument("--requirements-file", help="requirements.md の読み込み元ファイル（- で標準入力）")
-    one.add_argument("--design-file", help="design.md の読み込み元ファイル（- で標準入力）")
     one.add_argument("--fixes-file", help="fixes.md の読み込み元ファイル（- で標準入力、--followup 時）")
     _add_prepare_args(one)
     one.add_argument("--only", action="append", help="固定済み一覧から実行する外部 CLI 担当を絞る（複数回指定可）")

@@ -12,7 +12,7 @@ if str(HERE) not in sys.path:
     sys.path.insert(0, str(HERE))
 from safe_env import PRODUCTS, write_json_atomic, xdg_dir
 
-KINDS = {"review-implementation-approach": "plan", "review-code-changes": "changes"}
+KINDS = {"review-code-changes": "changes"}
 PHASES = tuple(KINDS.values())
 DEFAULT_REVIEWER = MappingProxyType({
     "claude-code": "opus",
@@ -20,11 +20,11 @@ DEFAULT_REVIEWER = MappingProxyType({
     "antigravity": "neon",
 })
 REVIEWERS = ("astra", "opus", "neon")
-_EXPECTED_CONFIG_KEYS = frozenset({"version", *PHASES})
+_ACCEPTED_KEYS = frozenset({"version", "changes", "plan"})
 
 
 def candidates(product: str) -> list[str]:
-    """設計・実装共通の候補を、製品の既定担当を先頭にして返す。"""
+    """製品の既定担当を先頭にして、利用可能なレビュー担当を返す。"""
     return list(dict.fromkeys((DEFAULT_REVIEWER[product], *REVIEWERS)))
 
 
@@ -36,51 +36,39 @@ def config_path(product: str) -> Path:
 
 def validate(product: str, config: object) -> dict:
     checked = _check_format(config)
-    for phase in PHASES:
-        _validate_phase(product, phase, checked)
+    _validate_changes(product, checked)
     return checked
 
 
 def read_config(product: str) -> dict:
     path, raw = _load_raw_config(product)
     if raw is None:
-        return {"version": 1, **{phase: [DEFAULT_REVIEWER[product]] for phase in PHASES}}
+        return {"version": 1, "changes": [DEFAULT_REVIEWER[product]]}
     try:
-        return validate(product, raw)
+        _validate_changes(product, raw)
+        return raw
     except ValueError as error:
         raise _config_error(path, error) from error
 
 
 def reviewers(product: str, kind: str) -> list[str]:
-    phase = KINDS[kind]
-    path, raw = _load_raw_config(product)
-    if raw is None:
-        return [DEFAULT_REVIEWER[product]]
-    try:
-        return _validate_phase(product, phase, raw)
-    except ValueError as error:
-        raise _config_error(path, error) from error
+    return read_config(product)[KINDS[kind]]
 
 
-def saved_reviewers(product: str) -> dict[str, set[str]]:
-    """判定不能時の維持対象として、保存内容から有効な担当名だけを返す。"""
-    saved = {phase: set() for phase in PHASES}
+def saved_reviewers(product: str) -> set[str]:
+    """ログインを判定できない場合に維持する、有効な担当名だけを返す。"""
     try:
         _, config = _load_raw_config(product)
     except (OSError, ValueError):
-        return saved
-    if config is None:
-        return saved
-
-    for phase in PHASES:
-        team = config.get(phase)
-        if isinstance(team, list):
-            saved[phase] = {name for name in team if isinstance(name, str) and name in REVIEWERS}
-    return saved
+        return set()
+    team = config and config["changes"]
+    if not isinstance(team, list):
+        return set()
+    return {name for name in team if isinstance(name, str) and name in REVIEWERS}
 
 
-def save(product: str, plan: list[str], changes: list[str]) -> None:
-    config = validate(product, {"version": 1, "plan": plan, "changes": changes})
+def save(product: str, changes: list[str]) -> None:
+    config = validate(product, {"version": 1, "changes": changes})
     write_json_atomic(config_path(product), config, fsync=True)
 
 
@@ -104,25 +92,25 @@ def _check_format(config: object) -> dict:
         not isinstance(config, dict)
         or type(config.get("version")) is not int
         or config["version"] != 1
-        or not set(config.keys()) <= _EXPECTED_CONFIG_KEYS
+        or not config.keys() <= _ACCEPTED_KEYS
     ):
         raise ValueError("未知の設定形式です")
-    return config
+    # 旧設定の plan は読み飛ばし、次回の保存では changes だけを残す。
+    return {"version": 1, "changes": config.get("changes")}
 
 
-def _validate_phase(product: str, phase: str, config: dict) -> list[str]:
-    team = config.get(phase)
+def _validate_changes(product: str, config: dict) -> None:
+    team = config["changes"]
     allowed = candidates(product)
     if not isinstance(team, list) or not team or not all(isinstance(name, str) for name in team):
-        raise ValueError(f"{phase} のレビュー担当が不正です（候補: {', '.join(allowed)}）")
+        raise ValueError(f"changes のレビュー担当が不正です（候補: {', '.join(allowed)}）")
     invalid = [name for name in team if name not in allowed]
     if invalid:
         raise ValueError(
-            f"{phase} のレビュー担当が不正です（不正: {', '.join(invalid)} / 候補: {', '.join(allowed)}）"
+            f"changes のレビュー担当が不正です（不正: {', '.join(invalid)} / 候補: {', '.join(allowed)}）"
         )
     if len(team) != len(set(team)):
-        raise ValueError(f"{phase} のレビュー担当が重複しています")
-    return list(team)
+        raise ValueError("changes のレビュー担当が重複しています")
 
 
 def _load_raw_config(product: str) -> tuple[Path, dict | None]:

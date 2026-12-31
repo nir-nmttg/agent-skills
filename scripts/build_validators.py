@@ -26,10 +26,8 @@ CLI_FALLBACK_ALLOWED = {
 }
 CLI_SHARED_ASSET_SKILLS = (
     "configure-reviews",
-    "review-implementation-approach",
     "review-code-changes",
     "magi-planning",
-    "magi-vote",
 )
 CLI_FORBIDDEN_SYNTAX_RE = re.compile(
     r"&&|\|\||;|\||[<>]|`|\$\(|\$\{|\$[A-Za-z_@*#?0-9]|\{[^}\s]*,[^}\s]*\}|&\s*$"

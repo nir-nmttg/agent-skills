@@ -189,8 +189,8 @@ class AgentSkillsCliIntegrationTests(unittest.TestCase):
         # 1. --product <id> と --product=<id> の双方で正しくルーティングされ、--product 自体は消費される
         codex_res = run_cmd(cli, "review", "--product", "codex", "exec", "changes", "demo", env=env, check=True)
         self.assertEqual(json.loads(codex_res.stdout), {"product": "codex", "args": ["exec", "changes", "demo"]})
-        ag_res = run_cmd(cli, "review", "--product=antigravity", "new-run", "plan", "demo", env=env, check=True)
-        self.assertEqual(json.loads(ag_res.stdout), {"product": "antigravity", "args": ["new-run", "plan", "demo"]})
+        ag_res = run_cmd(cli, "review", "--product=antigravity", "new-run", "changes", "demo", env=env, check=True)
+        self.assertEqual(json.loads(ag_res.stdout), {"product": "antigravity", "args": ["new-run", "changes", "demo"]})
 
         # 2. 複数 CLI 製品導入時に製品依存コマンドで --product を省略すると終了コード 2 でフェイルクローズする（位置引数迂回も不可）
         for sub in ("review", "configure-reviews", "magi", "check-skills", "update-skills"):
@@ -615,7 +615,7 @@ class AgentSkillsCliIntegrationTests(unittest.TestCase):
         res_without_env = run_cmd(cli, "list-github-todos", env={**env, "AGENT_SKILLS_PRODUCT": "stale"}, check=True)
         self.assertEqual(res_without_env.stdout.strip(), "PROD=unset")
         help_res = run_cmd(cli, "help", env=env, check=True)
-        self.assertIn("設計（plan）・実装（changes）レビュー", help_res.stdout)
+        self.assertIn("実装（changes）レビュー", help_res.stdout)
 
         # dist/cli-targets.txt がシンボリックリンクの場合は採用せず拒否する
         cli_targets = self.checkout / "dist/cli-targets.txt"

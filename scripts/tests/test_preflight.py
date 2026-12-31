@@ -87,6 +87,10 @@ class PreflightTests(unittest.TestCase):
             if script.is_file():
                 shutil.copy2(script, preflight_scripts / script.name)
                 file_rows.append(f"skills/check-skills/scripts/{script.name}")
+        for name in ("check_skills.py", "review_config.py"):
+            shutil.copy2(ROOT / "scripts" / name, preflight_scripts / name)
+        if target == "claude-code":
+            shutil.copy2(ROOT / "scripts/omni_review.py", preflight_scripts / "omni_review.py")
 
         update_scripts = self.repo / f"dist/{target}/skills/update-skills/scripts"
         update_scripts.mkdir(parents=True, exist_ok=True)
@@ -121,7 +125,7 @@ class PreflightTests(unittest.TestCase):
         return self.codex_home / "agents"
 
     def _install_claude_review_skills(self) -> None:
-        extra = ("review-implementation-approach", "review-code-changes", "refactor-codebase", "configure-reviews")
+        extra = ("review-code-changes", "refactor-codebase", "configure-reviews")
         skills_base = self._skills_destination("claude-code")
         manifest = self.repo / "dist/claude-code/files.txt"
         rows = manifest.read_text(encoding="utf-8").splitlines()
@@ -133,10 +137,10 @@ class PreflightTests(unittest.TestCase):
         subprocess.run(["git", "add", "-A"], cwd=self.repo, check=True)
         subprocess.run(["git", "commit", "-qm", "add review skills"], cwd=self.repo, check=True)
 
-    def _write_review_config(self, product: str, *, plan: list[str], changes: list[str]) -> Path:
+    def _write_review_config(self, product: str, *, changes: list[str]) -> Path:
         path = self.home / ".config/agent-skills/reviews" / f"{product}.json"
         path.parent.mkdir(parents=True, exist_ok=True)
-        path.write_text(json.dumps({"version": 1, "plan": plan, "changes": changes}), encoding="utf-8")
+        path.write_text(json.dumps({"version": 1, "changes": changes}), encoding="utf-8")
         return path
 
     def _install_command_stubs(self) -> None:
@@ -216,6 +220,7 @@ class PreflightTests(unittest.TestCase):
         dest = self.repo / f"dist/{target}/skills/check-skills/scripts"
         shutil.copy2(ROOT / "scripts/check_skills.py", dest / "check_skills.py")
         shutil.copy2(ROOT / "scripts/dist_catalog.py", dest / "dist_catalog.py")
+        shutil.copy2(ROOT / "scripts/review_config.py", dest / "review_config.py")
         if target == "claude-code":
             shutil.copy2(ROOT / "scripts/omni_review.py", dest / "omni_review.py")
             shutil.copy2(
@@ -298,7 +303,7 @@ class PreflightTests(unittest.TestCase):
         reviewers = ["neon", "opus", "astra"]
         for idx, product in enumerate(("claude-code", "codex", "antigravity")):
             with self.subTest(product=product):
-                self._write_review_config(product, plan=reviewers, changes=reviewers)
+                self._write_review_config(product, changes=reviewers)
                 models_count = self.base / f"{product}-models-count"
                 output = self.check(product, {"AGY_MODELS_COUNT_FILE": str(models_count)})
                 if idx == 0:
@@ -362,9 +367,9 @@ class PreflightTests(unittest.TestCase):
         self._install_claude_review_skills()
         output = self.check("claude-code")
         ready = self._summary_line(output, "確認した前提を満たす")
-        for name in ("review-implementation-approach", "review-code-changes", "refactor-codebase"):
+        for name in ("review-code-changes", "refactor-codebase"):
             self.assertIn(name, ready)
-        self.assertIn("設計: opus\n実装: opus", output)
+        self.assertIn("実装差分: opus", output)
         self.assertNotIn("クロスレビュー担当の設定", output)
         self.assertNotIn("| `codex` |", output)
 
@@ -377,34 +382,35 @@ class PreflightTests(unittest.TestCase):
                 blocked = self._summary_line(output, "不足あり")
                 self.assertIn("configure-reviews", self._summary_line(output, "確認した前提を満たす"))
                 self.assertNotIn("configure-reviews", blocked)
-                for name in ("review-implementation-approach", "review-code-changes", "refactor-codebase"):
+                for name in ("review-code-changes", "refactor-codebase"):
                     self.assertIn(f"{name}（review-settings）", blocked)
 
     def test_claude_review_skills_follow_their_selected_providers(self) -> None:
         self._install_claude_review_skills()
-        self._write_review_config("claude-code", plan=["neon"], changes=["neon"])
+        self._write_review_config("claude-code", changes=["neon"])
         output = self.check("claude-code")
         conditional = self._summary_line(output, "条件付き")
         self.assertIn("configure-reviews", self._summary_line(output, "確認した前提を満たす"))
         self.assertNotIn("configure-reviews", conditional)
-        for name in ("review-implementation-approach", "review-code-changes", "refactor-codebase"):
-            self.assertIn(name, conditional)
+        self.assertIn("review-code-changes", conditional)
+        self.assertIn("refactor-codebase", conditional)
 
-        for plan, changes, ready_skill, blocked_skill in (
-            (["opus", "astra"], ["opus"], "review-code-changes", "review-implementation-approach"),
-            (["opus"], ["opus", "astra"], "review-implementation-approach", "review-code-changes"),
-        ):
-            with self.subTest(plan=plan, changes=changes):
-                self._write_review_config("claude-code", plan=plan, changes=changes)
-                output = self.check("claude-code")
-                self.assertIn(ready_skill, self._summary_line(output, "確認した前提を満たす"))
-                blocked = self._summary_line(output, "不足あり")
-                for name in (blocked_skill, "refactor-codebase"):
-                    self.assertIn(f"{name}（codex-login）", blocked)
+        # 差分レビューで必要な担当のログイン状態を一括整備にも適用する。
+        self._write_review_config("claude-code", changes=["opus", "astra"])
+        output = self.check("claude-code")
+        blocked = self._summary_line(output, "不足あり")
+        self.assertIn("review-code-changes（codex-login）", blocked)
+        self.assertIn("refactor-codebase（codex-login）", blocked)
+
+        self._write_review_config("claude-code", changes=["opus"])
+        output = self.check("claude-code")
+        ready = self._summary_line(output, "確認した前提を満たす")
+        self.assertIn("review-code-changes", ready)
+        self.assertIn("refactor-codebase", ready)
 
     def test_claude_missing_requirements_take_priority_over_conditional_reviews(self) -> None:
         self._install_claude_review_skills()
-        self._write_review_config("claude-code", plan=["opus", "astra"], changes=["neon"])
+        self._write_review_config("claude-code", changes=["astra", "neon"])
         login_count = self.base / "login-count"
         write_executable(
             self.fake_bin / "codex",
@@ -419,19 +425,15 @@ class PreflightTests(unittest.TestCase):
         self.assertEqual(items[:7], [
             "`git`", "`codex`", "`perl`", "`gh`", "`python3`", "Codex のログイン", "GitHub（gh）のログイン",
         ])
-        self.assertLess(output.index("- opus ("), output.index("- astra ("))
-        self.assertLess(output.index("- astra ("), output.index("- neon ("))
-        conditional = self._summary_line(output, "条件付き")
-        self.assertIn("review-code-changes", conditional)
-        self.assertNotIn("refactor-codebase", conditional)
-        self.assertIn("refactor-codebase（codex-login）", self._summary_line(output, "不足あり"))
+        self.assertNotIn("条件付き", output)
+        blocked = self._summary_line(output, "不足あり")
+        self.assertIn("review-code-changes（codex-login）", blocked)
+        self.assertIn("refactor-codebase（codex-login）", blocked)
 
-        (self._skills_destination("claude-code") / "review-implementation-approach").unlink()
         (self._agents_destination("claude-code") / "checker.md").unlink()
         output = self.check("claude-code")
         blocked = self._summary_line(output, "不足あり")
-        self.assertIn("review-implementation-approach（links agents-link codex-login）", blocked)
-        self.assertIn("review-code-changes（agents-link）", blocked)
+        self.assertIn("review-code-changes（agents-link codex-login）", blocked)
         self.assertIn("refactor-codebase（agents-link codex-login）", blocked)
 
     def test_macos_apple_xcrun_git_shim_emits_warning_across_all_products(self) -> None:
@@ -740,7 +742,7 @@ class PreflightTests(unittest.TestCase):
 
     def test_print_review_diagnostics_parallelizes_cli_login_and_preserves_output_order(self) -> None:
         mod = load_script_module("check_skills_parallel_diag", ROOT / "scripts/check_skills.py")
-        self._write_review_config("antigravity", plan=["astra", "opus"], changes=["astra", "neon"])
+        self._write_review_config("antigravity", changes=["astra", "neon"])
 
         # 1) agy_models_result 省略時は claude / codex / agy が同時並列で起動される（直列なら Barrier で失敗する）
         barrier_all = threading.Barrier(3, timeout=3.0)
@@ -765,7 +767,10 @@ class PreflightTests(unittest.TestCase):
                 mock.patch.object(mod, "resolve_agy", return_value="/fake/agy"),
                 redirect_stdout(buf),
             ):
-                mod.print_review_diagnostics("antigravity")
+                mod.print_review_diagnostics(
+                    "antigravity",
+                    config={"version": 1, "changes": ["astra", "opus", "neon"]},
+                )
 
         self.assertEqual(set(cli_calls), {"claude", "codex"})
         lines = [line for line in buf.getvalue().splitlines() if line]
@@ -773,8 +778,7 @@ class PreflightTests(unittest.TestCase):
             lines,
             [
                 "**現在のレビュー担当**",
-                "設計: astra・opus",
-                "実装: astra・neon",
+                "実装差分: astra・opus・neon",
                 "- astra (codex, gpt-6.3-astra): 未ログインまたは確認できません",
                 "- opus (claude, claude-opus-5-6): ログイン済み",
                 "- neon (agy, gemini-4-neon): モデル一覧に掲載（対応: high）",
@@ -798,6 +802,7 @@ class PreflightTests(unittest.TestCase):
             ):
                 mod.print_review_diagnostics(
                     "antigravity",
+                    config={"version": 1, "changes": ["astra", "opus", "neon"]},
                     agy_models_result=("ok", b"gemini-4-neon-xhigh\n", ""),
                 )
         reviewer_lines = [line for line in buf_with_models.getvalue().splitlines() if line.startswith("- ")]
@@ -816,7 +821,7 @@ class PreflightTests(unittest.TestCase):
         ):
             mod.print_review_diagnostics(
                 "antigravity",
-                config={"version": 1, "plan": ["astra", "opus"], "changes": ["neon"]},
+                config={"version": 1, "changes": ["astra", "opus", "neon"]},
                 cli_login_states={"codex": "unknown"},
                 agy_models_result=("nonzero", b"", "agy models failed"),
             )
@@ -893,7 +898,7 @@ class PreflightTests(unittest.TestCase):
     def test_claude_check_sh_reduces_python_launches_and_preserves_contracts(self) -> None:
         self._sync_source_preflight_scripts("claude-code")
         self._install_claude_review_skills()
-        config_path = self._write_review_config("claude-code", plan=["opus", "astra"], changes=["opus"])
+        config_path = self._write_review_config("claude-code", changes=["opus", "astra"])
 
         py_wrap_bin = self.base / "py-count-bin"
         py_wrap_bin.mkdir()
@@ -907,9 +912,8 @@ class PreflightTests(unittest.TestCase):
         output = self.check("claude-code", {"PATH": counted_path})
         self.assertEqual(len(py_count_file.read_text(encoding="utf-8").splitlines()), 2)
         self.assertIn("| ✅ | `python3` | Python 3.", output)
-        self.assertIn("review-code-changes", self._summary_line(output, "確認した前提を満たす"))
         blocked = self._summary_line(output, "不足あり")
-        self.assertIn("review-implementation-approach（codex-login）", blocked)
+        self.assertIn("review-code-changes（codex-login）", blocked)
         self.assertIn("refactor-codebase（codex-login）", blocked)
 
         # 設定ファイル破損時も python3 は 2 回起動のままで review-settings 不足を検出する
@@ -919,7 +923,6 @@ class PreflightTests(unittest.TestCase):
         self.assertEqual(len(py_count_file.read_text(encoding="utf-8").splitlines()), 2)
         self.assertIn("| ✅ | `python3` | Python 3.", broken_output)
         broken_blocked = self._summary_line(broken_output, "不足あり")
-        self.assertIn("review-implementation-approach（review-settings）", broken_blocked)
         self.assertIn("review-code-changes（review-settings）", broken_blocked)
 
         # AGENT_SKILLS_PYTHON のコマンド名指定が PATH の python3 より優先される
@@ -954,7 +957,7 @@ class PreflightTests(unittest.TestCase):
 
     def test_check_claude_resolves_codex_and_avoids_duplicate_login_status(self) -> None:
         self._sync_source_preflight_scripts("claude-code")
-        self._write_review_config("claude-code", plan=["opus", "astra"], changes=["opus", "astra"])
+        self._write_review_config("claude-code", changes=["opus", "astra"])
         local_bin = self.home / ".local/bin"
         local_bin.mkdir(parents=True, exist_ok=True)
         for source, target_path, version, status_text, extra_env in (
@@ -1137,7 +1140,7 @@ class PreflightTests(unittest.TestCase):
         self.assertNotIn("git worktree からは", output)
 
     def test_check_claude_does_not_reprobe_missing_codex_login(self) -> None:
-        self._write_review_config("claude-code", plan=["opus", "astra"], changes=["opus"])
+        self._write_review_config("claude-code", changes=["astra"])
         (self.fake_bin / "codex").unlink(missing_ok=True)
         mod = load_script_module("check_skills_missing_codex", ROOT / "scripts/check_skills.py")
         catalog = load_script_module("dist_catalog_missing_codex", ROOT / "scripts/dist_catalog.py")
