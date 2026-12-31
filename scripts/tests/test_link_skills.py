@@ -119,12 +119,6 @@ class ProductLinkTests(unittest.TestCase):
         path.write_text(content, encoding="utf-8")
         return path
 
-    def skill(self, target: str, name: str) -> None:
-        self.write(f"dist/{target}/skills/{name}/SKILL.md", f"{name}\n")
-
-    def agent(self, target: str, name: str) -> None:
-        self.write(f"dist/{target}/agents/{name}", f"{name}\n")
-
     def file_list(self, target: str, files: list[str]) -> None:
         self.write(f"dist/{target}/files.txt", "\n".join(files) + "\n")
 

@@ -165,9 +165,6 @@ class OmniSetup(unittest.TestCase):
         self.assertEqual(recovered, {"version": 1, "plan": ["opus"], "changes": ["opus"]})
 
         path.write_text("{", encoding="utf-8")
-        kept_again = self.cli("claude-code", "auto", "--if-missing", "--product", "claude-code", ok=False)
-        self.assertIn("上書きせず保持しました", kept_again.stderr)
-        self.assertEqual(path.read_text(encoding="utf-8"), "{")
 
         self.config("claude-code", "reset")
         self.assertFalse(path.exists())

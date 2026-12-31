@@ -281,6 +281,16 @@ class Distribution(DistributionTestCase):
         self.assertEqual(self.build("--check", check=False).returncode, 0)
         self.assertNotEqual(self.build("--check", "--strict", check=False).returncode, 0)
         dispatch_file.write_text(orig_dispatch, encoding="utf-8")
+
+        extra_runtime = self.repo / "scripts/extra_runtime_helper.py"
+        extra_runtime.write_text("import build_validators\n", encoding="utf-8")
+        try:
+            self.assertEqual(self.build("--check", check=False).returncode, 0)
+            strict_extra = self.build("--check", "--strict", check=False)
+            self.assertNotEqual(strict_extra.returncode, 0)
+            self.assertIn("scripts/extra_runtime_helper.py", strict_extra.stderr)
+        finally:
+            extra_runtime.unlink(missing_ok=True)
         self.build("--check", "--strict")
 
     def test_build_validators_unidirectional_dependency_and_isolated_import(self):

@@ -597,7 +597,8 @@ class AntigravityReviews(unittest.TestCase):
 
         def run_case(label, events, stderr_text="", rc=0):
             stub = self.base / f"agy-{label}"
-            stub.write_text(
+            write_executable(
+                stub,
                 f"#!{sys.executable}\n"
                 "import json, sys\n"
                 f"events = {json.dumps(events)}\n"
@@ -605,9 +606,7 @@ class AntigravityReviews(unittest.TestCase):
                 "    print(json.dumps(ev, ensure_ascii=False))\n"
                 f"sys.stderr.write({json.dumps(stderr_text)})\n"
                 f"raise SystemExit({rc})\n",
-                encoding="utf-8",
             )
-            stub.chmod(0o755)
             attempt = self.base / f"attempt-{label}"
             attempt.mkdir(exist_ok=True)
             ws = self.base / f"ws-{label}"
@@ -648,7 +647,8 @@ class AntigravityReviews(unittest.TestCase):
         mat_dir.mkdir(exist_ok=True)
         (mat_dir / "diff.patch").write_text("+ok\n", encoding="utf-8")
         stub_ok = self.base / "agy-read-ok"
-        stub_ok.write_text(
+        write_executable(
+            stub_ok,
             f"#!{sys.executable}\nimport json\n"
             + "\n".join(
                 f"print(json.dumps({json.dumps(ev)}))"
@@ -658,9 +658,7 @@ class AntigravityReviews(unittest.TestCase):
                     {"event": "result", "result": {"status": "SUCCESS", "response": "checked"}},
                 )
             ) + "\n",
-            encoding="utf-8",
         )
-        stub_ok.chmod(0o755)
         attempt_ok = self.base / "attempt-read-ok"
         attempt_ok.mkdir(exist_ok=True)
         with mock.patch.dict(os.environ, self.env, clear=False):
@@ -668,7 +666,8 @@ class AntigravityReviews(unittest.TestCase):
         self.assertTrue(ok, reason)
 
         stub_write = self.base / "agy-write-deny"
-        stub_write.write_text(
+        write_executable(
+            stub_write,
             f"#!{sys.executable}\nimport json\n"
             + "\n".join(
                 f"print(json.dumps({json.dumps(ev)}))"
@@ -678,9 +677,7 @@ class AntigravityReviews(unittest.TestCase):
                     {"event": "result", "result": {"status": "SUCCESS", "response": "mutated"}},
                 )
             ) + "\n",
-            encoding="utf-8",
         )
-        stub_write.chmod(0o755)
         attempt_w = self.base / "attempt-write-deny"
         attempt_w.mkdir(exist_ok=True)
         with mock.patch.dict(os.environ, self.env, clear=False):
@@ -768,7 +765,8 @@ class AntigravityReviews(unittest.TestCase):
 
         (mat_dir / "quote.txt").write_text("example <truncated 1234 bytes> literal\n", encoding="utf-8")
         stub_quote = self.base / "agy-quote-ok"
-        stub_quote.write_text(
+        write_executable(
+            stub_quote,
             f"#!{sys.executable}\nimport json\n"
             + "\n".join(
                 f"print(json.dumps({json.dumps(ev, ensure_ascii=False)}))"
@@ -777,9 +775,7 @@ class AntigravityReviews(unittest.TestCase):
                     {"event": "result", "result": {"status": "SUCCESS", "response": "引用: <truncated 1234 bytes>"}},
                 )
             ) + "\n",
-            encoding="utf-8",
         )
-        stub_quote.chmod(0o755)
         attempt_q = self.base / "attempt-quote-ok"
         attempt_q.mkdir(exist_ok=True)
         with mock.patch.dict(os.environ, self.env, clear=False):
@@ -866,15 +862,14 @@ class AntigravityReviews(unittest.TestCase):
             ("file-deny", "file_change", True, False),
         ):
             stub = self.base / f"codex-{label}"
-            stub.write_text(
+            write_executable(
+                stub,
                 f"#!{sys.executable}\nimport json, pathlib, sys\n"
                 "ans = pathlib.Path(sys.argv[sys.argv.index('--output-last-message') + 1])\n"
                 "ans.write_text('reviewed\\n', encoding='utf-8')\n"
                 f"print(json.dumps({{'type': 'item.completed', 'item': {{'type': {item_type!r}}}}}))\n"
                 "print(json.dumps({'type': 'turn.completed', 'model': 'gpt-6.3-astra'}))\n",
-                encoding="utf-8",
             )
-            stub.chmod(0o755)
             ws = self.base / f"codex-ws-{label}"
             ws.mkdir()
             att = self.base / f"codex-att-{label}"
@@ -891,14 +886,13 @@ class AntigravityReviews(unittest.TestCase):
         self.assertIn("materials/", read_payload["message"]["content"])
 
         step_err_stub = self.base / "agy-step-perm-err"
-        step_err_stub.write_text(
+        write_executable(
+            step_err_stub,
             f"#!{sys.executable}\nimport json\n"
             "print(json.dumps({'event': 'init', 'init': {'model': 'gemini-4-carbon-high'}}))\n"
             "print(json.dumps({'event': 'step_update', 'step_update': {'step_type': 'tool', 'tool_name': 'read_file', 'tool_info': {'error': {'message': 'permission check failed'}}}}))\n"
             "print(json.dumps({'event': 'result', 'result': {'status': 'SUCCESS', 'response': 'ok'}}))\n",
-            encoding="utf-8",
         )
-        step_err_stub.chmod(0o755)
         ws_sp = self.base / "agy-ws-sp"
         ws_sp.mkdir()
         (ws_sp / "materials").mkdir()
@@ -911,13 +905,12 @@ class AntigravityReviews(unittest.TestCase):
 
         # agy: dict 形式の denied_actions も拒否として検出する
         dict_deny_stub = self.base / "agy-dict-deny"
-        dict_deny_stub.write_text(
+        write_executable(
+            dict_deny_stub,
             f"#!{sys.executable}\nimport json\n"
             "print(json.dumps({'event': 'init', 'init': {'model': 'gemini-4-carbon-high'}}))\n"
             "print(json.dumps({'event': 'result', 'result': {'status': 'SUCCESS', 'response': 'ok', 'denied_actions': {'action': 'write_file'}}}))\n",
-            encoding="utf-8",
         )
-        dict_deny_stub.chmod(0o755)
         att_dd = self.base / "agy-att-dd"
         att_dd.mkdir()
         with mock.patch.dict(os.environ, self.env, clear=False):
@@ -927,12 +920,11 @@ class AntigravityReviews(unittest.TestCase):
 
         # claude: permission_denials 非空なら failed
         claude_deny_stub = self.base / "claude-perm-deny"
-        claude_deny_stub.write_text(
+        write_executable(
+            claude_deny_stub,
             f"#!{sys.executable}\nimport json\n"
             "print(json.dumps({'subtype': 'success', 'is_error': False, 'result': 'ok', 'modelUsage': {'claude-opus-5-6': {}}, 'permission_denials': [{'tool_name': 'Read'}]}))\n",
-            encoding="utf-8",
         )
-        claude_deny_stub.chmod(0o755)
         att_cd = self.base / "claude-att-cd"
         att_cd.mkdir()
         ok, reason = providers.invoke_claude(str(claude_deny_stub), "claude-opus-5-6", "high", "p", ws_sp, att_cd, allow_read=True)
@@ -1376,8 +1368,10 @@ class AntigravityReviews(unittest.TestCase):
             states = providers.probe_login_states(["neon"], "antigravity")
             self.assertEqual(states["neon"], ("logged_in", ""))
         sig_agy = self.fakebin / "agy-sig"
-        sig_agy.write_text(f"#!{sys.executable}\nimport os, signal\nos.kill(os.getpid(), signal.SIGTERM)\n", encoding="utf-8")
-        sig_agy.chmod(0o755)
+        write_executable(
+            sig_agy,
+            f"#!{sys.executable}\nimport os, signal\nos.kill(os.getpid(), signal.SIGTERM)\n",
+        )
         with mock.patch.object(providers, "resolve_cli", side_effect=lambda name: str(sig_agy) if name == "agy" else None):
             state, detail = providers.probe_login_states(["neon"], "antigravity")["neon"]
             self.assertEqual(state, "indeterminate")
@@ -1765,7 +1759,8 @@ class AntigravityReviews(unittest.TestCase):
         providers = self._load_providers("rp_isolation_test")
         inspect_file = self.base / "agy-inspect.json"
         stub = self.base / "agy-inspect-stub"
-        stub.write_text(
+        write_executable(
+            stub,
             f"#!{sys.executable}\n"
             "import json, os, pathlib, sys\n"
             "args = sys.argv[1:]\n"
@@ -1801,9 +1796,7 @@ class AntigravityReviews(unittest.TestCase):
             "    raise SystemExit(1)\n"
             "print(json.dumps({'event': 'init', 'init': {'model': model}}))\n"
             "print(json.dumps({'event': 'result', 'result': {'status': 'SUCCESS', 'response': 'isolated ok'}}))\n",
-            encoding="utf-8",
         )
-        stub.chmod(0o755)
 
         # 1. 空 HOME では .agents を生成せず、allowNonWorkspaceAccess=False・allow=[]・GIT_CEILING_DIRECTORIES を設定する
         ws_empty = self.base / "ws-empty-home"
@@ -1922,14 +1915,13 @@ class AntigravityReviews(unittest.TestCase):
         def run_codex_lines(label: str, lines: list[str], *, allow_read: bool) -> tuple[bool, str, Path]:
             stub = self.base / f"codex-cm-{label}"
             body = "\n".join(f"print({line!r})" for line in lines)
-            stub.write_text(
+            write_executable(
+                stub,
                 f"#!{sys.executable}\nimport pathlib, sys\n"
                 "ans = pathlib.Path(sys.argv[sys.argv.index('--output-last-message') + 1])\n"
                 "ans.write_text('planned output\\n', encoding='utf-8')\n"
                 f"{body}\n",
-                encoding="utf-8",
             )
-            stub.chmod(0o755)
             ws = self.base / f"ws-cm-{label}"
             ws.mkdir()
             att = self.base / f"att-cm-{label}"
@@ -2104,7 +2096,8 @@ class AntigravityReviews(unittest.TestCase):
         (mat_src / "problem.md").write_text("problem\n", encoding="utf-8")
 
         multi_stub = self.base / "codex-multi-attempt"
-        multi_stub.write_text(
+        write_executable(
+            multi_stub,
             f"#!{sys.executable}\nimport json, os, pathlib, sys, time\n"
             "mode = os.environ['FAKE_CODEX_ATTEMPT_MODE']\n"
             "ans = pathlib.Path(sys.argv[sys.argv.index('--output-last-message') + 1])\n"
@@ -2129,9 +2122,7 @@ class AntigravityReviews(unittest.TestCase):
             "    print(json.dumps({'type': 'item.completed', 'item': {'id': 'c1', 'type': 'command_execution', 'command': 'cat materials/problem.md'}}))\n"
             "    print(json.dumps({'type': 'item.completed', 'item': {'id': 'e1', 'type': 'tool_call', 'tool': 'exec'}}))\n"
             "    print(json.dumps({'type': 'turn.completed', 'model': 'gpt-6.3-astra', 'usage': {'input_tokens': 42, 'output_tokens': 7}}))\n",
-            encoding="utf-8",
         )
-        multi_stub.chmod(0o755)
 
         astra_dir = retry_run / "astra"
         with mock.patch.object(providers, "resolve_cli", return_value=str(multi_stub)):

@@ -286,13 +286,11 @@ def validate_root_runtime_imports(root: Path, *, strict=False):
         for p in root_scripts_dir.glob("*.py")
         if p.is_file() and not p.is_symlink() and p.stem not in dev_only_modules
     }
-    for spec in cli_manifest.COMMANDS:
-        if spec.interpreter != "python":
-            continue
-        script_name = Path(spec.rel_path).name
-        cand = root_scripts_dir / script_name
-        if cand.is_file() and not cand.is_symlink():
-            _check_python_file_imports(cand, root_py_present, f"scripts/{script_name}", strict=strict)
+    strict_boundary_modules = {"safe_env", "cli_manifest", "dist_catalog", "agent-skills-dispatch"}
+    runtime_modules = root_py_present - strict_boundary_modules
+    for cand in sorted(root_scripts_dir.glob("*.py")):
+        if cand.is_file() and not cand.is_symlink() and cand.stem in runtime_modules:
+            _check_python_file_imports(cand, root_py_present, f"scripts/{cand.name}", strict=strict)
 
 
 def _assert_resource_parity(product_roots, skill_name, subdir, label, *, exclude_fn=None, show_diff=False, strict=False):

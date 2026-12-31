@@ -1111,6 +1111,63 @@ class PreflightTests(unittest.TestCase):
         dest.write_bytes(agent_body)
         self.assertIn("| agents | checker.toml | agent | ⚠️ 同名の項目を確認 |", self.check("codex"))
 
+    def test_claude_preflight_ignores_inherited_git_env(self) -> None:
+        self._sync_source_preflight_scripts("claude-code")
+        other_repo = init_git_repo(self.base / "other-main-repo", initial_commit=True)
+        other_wt = self.base / "other-worktree"
+        subprocess.run(
+            ["git", "-C", str(other_repo), "worktree", "add", "--quiet", "--detach", str(other_wt)],
+            check=True,
+            capture_output=True,
+        )
+        wt_git_dir = subprocess.check_output(
+            ["git", "-C", str(other_wt), "rev-parse", "--path-format=absolute", "--git-dir"],
+            text=True,
+        ).strip()
+        (self._skills_destination("claude-code") / "plain").unlink()
+        output = self.check(
+            "claude-code",
+            {
+                "GIT_DIR": wt_git_dir,
+                "GIT_WORK_TREE": str(other_wt),
+            },
+        )
+        self.assertIn("| ✅ | git で追跡していないスキル | なし | リンク・クロスレビュー |", output)
+        self.assertIn("## Claude が実行できるコマンド", output)
+        self.assertNotIn("git worktree からは", output)
+
+    def test_check_claude_does_not_reprobe_missing_codex_login(self) -> None:
+        self._write_review_config("claude-code", plan=["opus", "astra"], changes=["opus"])
+        (self.fake_bin / "codex").unlink(missing_ok=True)
+        mod = load_script_module("check_skills_missing_codex", ROOT / "scripts/check_skills.py")
+        catalog = load_script_module("dist_catalog_missing_codex", ROOT / "scripts/dist_catalog.py")
+        row = catalog.load_target_row(self.repo / "dist/targets.tsv", "claude-code")
+        self.assertIsNotNone(row)
+        entries = catalog.package_entries(self.repo, "claude-code")
+        self.assertIsNotNone(entries)
+        env = self.env()
+        env["PATH"] = f"{self.fake_bin}:/usr/bin:/bin"
+        buf = io.StringIO()
+        orig_resolve_cli = mod.resolve_cli
+        with (
+            mock.patch.dict(os.environ, env, clear=False),
+            mock.patch.object(
+                mod,
+                "resolve_cli",
+                side_effect=lambda name: None if name == "codex" else orig_resolve_cli(name),
+            ) as resolve_mock,
+            mock.patch.object(mod, "cli_login_state", side_effect=AssertionError("unexpected cli_login_state")) as login_mock,
+            redirect_stdout(buf),
+        ):
+            rc = mod.check_claude(self.repo, row, entries)
+        self.assertEqual(rc, 0)
+        self.assertEqual([call.args[0] for call in resolve_mock.call_args_list].count("codex"), 1)
+        login_mock.assert_not_called()
+        out = buf.getvalue()
+        self.assertIn("| ❌ | `codex` | 見つかりません |", out)
+        self.assertNotIn("Codex のログイン", out)
+        self.assertIn("- astra (codex, gpt-6.3-astra): CLI が見つかりません", out)
+
 
 if __name__ == "__main__":
     unittest.main()
