@@ -274,7 +274,6 @@ class PreflightTests(unittest.TestCase):
         self.assertIn("Hydrogen 1", output)
         self.assertIn("| plain | ✅ 配布先へリンク済み | ✅ 採用元・呼び出し区分が一致 |", output)
         self.assertIn("| checker.md | ✅ 配布先へリンク済み |", output)
-        self.assertIn("採用元・呼び出し区分が一致", output)
         self.assertIn("実行権限・実行環境・本体 workflow の動作は未確認", output)
         self.assertIn("neon (agy, gemini-4-neon): モデル一覧に掲載（対応: low/medium/high/xhigh）", output)
         self.assertNotIn("diagnostic on stderr", output)
@@ -1136,6 +1135,15 @@ class PreflightTests(unittest.TestCase):
         # 6. ヘッダーなしの同名ファイル → ⚠️ 同名の項目を確認
         dest.write_bytes(agent_body)
         self.assertIn("| agents | checker.toml | agent | ⚠️ 同名の項目を確認 |", self.check("codex"))
+
+        # 7. ヘッダーの POSIX cksum は旧本文（現行と同バイト長・異内容）と一致するが現行配布元と不一致 → ⚠️ 未更新または手動編集
+        stale_body = agent_body.replace(b"gpt-6.3-astra", b"gpt-6.2-alpha")
+        self.assertNotEqual(stale_body, agent_body)
+        self.assertEqual(len(stale_body), len(agent_body))
+        stale_cksum = subprocess.run(["cksum"], input=stale_body, capture_output=True, check=True).stdout.decode("ascii").split()
+        stale_header = f"# agent-skills:managed codex/agents/checker.toml cksum={stale_cksum[0]}:{stale_cksum[1]}\n".encode("utf-8")
+        dest.write_bytes(stale_header + stale_body)
+        self.assertIn("| agents | checker.toml | agent | ⚠️ 未更新または手動編集", self.check("codex"))
 
     def test_claude_preflight_ignores_inherited_git_env(self) -> None:
         self._sync_source_preflight_scripts("claude-code")

@@ -660,7 +660,8 @@ def _claude_is_worktree(repo_root: Path) -> int:
 def _first_line(cmd: list[str]) -> str:
     try:
         res = subprocess.run(cmd, env=clean_child_env(), capture_output=True, text=True, errors="replace", timeout=15, check=False)
-        line = (res.stdout or "").splitlines()[0] if (res.stdout or "").splitlines() else ""
+        lines = (res.stdout or "").splitlines()
+        line = lines[0] if lines else ""
         return line.replace("|", "\\|")
     except (OSError, subprocess.TimeoutExpired):
         return ""

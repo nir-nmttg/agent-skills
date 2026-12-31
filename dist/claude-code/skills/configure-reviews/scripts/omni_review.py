@@ -281,15 +281,15 @@ def main() -> None:
             )
             command.add_argument("--changes", nargs="+", required=True, help="実装レビューの担当を指定する")
     args = parser.parse_args()
-    if args.action == "auto" and getattr(args, "products", None):
+    if args.action == "auto" and args.products:
         if os.environ.get("AGENT_SKILLS_PRODUCT"):
             raise ValueError("--products は専用 CLI 経由では指定できません")
         if args.product:
             raise ValueError("--product と --products は同時に指定できません")
         results, errors = auto_configure_many(
             args.products,
-            force_refresh=bool(getattr(args, "refresh", False)),
-            if_missing=bool(getattr(args, "if_missing", False)),
+            force_refresh=bool(args.refresh),
+            if_missing=bool(args.if_missing),
         )
         print(json.dumps(results, ensure_ascii=False))
         if errors:
@@ -311,8 +311,8 @@ def main() -> None:
             json.dumps(
                 auto_configure(
                     product,
-                    force_refresh=bool(getattr(args, "refresh", False)),
-                    if_missing=bool(getattr(args, "if_missing", False)),
+                    force_refresh=bool(args.refresh),
+                    if_missing=bool(args.if_missing),
                 ),
                 ensure_ascii=False,
             )

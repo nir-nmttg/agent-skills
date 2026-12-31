@@ -4,6 +4,7 @@ import io
 import json
 import os
 from pathlib import Path
+import re
 import shutil
 import subprocess
 import sys
@@ -303,9 +304,24 @@ class WorkflowSpeedTests(unittest.TestCase):
         self.assertIn("source/src/app.py", info["materials"])
         self.assertNotIn("repo-files.txt", info["materials"])
         prompt_text = (rd / "prompt.md").read_text(encoding="utf-8")
-        self.assertIn("<inlined-materials-", prompt_text)
-        self.assertIn("全資料が末尾の `<inlined-materials-", prompt_text)
-        self.assertIn("x = 10", prompt_text)
+        note_match = re.search(r"全資料が末尾の `<inlined-materials-([0-9a-f]+)>`", prompt_text)
+        self.assertIsNotNone(note_match)
+        inline_id = note_match.group(1)
+        open_tag = f"<inlined-materials-{inline_id}>"
+        close_tag = f"</inlined-materials-{inline_id}>"
+        block_match = re.search(
+            rf"{re.escape(open_tag)}\n(.*)\n{re.escape(close_tag)}\n\Z",
+            prompt_text,
+            re.DOTALL,
+        )
+        self.assertIsNotNone(block_match)
+        item_match = re.search(
+            rf'<material-{re.escape(inline_id)} path="materials/source/src/app\.py">\n(.*?)\n</material-{re.escape(inline_id)}>',
+            block_match.group(1),
+            re.DOTALL,
+        )
+        self.assertIsNotNone(item_match)
+        self.assertIn("x = 10", item_match.group(1))
         self.assertFalse((rd / "materials/repo").exists())
 
         # materials/source/ 内の変更後ファイル改ざんが run 時に拒否される

@@ -586,9 +586,7 @@ link_one() {
       current=$(readlink "$dest") || return 1
       if [[ $current == "$source" ]]; then echo "linked  $name"; return 0; fi
       if is_self_managed_dist_link "$dest" "$current" "$id" "$kind" "$name"; then
-        if [[ $current != "$root/dist/$id/$kind/$name" ]]; then
-          echo "注: 別 checkout からのリンクを切り替えました: $name（${current}）" >&2
-        fi
+        echo "注: 別 checkout からのリンクを切り替えました: $name（${current}）" >&2
         ln -sfn "$source" "$dest" || return 1
         echo "relinked  $name"
         return 0
