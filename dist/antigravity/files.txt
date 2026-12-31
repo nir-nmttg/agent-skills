@@ -24,6 +24,7 @@ skills/magi-planning/SKILL.md
 skills/magi-planning/assets/planning-prompt.md
 skills/magi-vote/SKILL.md
 skills/magi-vote/assets/vote-prompt.md
+skills/polish-instructions/SKILL.md
 skills/refactor-codebase/SKILL.md
 skills/refactor-codebase/references/pr-merge.md
 skills/refactor-codebase/references/refactoring.md

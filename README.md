@@ -343,6 +343,7 @@ git sparse-checkout add '/.agent-skills-root' '/.gitignore' '/scripts/' '/dist/t
 
 | スキル | エージェント | できること |
 | --- | --- | --- |
+| polish-instructions | [Claude Code](dist/claude-code/skills/polish-instructions/SKILL.md)・[Codex](dist/codex/skills/polish-instructions/SKILL.md)・[Antigravity](dist/antigravity/skills/polish-instructions/SKILL.md) | 更新したスキルや指示文書の矛盾・過剰な指示・否定だけの記述を見直して仕上げる |
 | suggest-next-step | [Claude Code](dist/claude-code/skills/suggest-next-step/SKILL.md)・[Codex](dist/codex/skills/suggest-next-step/SKILL.md)・[Antigravity](dist/antigravity/skills/suggest-next-step/SKILL.md) | 進捗から次の作業を一つ提案する |
 | list-github-todos | [Claude Code](dist/claude-code/skills/list-github-todos/SKILL.md)・[Codex](dist/codex/skills/list-github-todos/SKILL.md)・[Antigravity](dist/antigravity/skills/list-github-todos/SKILL.md) | 自分が対応する GitHub の Issue・PR・メンションを一覧にする |
 

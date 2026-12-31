@@ -35,6 +35,8 @@ skills/magi-planning/assets/planning-prompt.md
 skills/magi-vote/SKILL.md
 skills/magi-vote/agents/openai.yaml
 skills/magi-vote/assets/vote-prompt.md
+skills/polish-instructions/SKILL.md
+skills/polish-instructions/agents/openai.yaml
 skills/refactor-codebase/SKILL.md
 skills/refactor-codebase/agents/openai.yaml
 skills/refactor-codebase/references/pr-merge.md
