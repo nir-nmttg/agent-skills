@@ -120,7 +120,7 @@ class DistributionCatalog(DistributionTestCase):
                 self.assertEqual(config["sandbox_mode"], "read-only")
             else:
                 self.assertRegex(config["model"], r"^gpt-[a-z0-9.-]+$")
-                if agent.stem.endswith("-reviewer"):
+                if agent.stem.endswith(("-reviewer", "-planner")):
                     self.assertEqual(config["model_reasoning_effort"], "high")
                     self.assertEqual(config["sandbox_mode"], "read-only")
                 else:
@@ -272,27 +272,26 @@ class DistributionCatalog(DistributionTestCase):
 
     def test_dist_excludes_retired_reviewers(self):
         always_retired = re.compile(
-            r"(?<![A-Za-z0-9_])(?:terra|gpt-6\.1-terra|terra-reviewer|gpt-6\.2|sol-reviewer|run_hydrogen|fable-reviewer)(?![A-Za-z0-9_])",
+            r"(?<![A-Za-z0-9_])(?:terra|gpt-6\.1-terra|terra-reviewer|gpt-6\.2(?!-sol(?![A-Za-z0-9_]))|sol-reviewer|run_hydrogen|fable-reviewer)(?![A-Za-z0-9_])",
             re.IGNORECASE,
         )
-        always_retired_non_py = re.compile(r"(?<![A-Za-z0-9_])sol(?![A-Za-z0-9_])", re.IGNORECASE)
         magi_allowed_models = re.compile(
-            r"(?<![A-Za-z0-9_])(?:claude-fable-5-2|gemini-4-carbon)(?![A-Za-z0-9_])",
+            r"(?<![A-Za-z0-9_])(?:claude-fable-5-2|gemini-4-carbon|gpt-6\.2-sol)(?![A-Za-z0-9_])",
             re.IGNORECASE,
         )
         # .py には Root 系統判定（resolve_root_family / INPUT_EFFORT_TIERS）で sol・fable・carbon が残るため、
         # スクリプト以外の配布物（SKILL.md / references / agents / yaml 等）で単体残存を禁止する。
-        # MAGI スキル（magi-planning / magi-vote / fable-planner.md）に限り fable・carbon・各モデル ID を許可する。
-        magi_allowed_non_py = re.compile(r"(?<![A-Za-z0-9_])(?:fable|carbon)(?![A-Za-z0-9_])", re.IGNORECASE)
+        # MAGI スキル（magi-planning / magi-vote / fable-planner.md / sol-planner.toml）に限り sol・fable・carbon・各モデル ID を許可する。
+        magi_allowed_non_py = re.compile(r"(?<![A-Za-z0-9_])(?:sol|fable|carbon)(?![A-Za-z0-9_])", re.IGNORECASE)
 
         def is_magi_path(rel: str) -> bool:
-            if rel == "dist/claude-code/agents/fable-planner.md":
+            if rel in ("dist/claude-code/agents/fable-planner.md", "dist/codex/agents/sol-planner.toml"):
                 return True
             return bool(re.fullmatch(r"dist/[^/]+/skills/magi-(?:planning|vote)(?:/.*)?", rel))
 
         def is_magi_files_txt_line(line: str) -> bool:
             return (
-                line == "agents/fable-planner.md"
+                line in ("agents/fable-planner.md", "agents/sol-planner.toml")
                 or line.startswith("skills/magi-planning/")
                 or line.startswith("skills/magi-vote/")
             )
@@ -310,7 +309,7 @@ class DistributionCatalog(DistributionTestCase):
             text = path.read_text(encoding="utf-8", errors="ignore")
             if re.fullmatch(r"dist/[^/]+/files\.txt", rel):
                 for line_no, line in enumerate(text.splitlines(), start=1):
-                    line_matches = always_retired.findall(line) + always_retired_non_py.findall(line)
+                    line_matches = always_retired.findall(line)
                     if not is_magi_files_txt_line(line):
                         line_matches.extend(magi_allowed_models.findall(line))
                         line_matches.extend(magi_allowed_non_py.findall(line))
@@ -318,8 +317,6 @@ class DistributionCatalog(DistributionTestCase):
                         hits.append(f"{rel}:{line_no}: {sorted(set(line_matches))}")
                 continue
             matches = always_retired.findall(text)
-            if path.suffix != ".py":
-                matches.extend(always_retired_non_py.findall(text))
             if not is_magi_path(rel):
                 matches.extend(magi_allowed_models.findall(text))
                 if path.suffix != ".py":

@@ -24,3 +24,4 @@ codex       = { agent = "astra-reviewer", mode = "root_mapped", reviewer = "astr
 
 [roles.magi-planning]
 claude-code = { agent = "fable-planner", mode = "fixed", model = "claude-fable-5-2", effort = "high" }
+codex       = { agent = "sol-planner", mode = "fixed", model = "gpt-6.2-sol", effort = "high" }
