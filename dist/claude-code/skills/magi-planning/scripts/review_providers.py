@@ -1526,16 +1526,24 @@ def _unexplained_truncation_tags(response: str, prompt: str, materials_dir: Path
 def _copy_materials(materials_dir: Path, destination: Path) -> None:
     if materials_dir.is_symlink() or not materials_dir.is_dir():
         raise ValueError(f"資材ディレクトリが不正です: {materials_dir}")
-    destination.mkdir(parents=True, exist_ok=True)
+    destination.mkdir(parents=True)
     for root, dirs, files in os.walk(materials_dir, followlinks=False):
         root_path = Path(root)
         rel_root = root_path.relative_to(materials_dir)
-        for dirname in list(dirs):
+        # コピー元と一時領域で大小文字の扱いが違っても、資料を混在・上書きさせない。
+        for dirname in dirs:
             if (root_path / dirname).is_symlink():
                 raise ValueError(f"資材ディレクトリ内にシンボリックリンクがあります: {rel_root / dirname}")
-            (destination / rel_root / dirname).mkdir(parents=True, exist_ok=True)
+            try:
+                (destination / rel_root / dirname).mkdir()
+            except FileExistsError as error:
+                raise ValueError(f"外部 CLI の複製先で資材のパスが衝突しています: {rel_root / dirname}") from error
         for filename in files:
             src = root_path / filename
             if src.is_symlink() or not src.is_file():
                 raise ValueError(f"資材ディレクトリ内に通常ファイル以外があります: {rel_root / filename}")
-            shutil.copyfile(src, destination / rel_root / filename)
+            try:
+                with src.open("rb") as reader, (destination / rel_root / filename).open("xb") as writer:
+                    shutil.copyfileobj(reader, writer)
+            except FileExistsError as error:
+                raise ValueError(f"外部 CLI の複製先で資材のパスが衝突しています: {rel_root / filename}") from error

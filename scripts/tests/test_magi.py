@@ -773,6 +773,48 @@ class MagiTests(unittest.TestCase):
             for name in names:
                 self.assertEqual((run / "materials/codebase" / name).read_text(), name)
 
+    def test_external_copy_collision_stops_before_cli(self):
+        providers, magi = self._load_modules()
+        run = self._scope_run()
+        # 複製先だけが別の名前を同じパスとして扱う状況を OS に依存せず再現する。
+        join = Path.__truediv__
+
+        def destination_alias(path, name):
+            if path.name == "materials" and name in ("second.ts", "second"):
+                name = name.replace("second", "first")
+            return join(path, name)
+
+        for kind in ("file", "directory"):
+            with self.subTest(kind=kind):
+                source = self.base / f"source-{kind}"
+                source.mkdir()
+                if kind == "file":
+                    (source / "first.ts").write_bytes(b"first")
+                    (source / "second.ts").write_bytes(b"second")
+                else:
+                    (source / "first").mkdir()
+                    (source / "second").mkdir()
+                with mock.patch.object(providers, "resolve_cli", return_value="claude"), \
+                     mock.patch.object(providers, "invoke_claude", return_value=(True, "")) as launch, \
+                     mock.patch.object(Path, "__truediv__", destination_alias):
+                    result = providers.invoke("opus", "prompt", "high", run, set(), "", product="codex",
+                                              materials_dir=source, policy=magi.MAGI_PROVIDER_POLICY, task_mode="plan")
+                launch.assert_not_called()
+                self.assertEqual(result["status"], "failed")
+                self.assertIn("衝突", result["reason"])
+                self.assertRegex(result["reason"], r"(first|second)\.ts$" if kind == "file" else r"(first|second)$")
+
+    def test_external_copy_preserves_nested_materials(self):
+        providers, _ = self._load_modules()
+        source = self.base / "source"
+        dest = self.base / "materials"
+        (source / "codebase/src").mkdir(parents=True)
+        (source / "codebase/src/app.py").write_bytes(b"print(1)\r\n")
+        (source / "codebase-index.txt").write_bytes(b"index")
+        providers._copy_materials(source, dest)
+        self.assertEqual((dest / "codebase/src/app.py").read_bytes(), b"print(1)\r\n")
+        self.assertEqual((dest / "codebase-index.txt").read_bytes(), b"index")
+
     def test_material_directory_spelling_follows_destination_filesystem(self):
         _, magi = self._load_modules()
         run = self._scope_run()
