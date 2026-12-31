@@ -6,7 +6,7 @@
 agent-skills configure-reviews --product antigravity show
 agent-skills configure-reviews --product antigravity auto
 agent-skills configure-reviews --product antigravity probe --effort <現在のRootの推論レベル> --root-model <Rootのモデル名>
-agent-skills configure-reviews --product antigravity save --plan <設計担当名...> --changes <実装担当名...>
+agent-skills configure-reviews --product antigravity save --changes <実装担当名...>
 agent-skills configure-reviews --product antigravity reset
 ```
 

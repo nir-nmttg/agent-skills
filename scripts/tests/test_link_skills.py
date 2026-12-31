@@ -822,18 +822,14 @@ class ProductLinkTests(unittest.TestCase):
         res_claude = self.run_linker("--claude", overrides=path_override)
         self.assertEqual(res_claude.returncode, 0, res_claude.stderr)
         self.assertIn("[reviews] claude-code", res_claude.stdout)
-        self.assertIn("configured  plan: opus・astra・neon / changes: opus・astra・neon", res_claude.stdout)
+        self.assertIn("configured  changes: opus・astra・neon", res_claude.stdout)
         claude_cfg = self.home / ".config/agent-skills/reviews/claude-code.json"
         self.assertEqual(
             json.loads(claude_cfg.read_text(encoding="utf-8")),
-            {
-                "version": 1,
-                "plan": ["opus", "astra", "neon"],
-                "changes": ["opus", "astra", "neon"],
-            },
+            {"version": 1, "changes": ["opus", "astra", "neon"]},
         )
 
-        # 2) 旧設計担当（fable）や旧キー（diff）入りの既存設定ファイルは再リンク時に無言上書きせず保持して警告する
+        # 2) 未対応の旧キー（diff）が含まれる既存設定ファイルは再リンク時に無言上書きせず保持して警告する
         codex_cfg = self.home / ".config/agent-skills/reviews/codex.json"
         codex_cfg.parent.mkdir(parents=True, exist_ok=True)
         legacy_payload = json.dumps({"version": 1, "plan": ["astra", "fable"], "diff": ["astra", "carbon"]})
@@ -912,7 +908,10 @@ class ProductLinkTests(unittest.TestCase):
         res_env_polluted = self.run_linker("--claude", overrides={**path_override, "AGENT_SKILLS_PRODUCT": "codex"})
         self.assertEqual(res_env_polluted.returncode, 0, res_env_polluted.stderr)
         self.assertIn("[reviews] claude-code", res_env_polluted.stdout)
-        self.assertEqual(json.loads(claude_cfg.read_text(encoding="utf-8"))["plan"], ["opus"])
+        self.assertEqual(
+            json.loads(claude_cfg.read_text(encoding="utf-8")),
+            {"version": 1, "plan": ["opus"], "changes": ["opus"]},
+        )
         self.assertFalse(cli_counts.exists(), "既存設定がある製品の再リンクでは外部 CLI プローブを行わない")
 
         # 全製品の設定を削除した状態で --all を実行すると、各外部 CLI 照会が 1 回ずつに集約される

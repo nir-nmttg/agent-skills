@@ -3,4 +3,4 @@ interface:
   default_prompt: "$magi-planning を使って、Astra・Opus・Neon の3モデル並列で実装計画を立案してください。"
 
 policy:
-  allow_implicit_invocation: false
+  allow_implicit_invocation: true

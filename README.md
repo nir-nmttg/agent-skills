@@ -5,7 +5,7 @@ Claude Code・Codex・Antigravity に、役割分担と品質ゲートを組み�
 | 特徴 | 内容 |
 | --- | --- |
 | **3 製品共通のスキル** | Claude Code・Codex・Antigravity で同じ名前のスキルを使える |
-| **分業と品質確認** | 広い調査や実装、検証を委任でき、設計レビューや画面確認も個別に使える |
+| **分業と品質確認** | 広い調査や実装、検証を委任でき、合議による設計や画面確認も個別に使える |
 | **複数モデルの並列レビュー** | 製品の既定担当と追加担当が同じ入力を独立してレビューする |
 
 ## スキルの選び方
@@ -17,12 +17,12 @@ Root は依頼や作業状況に応じて、[パッシブスキル](#パッシ�
 flowchart TD
     accTitle: Root が作業に合わせて選べるパッシブスキル
     accDescr {
-        Root は自分で作業するか、探索、実装、検証の委任、設計レビュー、画面確認、差分レビューから必要なものを選ぶ。
+        Root は自分で作業するか、探索、実装、検証の委任、MAGI の利用提案、画面確認、差分レビューから必要なものを選ぶ。
         図の各分岐は組み合わせて利用できる。
     }
     Root["Root（Claude / GPT / Gemini）"] --> Direct["直接作業"]
     Root --> Explore["探索を委任<br/>delegate-codebase-exploration"]
-    Root --> Plan["設計レビュー<br/>review-implementation-approach"]
+    Root --> Plan["合議を提案<br/>magi-planning"]
     Root --> Implement["実装を委任<br/>delegate-implementation"]
     Root --> Verify["検証を委任<br/>delegate-automated-checks"]
     Root --> UI["画面確認<br/>verify-ui-in-browser"]
@@ -37,21 +37,25 @@ flowchart TD
 | --- | --- | --- | --- |
 | 設計・判断・進行（Root） | セッション選択モデル | セッション選択モデル | セッション選択モデル |
 | 探索・編集・確認の委任 | Haiku（`max`） | Luna（`max`） | カスタムサブエージェント（探索・確認 `flash` / 実装 `pro`） |
-| 設計・実装レビュー（既定） | Opus（サブエージェント） | Astra（サブエージェント） | Neon（`agy` CLI） |
+| 実装レビュー（既定） | Opus（サブエージェント） | Astra（サブエージェント） | Neon（`agy` CLI） |
 | フォローアップレビュー（修正箇所の確認） | Root 同モデル 1 体（`followup-reviewer`） | Root 同モデル 1 体（`followup-reviewer`） | Root 同モデル 1 体（`followup-reviewer`） |
 
-設計と実装のレビュー担当は、どちらも Astra・Opus・Neon から選べる。\
+実装レビューの担当は Astra・Opus・Neon から選べる。\
 追加担当として選んだ場合、Astra は `codex`、Opus は `claude`、Neon は `agy` で起動する。
 
 | レビュー担当の決め方 | 構成 | 設定・変更 |
 | --- | --- | --- |
 | **自動設定（推奨）** | 製品の既定担当に加え、外部 CLI のログインを確認できた担当を選ぶ | 初回導入時に自動作成。再検出は `configure-reviews` の `auto` を実行 |
-| **手動設定** | 設計・実装それぞれで 1 体以上を選ぶ | `configure-reviews` の `save` で保存。以後の更新でも維持される |
+| **手動設定** | 担当を 1 体以上選ぶ | `configure-reviews` の `save` で保存。以後の更新でも維持される |
 | **既定担当のみ** | 上の表の各製品の既定担当 1 体でレビューする | 設定ファイルがないときの動作。`configure-reviews` の `reset` で戻せる |
+
+設計レビュー用の `review-implementation-approach` とレビュー種別 `plan` は廃止した。\
+旧設定の `plan` は読み飛ばし、`configure-reviews` で次に保存するときは `changes` だけを指定する。\
+旧形式の `save --plan … --changes …` は警告を出し、`changes` だけを保存する。
 
 ### 推論レベルとタイムアウトの決まり方
 
-通常レビューの推論レベルと外部 CLI のタイムアウトは、Root の系統・推論レベルを内部ティア（`T1`〜`T6`）へ変換して決める（定義: [scripts/review_providers.py](scripts/review_providers.py)、委任・フォローアップ方針: [targets/agent-policies.toml](targets/agent-policies.toml)）。
+実装レビューの推論レベルと外部 CLI のタイムアウトは、Root の系統・推論レベルを内部ティア（`T1`〜`T6`）へ変換して決める（定義: [scripts/review_providers.py](scripts/review_providers.py)、委任・フォローアップ方針: [targets/agent-policies.toml](targets/agent-policies.toml)）。
 
 | 内部ティア | Codex・Claude・その他 Gemini Root | Carbon Root | Neon Review | Opus Review | Astra Review | 外部 CLI タイムアウト |
 | :---: | :---: | :---: | :---: | :---: | :---: | :---: |
@@ -66,9 +70,15 @@ flowchart TD
 
 ## 導入後の開発フロー例
 
-依頼を受けた Root は、調査結果をもとに設計をまとめ、実装と検証を進め、変更内容と確認結果を報告する。\
-下図では 6 つのパッシブスキルを組み合わせ、設計案と実装後の差分をそれぞれ 3 モデルで並列レビューする。\
-重要な設計判断や複数案の比較では、明示指定の MAGI 系スキル（`magi-planning`・`magi-vote`）で 3 社モデルの合議とユーザー確認を経てから実装に進める。\
+通常は Root が調査結果をもとに設計し、実装と検証を進める。\
+有力案が複数残り、仕様やコードで決められず、後戻りが難しいときだけ、`magi-planning` が合議を一度提案する。\
+辞退すれば通常の開発を続ける。
+
+合議は明示指定または提案への承諾後に開始し、外部 CLI を含む 3 モデルで独立に調査・立案する。\
+必要なら `magi-vote` を明示指定して候補案を相互批評・評決できる。\
+合議は計画の提示で止まり、ユーザーが方針を選んで実装を依頼したら、その方針で進める。\
+どちらのルートでも実装後の差分を採用方針と照らして確認する。
+
 MAGI は既定（`standard`: Opus・Astra・Neon）のほか、`--profile deep` で上位モデル構成（Fable・Astra・Carbon）へ切り替えられる。\
 1 社が利用枠不足等で欠席する場合は、残り 2 社の控えモデル（Sol を含む）から代理を 1 体選んで 3 モデル合議を行える。\
 実際に使うスキルは作業内容に応じて Root が選び、レビュー担当は設定によって変わる。
@@ -77,64 +87,26 @@ MAGI は既定（`standard`: Opus・Astra・Neon）のほか、`--profile deep` 
 flowchart TD
     accTitle: 依頼から結果報告までの開発フロー例
     accDescr {
-        探索担当が既存の実装と変更の影響範囲を調べる。
-        通常の設計では Root が設計案を作り、Opus・Astra・Neon が並列に設計をレビューする。
-        重要な設計や複数案の比較では、明示指定で magi-planning により 3 社のモデル（既定は Opus・Astra・Neon、--profile deep 指定時は上位モデルの Fable・Astra・Carbon）が独立に調査して実装計画を立案・統合し、必要に応じて magi-vote で 3 モデルが候補案を相互批評・投票して評決する。
-        方針決定後、Root は実装とテストを委任し、ブラウザで画面の動作を確かめる。
-        3 モデルが統合差分をレビューし、実装方針を見直す場合は設計に戻る。
-        問題がなければ Root が結果を報告する。
+        通常は Root が設計する。重要な選択が残ったら合議を一度提案する。
+        合議を明示指定または承諾したときは、計画を提示し、ユーザー確認を経て実装する。
+        どちらのルートでも実装を検証し、差分をレビューして結果を報告する。
     }
 
-    subgraph Design["① 調査・設計"]
-        Start(["Root が依頼内容を確認"])
-        Explore["delegate-codebase-exploration<br/>既存の実装と影響範囲を調査"]
-        Route{"設計の進め方"}
-        Plan["Root が調査結果をもとに<br/>設計案を作成"]
-        PlanGate["review-implementation-approach<br/>設計を並列レビュー"]
-        P1["Opus（Claude）"]
-        P2["Astra（GPT）"]
-        P3["Neon（Gemini）"]
-        MagiPlan["magi-planning（明示指定）<br/>独立に調査して実装計画を立案<br/>（--profile deep で上位モデル可）"]
-        MP1["Opus（Claude）<br/>deep: Fable"]
-        MP2["Astra（GPT）"]
-        MP3["Neon（Gemini）<br/>deep: Carbon"]
-        MagiPlanMerge["実コード照合・最小設計に統合"]
-        MagiVote["magi-vote（明示指定・任意）<br/>候補案を相互批評・投票して評決<br/>（--profile deep で上位モデル可）"]
-        MV1["Opus（Claude）<br/>deep: Fable"]
-        MV2["Astra（GPT）"]
-        MV3["Neon（Gemini）<br/>deep: Carbon"]
-        Decide["実装方針を決定<br/>（MAGI 後はユーザー確認を経て進む）"]
-        Start --> Explore --> Route
-        Route -- "通常の設計" --> Plan --> PlanGate --> P1 & P2 & P3
-        P1 & P2 & P3 --> Decide
-        Route -- "重要な設計・複数案比較" --> MagiPlan --> MP1 & MP2 & MP3
-        MP1 & MP2 & MP3 --> MagiPlanMerge
-        MagiPlanMerge -. "複数案を相互批評・評決" .-> MagiVote --> MV1 & MV2 & MV3
-        MagiPlanMerge --> Decide
-        MV1 & MV2 & MV3 --> Decide
-    end
-
-    subgraph Build["② 実装・検証"]
-        Implement["delegate-implementation<br/>実装とテスト追加を委任"]
-        Test["delegate-automated-checks<br/>統合後のテストを委任"]
-        Implement --> Test
-    end
-
-    subgraph Check["③ 最終確認"]
-        UI["verify-ui-in-browser<br/>ブラウザで画面の動作を確認"]
-        DiffGate["review-code-changes<br/>統合差分を並列レビュー"]
-        C1["Opus（Claude）"]
-        C2["Astra（GPT）"]
-        C3["Neon（Gemini）"]
-        Judge{"Root が指摘を判断"}
-        UI --> DiffGate --> C1 & C2 & C3
-        C1 & C2 & C3 --> Judge
-    end
-
-    Decide --> Implement
-    Test --> UI
-    Judge -- "実装方針を見直す" --> Route
-    Judge -- "問題なし" --> Done(["Root が変更内容と<br/>確認結果を報告"])
+    Start(["依頼・調査"]) --> Route{"設計の進め方"}
+    Route -- "通常" --> Plan["Root が設計"]
+    Route -- "後戻りが難しく決め手がない" --> Offer{"合議を提案"}
+    Offer -- "辞退" --> Plan
+    Offer -- "承諾" --> MagiPlan["magi-planning<br/>3 モデルの案を統合"]
+    Route -- "明示指定" --> MagiPlan
+    MagiPlan -. "任意・明示指定" .-> MagiVote["magi-vote<br/>候補案を相互批評・評決"]
+    MagiPlan --> Decide["計画提示・ユーザー確認"]
+    MagiVote --> Decide
+    Plan --> Implement["実装・検証"]
+    Decide -- "実装依頼" --> Implement
+    Implement --> DiffGate["review-code-changes<br/>統合差分をレビュー"]
+    DiffGate --> Judge{"Root が指摘を判断"}
+    Judge -- "方針を見直す" --> Route
+    Judge -- "問題なし" --> Done(["結果を報告"])
 ```
 
 ## 導入と更新
@@ -179,9 +151,9 @@ bash scripts/update-skills.sh --installed  # 単一製品基準は --claude / --
 
 | 前提 | 使う場面 |
 | --- | --- |
-| Astra・Luna を指定できるサブエージェント | Codex の通常レビュー（設計・実装 Astra）と探索・実装・確認の委任 |
+| Astra・Luna を指定できるサブエージェント | Codex の実装レビュー（Astra）と探索・実装・確認の委任 |
 | Google AI Ultra の個人アカウントでログイン済みの [`agy`](https://antigravity.google/docs/getting-started)（v1.5.24 で現行動作確認） | Antigravity の Neon レビュー |
-| Opus を利用できる Claude Code | Claude Code の通常レビュー（設計・実装 Opus） |
+| Opus を利用できる Claude Code | Claude Code の実装レビュー（Opus） |
 | `perl`・Python 3 | Claude Code の Haiku への実装委任（`perl` は macOS 標準同梱） |
 | Git・Python 3.9 以降（macOS は Homebrew 版 `git` 推奨） | 3 製品のレビュー、実装・確認の委任、一括整備 |
 
@@ -219,7 +191,7 @@ Codex のサブエージェント（`~/.codex/agents/*.toml`）のみ、シン�
   退避して置き換える場合は `--backup-replace` を付ける。
 - 導入済み全製品の再リンクは `--installed` を使い、CLI 対象製品（Codex・Antigravity）が 0 件になる解除時だけ自管理の `agent-skills` リンクと `cli.json` も解除する。
 - 非既定ブランチ・未コミット変更・追加の worktree からの導入は警告付きで続行する。\
-  `configure-reviews` の `auto` で追加担当のログイン状態を判定できない場合は、その担当を選んでいた工程の設定のみ維持する。
+  `configure-reviews` の `auto` で追加担当のログイン状態を判定できない場合は、既に選んでいた担当を維持する。
 
 #### 環境変数
 
@@ -256,7 +228,8 @@ git sparse-checkout add '/.agent-skills-root' '/.gitignore' '/scripts/' '/dist/t
 
 #### 実行許可を設定する
 
-サブコマンドごとに許可を設定すると、承認待ちを減らせる。
+サブコマンドごとに許可を設定すると、承認待ちを減らせる。\
+更新時に既存の実行許可は変わらないため、`agent-skills magi` を常時許可していた場合は個別承認への切り替えを推奨する。
 
 | 製品 | 許可するコマンドの指定方法 |
 | --- | --- |
@@ -266,7 +239,7 @@ git sparse-checkout add '/.agent-skills-root' '/.gitignore' '/scripts/' '/dist/t
 | サブコマンド | 主な副作用・外部起動 | 常時許可の目安 |
 | --- | --- | --- |
 | `agent-skills review` | `artifacts/review-*/` 記録、`run` / `exec` 時に外部 CLI（`agy`・`codex`・`claude`）を起動（`exec --prepare-only` で事前確認可） | 推奨 |
-| `agent-skills magi` | `artifacts/magi-*/` 記録、`prepare` / `exec --prepare-only` 時に外部 CLI 認証と `agy models` を照会（`agy models` のキャッシュを更新する場合がある）、`run` / `exec` 時に外部 CLI（`agy`・`codex`・`claude`）を起動 | 推奨 |
+| `agent-skills magi` | `artifacts/magi-*/` 記録、`prepare` / `exec --prepare-only` 時に外部 CLI 認証と `agy models` を照会（`agy models` のキャッシュを更新する場合がある）、`run` / `exec` 時に外部 CLI（`agy`・`codex`・`claude`）を起動 | **個別承認を推奨** |
 | `agent-skills configure-reviews` | レビュー設定 JSON の読取・保存・復帰、外部 CLI のログイン・疎通確認 | 推奨 |
 | `agent-skills worktree` | `artifacts/delegate-implementation/` 配下の worktree 操作（Codex 専用） | 推奨 |
 | `agent-skills check-skills` | 配布物とリンクの診断、外部 CLI でのログイン状態やモデル一覧の照会（`agy models` のキャッシュを更新する場合がある） | 推奨 |
@@ -297,7 +270,7 @@ git sparse-checkout add '/.agent-skills-root' '/.gitignore' '/scripts/' '/dist/t
 | スキル | エージェント | できること | 使う場面 |
 | --- | --- | --- | --- |
 | delegate-codebase-exploration | [Claude Code](dist/claude-code/skills/delegate-codebase-exploration/SKILL.md)・[Codex](dist/codex/skills/delegate-codebase-exploration/SKILL.md)・[Antigravity](dist/antigravity/skills/delegate-codebase-exploration/SKILL.md) | 定義・呼び出し元・既存パターンの広い探索を任せる | 複数ファイル・広範囲の調査 |
-| review-implementation-approach | [Claude Code](dist/claude-code/skills/review-implementation-approach/SKILL.md)・[Codex](dist/codex/skills/review-implementation-approach/SKILL.md)・[Antigravity](dist/antigravity/skills/review-implementation-approach/SKILL.md) | 設定した担当が実装方針を独立して読み、要件・前提・確認方法に抜けや誤りがないか確認する | 設計判断を伴う提案・実装の前 |
+| magi-planning | [Claude Code](dist/claude-code/skills/magi-planning/SKILL.md)・[Codex](dist/codex/skills/magi-planning/SKILL.md)・[Antigravity](dist/antigravity/skills/magi-planning/SKILL.md) | 合議を提案し、明示指定か承諾を受けて 3 モデルの案を最小限の実装計画にまとめる | 有力案が複数残り、判断の根拠が足りず後戻りが難しいとき |
 | delegate-implementation | [Claude Code](dist/claude-code/skills/delegate-implementation/SKILL.md)・[Codex](dist/codex/skills/delegate-implementation/SKILL.md)・[Antigravity](dist/antigravity/skills/delegate-implementation/SKILL.md) | コードや文書の編集をサブエージェントに任せる | 要件・範囲・確認方法が決まったまとまった編集 |
 | delegate-automated-checks | [Claude Code](dist/claude-code/skills/delegate-automated-checks/SKILL.md)・[Codex](dist/codex/skills/delegate-automated-checks/SKILL.md)・[Antigravity](dist/antigravity/skills/delegate-automated-checks/SKILL.md) | テスト・lint・ビルド・CI 出力の確認を任せる | テスト全体・複数検査・長い失敗ログの確認 |
 | verify-ui-in-browser | [Claude Code](dist/claude-code/skills/verify-ui-in-browser/SKILL.md)・[Codex](dist/codex/skills/verify-ui-in-browser/SKILL.md)・[Antigravity](dist/antigravity/skills/verify-ui-in-browser/SKILL.md) | ブラウザで画面の表示や操作を確かめる | Web アプリの表示・遷移・入力が変わるとき |
@@ -323,7 +296,6 @@ git sparse-checkout add '/.agent-skills-root' '/.gitignore' '/scripts/' '/dist/t
 
 | スキル | エージェント | できること |
 | --- | --- | --- |
-| magi-planning | [Claude Code](dist/claude-code/skills/magi-planning/SKILL.md)・[Codex](dist/codex/skills/magi-planning/SKILL.md)・[Antigravity](dist/antigravity/skills/magi-planning/SKILL.md) | 3 社のモデル（既定: Astra・Opus・Neon、上位: Astra・Fable・Carbon）が独立にコードを調査し、依頼の前提と変更の必要性を検証して計画を立案し、必要最小限の設計に統合して返す |
 | magi-vote | [Claude Code](dist/claude-code/skills/magi-vote/SKILL.md)・[Codex](dist/codex/skills/magi-vote/SKILL.md)・[Antigravity](dist/antigravity/skills/magi-vote/SKILL.md) | 3 社のモデル（既定: Astra・Opus・Neon、上位: Astra・Fable・Carbon）で複数候補案の前提・妥当性を相互批評・投票し、必要最小限の計画にまとめる |
 
 ### 導入系
@@ -337,7 +309,7 @@ git sparse-checkout add '/.agent-skills-root' '/.gitignore' '/scripts/' '/dist/t
 
 | スキル | エージェント | できること |
 | --- | --- | --- |
-| configure-reviews | [Claude Code](dist/claude-code/skills/configure-reviews/SKILL.md)・[Codex](dist/codex/skills/configure-reviews/SKILL.md)・[Antigravity](dist/antigravity/skills/configure-reviews/SKILL.md) | ログイン済み CLI からの自動設定や応答確認をもとに、今後の設計・実装レビューの担当を保存する |
+| configure-reviews | [Claude Code](dist/claude-code/skills/configure-reviews/SKILL.md)・[Codex](dist/codex/skills/configure-reviews/SKILL.md)・[Antigravity](dist/antigravity/skills/configure-reviews/SKILL.md) | ログイン済み CLI からの自動設定や応答確認をもとに、今後の実装レビューの担当を保存する |
 
 ### 補助系
 

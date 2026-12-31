@@ -29,24 +29,22 @@ from safe_env import PRODUCTS, resolve_product, resolve_skills_root
 def _apply_auto_outcomes(product: str, outcomes: dict[str, tuple[str, str]]) -> dict:
     default, *externals = candidates(product)
     existing = saved_reviewers(product)
-    selected = {phase: [default] for phase in PHASES}
+    selected = [default]
     for name in externals:
         state, reason = outcomes[name]
         if state == "logged_in":
-            phases = PHASES
+            selected.append(name)
         elif state == "indeterminate":
-            phases = tuple(phase for phase in PHASES if name in existing[phase])
-            action = "確認できないため既存設定を維持しました" if phases else "確認できなかったため除外しました"
+            keep = name in existing
+            action = "確認できないため既存設定を維持しました" if keep else "確認できなかったため除外しました"
             print(
                 f"注: {name} のログイン状態を{action}（{reason}）。再検出は configure-reviews の auto を実行してください。",
                 file=sys.stderr,
             )
-        else:
-            continue
-        for phase in phases:
-            selected[phase].append(name)
+            if keep:
+                selected.append(name)
 
-    save(product, selected["plan"], selected["changes"])
+    save(product, selected)
     return read_config(product)
 
 
@@ -276,8 +274,12 @@ def main() -> None:
             command.add_argument("--effort", help="現在の Root の推論レベル")
             command.add_argument("--root-model", help="現在の Root モデル名（Antigravity で指定。省略時は 4 段階の Gemini 既定扱い）")
         if action == "save":
-            command.add_argument("--plan", nargs="+", required=True, help="設計用の担当を指定する")
-            command.add_argument("--changes", nargs="+", required=True, help="実装用の担当を指定する")
+            command.add_argument(
+                "--plan",
+                nargs="+",
+                help=argparse.SUPPRESS,
+            )
+            command.add_argument("--changes", nargs="+", required=True, help="実装レビューの担当を指定する")
     args = parser.parse_args()
     if args.action == "auto" and getattr(args, "products", None):
         if os.environ.get("AGENT_SKILLS_PRODUCT"):
@@ -301,7 +303,9 @@ def main() -> None:
     if args.action == "reset":
         reset(product)
     elif args.action == "save":
-        save(product, args.plan, args.changes)
+        if args.plan:
+            print("警告: --plan は廃止済みのため無視しました。", file=sys.stderr)
+        save(product, args.changes)
     elif args.action == "auto":
         print(
             json.dumps(

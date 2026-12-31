@@ -194,7 +194,7 @@ class Distribution(DistributionTestCase):
                 self.assertIn(f"name: {meta['name']}\n", header)
                 self.assertIn("description: " + json.dumps(meta["description"], ensure_ascii=False) + "\n", header)
 
-        settings = self.repo / "targets/codex/skills/review-implementation-approach/settings.toml"
+        settings = self.repo / "targets/codex/skills/review-code-changes/settings.toml"
         settings.write_text('description = "別の説明"\n' + settings.read_text())
         result = self._assert_build_fails_leaving_dist_untouched("--write")
         self.assertIn("description", result.stderr)

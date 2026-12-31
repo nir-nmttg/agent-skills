@@ -51,7 +51,6 @@ _CLAUDE_SKILL_NEEDS = {
     "delegate-codebase-exploration": ("agents-link",),
     "delegate-implementation": ("git", "python3", "perl", "agents-link"),
     "delegate-automated-checks": ("git", "agents-link"),
-    "review-implementation-approach": ("python3", "agents-link", "review-settings"),
     "review-code-changes": ("python3", "git", "agents-link", "review-settings"),
     "refactor-codebase": ("git", "python3", "agents-link", "review-settings"),
     "configure-reviews": ("python3",),
@@ -223,9 +222,8 @@ def print_review_diagnostics(
         except (ValueError, OSError) as error:
             print(f"設定を確認できません: {error}")
             return
-    print("設計: " + "・".join(config["plan"]))
-    print("実装: " + "・".join(config["changes"]))
-    names = dict.fromkeys(config["plan"] + config["changes"])
+    print("実装差分: " + "・".join(config["changes"]))
+    names = dict.fromkeys(config["changes"])
     routes = {name: reviewer_model(name, product) for name in names}
     login_map = {
         "not_installed": "CLI が見つかりません",
@@ -479,7 +477,7 @@ def check_antigravity(
     cli_login_providers: list[str] = []
     try:
         review_config = read_config("antigravity")
-        names = dict.fromkeys(review_config["plan"] + review_config["changes"])
+        names = dict.fromkeys(review_config["changes"])
         cli_login_providers = sorted(
             {reviewer_model(name, "antigravity")[0] for name in names} & {"codex", "claude"}
         )
@@ -750,7 +748,7 @@ def check_claude(
             "ng",
             "クロスレビュー担当の設定",
             "読み取れません",
-            "review-implementation-approach, review-code-changes, refactor-codebase",
+            "review-code-changes, refactor-codebase",
             f"`/configure-reviews` で再設定する（初期化する場合のみ `python3 -I -S -B \"{HERE / 'omni_review.py'}\" reset --product claude-code` を実行する）",
         )
 
@@ -902,7 +900,7 @@ def check_claude(
                     "`gh auth login`",
                 )
 
-    agent_users = "delegate-codebase-exploration, delegate-implementation, delegate-automated-checks, review-implementation-approach, review-code-changes, refactor-codebase"
+    agent_users = "delegate-codebase-exploration, delegate-implementation, delegate-automated-checks, review-code-changes, refactor-codebase"
     occupied_links: list[Path] = []
     can_link = False
 

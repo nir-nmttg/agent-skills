@@ -6,7 +6,7 @@
 agent-skills configure-reviews --product codex show
 agent-skills configure-reviews --product codex auto
 agent-skills configure-reviews --product codex probe
-agent-skills configure-reviews --product codex save --plan <設計担当名...> --changes <実装担当名...>
+agent-skills configure-reviews --product codex save --changes <実装担当名...>
 agent-skills configure-reviews --product codex reset
 ```
 

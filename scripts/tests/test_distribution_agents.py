@@ -228,7 +228,7 @@ class DistributionAgents(DistributionTestCase):
         codex_exec.write_text(orig_codex_exec, encoding="utf-8")
 
         # inherit や effort=None へのプレースホルダ拒否
-        codex_review_exec = self.repo / "targets/codex/skills/review-implementation-approach/execution.md"
+        codex_review_exec = self.repo / "targets/codex/skills/review-code-changes/execution.md"
         orig_review_exec = codex_review_exec.read_text(encoding="utf-8")
         codex_review_exec.write_text(orig_review_exec + "\n{{agent_model:followup-reviewer}}\n", encoding="utf-8")
         self._assert_build_fails_leaving_dist_untouched("--write")
@@ -342,7 +342,7 @@ class DistributionAgents(DistributionTestCase):
         self.build("--check")
 
     def test_build_default_warns_on_style_and_strict_fails(self):
-        exec_md = self.repo / "targets/antigravity/skills/review-implementation-approach/execution.md"
+        exec_md = self.repo / "targets/antigravity/skills/review-code-changes/execution.md"
         exec_md.write_text(
             exec_md.read_text(encoding="utf-8") + "\n```bash\nagent-skills review --product antigravity help && echo ok\n```\n",
             encoding="utf-8",

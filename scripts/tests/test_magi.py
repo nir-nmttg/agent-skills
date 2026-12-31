@@ -880,8 +880,8 @@ class MagiTests(unittest.TestCase):
         (self.project / "docs").symlink_to(self.base / "other")
         self._run_magi("prepare", run, "--scope", ".", "--effort", "high")
         self.assertFalse((run / "materials/codebase/docs/spec.md").exists())
-        plain = self.base / "plain"
-        plain.mkdir()
+        plain = self.base / "plain/subdir"
+        plain.mkdir(parents=True)
         (plain / "AGENTS.md").write_text("not included")
         (plain / "a.py").write_text("example")
         args = ("prepare", run, "--force", "--cd", plain, "--scope", ".", "--effort", "high")
@@ -889,6 +889,12 @@ class MagiTests(unittest.TestCase):
         self._run_magi(*args, "--reference", "a.py")
         self.assertEqual(set(json.loads((run / "run.json").read_text())["materials"]),
                          {"problem.md", "codebase-index.txt", "reference/a.py"})
+
+        # 親の Git 管理情報が壊れていれば、Git 管理外として処理を続けない。
+        (plain.parent / ".git").write_text("gitdir: missing\n", encoding="utf-8")
+        failed = self._run_magi(*args, "--reference", "a.py", check=False)
+        self.assertEqual(failed.returncode, 2)
+        self.assertIn("Git リポジトリの解決に失敗しました", failed.stderr)
 
     def test_scope_large_index_and_limits(self):
         _, magi = self._load_modules()

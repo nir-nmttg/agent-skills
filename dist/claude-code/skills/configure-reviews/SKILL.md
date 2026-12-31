@@ -1,13 +1,13 @@
 ---
 name: configure-reviews
-description: "ログイン済み CLI の自動設定や応答確認をもとに、設計・実装用のレビュー担当を製品ごとに保存・変更・単体復帰する。"
+description: "ログイン済み CLI の自動設定や応答確認をもとに、実装レビューの担当を製品ごとに保存・変更・単体復帰する。"
 disable-model-invocation: true
 allowed-tools: "Bash(python3 -I -S -B *configure-reviews/scripts/omni_review.py*)"
 ---
 
 # レビュー担当を設定する
 
-起動元の製品に、設計用・実装用の担当を `Astra`・`Opus`・`Neon` から選んで保存する。設定は別のリポジトリや新しいチャットにも適用される。導入・更新時（`link-skills.sh` / `update-skills`）は設定ファイルが未作成の製品のみ初期設定を作成し、既存の設定は維持する（再検出して更新する場合は `auto` を実行する）。
+起動元の製品に、実装レビューの担当を `Astra`・`Opus`・`Neon` から選んで保存する。設定は別のリポジトリや新しいチャットにも適用される。導入・更新時（`link-skills.sh` / `update-skills`）は設定ファイルが未作成の製品のみ初期設定を作成し、既存の設定は維持する（再検出して更新する場合は `auto` を実行する）。
 
 - **現在の設定確認**は `show` の結果を伝える。
 - **自動設定・再検出**は `auto` を実行する（実推論の応答確認は行わず、自製品既定は常に含み、判定不能な外部担当は既存有効設定を維持して注記する）。
@@ -19,8 +19,8 @@ allowed-tools: "Bash(python3 -I -S -B *configure-reviews/scripts/omni_review.py*
     - **未導入・非対応の担当**（`unavailable`：CLI 未導入またはモデル非対応）
     - **実行エラーの担当**（`failed`：理由を添える）
   - ログインは強制せず自動実行もしない。追加希望時はユーザーにログイン完了してもらってから `probe` または `auto` を再実行する。
-  - 新規追加は応答確認済みの候補から選び（設計用・実装用とも各 1 人以上）、保存済み担当が一時不応答なら維持案も示す。
-  - `save --plan <設計担当...> --changes <実装担当...>` で保存する。設定を読み込めない場合は診断に沿って `auto`・`save`・`reset` を案内する。
+  - 新規追加は応答確認済みの候補から選び（1 人以上）、保存済み担当が一時不応答なら維持案も示す。
+  - `save --changes <実装担当...>` で保存する。設定を読み込めない場合は診断に沿って `auto`・`save`・`reset` を案内する。
 
 ## Claude Code での実行
 
@@ -28,7 +28,7 @@ allowed-tools: "Bash(python3 -I -S -B *configure-reviews/scripts/omni_review.py*
 python3 -I -S -B "${CLAUDE_SKILL_DIR}/scripts/omni_review.py" show --product claude-code
 python3 -I -S -B "${CLAUDE_SKILL_DIR}/scripts/omni_review.py" auto --product claude-code
 python3 -I -S -B "${CLAUDE_SKILL_DIR}/scripts/omni_review.py" probe --product claude-code --effort "${CLAUDE_EFFORT:-high}"
-python3 -I -S -B "${CLAUDE_SKILL_DIR}/scripts/omni_review.py" save --product claude-code --plan <設計担当名...> --changes <実装担当名...>
+python3 -I -S -B "${CLAUDE_SKILL_DIR}/scripts/omni_review.py" save --product claude-code --changes <実装担当名...>
 python3 -I -S -B "${CLAUDE_SKILL_DIR}/scripts/omni_review.py" reset --product claude-code
 ```
 

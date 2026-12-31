@@ -26,7 +26,6 @@ CLI_FALLBACK_ALLOWED = {
 }
 CLI_SHARED_ASSET_SKILLS = (
     "configure-reviews",
-    "review-implementation-approach",
     "review-code-changes",
     "magi-planning",
     "magi-vote",

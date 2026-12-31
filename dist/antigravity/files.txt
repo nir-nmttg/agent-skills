@@ -46,13 +46,6 @@ skills/review-code-changes/references/review-followup.md
 skills/review-code-changes/references/review-judgment.md
 skills/review-code-changes/references/review-workflow.md
 skills/review-code-changes/references/reviewers.md
-skills/review-implementation-approach/SKILL.md
-skills/review-implementation-approach/assets/followup-prompt.md
-skills/review-implementation-approach/assets/review-prompt.md
-skills/review-implementation-approach/references/review-followup.md
-skills/review-implementation-approach/references/review-judgment.md
-skills/review-implementation-approach/references/review-workflow.md
-skills/review-implementation-approach/references/reviewers.md
 skills/simplify-code/SKILL.md
 skills/simplify-code/references/refactoring.md
 skills/suggest-next-step/SKILL.md
