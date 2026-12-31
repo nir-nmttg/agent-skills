@@ -1,6 +1,8 @@
 """レビューと委任で使う Git の作業ツリーの記録と共通ヘルパー。"""
 from __future__ import annotations
 
+from collections import Counter
+import errno
 from functools import lru_cache
 import os
 from pathlib import Path
@@ -383,3 +385,52 @@ def repo_instructions(repo, *, tree=None, paths=(), max_bytes=512_000, tree_text
         if text.strip():
             collected[relative] = text
     return collected
+
+
+def tracked_scope_files(repo: Path, scopes: list[str]) -> tuple[list[str], Counter[str]]:
+    """Git の通常ファイルだけを列挙する。ディレクトリ指定をパターンとして解釈しない。"""
+    raw = git(repo, "--literal-pathspecs", "ls-files", "--stage", "-z", "--", *scopes)
+    paths = []
+    skipped: Counter[str] = Counter()
+    for entry in raw.split(b"\0"):
+        if not entry:
+            continue
+        header, name = entry.split(b"\t", 1)
+        mode, _, stage = header.split()
+        if stage != b"0":
+            raise ValueError(f"調査範囲に未解決の競合があります: {os.fsdecode(name)}")
+        if mode not in (b"100644", b"100755"):
+            skipped["リンク・サブモジュール"] += 1
+            continue
+        try:
+            paths.append(name.decode("utf-8"))
+        except UnicodeDecodeError:
+            skipped["非 UTF-8 パス"] += 1
+    return paths, skipped
+
+
+def read_worktree_file(repo: Path, relative: str, max_bytes: int) -> bytes | None:
+    """各階層をリンク追跡なしで開き、作業ツリー上の通常ファイルを上限内で読む。"""
+    path = Path(relative)
+    if path.is_absolute() or not path.parts or ".." in path.parts or ".git" in path.parts:
+        raise ValueError(f"読み取り許可外のパスです: {relative}")
+    flags = os.O_RDONLY | os.O_NOFOLLOW
+    directory = os.open(repo, flags | os.O_DIRECTORY)
+    try:
+        for part in path.parts[:-1]:
+            child = os.open(part, flags | os.O_DIRECTORY, dir_fd=directory)
+            os.close(directory)
+            directory = child
+        if not stat.S_ISREG(os.stat(path.name, dir_fd=directory, follow_symlinks=False).st_mode):
+            return None
+        fd = os.open(path.name, flags | os.O_NONBLOCK, dir_fd=directory)
+        with os.fdopen(fd, "rb") as stream:
+            if not stat.S_ISREG(os.fstat(fd).st_mode):
+                return None
+            return stream.read(max_bytes + 1)
+    except OSError as error:
+        if error.errno in (errno.ENOENT, errno.ENOTDIR, errno.ELOOP):
+            return None
+        raise
+    finally:
+        os.close(directory)

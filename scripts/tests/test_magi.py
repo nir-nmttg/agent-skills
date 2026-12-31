@@ -648,6 +648,201 @@ class MagiTests(unittest.TestCase):
         self.assertIn("carbon", oversized_deep.stderr)
         self.assertIn("160,000", oversized_deep.stderr)
 
+    def _scope_run(self, product="codex", kind="planning", *options):
+        run = Path(self._run_magi(
+            "new-run", "--product", product, kind, "scope", "--root-model", "gemini-4-neon-high", *options
+        ).stdout.strip())
+        if kind == "planning":
+            (run / "problem.md").write_text("互換性を調べる\n", encoding="utf-8")
+        return run
+
+    def test_scope_skill_defaults_in_all_products(self):
+        for product in ("claude-code", "codex", "antigravity"):
+            skills = ROOT / "targets" / product / "skills"
+            execution = (skills / "magi-planning/execution.md").read_text(encoding="utf-8")
+            for command in ("exec", "prepare"):
+                lines = [line for line in execution.splitlines() if line.startswith(("python3 ", "agent-skills "))
+                         and f" {command} " in line]
+                self.assertTrue(lines, product)
+                self.assertTrue(all("--scope ." in line for line in lines), product)
+            vote = (skills / "magi-vote/execution.md").read_text(encoding="utf-8")
+            self.assertIn("magi-planning", vote)
+            self.assertFalse(any("--scope" in line for line in vote.splitlines()
+                                 if line.startswith(("python3 ", "agent-skills "))))
+
+    def test_scope_collects_only_tracked_worktree_and_explicit_files(self):
+        for name in (".env.local", "secret.key", "credentials.json", "removed", ".gitignore", ".hidden", "CLAUDE.md"):
+            (self.project / name).write_text("sample", encoding="utf-8")
+        (self.project / "binary").write_bytes(b"a\0b")
+        (self.project / "legacy").write_bytes(b"\xff")
+        (self.project / "link").symlink_to(self.project / "src/app.py")
+        run_cmd("git", "add", "-A", cwd=self.project, env=self.env)
+        (self.project / "removed").unlink()
+        (self.project / "src/app.py").write_bytes(b"working\r\n")
+        (self.project / "src/AGENTS.md").write_text("untracked")
+        (self.project / "note").write_text("added explicitly")
+        run = self._scope_run()
+        self._run_magi("prepare", run, "--scope", ".", "--scope", "src", "--effort", "high",
+                       "--reference", "src/app.py", "--reference", "note")
+        info = json.loads((run / "run.json").read_text())
+        self.assertEqual(set(info["materials"]), {
+            "problem.md", "codebase-index.txt", "codebase/src/app.py", "codebase/docs/spec.md",
+            "codebase-docs/.gitignore.txt", "codebase-docs/AGENTS.md.txt", "codebase-docs/CLAUDE.md.txt",
+            "codebase/.hidden", "reference/note",
+        })
+        self.assertEqual((run / "materials/codebase/src/app.py").read_bytes(), b"working\r\n")
+        self.assertEqual(info["codebase"]["files"], 7)
+        self.assertEqual(sum(info["codebase"]["excluded"].values()), 7)
+        self.assertFalse(info["all_inlined"])
+        self.assertFalse(list(run.glob("prompt-inline-*")))
+        for unit in info["units"]:
+            prompt = (run / f"prompt-{unit}.md").read_text()
+            self.assertIn(info["materials"]["codebase-index.txt"], prompt)
+            self.assertIn("設計判断への影響", prompt)
+            self.assertNotIn("一度で独立調査", prompt)
+            self.assertNotIn("同一ターンで並列", prompt)
+            self.assertIn("読み取り専用", prompt)
+            self.assertNotIn("src/app.py", prompt)
+        (self.project / "src/app.py").write_bytes(b"changed\r\n")
+        self._run_magi("prepare", run, "--force", "--scope", "src", "--scope", "docs", "--effort", "high")
+        after = json.loads((run / "run.json").read_text())
+        self.assertEqual(after["codebase"]["files"], 2)
+        self.assertFalse((run / "materials/reference/note").exists())
+        self._run_magi("prepare", run, "--force", "--effort", "high")
+        legacy = json.loads((run / "run.json").read_text())
+        self.assertNotIn("codebase", legacy)
+        self.assertTrue(legacy["all_inlined"])
+
+    def test_scope_name_filters_and_conflict(self):
+        _, magi = self._load_modules()
+        for name in ("client_secret.json", ".cargo/credentials.toml", "secrets.production.yaml",
+                     "service_account.json", "google-credentials.json", "terraform.tfvars",
+                     ".docker/config.json", ".htpasswd", "cert.ppk", ".ssh/config"):
+            self.assertTrue(magi._private_path(name), name)
+        for name in ("src/credentials/provider.py", ".docker/nginx.conf", "config/secrets.py"):
+            self.assertFalse(magi._private_path(name), name)
+        for name in (".claude/rules/app.md", "src/CLAUDE.local.md"):
+            self.assertEqual(magi._scope_material_path(name, explicit=False), f"codebase-docs/{name}.txt")
+        run = self._scope_run()
+        (self.project / "client_secret.json").write_text("example")
+        failed = self._run_magi("prepare", run, "--scope", ".", "--reference", "client_secret.json",
+                                "--effort", "high", check=False)
+        self.assertIn("機密名", failed.stderr)
+        with mock.patch.dict(magi.tracked_scope_files.__globals__, {"git": mock.Mock(return_value=b"100644 a 2\tx\x00")}):
+            with self.assertRaisesRegex(ValueError, "未解決の競合"):
+                magi.tracked_scope_files(self.project, ["."])
+
+    def test_scope_skips_unreadable_git_path(self):
+        _, magi = self._load_modules()
+        # ファイルシステムが非 UTF-8 名を許さない環境でも Git の生出力を再現する。
+        records = b"100644 abc 0\tbad-\xff\x00100644 def 0\tsrc/app.py\x00"
+        with mock.patch.dict(magi.tracked_scope_files.__globals__, {"git": mock.Mock(return_value=records)}):
+            files, stats = magi._collect_scope(self.project, True, ["."])
+        self.assertEqual(list(files), ["codebase/src/app.py"])
+        self.assertEqual(stats["excluded"], {"非 UTF-8 パス": 1})
+
+    def test_scope_boundaries_and_non_git(self):
+        run = self._scope_run()
+        (self.project / "empty").mkdir()
+        (self.project / "pointer").symlink_to(self.project / "src")
+        for scope in ("", "..", ".git", "missing", "empty", "src/app.py", "pointer", str(self.project)):
+            with self.subTest(scope=scope):
+                failed = self._run_magi("prepare", run, "--scope", scope, "--effort", "high", check=False)
+                self.assertEqual(failed.returncode, 2)
+        (self.project / "docs").rename(self.base / "other")
+        (self.project / "docs").symlink_to(self.base / "other")
+        self._run_magi("prepare", run, "--scope", ".", "--effort", "high")
+        self.assertFalse((run / "materials/codebase/docs/spec.md").exists())
+        plain = self.base / "plain"
+        plain.mkdir()
+        (plain / "AGENTS.md").write_text("not included")
+        (plain / "a.py").write_text("example")
+        args = ("prepare", run, "--force", "--cd", plain, "--scope", ".", "--effort", "high")
+        self.assertEqual(self._run_magi(*args, check=False).returncode, 2)
+        self._run_magi(*args, "--reference", "a.py")
+        self.assertEqual(set(json.loads((run / "run.json").read_text())["materials"]),
+                         {"problem.md", "codebase-index.txt", "reference/a.py"})
+
+    def test_scope_large_index_and_limits(self):
+        _, magi = self._load_modules()
+        magi._scope_budget(5000, 50_000_000)
+        for count, size in ((5001, 100), (5000, 50_000_001)):
+            with self.assertRaises(ValueError):
+                magi._scope_budget(count, size)
+        for n in range(720):
+            (self.project / "src" / f"file-{n:04}-{'x'*60}.py").write_text("pass")
+        run_cmd("git", "add", "src", cwd=self.project, env=self.env)
+        run = self._scope_run("claude-code", "planning", "--profile", "deep")
+        self._run_magi("prepare", run, "--scope", "src", "--effort", "high")
+        self.assertLess((run / "prompt-carbon.md").stat().st_size, 160_000)
+        self.assertEqual(len((run / "materials/codebase-index.txt").read_text().splitlines()), 721)
+        before = json.loads((run / "run.json").read_text())["context_sha256"]
+        (self.project / "src/app.py").write_text("def run():\n    return 2\n")
+        self._run_magi("prepare", run, "--scope", "src", "--effort", "high", "--force")
+        self.assertNotEqual(before, json.loads((run / "run.json").read_text())["context_sha256"])
+
+    def test_scope_exec_substitute_and_native_record(self):
+        problem = self.base / "input.md"
+        problem.write_text("互換性を調査")
+        args = ("exec", "--product", "codex", "planning", "subset", "--scope", "src",
+                "--cd", self.project / "docs", "--problem-file", problem, "--effort", "high",
+                "--absent", "agy", "--substitute", "sol", "--prepare-only")
+        self._run_magi(*args)
+        run, = (self.skills_root / "artifacts/magi-planning/codex").iterdir()
+        self.assertEqual(set(json.loads((run / "run.json").read_text())["materials"]),
+                         {"codebase/src/app.py", "problem.md", "codebase-index.txt"})
+        self._run_magi("run", run)
+        run_file = run / "run.json"
+        info = json.loads(run_file.read_text())
+        run_file.write_text(json.dumps({**info, "materials": None}))
+        self.assertEqual(self._run_magi("record", run, "sol", "--answer-file", problem, check=False).returncode, 2)
+        run_file.write_text(json.dumps(info))
+        index = run / "materials/codebase-index.txt"
+        original = index.read_bytes()
+        index.write_text("tampered")
+        self.assertEqual(self._run_magi("record", run, "sol", "--answer-file", problem, check=False).returncode, 2)
+        index.write_bytes(original)
+        for unit in ("sol", "astra"):
+            self._run_magi("record", run, unit, "--answer-file", problem)
+        self.assertEqual(json.loads((run / "status.json").read_text())["status"], "completed")
+
+    def test_scope_retry_and_vote_use_the_planning_copy(self):
+        run = self._scope_run("antigravity")
+        self._run_magi("prepare", run, "--scope", ".", "--effort", "high")
+        path = run / "materials/codebase/src/app.py"
+        original = path.read_bytes()
+        self.assertEqual(self._run_magi("run", run, env_extra={"FAKE_FAIL_AGY": "1"}, check=False).returncode, 1)
+        (self.project / "src/app.py").write_text("changed")
+        path.write_text("tampered")
+        self.assertEqual(self._run_magi("run", run, check=False).returncode, 2)
+        path.write_bytes(original)
+        self._run_magi("run", run)
+        vote = self._scope_run("antigravity", "vote", "--from-run", run)
+        args = ("prepare", vote, "--effort", "high")
+        for opt in (("--scope", "."), ("--reference", "src/app.py")):
+            self.assertEqual(self._run_magi(*args, *opt, check=False).returncode, 2)
+        path.write_text("tampered")
+        self.assertEqual(self._run_magi(*args, check=False).returncode, 2)
+        path.write_bytes(original)
+        (self.project / "extra.md").write_text("new")
+        self._run_magi(*args, "--reference", "extra.md")
+        self.assertTrue((vote / "materials/reference/extra.md").is_file())
+        old = self.project
+        self.project = self.base / "moved"
+        old.rename(self.project)
+        self._run_magi(*args, "--force")
+        self.assertFalse((vote / "materials/reference/extra.md").exists())
+        prompt = (vote / "prompt-astra.md").read_text()
+        self.assertIn("設計判断への影響", prompt)
+        self.assertIn("candidates.md", prompt)
+        self.assertNotIn("他者の回答や実行記録", prompt)
+        self.assertNotIn("同一ターンで並列", prompt)
+        self.assertEqual((vote / "materials/codebase/src/app.py").read_bytes(), original)
+        self.assertEqual((vote / "materials/codebase-index.txt").read_bytes(),
+                         (run / "materials/codebase-index.txt").read_bytes())
+        self.assertFalse(json.loads((vote / "run.json").read_text())["all_inlined"])
+        self._run_magi("run", vote)
+
     def test_magi_planning_antigravity_and_partial_retry(self) -> None:
         # 1. 既定 standard: new-run -> prepare -> run (Neon Root low -> T1: neon low / opus low / astra low)
         run_dir = Path(
