@@ -67,6 +67,8 @@ skills/review-code-changes/references/reviewers.md
 skills/simplify-code/SKILL.md
 skills/simplify-code/agents/openai.yaml
 skills/simplify-code/references/refactoring.md
+skills/suggest-magi-planning/SKILL.md
+skills/suggest-magi-planning/agents/openai.yaml
 skills/suggest-next-step/SKILL.md
 skills/suggest-next-step/agents/openai.yaml
 skills/suggest-next-step/references/development-rebuild.md

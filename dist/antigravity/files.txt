@@ -48,6 +48,7 @@ skills/review-code-changes/references/review-workflow.md
 skills/review-code-changes/references/reviewers.md
 skills/simplify-code/SKILL.md
 skills/simplify-code/references/refactoring.md
+skills/suggest-magi-planning/SKILL.md
 skills/suggest-next-step/SKILL.md
 skills/suggest-next-step/references/development-rebuild.md
 skills/suggest-next-step/references/pr-merge.md

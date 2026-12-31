@@ -1304,6 +1304,26 @@ class MagiTests(unittest.TestCase):
             "fable": "max",
         })
 
+    def test_claude_vote_package_can_prepare_its_own_candidates(self) -> None:
+        # 候補なしの /magi-vote では同梱の実行コマンドで計画と評決の両方を扱う。
+        checkout = self.base / "installed"
+        skills = checkout / "dist/claude-code/skills"
+        for name in ("magi-vote", "magi-planning"):
+            shutil.copytree(ROOT / "dist/claude-code/skills" / name, skills / name)
+        shutil.copy2(ROOT / ".agent-skills-root", checkout)
+        self.magi_script = skills / "magi-vote/scripts/magi.py"
+
+        plan = self._scope_run("claude-code")
+        self._run_magi("prepare", plan, "--cd", self.project, "--scope", "src", "--effort", "high")
+        self._run_magi("run", plan, "--effort", "high")
+        self._run_magi("record", plan, "opus", "--answer-file", "-", "--effort", "high", input_text="段階的に移行する案\n")
+        self._run_magi("exec", "--product", "claude-code", "vote", "from-candidates",
+                       "--from-run", plan, "--effort", "high", "--prepare-only")
+        vote, = (checkout / "artifacts/magi-vote/claude-code").iterdir()
+        self.assertTrue((vote / "materials/codebase/src/app.py").is_file())
+        self.assertFalse((vote / "materials/codebase/docs/spec.md").exists())
+        self.assertIn("段階的に移行する案", (vote / "materials/candidates.md").read_text())
+
     def test_magi_vote_from_run_anonymization_and_standalone(self) -> None:
         # 1. 未完了の planning run からの --from-run は拒否される
         incomplete_plan = Path(

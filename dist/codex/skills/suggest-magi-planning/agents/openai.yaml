@@ -1,0 +1,6 @@
+interface:
+  short_description: "設計案の比較に MAGI Planning が役立つときに利用を提案する"
+  default_prompt: "$suggest-magi-planning で、この設計判断に合議が必要か教えてください。"
+
+policy:
+  allow_implicit_invocation: true

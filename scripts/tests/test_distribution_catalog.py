@@ -72,27 +72,52 @@ class DistributionCatalog(DistributionTestCase):
             self.assertIn("materials/diff.patch", prompt)
             self.assertIn("単体で準備する", (folder / "materials/diff.patch").read_text())
 
-    def test_magi_planning_offers_before_running(self):
+    def test_only_magi_suggestion_is_implicit(self):
         for product in ("claude-code", "codex", "antigravity"):
             with self.subTest(product=product):
                 skills = self.dist / product / "skills"
                 self.assertFalse((skills / "review-implementation-approach").exists())
+                suggestion = skills / "suggest-magi-planning"
+                offer = (suggestion / "SKILL.md").read_text()
+                self.assertIn("同じ判断につき一度だけ", offer)
+                self.assertIn("明示指定が必要", offer)
+                self.assertIn("自然言語だけなら呼び出し方を案内して待つ", offer)
+                self.assertIn("辞退", offer)
+                self.assertIn("CLI の実行・担当の起動は行わない", offer)
+                self.assertIn("Codex は `$magi-planning`", offer)
+                self.assertIn("Claude Code・Antigravity は `/magi-planning`", offer)
+                self.assertNotIn("allowed-tools:", offer)
+                self.assertNotIn("agent-skills magi", offer)
+                self.assertNotIn("magi.py", offer)
+                self.assertFalse((suggestion / "scripts").exists())
+
                 planning = (skills / "magi-planning/SKILL.md").read_text()
-                gate, execution = planning.split("## 合議の進め方", 1)
-                self.assertIn("3 者全員", execution)
-                self.assertIn("明示指定", gate)
-                self.assertIn("同じ判断につき一度だけ", gate)
-                self.assertIn("承諾前", gate)
-                self.assertIn("CLI の実行・担当の起動は行わない", gate)
-                self.assertIn("辞退", gate)
+                self.assertNotIn("同じ判断につき一度だけ", planning)
+                self.assertIn("共有範囲を守る", planning)
+                self.assertIn("3 者全員", planning)
+                self.assertIn("--from-run", planning)
                 self.assertNotIn("Bash(", planning.split("---\n", 2)[1])
-                for name, implicit in (("magi-planning", True), ("magi-vote", False)):
+                vote = (skills / "magi-vote/SKILL.md").read_text()
+                self.assertIn("../magi-planning/SKILL.md", vote)
+                self.assertIn("--from-run", vote)
+                for name, implicit in (("suggest-magi-planning", True), ("magi-planning", False), ("magi-vote", False)):
                     if product == "codex":
                         ui = (skills / name / "agents/openai.yaml").read_text()
                         self.assertIn("allow_implicit_invocation: " + str(implicit).lower(), ui)
                     else:
                         header = (skills / name / "SKILL.md").read_text().split("---\n", 2)[1]
                         self.assertEqual("disable-model-invocation: true" in header, not implicit)
+
+    def test_magi_suggestion_requires_planning_but_not_the_reverse(self):
+        profile = self.repo / "targets/codex/target.toml"
+        original = profile.read_text()
+        profile.write_text('include_skills = ["suggest-magi-planning"]\n' + original)
+        result = self._assert_build_fails_leaving_dist_untouched("--write")
+        self.assertIn("不正な依存先: ['magi-planning']", result.stderr)
+
+        profile.write_text('include_skills = ["magi-planning", "magi-vote"]\n' + original)
+        self.build("--write")
+        self.assertEqual({p.name for p in (self.dist / "codex/skills").iterdir()}, {"magi-planning", "magi-vote"})
 
     def test_published_catalog(self):
         readme = (ROOT / "README.md").read_text()
@@ -168,7 +193,7 @@ class DistributionCatalog(DistributionTestCase):
 
     def test_antigravity_packages_all_skills_in_open_skill_format(self):
         packages = sorted((self.dist / "antigravity/skills").glob("*/SKILL.md"))
-        self.assertEqual(len(packages), 21)
+        self.assertEqual(len(packages), 22)
         manual = 0
         for package in packages:
             meta = tomllib.loads((self.repo / "skills" / package.parent.name / "definition.md").read_text().split("+++\n", 2)[1])
@@ -179,7 +204,7 @@ class DistributionCatalog(DistributionTestCase):
             self.assertEqual(is_manual, meta["invocation"] == "manual")
             manual += is_manual
             self.assertFalse((package.parent / "agents/openai.yaml").exists())
-        self.assertEqual(manual, 15)
+        self.assertEqual(manual, 16)
 
     def test_rename_preview_from_public_links(self):
         target = self.workspace / "テスト 資料"

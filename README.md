@@ -22,7 +22,7 @@ flowchart TD
     }
     Root["Root（Claude / GPT / Gemini）"] --> Direct["直接作業"]
     Root --> Explore["探索を委任<br/>delegate-codebase-exploration"]
-    Root --> Plan["合議を提案<br/>magi-planning"]
+    Root --> Plan["合議を提案<br/>suggest-magi-planning"]
     Root --> Implement["実装を委任<br/>delegate-implementation"]
     Root --> Verify["検証を委任<br/>delegate-automated-checks"]
     Root --> UI["画面確認<br/>verify-ui-in-browser"]
@@ -71,11 +71,16 @@ flowchart TD
 ## 導入後の開発フロー例
 
 通常は Root が調査結果をもとに設計し、実装と検証を進める。\
-有力案が複数残り、仕様やコードで決められず、後戻りが難しいときだけ、`magi-planning` が合議を一度提案する。\
+有力案が複数残り、仕様やコードで決められず、後戻りが難しいときだけ、`suggest-magi-planning` が合議を一度提案する。\
 辞退すれば通常の開発を続ける。
 
-合議は明示指定または提案への承諾後に開始し、外部 CLI を含む 3 モデルで独立に調査・立案する。\
-必要なら `magi-vote` を明示指定して候補案を相互批評・評決できる。\
+合議を始めるには、Codex では `$magi-planning`、Claude Code・Antigravity では `/magi-planning` を明示指定する。\
+提案には争点と共有範囲を含む呼び出し文が付くので、そのまま送ればよい。\
+「はい」だけでは合議の準備や外部共有は始まらない。
+
+`magi-planning` では、外部 CLI を含む 3 モデルが独立に調査・立案する。\
+候補案を相互批評・評決するには `magi-vote` を明示指定する。\
+候補案がない場合は、評決の一部として 3 案を作成する。\
 合議は計画の提示で止まり、ユーザーが方針を選んで実装を依頼したら、その方針で進める。\
 どちらのルートでも実装後の差分を採用方針と照らして確認する。
 
@@ -88,15 +93,15 @@ flowchart TD
     accTitle: 依頼から結果報告までの開発フロー例
     accDescr {
         通常は Root が設計する。有力案が複数残り、仕様やコードで決められず後戻りが難しい場合だけ合議を一度提案する。
-        合議を明示指定または承諾したときは、計画を提示し、ユーザー確認を経て実装する。
+        ユーザーが合議を明示指定したときは、計画を提示し、ユーザー確認を経て実装する。
         どちらのルートでも実装を検証し、差分をレビューして結果を報告する。
     }
 
     Start(["依頼・調査"]) --> Route{"設計の進め方"}
     Route -- "通常" --> Plan["Root が設計"]
-    Route -- "複数案に決め手がなく後戻りが難しい" --> Offer{"合議を提案"}
+    Route -- "複数案に決め手がなく後戻りが難しい" --> Offer{"suggest-magi-planning<br/>呼び出し方を案内"}
     Offer -- "辞退" --> Plan
-    Offer -- "承諾" --> MagiPlan["magi-planning<br/>3 モデルの案を統合"]
+    Offer -- "ユーザーが明示指定" --> MagiPlan["magi-planning<br/>3 モデルの案を統合"]
     Route -- "明示指定" --> MagiPlan
     MagiPlan -. "任意・明示指定" .-> MagiVote["magi-vote<br/>候補案を相互批評・評決"]
     MagiPlan --> Decide["計画提示・ユーザー確認"]
@@ -270,7 +275,7 @@ git sparse-checkout add '/.agent-skills-root' '/.gitignore' '/scripts/' '/dist/t
 | スキル | エージェント | できること | 使う場面 |
 | --- | --- | --- | --- |
 | delegate-codebase-exploration | [Claude Code](dist/claude-code/skills/delegate-codebase-exploration/SKILL.md)・[Codex](dist/codex/skills/delegate-codebase-exploration/SKILL.md)・[Antigravity](dist/antigravity/skills/delegate-codebase-exploration/SKILL.md) | 定義・呼び出し元・既存パターンの広い探索を任せる | 複数ファイル・広範囲の調査 |
-| magi-planning | [Claude Code](dist/claude-code/skills/magi-planning/SKILL.md)・[Codex](dist/codex/skills/magi-planning/SKILL.md)・[Antigravity](dist/antigravity/skills/magi-planning/SKILL.md) | 合議を提案し、明示指定か承諾を受けて 3 モデルの案を最小限の実装計画にまとめる | 有力案が複数残り、判断の根拠が足りず後戻りが難しいとき |
+| suggest-magi-planning | [Claude Code](dist/claude-code/skills/suggest-magi-planning/SKILL.md)・[Codex](dist/codex/skills/suggest-magi-planning/SKILL.md)・[Antigravity](dist/antigravity/skills/suggest-magi-planning/SKILL.md) | 合議の必要性を判断し、理由と呼び出し方を案内する | 有力案が複数残り、判断の根拠が足りず後戻りが難しいとき |
 | delegate-implementation | [Claude Code](dist/claude-code/skills/delegate-implementation/SKILL.md)・[Codex](dist/codex/skills/delegate-implementation/SKILL.md)・[Antigravity](dist/antigravity/skills/delegate-implementation/SKILL.md) | コードや文書の編集をサブエージェントに任せる | 要件・範囲・確認方法が決まったまとまった編集 |
 | delegate-automated-checks | [Claude Code](dist/claude-code/skills/delegate-automated-checks/SKILL.md)・[Codex](dist/codex/skills/delegate-automated-checks/SKILL.md)・[Antigravity](dist/antigravity/skills/delegate-automated-checks/SKILL.md) | テスト・lint・ビルド・CI 出力の確認を任せる | テスト全体・複数検査・長い失敗ログの確認 |
 | verify-ui-in-browser | [Claude Code](dist/claude-code/skills/verify-ui-in-browser/SKILL.md)・[Codex](dist/codex/skills/verify-ui-in-browser/SKILL.md)・[Antigravity](dist/antigravity/skills/verify-ui-in-browser/SKILL.md) | ブラウザで画面の表示や操作を確かめる | Web アプリの表示・遷移・入力が変わるとき |
@@ -296,6 +301,7 @@ git sparse-checkout add '/.agent-skills-root' '/.gitignore' '/scripts/' '/dist/t
 
 | スキル | エージェント | できること |
 | --- | --- | --- |
+| magi-planning | [Claude Code](dist/claude-code/skills/magi-planning/SKILL.md)・[Codex](dist/codex/skills/magi-planning/SKILL.md)・[Antigravity](dist/antigravity/skills/magi-planning/SKILL.md) | 3 モデルが独立に調査・立案し、必要最小限の実装計画にまとめる |
 | magi-vote | [Claude Code](dist/claude-code/skills/magi-vote/SKILL.md)・[Codex](dist/codex/skills/magi-vote/SKILL.md)・[Antigravity](dist/antigravity/skills/magi-vote/SKILL.md) | 3 社のモデル（既定: Astra・Opus・Neon、上位: Astra・Fable・Carbon）で複数候補案の前提・妥当性を相互批評・投票し、必要最小限の計画にまとめる |
 
 ### 導入系
