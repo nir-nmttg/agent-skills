@@ -52,6 +52,7 @@ skills/magi-vote/scripts/magi.py
 skills/magi-vote/scripts/review_engine.py
 skills/magi-vote/scripts/review_providers.py
 skills/magi-vote/scripts/safe_env.py
+skills/polish-instructions/SKILL.md
 skills/refactor-codebase/SKILL.md
 skills/refactor-codebase/references/pr-merge.md
 skills/refactor-codebase/references/refactoring.md

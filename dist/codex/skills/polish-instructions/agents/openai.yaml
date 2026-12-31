@@ -1,0 +1,6 @@
+interface:
+  short_description: "[対象のパス・範囲] 指示文書の矛盾・過剰な指示・否定だけの記述を直して仕上げる"
+  default_prompt: "$polish-instructions を使って、更新した指示文書や仕組みを見直して仕上げてください。"
+
+policy:
+  allow_implicit_invocation: false
