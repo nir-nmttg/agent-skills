@@ -190,7 +190,7 @@ bash scripts/update-skills.sh --installed  # 単一製品基準は --claude / --
 | 前提 | 使う場面 |
 | --- | --- |
 | 追加担当の CLI・認証（Claude Code CLI / Codex CLI / `agy`） | 複数モデル並列レビューの接続確認と実行 |
-| 3 経路（Claude Code CLI / Codex CLI / `agy`）すべての認証と対象モデル（既定 `standard` は `agy` 上の Neon、`--profile deep` は Carbon。1 社欠席時は残り 2 社の控えモデル［Sol・Neon・Carbon・Opus・Fable の該当候補］から代理を選んで 3 モデル合議可。Claude Code・Codex では自社分のみネイティブサブエージェントを併用） | `magi-planning`・`magi-vote` の 3 モデル合議 |
+| 参加する 3 モデルの経路（通常は Claude Code CLI / Codex CLI / `agy` の 3 社、1 社欠席時は残り 2 社）の認証と対象モデル（既定 `standard` は `agy` 上の Neon、`--profile deep` は Carbon、控えは Sol・Neon・Carbon・Opus・Fable の該当候補。Claude Code・Codex では自社分のみネイティブサブエージェントを併用） | `magi-planning`・`magi-vote` の 3 モデル合議 |
 | Python 3.11 以降 | 原稿からの配布物生成・照合、description チェック、テスト実行 |
 | Python 3.9 以降 | `rename-files`、専用 CLI（`agent-skills`）の配置・実行・診断 |
 | `gh` のログイン | `list-github-todos`、`suggest-next-step` の PR 確認、CI ログ確認 |

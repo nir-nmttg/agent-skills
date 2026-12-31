@@ -1,6 +1,6 @@
 ## Antigravity での実行
 
-単体時既定の `standard` では `astra`（Codex CLI）・`neon`（`agy` CLI）・`opus`（Claude Code CLI）、`--profile deep` では `astra`（Codex CLI）・`carbon`（`agy` CLI）・`fable`（Claude Code CLI）の 3 体を外部 CLI で並列実行する。1 社欠席時は `--absent <欠席社> --substitute <代理ユニット>`（控え候補: `sol`［Codex CLI］・`neon`/`carbon`［`agy` CLI］・`opus`/`fable`［Claude Code CLI］）を指定する。`--from-run` 指定時は `--profile` と欠席・代理設定を省略すると引き継ぎ元の設定を継承するため、明示指定がない限り補わない（`--absent none` で通常 3 社構成へ戻せる）。`--effort <Rootの推論レベル>` と `--root-model <Rootのモデル名>` を必ず指定し、事前確認（3/3 必須）を通過した 3 ユニットの完了を必須とする。
+全ユニット（`astra`・`sol`=Codex CLI、`neon`・`carbon`=`agy` CLI、`opus`・`fable`=Claude Code CLI）を外部 CLI で並列実行する。1 社欠席時は `--absent <欠席社> --substitute <代理ユニット>` を指定し、`--effort <Rootの推論レベル>` と `--root-model <Rootのモデル名>` を必ず渡す。`--from-run` 指定時は `--profile`・`--absent`・`--substitute` を省略すると引き継ぎ元の設定を継承する（通常 3 社構成へ戻すときは `--absent none`）。
 
 入口に応じて `exec` で作成・固定・3 CLI 並列実行を 1 コマンドで完走できる（ゼロベース時は先に `planning` で 3/3 完了フォルダを作り、下の `--from-run` へ渡す。`--profile`・`--absent`・`--substitute` が指定されていれば `planning` に渡し、`vote` 側では省略して継承させる。手元の候補案を直接渡す場合は対象 checkout 外の一時ファイル `/tmp/<slug>-problem.md`・`/tmp/<slug>-candidates.md` 等を用意する）。
 

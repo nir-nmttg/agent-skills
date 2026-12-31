@@ -1,6 +1,6 @@
 ## Antigravity での実行
 
-プロファイル既定の `standard` では `astra`（Codex CLI）・`neon`（`agy` CLI）・`opus`（Claude Code CLI）、`--profile deep` では `astra`（Codex CLI）・`carbon`（`agy` CLI）・`fable`（Claude Code CLI）の 3 体を外部 CLI で並列実行する。1 社欠席時は `--absent <欠席社> --substitute <代理ユニット>`（控え候補: `sol`［Codex CLI］・`neon`/`carbon`［`agy` CLI］・`opus`/`fable`［Claude Code CLI］）を指定する。`--effort <Rootの推論レベル>` と `--root-model <Rootのモデル名>` を必ず指定し、事前確認（3/3 必須）で 1 体でも未ログイン・不在ならエラー停止するため認証後に再実行するか、欠席・代理の切り替えをユーザーに確認する。
+全ユニット（`astra`・`sol`=Codex CLI、`neon`・`carbon`=`agy` CLI、`opus`・`fable`=Claude Code CLI）を外部 CLI で並列実行する。1 社欠席時は `--absent <欠席社> --substitute <代理ユニット>` を指定し、`--effort <Rootの推論レベル>` と `--root-model <Rootのモデル名>` を必ず渡す。
 
 通常は `exec` で実行フォルダ作成・3/3 事前確認・入力固定・3 CLI 並列実行までを 1 コマンドで完走する（事前確認のみ時は `--prepare-only`、課題・候補は対象 checkout 外の一時ファイル `/tmp/<slug>-problem.md` 等を用意して `--problem-file <課題ファイル>` / `--candidates-file <候補ファイル>` で渡す）。
 

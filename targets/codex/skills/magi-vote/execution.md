@@ -1,6 +1,6 @@
 ## Codex での実行
 
-`astra` はサブエージェント `astra-reviewer`（`{{agent_model:astra-reviewer}}`）、外部 CLI 2 体は単体時既定の `standard` で `neon`（`agy` CLI）・`opus`（Claude Code CLI）、`--profile deep` で `carbon`（`agy` CLI）・`fable`（Claude Code CLI）を実行する。1 社欠席時は `--absent <欠席社> --substitute <代理ユニット>`（代理に `sol` を選んだ場合はサブエージェント `sol-planner`［`{{agent_model:sol-planner}}`］をネイティブ追加）を指定する。`--from-run` 指定時は `--profile` と欠席・代理設定を省略すると引き継ぎ元の設定を継承するため、明示指定がない限り補わない（`--absent none` で通常 3 社構成へ戻せる）。
+OpenAI 系ユニット（`astra`=`astra-reviewer`［`{{agent_model:astra-reviewer}}`］、`sol`=`sol-planner`［`{{agent_model:sol-planner}}`］）はサブエージェント、他社ユニット（`neon`・`carbon`=`agy` CLI、`opus`・`fable`=Claude Code CLI）は外部 CLI で実行する。1 社欠席時は `--absent <欠席社> --substitute <代理ユニット>` を指定する。`--from-run` 指定時は `--profile`・`--absent`・`--substitute` を省略すると引き継ぎ元の設定を継承する（通常 3 社構成へ戻すときは `--absent none`）。
 
 入口に応じて次のいずれかで入力を固定する（ゼロベース時は先に `planning` で 3/3 完了フォルダを作り、下の `--from-run` へ渡す。`--profile`・`--absent`・`--substitute` が指定されていれば `planning` に渡し、`vote` 側では省略して継承させる。手元の候補案を直接渡す場合は対象 checkout 外の一時ファイル `/tmp/<slug>-problem.md`・`/tmp/<slug>-candidates.md` 等を用意する）。
 
@@ -11,9 +11,9 @@ agent-skills magi --product codex new-run vote <slug> [--profile <プロファ�
 agent-skills magi --product codex prepare <実行フォルダ> [--cd <dir>] [--reference <参照ファイル>] [--effort <level>]
 ```
 
-`prepare` の出力でプロファイル・各ユニットの `provider`・`effective_effort`・プロンプトパスを確認し、同じターンでネイティブ担当（`provider=agent` の全ユニット: 通常 1 体、自社欠席時 0 体、`sol` 代理追加時 2 体並列）と外部 CLI 担当（1〜3 体）を並列起動する。
+`prepare` の出力で各ユニットの `provider`・`effective_effort`・プロンプトパスを確認し、同じターンでネイティブ担当（`provider=agent` の全ユニット、0〜2 体）と外部 CLI 担当（1〜3 体）を並列起動する。
 - ネイティブ担当（`astra`→`astra-reviewer`、`sol`→`sol-planner`）: 該当する各ユニットについて対応するサブエージェントに `<実行フォルダ>/prompt-<unit>.md` の絶対パスを渡し、`model` は変更せず、`reasoning_effort` には `prepare` が出力した該当ユニットの `effective_effort` を指定する（`candidate_map` や出自は渡さない）。完了後に各ユニットを `record` で記録する（`record` の `--effort` には Root の推論レベルを渡す）。
-- 外部 CLI 担当（通常 2 体、自社欠席時 3 体、`sol` 代理追加時 1 体）: 下の `run` を実行する（一部失敗時は未完了のみ再試行）。
+- 外部 CLI 担当: 下の `run` を実行する（一部失敗時は未完了のみ再試行）。
 
 ```bash
 agent-skills magi --product codex run <実行フォルダ> [--only <ユニット>] [--effort <level>] [--timeout <秒>]
