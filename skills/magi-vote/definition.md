@@ -1,6 +1,6 @@
 +++
 name = "magi-vote"
-description = "3社のモデルが複数の候補案の前提・妥当性を相互批評・投票して評決し、必要最小限の計画にまとめる。"
+description = "3モデルが複数の候補案の前提・妥当性を相互批評・投票して評決し、必要最小限の計画にまとめる。"
 invocation = "manual"
 requires = ["magi-planning"]
 shared_scripts = ["git_state.py", "safe_env.py", "agy_client.py", "review_providers.py", "review_engine.py", "magi.py"]

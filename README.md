@@ -74,13 +74,15 @@ flowchart TD
 有力案が複数残り、仕様やコードで決められず、後戻りが難しいときだけ、`suggest-magi-planning` が合議を一度提案する。\
 辞退すれば通常の開発を続ける。
 
-合議を始めるには、Codex では `$magi-planning`、Claude Code・Antigravity では `/magi-planning` を明示指定する。\
-提案には争点と共有範囲を含む呼び出し文が付くので、そのまま送ればよい。\
-「はい」だけでは合議の準備や外部共有は始まらない。
+提案を受けて計画を立てるには、争点と共有範囲を含む呼び出し文をそのまま送る。\
+「はい」だけなら呼び出し方の案内に留まり、合議の準備や外部共有は始まらない。
 
-`magi-planning` では、外部 CLI を含む 3 モデルが独立に調査・立案する。\
-候補案を相互批評・評決するには `magi-vote` を明示指定する。\
-候補案がない場合は、評決の一部として 3 案を作成する。\
+提案を待たずに、目的に応じて次のどちらかを明示指定することもできる。
+
+- **計画立案**（Codex は `$magi-planning`、Claude Code・Antigravity は `/magi-planning`）では、外部 CLI を含む 3 モデルが独立に調査・立案する。
+- **評決**（Codex は `$magi-vote`、Claude Code・Antigravity は `/magi-vote`）では、候補案を相互批評・評決する。\
+  候補案がなければ評決の一部として先に 3 案を作成する。
+
 合議は計画の提示で止まり、ユーザーが方針を選んで実装を依頼したら、その方針で進める。\
 どちらのルートでも実装後の差分を採用方針と照らして確認する。
 
@@ -102,8 +104,9 @@ flowchart TD
     Route -- "複数案に決め手がなく後戻りが難しい" --> Offer{"suggest-magi-planning<br/>呼び出し方を案内"}
     Offer -- "辞退" --> Plan
     Offer -- "ユーザーが明示指定" --> MagiPlan["magi-planning<br/>3 モデルの案を統合"]
-    Route -- "明示指定" --> MagiPlan
-    MagiPlan -. "任意・明示指定" .-> MagiVote["magi-vote<br/>候補案を相互批評・評決"]
+    Route -- "計画を明示指定" --> MagiPlan
+    Route -- "評決を明示指定" --> MagiVote["magi-vote<br/>候補案を相互批評・評決"]
+    MagiPlan -. "任意・評決を明示指定" .-> MagiVote
     MagiPlan --> Decide["計画提示・ユーザー確認"]
     MagiVote --> Decide
     Plan --> Implement["実装・検証"]
@@ -302,7 +305,7 @@ git sparse-checkout add '/.agent-skills-root' '/.gitignore' '/scripts/' '/dist/t
 | スキル | エージェント | できること |
 | --- | --- | --- |
 | magi-planning | [Claude Code](dist/claude-code/skills/magi-planning/SKILL.md)・[Codex](dist/codex/skills/magi-planning/SKILL.md)・[Antigravity](dist/antigravity/skills/magi-planning/SKILL.md) | 3 モデルが独立に調査・立案し、必要最小限の実装計画にまとめる |
-| magi-vote | [Claude Code](dist/claude-code/skills/magi-vote/SKILL.md)・[Codex](dist/codex/skills/magi-vote/SKILL.md)・[Antigravity](dist/antigravity/skills/magi-vote/SKILL.md) | 3 社のモデル（既定: Astra・Opus・Neon、上位: Astra・Fable・Carbon）で複数候補案の前提・妥当性を相互批評・投票し、必要最小限の計画にまとめる |
+| magi-vote | [Claude Code](dist/claude-code/skills/magi-vote/SKILL.md)・[Codex](dist/codex/skills/magi-vote/SKILL.md)・[Antigravity](dist/antigravity/skills/magi-vote/SKILL.md) | 3 モデルが候補案を相互批評・投票し、必要最小限の計画にまとめる |
 
 ### 導入系
 

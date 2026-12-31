@@ -1,6 +1,6 @@
 ---
 name: magi-vote
-description: "3社のモデルが複数の候補案の前提・妥当性を相互批評・投票して評決し、必要最小限の計画にまとめる。"
+description: "3モデルが複数の候補案の前提・妥当性を相互批評・投票して評決し、必要最小限の計画にまとめる。"
 disable-model-invocation: true
 argument-hint: "[--profile standard|deep] [--absent codex|claude|agy|none] [--substitute <unit>] [--from-run <dir>] [--cd <dir>] [--reference <path> ...] [議題]"
 allowed-tools: "Bash(python3 -I -S -B *magi-vote/scripts/magi.py *), Read, Grep, Glob, Write(//**/artifacts/magi-vote/claude-code/**), Write(//**/artifacts/magi-planning/claude-code/**), Edit(//**/artifacts/magi-vote/claude-code/**), Edit(//**/artifacts/magi-planning/claude-code/**)"
