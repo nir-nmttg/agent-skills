@@ -221,7 +221,7 @@ class MagiTests(unittest.TestCase):
         )
         self.assertFalse(hasattr(magi, "MAGI_ROSTER"))
 
-        # 2. 最新ティア表の検証（standard・deep 全 5 ユニット × 全 Root 系統 × T1〜T6）
+        # 2. 最新ティア表の検証（standard・deep・代理 sol 全 6 ユニット × 全 Root 系統 × T1〜T6）
         tier_outputs = {
             "T1": {
                 "astra": ("gpt-6.3-astra", "low"),
@@ -229,6 +229,7 @@ class MagiTests(unittest.TestCase):
                 "opus": ("claude-opus-5-6", "low"),
                 "fable": ("claude-fable-5-2", "low"),
                 "carbon": ("gemini-4-carbon-low", "low"),
+                "sol": ("gpt-6.2-sol", "low"),
             },
             "T2": {
                 "astra": ("gpt-6.3-astra", "medium"),
@@ -236,6 +237,7 @@ class MagiTests(unittest.TestCase):
                 "opus": ("claude-opus-5-6", "medium"),
                 "fable": ("claude-fable-5-2", "medium"),
                 "carbon": ("gemini-4-carbon-low", "low"),
+                "sol": ("gpt-6.2-sol", "medium"),
             },
             "T3": {
                 "astra": ("gpt-6.3-astra", "high"),
@@ -243,6 +245,7 @@ class MagiTests(unittest.TestCase):
                 "opus": ("claude-opus-5-6", "high"),
                 "fable": ("claude-fable-5-2", "high"),
                 "carbon": ("gemini-4-carbon-medium", "medium"),
+                "sol": ("gpt-6.2-sol", "high"),
             },
             "T4": {
                 "astra": ("gpt-6.3-astra", "xhigh"),
@@ -250,6 +253,7 @@ class MagiTests(unittest.TestCase):
                 "opus": ("claude-opus-5-6", "xhigh"),
                 "fable": ("claude-fable-5-2", "xhigh"),
                 "carbon": ("gemini-4-carbon-medium", "medium"),
+                "sol": ("gpt-6.2-sol", "xhigh"),
             },
             "T5": {
                 "astra": ("gpt-6.3-astra", "max"),
@@ -257,6 +261,7 @@ class MagiTests(unittest.TestCase):
                 "opus": ("claude-opus-5-6", "max"),
                 "fable": ("claude-fable-5-2", "max"),
                 "carbon": ("gemini-4-carbon-high", "high"),
+                "sol": ("gpt-6.2-sol", "max"),
             },
             "T6": {
                 "astra": ("gpt-6.3-astra", "ultra"),
@@ -264,6 +269,7 @@ class MagiTests(unittest.TestCase):
                 "opus": ("claude-opus-5-6", "max"),
                 "fable": ("claude-fable-5-2", "max"),
                 "carbon": ("gemini-4-carbon-high", "high"),
+                "sol": ("gpt-6.2-sol", "ultra"),
             },
         }
         family_tiers = {
@@ -280,7 +286,7 @@ class MagiTests(unittest.TestCase):
             ("antigravity", "claude-opus-5-6", "claude"),
             ("antigravity", "gpt-6.3-astra", "codex"),
         )
-        all_units = tuple(dict.fromkeys((*magi.MAGI_PROFILES["standard"], *magi.MAGI_PROFILES["deep"])))
+        all_units = tuple(magi.MAGI_SPECS)
         for product, root_model, expected_family in scenarios:
             for req in providers.EFFORTS:
                 exp_tier = family_tiers[expected_family][req]
@@ -306,6 +312,11 @@ class MagiTests(unittest.TestCase):
             self.assertEqual(fable_policy["agent"], "fable-planner")
             self.assertEqual(fable_policy["mode"], "fixed")
             policy_model = fable_policy["model"]
+            sol_policy = policy_data["roles"]["magi-planning"]["codex"]
+            self.assertEqual(sol_policy["agent"], "sol-planner")
+            self.assertEqual(sol_policy["mode"], "fixed")
+            self.assertEqual(sol_policy["effort"], "high")
+            sol_policy_model = sol_policy["model"]
             opus_policy = policy_data["roles"]["native-review"]["claude-code"]
             self.assertEqual(opus_policy["agent"], "opus-reviewer")
             self.assertEqual(opus_policy["mode"], "root_mapped")
@@ -317,9 +328,21 @@ class MagiTests(unittest.TestCase):
             )
             self.assertIsNotNone(match)
             policy_model = match.group(1)
+            sol_match = re.search(
+                r'\[roles\.magi-planning\][^\[]*?codex\s*=\s*\{[^}]*agent\s*=\s*"sol-planner"[^}]*model\s*=\s*"([^"]+)"[^}]*effort\s*=\s*"high"',
+                policy_text,
+            )
+            self.assertIsNotNone(sol_match)
+            sol_policy_model = sol_match.group(1)
         self.assertEqual(policy_model, magi.MAGI_SPECS["fable"].base_model)
+        self.assertEqual(sol_policy_model, magi.MAGI_SPECS["sol"].base_model)
         dist_fable = (ROOT / "dist/claude-code/agents/fable-planner.md").read_text(encoding="utf-8")
         self.assertIn(f"model: {magi.MAGI_SPECS['fable'].base_model}\n", dist_fable)
+        dist_sol = (ROOT / "dist/codex/agents/sol-planner.toml").read_text(encoding="utf-8")
+        self.assertIn('name = "sol-planner"\n', dist_sol)
+        self.assertIn(f'model = "{magi.MAGI_SPECS["sol"].base_model}"\n', dist_sol)
+        self.assertIn('model_reasoning_effort = "high"\n', dist_sol)
+        self.assertIn("prompt-sol.md", dist_sol)
         dist_opus = (ROOT / "dist/claude-code/agents/opus-reviewer.md").read_text(encoding="utf-8")
         self.assertIn(f"model: {magi.MAGI_SPECS['opus'].base_model}\n", dist_opus)
         self.assertIn("prompt-opus.md", dist_opus)
@@ -1859,6 +1882,443 @@ class MagiTests(unittest.TestCase):
             self.assertEqual(int(count_file.read_text(encoding="utf-8")), 1)
             magi._verify_magi_quorum_preflight("antigravity", "deep", magi.MAGI_PROFILES["deep"])
             self.assertEqual(int(count_file.read_text(encoding="utf-8")), 1)
+
+    def test_absence_roster_matrix_and_lens_inheritance(self) -> None:
+        _, magi = self._load_modules()
+        common_body = "# 共通本文\n条件を確認する。\n"
+
+        # 欠席なし時のプロンプト出力は従来の MAGI_UNIT_LENSES[unit] 割り当てと 1 バイトも変わらない
+        for profile, base_roster in magi.MAGI_PROFILES.items():
+            prompts = magi._build_unit_prompts(common_body, base_roster)
+            legacy_prompts = {
+                unit: f"{magi.MAGI_UNIT_LENSES[unit]['header']}\n\n{common_body}"
+                for unit in base_roster
+            }
+            self.assertEqual(prompts, legacy_prompts, profile)
+
+        # 全 6 パターン × 2 候補 = 全 12 通りの代理構成と席順 3 レンズ一意性
+        expected_candidates = {
+            ("standard", "codex"): ("carbon", "fable"),
+            ("standard", "claude"): ("carbon", "sol"),
+            ("standard", "agy"): ("fable", "sol"),
+            ("deep", "codex"): ("neon", "opus"),
+            ("deep", "claude"): ("neon", "sol"),
+            ("deep", "agy"): ("opus", "sol"),
+        }
+        count = 0
+        for profile, base_roster in magi.MAGI_PROFILES.items():
+            for absent in magi.ABSENT_PROVIDERS:
+                candidates = magi.allowed_substitutes(profile, absent)
+                self.assertEqual(candidates, expected_candidates[(profile, absent)])
+                for sub in candidates:
+                    count += 1
+                    roster = magi.resolve_roster(profile, absent, sub)
+                    self.assertEqual(len(roster), 3)
+                    self.assertEqual(len(set(roster)), 3)
+                    absent_idx = next(
+                        i for i, u in enumerate(base_roster) if magi.MAGI_SPECS[u].external_provider == absent
+                    )
+                    self.assertEqual(roster[absent_idx], sub)
+                    for i, u in enumerate(base_roster):
+                        if i != absent_idx:
+                            self.assertEqual(roster[i], u)
+                    prompts = magi._build_unit_prompts(common_body, roster)
+                    self.assertEqual(list(prompts.keys()), list(roster))
+                    for idx, (unit, lens) in enumerate(zip(roster, magi._CORE_LENSES)):
+                        self.assertTrue(prompts[unit].startswith(lens["header"] + "\n\n"), (profile, absent, sub, idx))
+                        self.assertEqual(prompts[unit], f"{lens['header']}\n\n{common_body}")
+        self.assertEqual(count, 12)
+
+    def test_absence_validation_tamper_guards_and_legacy_compat(self) -> None:
+        _, magi = self._load_modules()
+        # 文字列・None・リストすべてを正規化ヘルパー経由で受け入れられる
+        self.assertEqual(magi._resolve_absence_and_roster("standard", "agy", "sol"), ("agy", "sol", ("astra", "sol", "opus")))
+        self.assertEqual(magi._resolve_absence_and_roster("standard", None, None), (None, None, ("astra", "neon", "opus")))
+        self.assertEqual(magi._resolve_absence_and_roster("standard", ["none"], None), (None, None, ("astra", "neon", "opus")))
+        with self.assertRaises(ValueError):
+            magi._resolve_absence_and_roster("standard", ["agy", "codex"], ["fable"])
+
+        plan_artifacts = self.skills_root / "artifacts/magi-planning/antigravity"
+        before = set(plan_artifacts.iterdir()) if plan_artifacts.is_dir() else set()
+        prob = self.base / "abs-val-prob.md"
+        prob.write_text("# 課題\n代理バリデーション\n", encoding="utf-8")
+
+        # 1. --absent 単独（2 候補提示で exit 2 & フォルダ未作成）
+        res_only_abs = self._run_magi(
+            "exec", "--product", "antigravity", "planning", "only-abs",
+            "--absent", "agy", "--problem-file", str(prob),
+            "--cd", self.project, "--effort", "high", "--root-model", "gemini-4-neon-high", "--prepare-only",
+            check=False,
+        )
+        self.assertEqual(res_only_abs.returncode, 2)
+        self.assertIn("fable (claude-fable-5-2, claude)", res_only_abs.stderr)
+        self.assertIn("sol (gpt-6.2-sol, codex)", res_only_abs.stderr)
+        self.assertEqual(set(plan_artifacts.iterdir()) if plan_artifacts.is_dir() else set(), before)
+
+        # 2. --substitute 単独・2 社欠席・--substitute 複数回・不正代理・--absent none --substitute
+        for label, extra_args in (
+            ("only-sub", ["--substitute", "sol"]),
+            ("two-absent", ["--absent", "agy", "--absent", "codex", "--substitute", "fable"]),
+            ("two-sub", ["--absent", "agy", "--substitute", "sol", "--substitute", "fable"]),
+            ("invalid-sub", ["--absent", "agy", "--substitute", "neon"]),
+            ("none-and-sub", ["--absent", "none", "--substitute", "sol"]),
+        ):
+            with self.subTest(case=label):
+                res = self._run_magi(
+                    "new-run", "--product", "antigravity", "planning", label,
+                    *extra_args, "--root-model", "gemini-4-neon-high",
+                    check=False,
+                )
+                self.assertEqual(res.returncode, 2, res.stderr)
+                if label in ("invalid-sub", "two-sub"):
+                    self.assertIn("fable (claude-fable-5-2, claude)", res.stderr)
+                    self.assertIn("sol (gpt-6.2-sol, codex)", res.stderr)
+                self.assertEqual(set(plan_artifacts.iterdir()) if plan_artifacts.is_dir() else set(), before)
+
+        # 3. 欠席なし時は run.json / status.json に absent / substitute キーを出さない
+        norm_dir = Path(
+            self._run_magi(
+                "new-run", "--product", "antigravity", "planning", "norm-no-abs",
+                "--absent", "none", "--root-model", "gemini-4-neon-high",
+            ).stdout.strip()
+        )
+        (norm_dir / "problem.md").write_text("# 課題\n通常確認\n", encoding="utf-8")
+        prep_norm = self._run_magi("prepare", norm_dir, "--cd", self.project, "--effort", "high")
+        self.assertIn("プロファイル: standard (astra・neon・opus)\n", prep_norm.stdout)
+        self.assertNotIn("欠席", prep_norm.stdout)
+        self._run_magi("run", norm_dir)
+        norm_info = json.loads((norm_dir / "run.json").read_text(encoding="utf-8"))
+        norm_status = json.loads((norm_dir / "status.json").read_text(encoding="utf-8"))
+        self.assertNotIn("absent", norm_info)
+        self.assertNotIn("substitute", norm_info)
+        self.assertNotIn("absent", norm_status)
+        self.assertNotIn("substitute", norm_status)
+
+        # 欠席なし run の status.json へ absent を混入させた改ざんを拒否
+        orig_norm_status = (norm_dir / "status.json").read_text(encoding="utf-8")
+        (norm_dir / "status.json").write_text(json.dumps({**norm_status, "absent": "agy"}), encoding="utf-8")
+        self.assertEqual(self._run_magi("run", norm_dir, check=False).returncode, 2)
+        (norm_dir / "status.json").write_text(orig_norm_status, encoding="utf-8")
+
+        # 4. 欠席あり run の run.json / status.json 記録と改ざん検知
+        sub_dir = Path(
+            self._run_magi(
+                "new-run", "--product", "antigravity", "planning", "abs-tamper",
+                "--absent", "agy", "--substitute", "sol", "--root-model", "gemini-4-neon-high",
+            ).stdout.strip()
+        )
+        (sub_dir / "problem.md").write_text("# 課題\n改ざん検知\n", encoding="utf-8")
+        self._run_magi("prepare", sub_dir, "--cd", self.project, "--effort", "high")
+        self._run_magi("run", sub_dir)
+        orig_info_text = (sub_dir / "run.json").read_text(encoding="utf-8")
+        orig_info = json.loads(orig_info_text)
+        self.assertEqual(orig_info["absent"], "agy")
+        self.assertEqual(orig_info["substitute"], "sol")
+        self.assertEqual(orig_info["units"], ["astra", "sol", "opus"])
+
+        orig_status_text = (sub_dir / "status.json").read_text(encoding="utf-8")
+        orig_status = json.loads(orig_status_text)
+        self.assertEqual(orig_status["absent"], "agy")
+        self.assertEqual(orig_status["substitute"], "sol")
+
+        for mutated_info in (
+            {k: v for k, v in orig_info.items() if k != "absent"},
+            {k: v for k, v in orig_info.items() if k != "substitute"},
+            {**orig_info, "absent": 123},
+            {**orig_info, "substitute": "neon"},
+            {**orig_info, "units": ["sol", "astra", "opus"]},
+            {k: v for k, v in orig_info.items() if k != "profile"},
+        ):
+            (sub_dir / "run.json").write_text(json.dumps(mutated_info), encoding="utf-8")
+            self.assertEqual(self._run_magi("run", sub_dir, check=False).returncode, 2)
+        (sub_dir / "run.json").write_text(orig_info_text, encoding="utf-8")
+
+        for mutated_status in (
+            {k: v for k, v in orig_status.items() if k != "absent"},
+            {k: v for k, v in orig_status.items() if k != "substitute"},
+            {**orig_status, "absent": "codex"},
+            {**orig_status, "substitute": "fable"},
+        ):
+            (sub_dir / "status.json").write_text(json.dumps(mutated_status), encoding="utf-8")
+            self.assertEqual(self._run_magi("run", sub_dir, check=False).returncode, 2)
+            self.assertEqual(
+                self._run_magi(
+                    "new-run", "--product", "antigravity", "vote", "bad-vote",
+                    "--from-run", sub_dir, "--root-model", "gemini-4-neon-high",
+                    check=False,
+                ).returncode,
+                2,
+            )
+        (sub_dir / "status.json").write_text(orig_status_text, encoding="utf-8")
+
+    def test_absence_preflight_skips_absent_and_checks_substitute(self) -> None:
+        # 1. agy 未ログイン/不在でも absent=agy, substitute=sol なら prepare 通過
+        sol_dir = Path(
+            self._run_magi(
+                "new-run", "--product", "antigravity", "planning", "skip-agy",
+                "--absent", "agy", "--substitute", "sol", "--root-model", "gemini-4-neon-high",
+            ).stdout.strip()
+        )
+        (sol_dir / "problem.md").write_text("# 課題\nagy 欠席\n", encoding="utf-8")
+        prep_ok = self._run_magi(
+            "prepare", sol_dir, "--cd", self.project, "--effort", "high",
+            env_extra={"FAKE_AGY_MODELS_EXIT_NONZERO": "1"},
+        )
+        self.assertIn("プロファイル: standard (astra・sol・opus) [欠席: agy, 代理: sol]", prep_ok.stdout)
+
+        # 2. absent=codex, substitute=fable で codex 未ログインは通過、claude 未ログインなら停止
+        fable_dir = Path(
+            self._run_magi(
+                "new-run", "--product", "antigravity", "planning", "skip-codex",
+                "--absent", "codex", "--substitute", "fable", "--root-model", "gemini-4-neon-high",
+            ).stdout.strip()
+        )
+        (fable_dir / "problem.md").write_text("# 課題\ncodex 欠席\n", encoding="utf-8")
+        prep_fable_ok = self._run_magi(
+            "prepare", fable_dir, "--cd", self.project, "--effort", "high",
+            env_extra={"FAKE_CODEX_LOGIN_RC": "1"},
+        )
+        self.assertIn("プロファイル: standard (fable・neon・opus) [欠席: codex, 代理: fable]", prep_fable_ok.stdout)
+        prep_fable_ng = self._run_magi(
+            "prepare", fable_dir, "--cd", self.project, "--effort", "high", "--force",
+            env_extra={"FAKE_CODEX_LOGIN_RC": "1", "FAKE_CLAUDE_LOGIN_RC": "1"},
+            check=False,
+        )
+        self.assertEqual(prep_fable_ng.returncode, 2)
+        self.assertIn("fable", prep_fable_ng.stderr)
+        self.assertIn("欠席: codex, 代理: fable", prep_fable_ng.stderr)
+
+    def test_absence_native_counts_zero_and_two_claude_and_codex(self) -> None:
+        prob = self.base / "native-abs-prob.md"
+        prob.write_text("# 課題\n0/2 ネイティブ構成テスト\n", encoding="utf-8")
+
+        # 1a. Claude Code: absent=agy, substitute=fable -> ネイティブ 2 体 (opus, fable) + CLI 1 体 (astra)
+        cl_two = self._run_magi(
+            "exec", "--product", "claude-code", "planning", "cl-two-native",
+            "--absent", "agy", "--substitute", "fable",
+            "--problem-file", str(prob), "--cd", self.project, "--effort", "high",
+        )
+        self.assertEqual(cl_two.returncode, 0, cl_two.stderr)
+        self.assertIn("ネイティブ担当（opus）", cl_two.stdout)
+        self.assertIn("opus-reviewer", cl_two.stdout)
+        self.assertIn("prompt-opus.md", cl_two.stdout)
+        self.assertIn("ネイティブ担当（fable）", cl_two.stdout)
+        self.assertIn("fable-planner", cl_two.stdout)
+        self.assertIn("prompt-fable.md", cl_two.stdout)
+        cl_two_dir = sorted((self.skills_root / "artifacts/magi-planning/claude-code").glob("*cl-two-native*"))[0]
+        self.assertEqual(json.loads((cl_two_dir / "status.json").read_text(encoding="utf-8"))["status"], "incomplete")
+        self._run_magi("record", cl_two_dir, "opus", "--answer-file", "-", "--effort", "high", input_text="Opus 案\n")
+        self._run_magi("record", cl_two_dir, "fable", "--answer-file", "-", "--effort", "high", input_text="Fable 案\n")
+        self.assertEqual(json.loads((cl_two_dir / "status.json").read_text(encoding="utf-8"))["status"], "completed")
+
+        # 1b. Claude Code: absent=claude, substitute=sol -> ネイティブ 0 体 + CLI 3 体 (astra, neon, sol)
+        cl_zero = self._run_magi(
+            "exec", "--product", "claude-code", "planning", "cl-zero-native",
+            "--absent", "claude", "--substitute", "sol",
+            "--problem-file", str(prob), "--cd", self.project, "--effort", "high",
+            env_extra={"FAKE_CLAUDE_LOGIN_RC": "1"},
+        )
+        self.assertEqual(cl_zero.returncode, 0, cl_zero.stderr)
+        self.assertNotIn("ネイティブ担当（", cl_zero.stdout)
+        cl_zero_dir = sorted((self.skills_root / "artifacts/magi-planning/claude-code").glob("*cl-zero-native*"))[0]
+        cl_zero_status = json.loads((cl_zero_dir / "status.json").read_text(encoding="utf-8"))
+        self.assertEqual(cl_zero_status["status"], "completed")
+        self.assertEqual(cl_zero_status["units"], ["astra", "neon", "sol"])
+
+        # 2a. Codex: absent=agy, substitute=sol -> ネイティブ 2 体 (astra, sol) + CLI 1 体 (opus)
+        cx_two = self._run_magi(
+            "exec", "--product", "codex", "planning", "cx-two-native",
+            "--absent", "agy", "--substitute", "sol",
+            "--problem-file", str(prob), "--cd", self.project, "--effort", "high",
+        )
+        self.assertEqual(cx_two.returncode, 0, cx_two.stderr)
+        self.assertIn("ネイティブ担当（sol）", cx_two.stdout)
+        self.assertIn("sol-planner", cx_two.stdout)
+        self.assertIn("prompt-sol.md", cx_two.stdout)
+        self.assertIn("ネイティブ担当（astra）", cx_two.stdout)
+        self.assertIn("astra-reviewer", cx_two.stdout)
+        self.assertIn("prompt-astra.md", cx_two.stdout)
+        cx_two_dir = sorted((self.skills_root / "artifacts/magi-planning/codex").glob("*cx-two-native*"))[0]
+        self.assertEqual(json.loads((cx_two_dir / "status.json").read_text(encoding="utf-8"))["status"], "incomplete")
+        self._run_magi("record", cx_two_dir, "astra", "--answer-file", "-", "--effort", "high", input_text="Astra 案\n")
+        self._run_magi("record", cx_two_dir, "sol", "--answer-file", "-", "--effort", "high", input_text="Sol 案\n")
+        self.assertEqual(json.loads((cx_two_dir / "status.json").read_text(encoding="utf-8"))["status"], "completed")
+
+        # 2b. Codex: absent=codex, substitute=fable -> ネイティブ 0 体 + CLI 3 体 (fable, neon, opus)
+        cx_zero = self._run_magi(
+            "exec", "--product", "codex", "planning", "cx-zero-native",
+            "--absent", "codex", "--substitute", "fable",
+            "--problem-file", str(prob), "--cd", self.project, "--effort", "high",
+            env_extra={"FAKE_CODEX_LOGIN_RC": "1"},
+        )
+        self.assertEqual(cx_zero.returncode, 0, cx_zero.stderr)
+        self.assertNotIn("ネイティブ担当（", cx_zero.stdout)
+        cx_zero_dir = sorted((self.skills_root / "artifacts/magi-planning/codex").glob("*cx-zero-native*"))[0]
+        cx_zero_status = json.loads((cx_zero_dir / "status.json").read_text(encoding="utf-8"))
+        self.assertEqual(cx_zero_status["status"], "completed")
+        self.assertEqual(cx_zero_status["units"], ["fable", "neon", "opus"])
+
+        # 3. review_providers.invoke() の agent 分岐は native_agent を優先する
+        providers, magi = self._load_modules()
+        sol_res = providers.invoke(
+            "sol", "prompt", "high", cx_two_dir, set(), "",
+            product="codex", specs=magi.MAGI_SPECS, effort_table=magi.MAGI_EFFORT_TABLE,
+        )
+        self.assertIn("sol-planner", sol_res["reason"])
+        fable_res = providers.invoke(
+            "fable", "prompt", "high", cl_two_dir, set(), "",
+            product="claude-code", specs=magi.MAGI_SPECS, effort_table=magi.MAGI_EFFORT_TABLE,
+        )
+        self.assertIn("fable-planner", fable_res["reason"])
+
+        # 4. not cli_targets 分岐でも全ネイティブ担当を案内して exit 0 で完走する
+        import io
+        from contextlib import redirect_stdout
+        all_native_args = magi.build_parser().parse_args([
+            "exec", "--product", "codex", "planning", "all-native-mock",
+            "--problem-file", str(prob), "--cd", str(self.project), "--effort", "high",
+        ])
+        out_buf = io.StringIO()
+        with mock.patch.dict(os.environ, self.env, clear=False), \
+             mock.patch.object(magi, "_split_targets", return_value=(["astra", "sol"], [])), \
+             mock.patch.object(magi, "run_units") as mock_run_units, \
+             redirect_stdout(out_buf):
+            rc = magi.exec_magi(all_native_args)
+        self.assertEqual(rc, 0)
+        mock_run_units.assert_not_called()
+        out_text = out_buf.getvalue()
+        self.assertIn("ネイティブ担当（astra）", out_text)
+        self.assertIn("astra-reviewer", out_text)
+        self.assertIn("ネイティブ担当（sol）", out_text)
+        self.assertIn("sol-planner", out_text)
+
+    def test_absence_vote_from_run_inheritance_override_conflict_and_sol_anonymization(self) -> None:
+        # 1. absent=agy, substitute=sol の planning を完了（Sol 表記＋一般語を含む回答）
+        seed_plan = Path(
+            self._run_magi(
+                "new-run", "--product", "antigravity", "planning", "sol-seed",
+                "--absent", "agy", "--substitute", "sol", "--root-model", "gemini-4-neon-high",
+            ).stdout.strip()
+        )
+        (seed_plan / "problem.md").write_text("# 課題\nSol 代理からの引き継ぎ確認\n", encoding="utf-8")
+        self._run_magi(
+            "prepare", seed_plan, "--cd", self.project, "--effort", "high",
+            env_extra={"FAKE_AGY_MODELS_EXIT_NONZERO": "1"},
+        )
+        self._run_magi(
+            "run", seed_plan,
+            env_extra={
+                "FAKE_CODEX_RESPONSE": (
+                    "gpt-6.2-sol / gpt-6.1-sol / gpt-6-sol / GPT-6.2-Sol / GPT-6.2 Sol / GPT Sol / "
+                    "sol-planner / sol-reviewer / prompt-sol.md の計画案\n"
+                    "一般語: solution と console と solve をそのまま維持する"
+                ),
+            },
+        )
+
+        # 2. --from-run で --absent / --substitute 省略 -> 継承 & Sol 匿名化（一般語は保持）
+        inherited_vote = Path(
+            self._run_magi(
+                "new-run", "--product", "antigravity", "vote", "inherit-sol",
+                "--from-run", seed_plan, "--root-model", "gemini-4-neon-high",
+            ).stdout.strip()
+        )
+        inh_info = json.loads((inherited_vote / "run.json").read_text(encoding="utf-8"))
+        self.assertEqual(inh_info["absent"], "agy")
+        self.assertEqual(inh_info["substitute"], "sol")
+        self.assertEqual(inh_info["units"], ["astra", "sol", "opus"])
+        cand_text = (inherited_vote / "candidates.md").read_text(encoding="utf-8")
+        for forbidden in (
+            "gpt-6.2-sol", "gpt-6.1-sol", "gpt-6-sol",
+            "GPT-6.2-Sol", "GPT-6.2 Sol", "GPT Sol",
+            "sol-planner", "sol-reviewer", "prompt-sol.md",
+        ):
+            self.assertNotIn(forbidden, cand_text)
+        self.assertIn("solution", cand_text)
+        self.assertIn("console", cand_text)
+        self.assertIn("solve", cand_text)
+
+        # 3. --absent none で通常 3 社構成へ解除
+        reset_vote = Path(
+            self._run_magi(
+                "new-run", "--product", "antigravity", "vote", "reset-none",
+                "--from-run", seed_plan, "--absent", "none", "--root-model", "gemini-4-neon-high",
+            ).stdout.strip()
+        )
+        reset_info = json.loads((reset_vote / "run.json").read_text(encoding="utf-8"))
+        self.assertNotIn("absent", reset_info)
+        self.assertNotIn("substitute", reset_info)
+        self.assertEqual(reset_info["units"], ["astra", "neon", "opus"])
+
+        # 4. --absent 明示（--substitute 省略）は引き継ぎ元の substitute を流用せず 2 候補で停止
+        vote_artifacts = self.skills_root / "artifacts/magi-vote/antigravity"
+        before_votes = set(vote_artifacts.iterdir())
+        missing_sub = self._run_magi(
+            "new-run", "--product", "antigravity", "vote", "missing-sub",
+            "--from-run", seed_plan, "--absent", "codex", "--root-model", "gemini-4-neon-high",
+            check=False,
+        )
+        self.assertEqual(missing_sub.returncode, 2)
+        self.assertIn("carbon (gemini-4-carbon, agy)", missing_sub.stderr)
+        self.assertIn("fable (claude-fable-5-2, claude)", missing_sub.stderr)
+        self.assertEqual(set(vote_artifacts.iterdir()), before_votes)
+
+        # 5. 別欠席への上書き（agy 2 体 neon + carbon 並列実行の完走も検証）
+        override_vote = Path(
+            self._run_magi(
+                "new-run", "--product", "antigravity", "vote", "override-codex",
+                "--from-run", seed_plan, "--absent", "codex", "--substitute", "carbon",
+                "--root-model", "gemini-4-neon-high",
+            ).stdout.strip()
+        )
+        ovr_info = json.loads((override_vote / "run.json").read_text(encoding="utf-8"))
+        self.assertEqual(ovr_info["absent"], "codex")
+        self.assertEqual(ovr_info["substitute"], "carbon")
+        self.assertEqual(ovr_info["units"], ["carbon", "neon", "opus"])
+        self._run_magi(
+            "prepare", override_vote, "--cd", self.project, "--effort", "high",
+            env_extra={"FAKE_CODEX_LOGIN_RC": "1"},
+        )
+        self._run_magi("run", override_vote, env_extra={"FAKE_CODEX_LOGIN_RC": "1"})
+        ovr_status = json.loads((override_vote / "status.json").read_text(encoding="utf-8"))
+        self.assertEqual(ovr_status["status"], "completed")
+        self.assertEqual(ovr_status["units"], ["carbon", "neon", "opus"])
+
+        # 5b. クロスプロファイル（standard -> deep）で継承した代理が衝突しない場合はそのまま継承される
+        cross_ok_vote = Path(
+            self._run_magi(
+                "new-run", "--product", "antigravity", "vote", "cross-inherit-sol",
+                "--from-run", seed_plan, "--profile", "deep",
+                "--root-model", "gemini-4-neon-high",
+            ).stdout.strip()
+        )
+        cross_ok_info = json.loads((cross_ok_vote / "run.json").read_text(encoding="utf-8"))
+        self.assertEqual(cross_ok_info["profile"], "deep")
+        self.assertEqual(cross_ok_info["absent"], "agy")
+        self.assertEqual(cross_ok_info["substitute"], "sol")
+        self.assertEqual(cross_ok_info["units"], ["astra", "sol", "fable"])
+
+        # 6. --profile 変更で継承代理が新プロファイル通常構成と重複する場合は自動変更せず停止
+        fable_plan = Path(
+            self._run_magi(
+                "new-run", "--product", "antigravity", "planning", "fable-seed",
+                "--absent", "agy", "--substitute", "fable", "--root-model", "gemini-4-neon-high",
+            ).stdout.strip()
+        )
+        (fable_plan / "problem.md").write_text("# 課題\n衝突検知確認\n", encoding="utf-8")
+        self._run_magi("prepare", fable_plan, "--cd", self.project, "--effort", "high")
+        self._run_magi("run", fable_plan)
+        before_conflict = set(vote_artifacts.iterdir())
+        conflict = self._run_magi(
+            "new-run", "--product", "antigravity", "vote", "conflict-deep",
+            "--from-run", fable_plan, "--profile", "deep", "--root-model", "gemini-4-neon-high",
+            check=False,
+        )
+        self.assertEqual(conflict.returncode, 2)
+        self.assertIn("--absent none", conflict.stderr)
+        self.assertIn("opus (claude-opus-5-6, claude)", conflict.stderr)
+        self.assertIn("sol (gpt-6.2-sol, codex)", conflict.stderr)
+        self.assertEqual(set(vote_artifacts.iterdir()), before_conflict)
 
 
 if __name__ == "__main__":

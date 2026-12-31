@@ -68,7 +68,12 @@ PlannedTarget = make_dataclass(
 )
 ReviewerSpec = make_dataclass(
     "ReviewerSpec",
-    [("base_model", str), ("external_provider", str), ("native_product", Optional[str], field(default=None))],
+    [
+        ("base_model", str),
+        ("external_provider", str),
+        ("native_product", Optional[str], field(default=None)),
+        ("native_agent", Optional[str], field(default=None)),
+    ],
     namespace={"provider_for": _reviewer_provider_for},
     frozen=True,
 )
@@ -159,7 +164,7 @@ def claude_effort_targets(model: str) -> dict[str, EffortTarget]:
     }
 
 
-def _codex_effort_targets(model: str) -> dict[str, EffortTarget]:
+def codex_effort_targets(model: str) -> dict[str, EffortTarget]:
     return {
         "T1": EffortTarget(model, "low"),
         "T2": EffortTarget(model, "medium"),
@@ -184,7 +189,7 @@ def _gemini_4_effort_targets(by_effort: dict[str, EffortTarget]) -> dict[str, Ef
 REVIEWER_EFFORT_TABLE: dict[str, dict[str, EffortTarget]] = {
     "neon": _gemini_4_effort_targets(_NEON_BY_EFFORT),
     "opus": claude_effort_targets(_OPUS_MODEL),
-    "astra": _codex_effort_targets(_ASTRA_MODEL),
+    "astra": codex_effort_targets(_ASTRA_MODEL),
 }
 
 REVIEWER_SPECS: dict[str, ReviewerSpec] = {
@@ -932,12 +937,13 @@ def invoke(
     provider, base_model = reviewer_model(name, product, specs=specs)
     result = {"reviewer": name, "provider": provider, "model": base_model, "status": "unavailable"}
     if provider == "agent":
+        native_agent = specs[name].native_agent or f"{name}-reviewer"
         if name == FOLLOWUP_NATIVE_REVIEWER:
             result["reason"] = "Root と同じモデルの読み取り専用サブエージェント（followup-reviewer）で実行し、record で結果を記録してください"
         elif product == "claude-code":
-            result["reason"] = f"Claude Code の Agent ツールから {name}-reviewer を呼んでください"
+            result["reason"] = f"Claude Code の Agent ツールから {native_agent} を呼んでください"
         else:
-            result["reason"] = f"Codex のサブエージェントから {name}-reviewer を呼んでください"
+            result["reason"] = f"Codex のサブエージェントから {native_agent} を呼んでください"
         return result
     requested = normalize_effort(effort)
     if not requested:

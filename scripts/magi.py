@@ -64,6 +64,7 @@ from review_providers import (
     ReviewerSpec,
     check_prompt_limit,
     claude_effort_targets,
+    codex_effort_targets,
     invoke,
     plan_reviewer_target,
     planned_row_fields,
@@ -91,12 +92,25 @@ MAGI_PROFILES: dict[str, tuple[str, ...]] = {
 }
 PROFILES = tuple(MAGI_PROFILES)
 
+ABSENT_PROVIDERS = ("codex", "claude", "agy")
+
 MAGI_SPECS: dict[str, ReviewerSpec] = {
     "astra": REVIEWER_SPECS["astra"],
     "neon": REVIEWER_SPECS["neon"],
     "opus": REVIEWER_SPECS["opus"],
     "carbon": ReviewerSpec(base_model="gemini-4-carbon", external_provider="agy"),
-    "fable": ReviewerSpec(base_model="claude-fable-5-2", external_provider="claude", native_product="claude-code"),
+    "fable": ReviewerSpec(
+        base_model="claude-fable-5-2",
+        external_provider="claude",
+        native_product="claude-code",
+        native_agent="fable-planner",
+    ),
+    "sol": ReviewerSpec(
+        base_model="gpt-6.2-sol",
+        external_provider="codex",
+        native_product="codex",
+        native_agent="sol-planner",
+    ),
 }
 _CARBON_KNOWN_MODELS: tuple[EffortTarget, ...] = tuple(
     EffortTarget(f"gemini-4-carbon-{effort}", effort) for effort in ("low", "medium", "high")
@@ -113,6 +127,7 @@ MAGI_EFFORT_TABLE: dict[str, dict[str, EffortTarget]] = {
     "neon": REVIEWER_EFFORT_TABLE["neon"],
     "opus": REVIEWER_EFFORT_TABLE["opus"],
     "fable": claude_effort_targets("claude-fable-5-2"),
+    "sol": codex_effort_targets("gpt-6.2-sol"),
     "carbon": {
         "T1": _CARBON_BY_EFFORT["low"],
         "T2": _CARBON_BY_EFFORT["low"],
@@ -190,11 +205,11 @@ _EXEC_INPUT_FIELDS = (
 
 _ANONYMIZE_PATTERNS: tuple[re.Pattern[str], ...] = (
     re.compile(
-        r"(?<![A-Za-z0-9_-])(?:claude-(?:opus-5-6|fable-5-2)|gemini-4-(?:neon|carbon)(?:-(?:low|medium|high|xhigh|max|ultra))?|gpt-6\.3-astra)(?![A-Za-z0-9_-])",
+        r"(?<![A-Za-z0-9_-])(?:claude-(?:opus-5-6|fable-5-2)|gemini-4-(?:neon|carbon)(?:-(?:low|medium|high|xhigh|max|ultra))?|gpt-6(?:\.3-astra|(?:\.[12])?-sol))(?![A-Za-z0-9_-])",
         re.IGNORECASE,
     ),
     re.compile(
-        r"(?<![A-Za-z0-9_-])(?:(?:astra|neon|opus|carbon|fable)-(?:planner|reviewer)|Claude\s+(?:Opus(?:\s+5(?:\.6)?)?|Fable(?:\s+5(?:\.2)?)?)|Gemini(?:\s+4)?\s+(?:Neon|Carbon)|GPT(?:-6(?:\.3)?)?\s+Astra)(?![A-Za-z0-9_-])",
+        r"(?<![A-Za-z0-9_-])(?:(?:astra|sol|neon|opus|carbon|fable)-(?:planner|reviewer)|prompt-(?:inline-)?(?:astra|sol|neon|opus|carbon|fable)\.md|Claude\s+(?:Opus(?:\s+5(?:\.6)?)?|Fable(?:\s+5(?:\.2)?)?)|Gemini(?:\s+4)?\s+(?:Neon|Carbon)|GPT(?:-6(?:\.[123])?)?[\s-]+(?:Astra|Sol))(?![A-Za-z0-9_-])",
         re.IGNORECASE,
     ),
     re.compile(
@@ -231,6 +246,140 @@ def resolve_profile(profile: str | None, *, fallback: str = DEFAULT_PROFILE) -> 
     return valid_profile(profile)
 
 
+def allowed_substitutes(profile: str, absent: str) -> tuple[str, ...]:
+    valid_profile(profile)
+    if absent not in ABSENT_PROVIDERS:
+        raise ValueError(
+            f"対象外の欠席プロバイダです: {absent}（{' / '.join(ABSENT_PROVIDERS)} または解除用の none）"
+        )
+    base = MAGI_PROFILES[profile]
+    return tuple(
+        unit
+        for unit, spec in MAGI_SPECS.items()
+        if unit not in base and spec.external_provider != absent
+    )
+
+
+def _format_substitute_choices(candidates: tuple[str, ...]) -> str:
+    return " / ".join(
+        f"{unit} ({MAGI_SPECS[unit].base_model}, {MAGI_SPECS[unit].external_provider})"
+        for unit in candidates
+    )
+
+
+def resolve_roster(
+    profile: str,
+    absent: str | None = None,
+    substitute: str | None = None,
+) -> tuple[str, ...]:
+    valid_profile(profile)
+    base = MAGI_PROFILES[profile]
+    if absent is None and substitute is None:
+        return base
+    if absent is None and substitute is not None:
+        raise ValueError("--substitute は --absent と一緒に指定してください")
+    assert absent is not None
+    if absent not in ABSENT_PROVIDERS:
+        raise ValueError(
+            f"対象外の欠席プロバイダです: {absent}（{' / '.join(ABSENT_PROVIDERS)} または解除用の none）"
+        )
+    candidates = allowed_substitutes(profile, absent)
+    choices_label = _format_substitute_choices(candidates)
+    if substitute is None:
+        raise ValueError(
+            f"profile={profile} で {absent} を欠席させる場合は、代理出席モデルを --substitute で選択してください"
+            f"（候補: {choices_label}）"
+        )
+    if substitute not in candidates:
+        raise ValueError(
+            f"profile={profile}, absent={absent} では --substitute {substitute} を指定できません"
+            f"（候補: {choices_label}）"
+        )
+    return tuple(
+        substitute if MAGI_SPECS[unit].external_provider == absent else unit
+        for unit in base
+    )
+
+
+def _normalize_single_option(raw: object, flag: str) -> str | None:
+    if raw is None:
+        return None
+    if isinstance(raw, (list, tuple)):
+        if not raw:
+            return None
+        if len(raw) > 1:
+            raise ValueError(f"{flag} は 1 回だけ指定してください（指定値: {', '.join(str(v) for v in raw)}）")
+        value = raw[0]
+    else:
+        value = raw
+    if not isinstance(value, str):
+        raise ValueError(f"{flag} の指定値が不正です: {value!r}")
+    cleaned = value.strip()
+    if not cleaned:
+        raise ValueError(f"{flag} に空文字は指定できません")
+    return cleaned
+
+
+def _resolve_absence_and_roster(
+    resolved_profile: str,
+    raw_absent: object,
+    raw_substitute: object,
+    *,
+    prev_info: dict | None = None,
+) -> tuple[str | None, str | None, tuple[str, ...]]:
+    absent_arg = _normalize_single_option(raw_absent, "--absent")
+    try:
+        substitute_arg = _normalize_single_option(raw_substitute, "--substitute")
+    except ValueError as error:
+        if absent_arg in ABSENT_PROVIDERS:
+            choices_label = _format_substitute_choices(allowed_substitutes(resolved_profile, absent_arg))
+            raise ValueError(f"{error}（候補: {choices_label}）") from error
+        raise
+
+    if absent_arg == "none":
+        if substitute_arg is not None:
+            raise ValueError("--absent none と --substitute は同時に指定できません")
+        return None, None, MAGI_PROFILES[resolved_profile]
+
+    if absent_arg is None and substitute_arg is None:
+        if prev_info is not None and ("absent" in prev_info or "substitute" in prev_info):
+            prev_absent = prev_info.get("absent")
+            prev_substitute = prev_info.get("substitute")
+            if not isinstance(prev_absent, str) or not isinstance(prev_substitute, str):
+                raise ValueError("引き継ぎ元の run.json の absent / substitute 設定が不正です")
+            candidates = allowed_substitutes(resolved_profile, prev_absent)
+            if prev_substitute not in candidates:
+                choices_label = _format_substitute_choices(candidates)
+                raise ValueError(
+                    f"引き継ぎ元の代理モデル（absent={prev_absent}, substitute={prev_substitute}）は "
+                    f"profile={resolved_profile} では使用できません。"
+                    f"--absent {prev_absent} --substitute <候補> で再選択するか、"
+                    f"--absent none で通常 3 社構成に戻してください（候補: {choices_label}）"
+                )
+            roster = resolve_roster(resolved_profile, prev_absent, prev_substitute)
+            return prev_absent, prev_substitute, roster
+        return None, None, MAGI_PROFILES[resolved_profile]
+
+    roster = resolve_roster(resolved_profile, absent_arg, substitute_arg)
+    return absent_arg, substitute_arg, roster
+
+
+def _resolve_frozen_absence(info: dict) -> tuple[str | None, str | None]:
+    has_absent = "absent" in info
+    has_substitute = "substitute" in info
+    if not has_absent and not has_substitute:
+        return None, None
+    if "profile" not in info:
+        raise ValueError("旧形式の run.json（profile 未記録）には absent / substitute を指定できません")
+    if not has_absent or not has_substitute:
+        raise ValueError("run.json の absent と substitute は両方揃って記録されている必要があります")
+    absent = info["absent"]
+    substitute = info["substitute"]
+    if not isinstance(absent, str) or not isinstance(substitute, str):
+        raise ValueError("run.json の absent / substitute は文字列である必要があります")
+    return absent, substitute
+
+
 def run_path(path: str | Path, product: str | None = None, kind: str | None = None) -> tuple[Path, dict]:
     run = Path(path).resolve(strict=True)
     return run, _load_run_info(run, product=product, kind=kind)
@@ -260,6 +409,8 @@ def _validate_saved_status(
     profile: str,
     roster: tuple[str, ...],
     *,
+    absent: str | None = None,
+    substitute: str | None = None,
     label: str = "保存済み status.json",
 ) -> None:
     if saved.get("units") != list(roster):
@@ -267,15 +418,21 @@ def _validate_saved_status(
     if "profile" in saved:
         if saved["profile"] != profile:
             raise ValueError(f"{label} の profile が run.json と一致しません")
-    elif profile != "deep":
+    elif profile != "deep" or absent is not None or substitute is not None:
         raise ValueError(f"{label} に profile がありません")
+    if absent is None and substitute is None:
+        if "absent" in saved or "substitute" in saved:
+            raise ValueError(f"{label} の absent / substitute が run.json と一致しません")
+    elif saved.get("absent") != absent or saved.get("substitute") != substitute:
+        raise ValueError(f"{label} の absent / substitute が run.json と一致しません")
 
 
 def frozen_profile(run: Path, info: dict) -> tuple[str, tuple[str, ...]]:
     units = info.get("units")
+    absent, substitute = _resolve_frozen_absence(info)
     if "profile" in info:
         profile = valid_profile(info["profile"])
-        expected_roster = MAGI_PROFILES[profile]
+        expected_roster = resolve_roster(profile, absent, substitute)
         if units != list(expected_roster):
             raise ValueError(f"run.json のユニット一覧が profile={profile} の構成と一致しません")
     else:
@@ -289,7 +446,7 @@ def frozen_profile(run: Path, info: dict) -> tuple[str, tuple[str, ...]]:
         saved = json.loads(status_path.read_text(encoding="utf-8"))
         if not isinstance(saved, dict):
             raise ValueError("保存済み status.json の形式が不正です")
-        _validate_saved_status(saved, profile, expected_roster)
+        _validate_saved_status(saved, profile, expected_roster, absent=absent, substitute=substitute)
     return profile, expected_roster
 
 
@@ -351,7 +508,13 @@ def lock_file(path: Path, *, blocking: bool) -> object:
 
 
 def load_status_results(
-    run: Path, context_sha256: str, profile: str, roster: tuple[str, ...]
+    run: Path,
+    context_sha256: str,
+    profile: str,
+    roster: tuple[str, ...],
+    *,
+    absent: str | None = None,
+    substitute: str | None = None,
 ) -> dict[str, dict]:
     results = {unit: {"unit": unit, "reviewer": unit, "status": "pending"} for unit in roster}
     status_path = run / "status.json"
@@ -361,7 +524,14 @@ def load_status_results(
         saved = json.loads(status_path.read_text(encoding="utf-8"))
         if not isinstance(saved, dict) or saved.get("context_sha256") != context_sha256:
             raise ValueError("保存済みの結果と入力（context_sha256）が一致しません")
-        _validate_saved_status(saved, profile, roster, label="保存済みの結果")
+        _validate_saved_status(
+            saved,
+            profile,
+            roster,
+            absent=absent,
+            substitute=substitute,
+            label="保存済みの結果",
+        )
         for row in saved.get("results", []):
             if not isinstance(row, dict):
                 continue
@@ -387,6 +557,9 @@ def build_report(
         "results": ordered,
         "status": overall,
     }
+    if "absent" in info and "substitute" in info:
+        report["absent"] = info["absent"]
+        report["substitute"] = info["substitute"]
     for metric_key in ("prepare_seconds", "inline_mode", "all_inlined"):
         if metric_key in info:
             report[metric_key] = info[metric_key]
@@ -402,7 +575,14 @@ def update_status(
     roster: tuple[str, ...],
 ) -> tuple[dict[str, dict], dict]:
     with lock_file(run / "status.lock", blocking=True):
-        results = load_status_results(run, context_sha256, profile, roster)
+        results = load_status_results(
+            run,
+            context_sha256,
+            profile,
+            roster,
+            absent=info.get("absent"),
+            substitute=info.get("substitute"),
+        )
         results.update(updates)
         report = build_report(info, context_sha256, results, profile, roster)
         write_json_atomic(run / "status.json", report)
@@ -434,7 +614,14 @@ def _validate_and_load_from_run(
     saved = json.loads(status_path.read_text(encoding="utf-8"))
     if not isinstance(saved, dict):
         raise ValueError("引き継ぎ元の status.json が不正です")
-    _validate_saved_status(saved, prev_profile, prev_roster, label="引き継ぎ元の status.json")
+    _validate_saved_status(
+        saved,
+        prev_profile,
+        prev_roster,
+        absent=prev_info.get("absent"),
+        substitute=prev_info.get("substitute"),
+        label="引き継ぎ元の status.json",
+    )
     if saved.get("context_sha256") != prev_context_sha256:
         raise ValueError("引き継ぎ元の status.json の context_sha256 が run.json と一致しません")
     if saved.get("status") != "completed":
@@ -484,6 +671,8 @@ def _create_run_dir(
     slug: str,
     *,
     profile: str | None = None,
+    absent: object = None,
+    substitute: object = None,
     from_run: str | None = None,
     root_model: str | None = None,
     loaded_inputs: dict[str, str] | None = None,
@@ -506,7 +695,12 @@ def _create_run_dir(
         )
 
     resolved_profile = resolve_profile(profile, fallback=prev_profile or DEFAULT_PROFILE)
-    roster = MAGI_PROFILES[resolved_profile]
+    resolved_absent, resolved_substitute, roster = _resolve_absence_and_roster(
+        resolved_profile,
+        absent,
+        substitute,
+        prev_info=prev_info,
+    )
 
     parent = ARTIFACTS / kind / product
     parent.mkdir(parents=True, exist_ok=True)
@@ -522,6 +716,9 @@ def _create_run_dir(
             "source": prev_info.get("source") if prev_info else None,
             "units": list(roster),
         }
+        if resolved_absent is not None and resolved_substitute is not None:
+            info["absent"] = resolved_absent
+            info["substitute"] = resolved_substitute
         cleaned_root_model = root_model.strip() if isinstance(root_model, str) and root_model.strip() else None
         if cleaned_root_model is not None:
             info["root_model"] = cleaned_root_model
@@ -566,6 +763,8 @@ def new_run(args: argparse.Namespace) -> None:
         kind,
         args.slug,
         profile=getattr(args, "profile", None),
+        absent=getattr(args, "absent", None),
+        substitute=getattr(args, "substitute", None),
         from_run=getattr(args, "from_run", None),
         root_model=getattr(args, "root_model", None),
     )
@@ -608,9 +807,11 @@ def _render_common_body(
 
 
 def _build_unit_prompts(common_body: str, roster: tuple[str, ...]) -> dict[str, str]:
+    if len(roster) != len(_CORE_LENSES):
+        raise ValueError(f"MAGI は {len(_CORE_LENSES)} ユニット構成が必須です: {roster}")
     return {
-        unit: f"{MAGI_UNIT_LENSES[unit]['header']}\n\n{common_body}"
-        for unit in roster
+        unit: f"{lens['header']}\n\n{common_body}"
+        for unit, lens in zip(roster, _CORE_LENSES)
     }
 
 
@@ -681,7 +882,14 @@ def _plan_prompts(
     return common_body, unit_prompts, False, inline_unit_prompts
 
 
-def _verify_magi_quorum_preflight(product: str, profile: str, roster: tuple[str, ...]) -> None:
+def _verify_magi_quorum_preflight(
+    product: str,
+    profile: str,
+    roster: tuple[str, ...],
+    *,
+    absent: str | None = None,
+    substitute: str | None = None,
+) -> None:
     outcomes = probe_login_states(
         list(roster),
         product=product,
@@ -707,8 +915,9 @@ def _verify_magi_quorum_preflight(product: str, profile: str, roster: tuple[str,
             problems.append(f"{unit} ({provider}): 利用可能状態を確認できません（{detail} / 確認: `{login_cmd}`）")
     if problems:
         roster_label = "・".join(unit.capitalize() for unit in roster)
+        absent_label = f", 欠席: {absent}, 代理: {substitute}" if absent and substitute else ""
         raise ValueError(
-            f"MAGI（profile={profile}: {roster_label}）は 3/3 全ユニットが必須です。不足ユニットを解消してから再実行してください:\n- "
+            f"MAGI（profile={profile}: {roster_label}{absent_label}）は 3/3 全ユニットが必須です。不足ユニットを解消してから再実行してください:\n- "
             + "\n- ".join(problems)
         )
 
@@ -826,7 +1035,13 @@ def prepare(args: argparse.Namespace, *, resolved_effort: str | None = None) -> 
             materials[f"reference/{rel}"] = content
         materials.update(include_repo_instructions(repo, reference_paths))
 
-        _verify_magi_quorum_preflight(product, profile, roster)
+        _verify_magi_quorum_preflight(
+            product,
+            profile,
+            roster,
+            absent=info.get("absent"),
+            substitute=info.get("substitute"),
+        )
 
         scope = "独立実装計画の立案" if kind == PLANNING_KIND else "候補案の相互批評・多数決"
         encoded_materials, material_hashes, material_entries, regular_inline_entries = encode_materials(materials)
@@ -889,7 +1104,10 @@ def prepare(args: argparse.Namespace, *, resolved_effort: str | None = None) -> 
         write_json_atomic(run / "run.json", info)
 
         print(f"実行フォルダ: {run}")
-        print(f"プロファイル: {profile} ({'・'.join(roster)})")
+        profile_line = f"プロファイル: {profile} ({'・'.join(roster)})"
+        if "absent" in info and "substitute" in info:
+            profile_line += f" [欠席: {info['absent']}, 代理: {info['substitute']}]"
+        print(profile_line)
         print(f"資材: {run / 'materials'} ({len(material_entries)} 件, inline={'on' if all_inlined else 'off'}, {prepare_seconds:.2f}s)")
         print(f"共通コンテキスト SHA-256: {context_sha256}")
         print("ユニット計画:")
@@ -958,7 +1176,14 @@ def _run_selected(
         raise ValueError("--timeout には 1 以上の整数（秒）を指定してください")
 
     with lock_file(run / "status.lock", blocking=True):
-        results = load_status_results(run, context_sha256, profile, roster)
+        results = load_status_results(
+            run,
+            context_sha256,
+            profile,
+            roster,
+            absent=info.get("absent"),
+            substitute=info.get("substitute"),
+        )
         _, cli_all = _split_targets(product, list(roster))
         pending_cli = [unit for unit in cli_selected if results[unit]["status"] != "completed"]
         effort = (
@@ -1084,7 +1309,14 @@ def record_native(args: argparse.Namespace) -> int:
     status_path = run / "status.json"
     with lock_file(run / "status.lock", blocking=True):
         latest_info = _load_run_info(run)
-        results = load_status_results(run, context_sha256, profile, roster)
+        results = load_status_results(
+            run,
+            context_sha256,
+            profile,
+            roster,
+            absent=latest_info.get("absent"),
+            substitute=latest_info.get("substitute"),
+        )
         prev_row = results.get(unit, {})
         idempotent_skip, status_fields = apply_native_answer_record(
             run,
@@ -1155,6 +1387,8 @@ def exec_magi(args: argparse.Namespace) -> int:
         kind,
         args.slug,
         profile=getattr(args, "profile", None),
+        absent=getattr(args, "absent", None),
+        substitute=getattr(args, "substitute", None),
         from_run=from_run,
         root_model=root_model,
         loaded_inputs=loaded_inputs,
@@ -1170,10 +1404,10 @@ def exec_magi(args: argparse.Namespace) -> int:
         raise
 
     if args.prepare_only or not cli_targets:
-        if native_targets:
-            unit = native_targets[0]
+        for unit in native_targets:
+            agent_name = MAGI_SPECS[unit].native_agent or f"{unit}-reviewer"
             print(
-                f"ネイティブ担当（{unit}）は {run / f'prompt-{unit}.md'} を渡して起動し、完了後に record で記録してください。"
+                f"ネイティブ担当（{unit}）はサブエージェント {agent_name} に {run / f'prompt-{unit}.md'} を渡して起動し、完了後に record で記録してください。"
             )
         return 0
 
@@ -1194,11 +1428,11 @@ def exec_magi(args: argparse.Namespace) -> int:
         print(f"エラー: {error}", file=sys.stderr)
         print(f"再試行（未完了のユニットのみ）: {_retry_hint()}")
         return 1
-    if native_targets:
-        unit = native_targets[0]
+    for unit in native_targets:
+        agent_name = MAGI_SPECS[unit].native_agent or f"{unit}-reviewer"
         print(
             f"ネイティブ担当（{unit}）が未記録（pending）のため全体状態は incomplete です。"
-            f"{run / f'prompt-{unit}.md'} を渡して実行し record で記録してください。"
+            f"サブエージェント {agent_name} に {run / f'prompt-{unit}.md'} を渡して実行し record で記録してください。"
         )
     if rc != 0:
         print(f"再試行（未完了のユニットのみ）: {_retry_hint()}")
@@ -1219,6 +1453,18 @@ def _add_new_run_args(parser: argparse.ArgumentParser) -> None:
         choices=PROFILES,
         default=None,
         help="モデル構成（standard: Astra・Opus・Neon［既定］、deep: Astra・Fable・Carbon。--from-run 指定時に省略すると引き継ぎ元を継承）",
+    )
+    parser.add_argument(
+        "--absent",
+        action="append",
+        default=None,
+        help="利用枠不足等で欠席するプロバイダ（codex / claude / agy。--from-run 継承解除は none。1 社のみ可）",
+    )
+    parser.add_argument(
+        "--substitute",
+        action="append",
+        default=None,
+        help="欠席席を埋める代理出席ユニット（sol / neon / carbon / opus / fable のうち残り 2 社の候補。--absent と併用）",
     )
     parser.add_argument("--from-run", help="完了済みの magi-planning 実行フォルダを引き継ぐ（magi-vote 用）")
     parser.add_argument("--root-model", help="現在の Root モデル名（Antigravity で必須）")

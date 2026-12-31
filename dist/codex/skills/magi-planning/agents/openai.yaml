@@ -1,5 +1,5 @@
 interface:
-  short_description: "[--profile standard|deep] [--cd <dir>] [--reference <path>] 3モデルで独立に計画を立案する"
+  short_description: "[--profile standard|deep] [--absent <社> --substitute <unit>] [--cd <dir>] [--reference <path>] 3モデルで独立に計画を立案する"
   default_prompt: "$magi-planning を使って、Astra・Opus・Neon の3モデル並列で実装計画を立案してください。"
 
 policy:
