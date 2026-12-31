@@ -88,31 +88,55 @@ flowchart TD
 
 MAGI は既定（`standard`: Opus・Astra・Neon）のほか、`--profile deep` で上位モデル構成（Fable・Astra・Carbon）へ切り替えられる。\
 1 社が利用枠不足等で欠席する場合は、残り 2 社の控えモデル（Sol を含む）から代理を 1 体選んで 3 モデル合議を行える。\
-実際に使うスキルは作業内容に応じて Root が選び、レビュー担当は設定によって変わる。
+計画立案と評決はそれぞれ 3 モデルが並列で行う。\
+実装レビューの担当は設定で変わり、下図では 3 体を選んだ例を示す。
 
 ```mermaid
 flowchart TD
-    accTitle: 依頼から結果報告までの開発フロー例
+    accTitle: 3 モデルが並列に取り組む計画立案・評決・実装レビュー
     accDescr {
         通常は Root が設計する。有力案が複数残り、仕様やコードで決められず後戻りが難しい場合だけ合議を一度提案する。
-        ユーザーが合議を明示指定したときは、計画を提示し、ユーザー確認を経て実装する。
-        どちらのルートでも実装を検証し、差分をレビューして結果を報告する。
+        計画立案を明示指定すると Opus・Astra・Neon が並列に調査・立案し、Root が 3 案を統合する。
+        評決を明示指定すると 3 モデルが並列に批評・投票し、Root が結果を集計する。計画立案・評決ともに deep では Fable・Astra・Carbon が参加する。
+        合議後はユーザーの実装依頼を待つ。この例では実装・検証後に Opus・Astra・Neon が同じ差分を並列レビューし、Root が指摘を判断する。
     }
+
+    classDef claude fill:#fce5d7,stroke:#c76c39,color:#602c13
+    classDef gpt fill:#d9f2ea,stroke:#34856e,color:#114c3e
+    classDef gemini fill:#e1ebff,stroke:#557acb,color:#1d3d79
 
     Start(["依頼・調査"]) --> Route{"設計の進め方"}
     Route -- "通常" --> Plan["Root が設計"]
-    Route -- "複数案に決め手がなく後戻りが難しい" --> Offer{"suggest-magi-planning<br/>呼び出し方を案内"}
+    Route -- "複数案に決め手がなく<br/>後戻りが難しい" --> Offer["suggest-magi-planning<br/>合議を提案"]
     Offer -- "辞退" --> Plan
-    Offer -- "ユーザーが明示指定" --> MagiPlan["magi-planning<br/>3 モデルの案を統合"]
+    Offer -- "ユーザーが明示指定" --> MagiPlan
     Route -- "計画を明示指定" --> MagiPlan
-    Route -- "評決を明示指定" --> MagiVote["magi-vote<br/>候補案を相互批評・評決"]
-    MagiPlan -. "任意・評決を明示指定" .-> MagiVote
-    MagiPlan --> Decide["計画提示・ユーザー確認"]
-    MagiVote --> Decide
+
+    MagiPlan["magi-planning<br/>3 モデルが独立に立案"]
+    P1["Opus<br/>deep: Fable"]:::claude
+    P2["Astra"]:::gpt
+    P3["Neon<br/>deep: Carbon"]:::gemini
+    MagiPlan --> P1 & P2 & P3
+    P1 & P2 & P3 --> Merge["Root が実コードと照合し<br/>3 案を統合"]
+
+    MagiVote["magi-vote<br/>3 モデルが批評・投票"]
+    V1["Opus<br/>deep: Fable"]:::claude
+    V2["Astra"]:::gpt
+    V3["Neon<br/>deep: Carbon"]:::gemini
+    Merge -. "計画提示後に元の 3 案で<br/>評決を明示指定（任意）" .-> MagiVote
+    Route -- "評決を明示指定" --> MagiVote
+    MagiVote --> V1 & V2 & V3
+    V1 & V2 & V3 --> Tally["Root が投票を集計し<br/>採用条件を確認"]
+
+    Merge & Tally --> Decide["計画提示・ユーザー確認"]
     Plan --> Implement["実装・検証"]
     Decide -- "実装依頼" --> Implement
-    Implement --> DiffGate["review-code-changes<br/>統合差分をレビュー"]
-    DiffGate --> Judge{"Root が指摘を判断"}
+    Implement --> DiffGate["review-code-changes<br/>並列レビュー（3 体の例）"]
+    C1["Opus<br/>Claude"]:::claude
+    C2["Astra<br/>GPT"]:::gpt
+    C3["Neon<br/>Gemini"]:::gemini
+    DiffGate --> C1 & C2 & C3
+    C1 & C2 & C3 --> Judge{"Root が指摘を判断"}
     Judge -- "方針を見直す" --> Route
     Judge -- "問題なし" --> Done(["結果を報告"])
 ```
