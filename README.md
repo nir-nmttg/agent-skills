@@ -97,7 +97,7 @@ flowchart TD
         MP1["Opus（Claude）<br/>deep: Fable"]
         MP2["Astra（GPT）"]
         MP3["Neon（Gemini）<br/>deep: Carbon"]
-        MagiPlanMerge["合意・分岐・少数意見を統合"]
+        MagiPlanMerge["実コード照合・最小設計に統合"]
         MagiVote["magi-vote（明示指定・任意）<br/>候補案を相互批評・投票して評決<br/>（--profile deep で上位モデル可）"]
         MV1["Opus（Claude）<br/>deep: Fable"]
         MV2["Astra（GPT）"]
@@ -322,8 +322,8 @@ git sparse-checkout add '/.agent-skills-root' '/.gitignore' '/scripts/' '/dist/t
 
 | スキル | エージェント | できること |
 | --- | --- | --- |
-| magi-planning | [Claude Code](dist/claude-code/skills/magi-planning/SKILL.md)・[Codex](dist/codex/skills/magi-planning/SKILL.md)・[Antigravity](dist/antigravity/skills/magi-planning/SKILL.md) | 3 社のモデル（既定: Astra・Opus・Neon、上位: Astra・Fable・Carbon）で独立に実装計画を立案し、合意・分岐・少数意見を統合して返す |
-| magi-vote | [Claude Code](dist/claude-code/skills/magi-vote/SKILL.md)・[Codex](dist/codex/skills/magi-vote/SKILL.md)・[Antigravity](dist/antigravity/skills/magi-vote/SKILL.md) | 3 社のモデル（既定: Astra・Opus・Neon、上位: Astra・Fable・Carbon）で複数の候補案を相互批評・投票し、最終実装計画にまとめる |
+| magi-planning | [Claude Code](dist/claude-code/skills/magi-planning/SKILL.md)・[Codex](dist/codex/skills/magi-planning/SKILL.md)・[Antigravity](dist/antigravity/skills/magi-planning/SKILL.md) | 3 社のモデル（既定: Astra・Opus・Neon、上位: Astra・Fable・Carbon）で依頼の前提と変更の必要性を検証して独立に計画を立案し、必要最小限の設計に統合して返す |
+| magi-vote | [Claude Code](dist/claude-code/skills/magi-vote/SKILL.md)・[Codex](dist/codex/skills/magi-vote/SKILL.md)・[Antigravity](dist/antigravity/skills/magi-vote/SKILL.md) | 3 社のモデル（既定: Astra・Opus・Neon、上位: Astra・Fable・Carbon）で複数候補案の前提・妥当性を相互批評・投票し、必要最小限の計画にまとめる |
 
 ### 導入系
 
