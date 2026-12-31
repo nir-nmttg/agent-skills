@@ -49,9 +49,9 @@ flowchart TD
 | **手動設定** | 担当を 1 体以上選ぶ | `configure-reviews` の `save` で保存。以後の更新でも維持される |
 | **既定担当のみ** | 上の表の各製品の既定担当 1 体でレビューする | 設定ファイルがないときの動作。`configure-reviews` の `reset` で戻せる |
 
-設計レビュー用の `review-implementation-approach` とレビュー種別 `plan` は廃止した。\
-旧設定の `plan` は読み飛ばし、`configure-reviews` で次に保存するときは `changes` だけを指定する。\
-旧形式の `save --plan … --changes …` は警告を出し、`changes` だけを保存する。
+設計レビュー用の `review-implementation-approach` とレビュー種別 `plan` の廃止後も、旧設定の `changes` はそのまま使える。\
+担当を変更するときは `configure-reviews` の `save --changes <実装担当...>` で保存する。\
+旧形式の `--plan` を併記すると警告が出て、`--changes` で指定した担当だけが保存される。
 
 ### 推論レベルとタイムアウトの決まり方
 
@@ -87,14 +87,14 @@ MAGI は既定（`standard`: Opus・Astra・Neon）のほか、`--profile deep` 
 flowchart TD
     accTitle: 依頼から結果報告までの開発フロー例
     accDescr {
-        通常は Root が設計する。重要な選択が残ったら合議を一度提案する。
+        通常は Root が設計する。有力案が複数残り、仕様やコードで決められず後戻りが難しい場合だけ合議を一度提案する。
         合議を明示指定または承諾したときは、計画を提示し、ユーザー確認を経て実装する。
         どちらのルートでも実装を検証し、差分をレビューして結果を報告する。
     }
 
     Start(["依頼・調査"]) --> Route{"設計の進め方"}
     Route -- "通常" --> Plan["Root が設計"]
-    Route -- "後戻りが難しく決め手がない" --> Offer{"合議を提案"}
+    Route -- "複数案に決め手がなく後戻りが難しい" --> Offer{"合議を提案"}
     Offer -- "辞退" --> Plan
     Offer -- "承諾" --> MagiPlan["magi-planning<br/>3 モデルの案を統合"]
     Route -- "明示指定" --> MagiPlan
