@@ -2,7 +2,7 @@
 
 Anthropic 系ユニット（`opus`=`opus-reviewer`［`{{agent_model:opus-reviewer}}`］、`fable`=`fable-planner`［`{{agent_model:fable-planner}}`］）はサブエージェント、他社ユニット（`astra`・`sol`=Codex CLI、`neon`・`carbon`=`agy` CLI）は外部 CLI で実行する。1 社欠席時は `--absent <欠席社> --substitute <代理ユニット>` を指定する。`--from-run` 指定時は `--profile`・`--absent`・`--substitute` を省略すると引き継ぎ元の設定を継承する（通常 3 社構成へ戻すときは `--absent none`）。
 
-入口に応じて次のいずれかで入力を固定する（ゼロベース時は先に `planning` で 3/3 完了フォルダを作り、下の `--from-run` へ渡す。`--profile`・`--absent`・`--substitute` が指定されていれば `planning` に渡し、`vote` 側では省略して継承させる）。
+候補作成から始める場合は `magi-planning` の完了フォルダを `--from-run` へ渡す。
 
 ```bash
 # 1. 直前の magi-planning からの引き継ぎ（3 案を匿名化。--profile・欠席設定の省略時は引き継ぎ元を継承）

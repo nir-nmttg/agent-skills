@@ -19,10 +19,11 @@ import uuid
 HERE = Path(__file__).resolve().parent
 if str(HERE) not in sys.path:
     sys.path.insert(0, str(HERE))
-from git_state import skills_checkout
+from git_state import read_worktree_file, skills_checkout, tracked_scope_files
 from review_engine import (
     INLINE_EXTERNAL_MAX_BYTES,
     INLINE_MAX_BYTES,
+    MAX_MATERIAL_FILE_BYTES,
     apply_native_answer_record,
     build_inlined_materials_block,
     can_send_all_inlined,
@@ -35,6 +36,7 @@ from review_engine import (
     load_exec_file_inputs,
     load_references as _engine_load_references,
     lock_file as _engine_lock_file,
+    normalize_reference_path,
     print_summary as _engine_print_summary,
     prompt_template as _engine_prompt_template,
     read_answer_input,
@@ -489,7 +491,7 @@ def load_frozen_context(
     load_frozen_inline_unit_prompts(run, info, roster)
 
     expected_materials = info.get("materials")
-    if expected_materials is None:
+    if expected_materials is None and "codebase" not in info:
         return unit_prompts, context_sha256, dict(prompt_hashes), None
     return unit_prompts, context_sha256, dict(prompt_hashes), verify_materials(run, expected_materials)
 
@@ -725,6 +727,8 @@ def _create_run_dir(
         if prev_run is not None and prev_info is not None and candidate_map is not None:
             prev_refs = [r for r in (prev_info.get("reference_paths") or []) if isinstance(r, str)]
             info["from_run"] = str(prev_run)
+            if prev_info.get("codebase"):
+                info["inherit_codebase"] = True
             info["from_profile"] = prev_profile
             info["from_context_sha256"] = prev_info["context_sha256"]
             info["inherited_reference_paths"] = prev_refs
@@ -779,6 +783,158 @@ def include_repo_instructions(repo: Path, paths: list[str]) -> dict[str, str]:
     return _engine_include_repo_instructions(repo, None, paths)
 
 
+MAX_SCOPE_FILES = 5_000
+MAX_SCOPE_BYTES = 50_000_000
+# コピーした設定・指示が検索やモデルの動作を変えないよう、資料として別名で置く。
+_PASSIVE_DOCS = {
+    ".gitignore", ".ignore", ".rgignore", "claude.md", "claude.local.md", "gemini.md",
+    "agents.md", "agents.override.md",
+}
+_PRIVATE_DIRS = {".ssh", ".aws", ".gnupg", ".kube", ".secrets"}
+_PRIVATE_NAMES = {
+    ".netrc", ".npmrc", ".pypirc", ".git-credentials", ".htpasswd", ".pgpass",
+    "credentials", "secrets", "auth.json", "id_rsa", "id_ed25519", "id_ecdsa", "id_dsa",
+}
+_PRIVATE_CONFIG = re.compile(r"(credential|secret|service[-_]?account).*\.(json|ya?ml|toml|ini|conf|properties)$")
+
+
+def _private_path(relative: str) -> bool:
+    path = Path(relative.lower())
+    return (
+        bool(_PRIVATE_DIRS.intersection(path.parts))
+        or path.name in _PRIVATE_NAMES
+        or any(part.startswith(".env") for part in path.parts)
+        or path.parts[-2:] == (".docker", "config.json")
+        or _PRIVATE_CONFIG.search(path.name) is not None
+        or path.name.endswith((
+            ".pem", ".key", ".p12", ".pfx", ".jks", ".keystore", ".env", ".ppk",
+            ".tfvars", ".tfvars.json", ".tfstate", ".tfstate.backup",
+        ))
+    )
+
+
+def _scope_material_path(relative: str, *, explicit: bool) -> str:
+    path = Path(relative.lower())
+    if path.name in _PASSIVE_DOCS or ".claude" in path.parts:
+        return f"codebase-docs/{relative}.txt"
+    return f"reference/{relative}" if explicit else f"codebase/{relative}"
+
+
+def _scope_source_path(key: str) -> str:
+    prefix, _, name = key.partition("/")
+    return name.removesuffix(".txt") if prefix == "codebase-docs" else name
+
+
+def _scope_budget(count: int, size: int) -> None:
+    if count > MAX_SCOPE_FILES or size > MAX_SCOPE_BYTES:
+        raise ValueError(
+            f"調査資料が上限（{MAX_SCOPE_FILES:,} 件・{MAX_SCOPE_BYTES:,} バイト）を超えました。"
+            "--scope のディレクトリまたは --reference を絞ってください"
+        )
+
+
+def _scope_directories(repo: Path, values: list[str]) -> list[str]:
+    scopes = []
+    for value in values:
+        path = Path(value)
+        if (not value or path.is_absolute() or ".." in path.parts or ".git" in path.parts
+                or not (repo / path).is_dir() or (repo / path).resolve() != repo / path):
+            raise ValueError(f"--scope は checkout 内のリンクを含まない相対ディレクトリを指定してください: {value}")
+        scopes.append(path.as_posix())
+    return sorted(set(scopes))
+
+
+def _collect_scope(repo: Path, is_git: bool, scopes: list[str]) -> tuple[dict[str, str], dict]:
+    files: dict[str, str] = {}
+    if not is_git:
+        if scopes != ["."]:
+            raise ValueError("Git 管理外では --scope . と --reference で参照ファイルを指定してください")
+        return files, {"directories": [], "excluded": {}}
+
+    names, excluded = tracked_scope_files(repo, scopes)
+    size = 0
+    for name in names:
+        if _private_path(name):
+            excluded["機密名"] += 1
+            continue
+        data = read_worktree_file(repo, name, MAX_MATERIAL_FILE_BYTES)
+        if data is None:
+            excluded["削除・未展開・通常ファイル以外"] += 1
+            continue
+        if len(data) > MAX_MATERIAL_FILE_BYTES:
+            excluded["単体上限超過"] += 1
+            continue
+        if b"\0" in data:
+            excluded["バイナリ"] += 1
+            continue
+        try:
+            content = data.decode("utf-8")
+        except UnicodeDecodeError:
+            excluded["非 UTF-8"] += 1
+            continue
+        size += len(data)
+        _scope_budget(len(files) + 1, size)
+        files[_scope_material_path(name, explicit=False)] = content
+    return files, {"directories": scopes, "excluded": dict(excluded)}
+
+
+def _inherit_scope(info: dict) -> tuple[dict[str, str], dict]:
+    """分割実行でも計画時の版を使う。元の checkout と計画後の変更には依存しない。"""
+    previous, saved = run_path(info["from_run"], product=info["product"], kind=PLANNING_KIND)
+    if saved.get("context_sha256") != info["from_context_sha256"] or not saved.get("codebase"):
+        raise ValueError("引き継ぎ元の調査範囲または共通入力が変わっています")
+    root = verify_materials(previous, saved.get("materials"))
+    files = {}
+    for key, digest in saved["materials"].items():
+        if key.startswith(("codebase/", "reference/", "codebase-docs/")):
+            text = read_text_file(root / key, key)
+            if hashlib.sha256(text.encode("utf-8")).hexdigest() != digest:
+                raise ValueError(f"引き継ぎ元の資料が変更されています: {key}")
+            files[key] = text
+    return files, saved["codebase"]
+
+
+def _add_scope_references(
+    repo: Path, files: dict[str, str], values: list[str], *, inherited: bool
+) -> list[str]:
+    known = {_scope_source_path(key) for key in files}
+    paths = list(dict.fromkeys(normalize_reference_path(repo, value) for value in values))
+    if not paths and files:
+        return []
+    size = sum(len(text.encode("utf-8")) for text in files.values())
+    for path in paths:
+        if _private_path(path):
+            raise ValueError(f"機密名のファイルは調査資料に追加できません: {path}")
+        if path in known:
+            if inherited:
+                raise ValueError(f"計画時に固定済みの資料は追加指定できません: {path}")
+            continue
+        _, text = load_references(repo, [path])[0]
+        size += len(text.encode("utf-8"))
+        _scope_budget(len(files) + 1, size)
+        files[_scope_material_path(path, explicit=True)] = text
+    return paths
+
+
+def _scope_index(files: dict[str, str], scope: dict) -> tuple[str, dict]:
+    # 一覧自体のハッシュが全パス・内容を共通プロンプトに結びつける。
+    lines = []
+    size = 0
+    # 明示参照も含め、各指定ディレクトリ内に採用された資料があることを確認する。
+    missing = set(scope["directories"])
+    for key, text in sorted(files.items()):
+        if missing:
+            missing.difference_update(parent.as_posix() for parent in Path(_scope_source_path(key)).parents)
+        data = text.encode("utf-8")
+        size += len(data)
+        lines.append(json.dumps([key, len(data), hashlib.sha256(data).hexdigest()], ensure_ascii=False))
+    if missing:
+        raise ValueError(f"--scope に調査可能なテキストがありません: {sorted(missing)}（除外: {scope['excluded']}）")
+    if not files:
+        raise ValueError("Git 管理外では --reference で調査資料を指定してください")
+    return "\n".join(lines) + "\n", {**scope, "files": len(files), "bytes": size}
+
+
 def _render_common_body(
     guidance: str,
     meta_block: dict,
@@ -789,6 +945,7 @@ def _render_common_body(
     inline_note, tool_note = render_prompt_notes(
         prompt_filename_label="prompt-*.md",
         materials_subject="資料",
+        batch_reads="codebase" not in meta_block,
         inline_nonce=inline_nonce,
     )
     body = (
@@ -796,7 +953,7 @@ def _render_common_body(
         + "\n\n"
         + inline_note
         + tool_note
-        + "資料が不足する点は未確認とし、確認できた事実と推測・前提を明確に区別して回答してください。"
+        + "確認した事実と推測・未確認事項を区別してください。"
         + "\n\n<magi-metadata>\n"
         + json.dumps(meta_block, ensure_ascii=False, indent=2)
         + "\n</magi-metadata>\n"
@@ -825,6 +982,14 @@ def _plan_prompts(
     regular_inline_entries: list[tuple[str, str]],
 ) -> tuple[str, dict[str, str], bool, dict[str, str]]:
     guidance = prompt_template(kind, product=product)
+    if "codebase" in base_metadata:
+        no_inline = True
+        guidance += (
+            "\n\n調査範囲は自分のプロンプトと固定資料 `materials/` に限ります。関連する実装や仕様を自分で探し、必要に応じてさらに追ってください。"
+            "根拠の相対パスと該当箇所（関数名など）、設計判断への影響を示してください。"
+            "\n`codebase-index.txt` は調査対象ファイルの一覧です（各行は相対パス、バイト数、SHA-256）。"
+            "`codebase-docs/` では元のファイル名に `.txt` を付けています。"
+        )
     raw_bytes = sum(entry["bytes"] for entry in base_metadata["materials"])
 
     full_inline_common: str | None = None
@@ -1002,10 +1167,19 @@ def prepare(args: argparse.Namespace, *, resolved_effort: str | None = None) -> 
         )
         planned_targets = _resolve_planned_targets(product, requested_effort, effective_root_model, roster)
 
-        source = Path(getattr(args, "cd", None) or info.get("source") or Path.cwd()).resolve(strict=True)
-        if not source.is_dir():
-            raise ValueError("--cd はディレクトリを指定してください")
-        repo, _ = resolve_source_repo(source)
+        scopes = getattr(args, "scope", None) or []
+        extra_refs = getattr(args, "reference", None) or []
+        inherit = bool(info.get("inherit_codebase"))
+        if scopes and kind != PLANNING_KIND:
+            raise ValueError("--scope は planning でのみ指定できます")
+        source = Path(getattr(args, "cd", None) or info.get("source") or Path.cwd())
+        if inherit and not extra_refs:
+            repo = Path(info["source"])
+        else:
+            source = source.resolve(strict=True)
+            if not source.is_dir():
+                raise ValueError("--cd はディレクトリを指定してください")
+            repo, is_git = resolve_source_repo(source)
 
         materials: dict[str, str] = {}
         for name in REQUIRED_INPUTS[kind]:
@@ -1028,12 +1202,21 @@ def prepare(args: argparse.Namespace, *, resolved_effort: str | None = None) -> 
                 if cand_text.strip():
                     materials["candidates.md"] = cand_text
 
-        raw_refs = [*(info.get("inherited_reference_paths") or []), *(getattr(args, "reference", None) or [])]
-        reference_paths: list[str] = []
-        for rel, content in load_references(repo, raw_refs):
-            reference_paths.append(rel)
-            materials[f"reference/{rel}"] = content
-        materials.update(include_repo_instructions(repo, reference_paths))
+        reference_paths = list(info.get("inherited_reference_paths") or [])
+        codebase = None
+        if scopes or inherit:
+            if inherit:
+                files, scope_info = _inherit_scope(info)
+            else:
+                files, scope_info = _collect_scope(repo, is_git, _scope_directories(repo, scopes))
+            reference_paths.extend(_add_scope_references(repo, files, extra_refs, inherited=inherit))
+            materials["codebase-index.txt"], codebase = _scope_index(files, scope_info)
+            materials.update(files)
+        else:
+            refs = load_references(repo, [*reference_paths, *extra_refs])
+            reference_paths = [rel for rel, _ in refs]
+            materials.update({f"reference/{rel}": content for rel, content in refs})
+            materials.update(include_repo_instructions(repo, reference_paths))
 
         _verify_magi_quorum_preflight(
             product,
@@ -1050,6 +1233,16 @@ def prepare(args: argparse.Namespace, *, resolved_effort: str | None = None) -> 
             "scope": scope,
             "materials": material_entries,
         }
+        if codebase:
+            # index は全調査ファイルを含むので、プロンプトのサイズは件数に比例しない。
+            base_metadata["materials"] = [
+                entry for entry in material_entries
+                if entry["path"] in {"materials/problem.md", "materials/candidates.md", "materials/codebase-index.txt"}
+            ]
+            base_metadata["codebase"] = codebase
+            info["codebase"] = codebase
+        else:
+            info.pop("codebase", None)
         common_body, unit_prompts, all_inlined, inline_unit_prompts = _plan_prompts(
             product=product,
             kind=kind,
@@ -1106,6 +1299,10 @@ def prepare(args: argparse.Namespace, *, resolved_effort: str | None = None) -> 
         if "absent" in info and "substitute" in info:
             profile_line += f" [欠席: {info['absent']}, 代理: {info['substitute']}]"
         print(profile_line)
+        if codebase:
+            print(f"独立調査: {codebase['directories'] or '明示資料のみ'} "
+                  f"({codebase['files']} 件、{codebase['bytes']} バイト、除外: {codebase['excluded']})")
+            print(f"調査一覧: {run / 'materials/codebase-index.txt'}")
         print(f"資材: {run / 'materials'} ({len(material_entries)} 件, inline={'on' if all_inlined else 'off'}, {prepare_seconds:.2f}s)")
         print(f"共通コンテキスト SHA-256: {context_sha256}")
         print("ユニット計画:")
@@ -1470,6 +1667,7 @@ def _add_new_run_args(parser: argparse.ArgumentParser) -> None:
 
 def _add_prepare_common_args(parser: argparse.ArgumentParser, *, include_root_model: bool = True) -> None:
     parser.add_argument("--cd", help="対象 checkout（既定: 現在の作業ディレクトリ）")
+    parser.add_argument("--scope", action="append", default=[], help="planning 用の独立調査範囲（checkout ルート基準の相対ディレクトリ、. は全体、複数可）")
     parser.add_argument("--reference", action="append", default=[], help="固定入力に含める checkout 内の UTF-8 ファイル")
     parser.add_argument("--effort", help="現在の Root の推論レベルを指定する")
     if include_root_model:

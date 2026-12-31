@@ -79,7 +79,7 @@ flowchart TD
     accDescr {
         探索担当が既存の実装と変更の影響範囲を調べる。
         通常の設計では Root が設計案を作り、Opus・Astra・Neon が並列に設計をレビューする。
-        重要な設計や複数案の比較では、明示指定で magi-planning により 3 社のモデル（既定は Opus・Astra・Neon、--profile deep 指定時は上位モデルの Fable・Astra・Carbon）が独立に実装計画を立案・統合し、必要に応じて magi-vote で 3 モデルが候補案を相互批評・投票して評決する。
+        重要な設計や複数案の比較では、明示指定で magi-planning により 3 社のモデル（既定は Opus・Astra・Neon、--profile deep 指定時は上位モデルの Fable・Astra・Carbon）が独立に調査して実装計画を立案・統合し、必要に応じて magi-vote で 3 モデルが候補案を相互批評・投票して評決する。
         方針決定後、Root は実装とテストを委任し、ブラウザで画面の動作を確かめる。
         3 モデルが統合差分をレビューし、実装方針を見直す場合は設計に戻る。
         問題がなければ Root が結果を報告する。
@@ -94,7 +94,7 @@ flowchart TD
         P1["Opus（Claude）"]
         P2["Astra（GPT）"]
         P3["Neon（Gemini）"]
-        MagiPlan["magi-planning（明示指定）<br/>独立に実装計画を立案<br/>（--profile deep で上位モデル可）"]
+        MagiPlan["magi-planning（明示指定）<br/>独立に調査して実装計画を立案<br/>（--profile deep で上位モデル可）"]
         MP1["Opus（Claude）<br/>deep: Fable"]
         MP2["Astra（GPT）"]
         MP3["Neon（Gemini）<br/>deep: Carbon"]
@@ -323,7 +323,7 @@ git sparse-checkout add '/.agent-skills-root' '/.gitignore' '/scripts/' '/dist/t
 
 | スキル | エージェント | できること |
 | --- | --- | --- |
-| magi-planning | [Claude Code](dist/claude-code/skills/magi-planning/SKILL.md)・[Codex](dist/codex/skills/magi-planning/SKILL.md)・[Antigravity](dist/antigravity/skills/magi-planning/SKILL.md) | 3 社のモデル（既定: Astra・Opus・Neon、上位: Astra・Fable・Carbon）で依頼の前提と変更の必要性を検証して独立に計画を立案し、必要最小限の設計に統合して返す |
+| magi-planning | [Claude Code](dist/claude-code/skills/magi-planning/SKILL.md)・[Codex](dist/codex/skills/magi-planning/SKILL.md)・[Antigravity](dist/antigravity/skills/magi-planning/SKILL.md) | 3 社のモデル（既定: Astra・Opus・Neon、上位: Astra・Fable・Carbon）が独立にコードを調査し、依頼の前提と変更の必要性を検証して計画を立案し、必要最小限の設計に統合して返す |
 | magi-vote | [Claude Code](dist/claude-code/skills/magi-vote/SKILL.md)・[Codex](dist/codex/skills/magi-vote/SKILL.md)・[Antigravity](dist/antigravity/skills/magi-vote/SKILL.md) | 3 社のモデル（既定: Astra・Opus・Neon、上位: Astra・Fable・Carbon）で複数候補案の前提・妥当性を相互批評・投票し、必要最小限の計画にまとめる |
 
 ### 導入系
