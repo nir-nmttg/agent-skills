@@ -105,10 +105,22 @@ def write_materials(run: Path, encoded_materials: dict[str, bytes]) -> Path:
     shutil.rmtree(old_dir, ignore_errors=True)
     tmp_dir.mkdir(parents=True, exist_ok=True)
     try:
+        # 保存先で別の綴りが同じ名前になる場合は、既存の資料を置換する前に止める。
+        created_dirs: set[str] = set()
         for key, data in encoded_materials.items():
-            dest = tmp_dir / safe_material_rel(key)
-            dest.parent.mkdir(parents=True, exist_ok=True)
-            dest.write_bytes(data)
+            rel = safe_material_rel(key)
+            parent = tmp_dir
+            try:
+                for part in rel.parts[:-1]:
+                    parent = parent / part
+                    spelling = str(parent)
+                    if spelling not in created_dirs:
+                        parent.mkdir()
+                        created_dirs.add(spelling)
+                with (parent / rel.name).open("xb") as stream:
+                    stream.write(data)
+            except FileExistsError as error:
+                raise ValueError(f"保存先で資材のパスが衝突しています: {key}") from error
         moved_old = False
         if final_dir.exists():
             final_dir.replace(old_dir)

@@ -803,7 +803,7 @@ def _private_path(relative: str) -> bool:
     return (
         bool(_PRIVATE_DIRS.intersection(path.parts))
         or path.name in _PRIVATE_NAMES
-        or path.name.startswith(".env")
+        or any(part.startswith(".env") for part in path.parts)
         or path.parts[-2:] == (".docker", "config.json")
         or _PRIVATE_CONFIG.search(path.name) is not None
         or path.name.endswith((
@@ -853,7 +853,6 @@ def _collect_scope(repo: Path, is_git: bool, scopes: list[str]) -> tuple[dict[st
 
     names, excluded = tracked_scope_files(repo, scopes)
     size = 0
-    covered = set()
     for name in names:
         if _private_path(name):
             excluded["機密名"] += 1
@@ -876,10 +875,6 @@ def _collect_scope(repo: Path, is_git: bool, scopes: list[str]) -> tuple[dict[st
         size += len(data)
         _scope_budget(len(files) + 1, size)
         files[_scope_material_path(name, explicit=False)] = content
-        covered.update(parent.as_posix() for parent in Path(name).parents)
-    missing = sorted(set(scopes) - covered)
-    if missing:
-        raise ValueError(f"--scope に調査可能な追跡済みテキストがありません: {missing}（除外: {dict(excluded)}）")
     return files, {"directories": scopes, "excluded": dict(excluded)}
 
 
@@ -918,8 +913,6 @@ def _add_scope_references(
         size += len(text.encode("utf-8"))
         _scope_budget(len(files) + 1, size)
         files[_scope_material_path(path, explicit=True)] = text
-    if not files:
-        raise ValueError("Git 管理外では --reference で調査資料を指定してください")
     return paths
 
 
@@ -927,10 +920,18 @@ def _scope_index(files: dict[str, str], scope: dict) -> tuple[str, dict]:
     # 一覧自体のハッシュが全パス・内容を共通プロンプトに結びつける。
     lines = []
     size = 0
+    # 明示参照も含め、各指定ディレクトリ内に採用された資料があることを確認する。
+    missing = set(scope["directories"])
     for key, text in sorted(files.items()):
+        if missing:
+            missing.difference_update(parent.as_posix() for parent in Path(_scope_source_path(key)).parents)
         data = text.encode("utf-8")
         size += len(data)
         lines.append(json.dumps([key, len(data), hashlib.sha256(data).hexdigest()], ensure_ascii=False))
+    if missing:
+        raise ValueError(f"--scope に調査可能なテキストがありません: {sorted(missing)}（除外: {scope['excluded']}）")
+    if not files:
+        raise ValueError("Git 管理外では --reference で調査資料を指定してください")
     return "\n".join(lines) + "\n", {**scope, "files": len(files), "bytes": size}
 
 

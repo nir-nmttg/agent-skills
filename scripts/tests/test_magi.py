@@ -713,6 +713,91 @@ class MagiTests(unittest.TestCase):
         self.assertNotIn("codebase", legacy)
         self.assertTrue(legacy["all_inlined"])
 
+    def test_scope_counts_explicit_sources_only_inside_each_directory(self):
+        feature = self.project / "feature"
+        feature.mkdir()
+        (feature / "app.py").write_text("new code")
+        run = self._scope_run()
+        args = ("prepare", run, "--scope", "src", "--scope", "feature", "--effort", "high")
+        outside = self._run_magi(*args, "--reference", "docs/spec.md", check=False)
+        self.assertEqual(outside.returncode, 2)
+        self.assertIn("feature", outside.stderr)
+        self._run_magi(*args, "--reference", "feature/app.py")
+        self.assertEqual(set(json.loads((run / "run.json").read_text())["materials"]),
+                         {"problem.md", "codebase-index.txt", "codebase/src/app.py", "reference/feature/app.py"})
+
+        fresh = init_git_repo(self.base / "fresh", env=self.env, initial_commit=False)
+        (fresh / "app.py").write_text("first file")
+        self._run_magi("prepare", run, "--force", "--cd", fresh, "--scope", ".",
+                       "--reference", "app.py", "--effort", "high")
+        self.assertEqual((run / "materials/reference/app.py").read_text(), "first file")
+
+    def test_scope_filters_environment_directories(self):
+        for name in (".env/production", "src/.envs/.local/.postgres", "src/.ENV.dev/config"):
+            path = self.project / name
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_text("example")
+        (self.project / "src/environment.py").write_text("example")
+        run_cmd("git", "add", "-f", ".env", "src", cwd=self.project, env=self.env)
+        run = self._scope_run()
+        args = ("prepare", run, "--scope", ".", "--effort", "high")
+        denied = self._run_magi(*args, "--reference", "src/.envs/.local/.postgres", check=False)
+        self.assertEqual(denied.returncode, 2)
+        self.assertIn("機密名", denied.stderr)
+        self._run_magi(*args)
+        info = json.loads((run / "run.json").read_text())
+        self.assertEqual(info["codebase"]["excluded"]["機密名"], 3)
+        self.assertIn("codebase/src/environment.py", info["materials"])
+        self.assertFalse(any(".env" in key.lower() for key in info["materials"]))
+
+    def test_scope_detects_case_collisions_before_publishing(self):
+        run = self._scope_run()
+        args = ("prepare", run, "--scope", "src", "--effort", "high")
+        self._run_magi(*args)
+        old_index = (run / "materials/codebase-index.txt").read_bytes()
+        names = ("src/Foo.ts", "src/foo.ts")
+        for name in names:
+            (self.project / name).write_text(name)
+            oid = run_cmd("git", "hash-object", "-w", name, cwd=self.project, env=self.env).stdout.strip()
+            run_cmd("git", "-c", "core.ignorecase=false", "update-index", "--add", "--cacheinfo",
+                    "100644", oid, name, cwd=self.project, env=self.env)
+        result = self._run_magi(*args, "--force", check=False)
+        if (run / "MATERIALS").exists():
+            self.assertEqual(result.returncode, 2)
+            self.assertIn("衝突", result.stderr)
+            self.assertIn("foo.ts", result.stderr.lower())
+            self.assertEqual((run / "materials/codebase-index.txt").read_bytes(), old_index)
+            self.assertFalse((run / "materials.tmp").exists())
+        else:
+            self.assertEqual(result.returncode, 0, result.stderr)
+            for name in names:
+                self.assertEqual((run / "materials/codebase" / name).read_text(), name)
+
+    def test_material_directory_spelling_follows_destination_filesystem(self):
+        _, magi = self._load_modules()
+        run = self._scope_run()
+        magi.write_materials(run, {"original": b"keep"})
+        files = {"src/Foo/a.py": b"a", "src/foo/b.py": b"b"}
+        if (run / "MATERIALS").exists():
+            with self.assertRaisesRegex(ValueError, "衝突.*src/foo/b.py"):
+                magi.write_materials(run, files)
+            self.assertEqual((run / "materials/original").read_bytes(), b"keep")
+        else:
+            root = magi.write_materials(run, files)
+            for key, content in files.items():
+                self.assertEqual((root / key).read_bytes(), content)
+
+    def test_material_directory_collision_keeps_previous_materials(self):
+        _, magi = self._load_modules()
+        run = self._scope_run()
+        magi.write_materials(run, {"original": b"keep"})
+        # ファイルと同じ名前のディレクトリは、大小文字を区別する保存先でも衝突する。
+        for keys in (("src/foo", "src/foo/app.py"), ("src/foo/app.py", "src/foo")):
+            with self.subTest(keys=keys), self.assertRaisesRegex(ValueError, "衝突.*src/foo"):
+                magi.write_materials(run, dict.fromkeys(keys, b"test"))
+            self.assertEqual((run / "materials/original").read_bytes(), b"keep")
+            self.assertFalse((run / "materials.tmp").exists())
+
     def test_scope_name_filters_and_conflict(self):
         _, magi = self._load_modules()
         for name in ("client_secret.json", ".cargo/credentials.toml", "secrets.production.yaml",
