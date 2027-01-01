@@ -20,7 +20,7 @@ flowchart TD
         Root は自分で作業するか、探索、実装、検証の委任、MAGI の利用提案、画面確認、差分レビューから必要なものを選ぶ。
         図の各分岐は組み合わせて利用できる。
     }
-    Root["Root（Claude / GPT / Gemini）"] --> Direct["直接作業"]
+    Root["Root（セッション選択モデル）"] --> Direct["直接作業"]
     Root --> Explore["探索を委任<br/>delegate-codebase-exploration"]
     Root --> Plan["合議を提案<br/>suggest-magi-planning"]
     Root --> Implement["実装を委任<br/>delegate-implementation"]
@@ -300,6 +300,7 @@ git sparse-checkout add '/.agent-skills-root' '/.gitignore' '/scripts/' '/dist/t
 | --- | --- |
 | Codex | `prefix_rule(pattern=["agent-skills", "<サブコマンド>"], decision="allow")` |
 | Antigravity | `command(agent-skills <サブコマンド>)` |
+| OpenCode | 指定方法は未確認のため、確認できるまでは下表の目安によらず個別承認を推奨 |
 
 | サブコマンド | 主な副作用・外部起動 | 常時許可の目安 |
 | --- | --- | --- |

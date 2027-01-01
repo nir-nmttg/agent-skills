@@ -186,7 +186,7 @@ class Distribution(DistributionTestCase):
         no_exec_def.write_text(orig_no_exec)
 
     def test_passive_descriptions_are_shared_without_global_rules(self):
-        targets = ("claude-code", "codex", "antigravity")
+        targets = ("claude-code", "codex", "antigravity", "opencode")
         for target in targets:
             self.assertFalse((self.dist / target / "rules").exists())
         for source in (self.repo / "skills").glob("*/definition.md"):

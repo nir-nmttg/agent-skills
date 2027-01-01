@@ -91,9 +91,11 @@ class DistributionAgents(DistributionTestCase):
         for rel in (
             "targets/claude-code/agents/haiku-explorer.md",
             "targets/antigravity/agents/delegate-explorer.md",
+            "targets/opencode/agents/followup-reviewer.md",
         ):
             agent_file = self.repo / rel
             orig = agent_file.read_text(encoding="utf-8")
+            anchor = "name:" if rel.startswith("targets/opencode/") else "tools:"
             for injected in (
                 "model: custom-model\n",
                 "effort: low\n",
@@ -101,7 +103,7 @@ class DistributionAgents(DistributionTestCase):
                 '"model": "custom-model"\n',
                 "'effort': 'low'\n",
             ):
-                agent_file.write_text(orig.replace("tools:", injected + "tools:", 1), encoding="utf-8")
+                agent_file.write_text(orig.replace(anchor, injected + anchor, 1), encoding="utf-8")
                 self._assert_build_fails_leaving_dist_untouched("--write")
             agent_file.write_text(orig, encoding="utf-8")
 

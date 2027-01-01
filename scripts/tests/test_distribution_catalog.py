@@ -270,7 +270,7 @@ class DistributionCatalog(DistributionTestCase):
             'printf "%s\\n" "$@"\n',
         )
         env = {**os.environ, "PATH": str(self.workspace) + os.pathsep + os.environ["PATH"], "AUTH_LOG": str(auth_log)}
-        for target in ("claude-code", "codex", "antigravity"):
+        for target in ("claude-code", "codex", "antigravity", "opencode"):
             with self.subTest(target=target):
                 auth_log.unlink(missing_ok=True)
                 entry = self.dist / target / "skills/list-github-todos/scripts/github-todo.sh"

@@ -490,6 +490,16 @@ def query_antigravity_skills(agy: str, skills_root: Path, skill_names: list[str]
     return statuses, ""
 
 
+def _print_git_status() -> None:
+    git_path = shutil.which("git") or ""
+    if not git_path:
+        print("Git: ❌ 未導入（`brew install git` 等で導入してください）\n")
+    elif is_apple_xcrun_git(git_path):
+        print(f"Git: ⚠️ `{git_path}`（Apple xcrun シム。サンドボックス内で `xcrun_db` エラーが出やすいため、`brew install git` で Homebrew 版を導入し `PATH` で `/usr/bin` より前に配置することを推奨）\n")
+    else:
+        print(f"Git: ✅ `{git_path}`\n")
+
+
 def check_antigravity(
     repo_root: Path, row: dict[str, str], entries: list[tuple[str, str]], *, refresh: bool = False
 ) -> int:
@@ -500,13 +510,7 @@ def check_antigravity(
         return 1
     print(f"対象: `dist/{row['id']}/skills` / global skills: `{skills_link}`\n")
 
-    git_path = shutil.which("git") or ""
-    if not git_path:
-        print("Git: ❌ 未導入（`brew install git` 等で導入してください）\n")
-    elif is_apple_xcrun_git(git_path):
-        print(f"Git: ⚠️ `{git_path}`（Apple xcrun シム。サンドボックス内で `xcrun_db` エラーが出やすいため、`brew install git` で Homebrew 版を導入し `PATH` で `/usr/bin` より前に配置することを推奨）\n")
-    else:
-        print(f"Git: ✅ `{git_path}`\n")
+    _print_git_status()
 
     skills_dir = repo_root / "dist" / row["id"] / "skills"
     skill_names = [name for kind, name in entries if kind == "skills"]
@@ -641,13 +645,7 @@ def check_opencode(
         return 1
     print(f"対象: `dist/{row['id']}/skills` / global skills: `{skills_link}`\n")
 
-    git_path = shutil.which("git") or ""
-    if not git_path:
-        print("Git: ❌ 未導入（`brew install git` 等で導入してください）\n")
-    elif is_apple_xcrun_git(git_path):
-        print(f"Git: ⚠️ `{git_path}`（Apple xcrun シム。サンドボックス内で `xcrun_db` エラーが出やすいため、`brew install git` で Homebrew 版を導入し `PATH` で `/usr/bin` より前に配置することを推奨）\n")
-    else:
-        print(f"Git: ✅ `{git_path}`\n")
+    _print_git_status()
 
     opencode_bin = resolve_cli("opencode")
     review_cfg: dict | None = None

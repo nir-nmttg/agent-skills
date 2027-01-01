@@ -1774,6 +1774,35 @@ class AntigravityReviews(unittest.TestCase):
             self.assertTrue((run_dir / "neon/stdout.1.jsonl").is_file())
             self.assertTrue((run_dir / "neon/stdout.2.jsonl").is_file())
 
+    def test_codex_exec_args_keep_shared_security_settings(self):
+        providers = self._load_providers("review_providers")
+        cwd = Path("/tmp/codex-workspace")
+        output = Path("/tmp/codex-answer.md")
+        common = [
+            "codex", "exec", "--ignore-user-config", "--ephemeral", "--sandbox", None,
+            "--skip-git-repo-check", "--cd", str(cwd), "--model", "gpt-6-luna",
+            "-c", 'model_reasoning_effort="max"', "-c", "model_context_window=1000000",
+            "-c", "model_auto_compact_token_limit=900000", "-c", 'approval_policy="never"',
+            "-c", "project_doc_max_bytes=0", "-c", "skills.include_instructions=false",
+            "-c", "skills.bundled.enabled=false", "-c", "features.plugins=false",
+            "-c", "features.apps=false", "-c", "features.hooks=false", "-c", "agents.enabled=false",
+            "--json", "--output-last-message", str(output), "-",
+        ]
+        read_only = providers.build_codex_exec_args(
+            command="codex", sandbox="read-only", cwd=cwd, model="gpt-6-luna", effort="max",
+            output_last_message=output,
+        )
+        workspace_write = providers.build_codex_exec_args(
+            command="codex", sandbox="workspace-write", cwd=cwd, model="gpt-6-luna", effort="max",
+            output_last_message=output,
+        )
+        expected_read_only = common.copy()
+        expected_read_only[5] = "read-only"
+        expected_workspace_write = common.copy()
+        expected_workspace_write[5] = "workspace-write"
+        self.assertEqual(read_only, expected_read_only)
+        self.assertEqual(workspace_write, expected_workspace_write)
+
     def test_codex_code_mode_events_and_attempt_log_archiving(self):
         providers = self._load_providers("review_providers")
 
@@ -1917,12 +1946,12 @@ class AntigravityReviews(unittest.TestCase):
         )
         self.assertTrue(ok_u2028, reason_u2028)
 
-        events_bad_utf8, err_bad_utf8 = providers._parse_codex_json_lines(
+        events_bad_utf8, err_bad_utf8 = providers.parse_codex_json_lines(
             b'{"type":"item.completed","item":{"id":"m1","type":"agent_message","text":"\xff"}}\n'
         )
         self.assertEqual(events_bad_utf8, [])
         self.assertIsNotNone(err_bad_utf8)
-        events_nan, err_nan = providers._parse_codex_json_lines(
+        events_nan, err_nan = providers.parse_codex_json_lines(
             b'{"type":"turn.completed","usage":{"score":NaN}}\n'
         )
         self.assertEqual(events_nan, [])

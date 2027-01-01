@@ -843,8 +843,6 @@ def exec_review(args: argparse.Namespace) -> int:
             resolved_effort = resolve_requested_effort(product, args.effort)
         if not resolved_effort:
             raise ValueError("現在の Root の推論レベルを --effort で指定してください")
-        if not resolved_effort:
-            raise ValueError("現在の Root の推論レベルを --effort で指定してください")
 
     run, _ = _create_run_dir(
         product, kind, args.slug, args.team, args.followup, root_model=root_model, loaded_inputs=loaded_inputs, setup=setup
