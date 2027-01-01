@@ -112,6 +112,10 @@ class DistributionCatalog(DistributionTestCase):
                 self.assertIn("candidate_map", planning)
                 self.assertIn("相互批評", planning)
                 self.assertIn("--from-run", planning)
+                self.assertIn("このターンで停止する（コード変更には進まない）", planning)
+                self.assertIn("安全・データ損失・復旧", planning)
+                self.assertIn("不採用でも", planning)
+                self.assertLess(planning.index("安全・データ損失・復旧"), planning.index("- **次の選択**"))
                 self.assertNotIn("Bash(", planning.split("---\n", 2)[1])
                 self.assertFalse((skills / "magi-vote").exists())
                 for prompt in ("planning-prompt.md", "vote-prompt.md"):
