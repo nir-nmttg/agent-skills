@@ -650,10 +650,12 @@ def check_opencode(
     opencode_bin = resolve_cli("opencode")
     review_cfg: dict | None = None
     needs_agy = False
+    needs_claude = False
     try:
         review_cfg = read_config("opencode")
         names = dict.fromkeys(review_cfg["changes"])
         needs_agy = any(reviewer_model(name, "opencode")[0] == "agy" for name in names)
+        needs_claude = any(reviewer_model(name, "opencode")[0] == "claude" for name in names)
     except (ValueError, OSError):
         review_cfg = None
     agy = resolve_agy() if needs_agy else None
@@ -661,14 +663,14 @@ def check_opencode(
     opencode_version = ""
     agy_models_result: tuple[str, bytes, str] | None = None
     cli_login_states: dict[str, str] = {}
-    workers = 2 + int(bool(opencode_bin)) + int(bool(agy))
+    workers = 1 + int(bool(opencode_bin)) + int(needs_claude) + int(bool(agy))
     with ThreadPoolExecutor(max_workers=workers) as pool:
         opencode_ver_future = (
             pool.submit(_query_cli_version, opencode_bin, 10)
             if opencode_bin
             else None
         )
-        claude_login_future = pool.submit(cli_login_state, "claude")
+        claude_login_future = pool.submit(cli_login_state, "claude") if needs_claude else None
         codex_login_future = pool.submit(cli_login_state, "codex")
         agy_models_future = (
             pool.submit(
@@ -683,9 +685,10 @@ def check_opencode(
         )
         if opencode_ver_future is not None:
             opencode_version = opencode_ver_future.result()
-        claude_state, claude_path = claude_login_future.result()
+        if claude_login_future is not None:
+            cli_login_states["claude"] = claude_login_future.result()[0]
         codex_state, codex_path = codex_login_future.result()
-        cli_login_states = {"claude": claude_state, "codex": codex_state}
+        cli_login_states["codex"] = codex_state
         if agy_models_future is not None:
             state, models_out, _, models_error = agy_models_future.result()
             agy_models_result = (state, models_out, models_error)
@@ -735,8 +738,7 @@ def check_opencode(
             return f"- {label}: ⚠️ `{path}`（未ログイン: `{login_cmd}` を実行してください）"
         return f"- {label}: ⚠️ `{path}`（ログイン状態を確認できません）"
 
-    print(_format_delegation_cli("調査委任（Claude CLI）", claude_state, claude_path, "claude auth login"))
-    print(_format_delegation_cli("実装・検査委任（Codex CLI）", codex_state, codex_path, "codex login"))
+    print(_format_delegation_cli("探索・実装・検査委任（Codex CLI）", codex_state, codex_path, "codex login"))
 
     print_shared_skills_conflicts(skill_names)
     print_opencode_claude_compat_conflicts(skills_link, skill_names)

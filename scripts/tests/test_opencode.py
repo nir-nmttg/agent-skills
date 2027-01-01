@@ -81,9 +81,9 @@ class OpenCodeSupportTests(unittest.TestCase):
         self.assertEqual(
             roles["explore"],
             (
-                "claude",
-                policies["delegate-codebase-exploration"]["claude-code"]["model"],
-                policies["delegate-codebase-exploration"]["claude-code"]["effort"],
+                "codex",
+                policies["delegate-codebase-exploration"]["codex"]["model"],
+                policies["delegate-codebase-exploration"]["codex"]["effort"],
             ),
         )
         self.assertEqual(
@@ -380,40 +380,7 @@ class OpenCodeSupportTests(unittest.TestCase):
             run_cmd("git", "add", "AGENTS.md", "calc.py", cwd=project, env=git_env)
             run_cmd("git", "commit", "-q", "-m", "init project", cwd=project, env=git_env)
 
-            # モック claude CLI
-            write_executable(
-                fake_bin / "claude",
-                """#!/usr/bin/env python3
-import json, os, sys
-argv = sys.argv[1:]
-if argv[:2] == ["auth", "status"]:
-    print(json.dumps({"loggedIn": True}))
-    sys.exit(0)
-assert "--model" in argv and argv[argv.index("--model") + 1] == "claude-haiku-5-5"
-assert "--effort" in argv and argv[argv.index("--effort") + 1] == "max"
-assert "--permission-mode" in argv and argv[argv.index("--permission-mode") + 1] == "plan"
-assert "--tools" in argv and argv[argv.index("--tools") + 1] == "Read,Grep,Glob"
-stdin_text = sys.stdin.read()
-if "TRIGGER_DENIAL" in stdin_text:
-    print(json.dumps({
-        "subtype": "success",
-        "is_error": False,
-        "result": "denied",
-        "permission_denials": [{"tool": "Bash"}],
-        "modelUsage": {"claude-haiku-5-5": {"inputTokens": 10}},
-    }))
-    sys.exit(0)
-print(json.dumps({
-    "subtype": "success",
-    "is_error": False,
-    "result": "結論: calc.py:1 に mul があります。",
-    "permission_denials": [],
-    "modelUsage": {"claude-haiku-5-5": {"inputTokens": 10, "outputTokens": 10}},
-}))
-""",
-            )
-
-            # モック codex CLI
+            # モック codex CLI（探索・実装・検査すべて）
             write_executable(
                 fake_bin / "codex",
                 """#!/usr/bin/env python3
@@ -431,8 +398,13 @@ assert 'model_reasoning_effort="max"' in argv
 assert "model_context_window=1000000" in argv
 out_msg = pathlib.Path(argv[argv.index("--output-last-message") + 1])
 prompt_text = sys.stdin.read()
+explore_violation = False
 
-if "DO_IMPLEMENT" in prompt_text:
+if "# コードベース調査の依頼" in prompt_text:
+    assert sandbox == "read-only"
+    explore_violation = "TRIGGER_VIOLATION" in prompt_text
+    out_msg.write_text("結論: calc.py:1 に mul があります。\\n", encoding="utf-8")
+elif "DO_IMPLEMENT" in prompt_text:
     assert sandbox == "workspace-write"
     assert "<project-instructions>" in prompt_text
     # サブディレクトリ内からも git が機能することを確認（GIT_CEILING_DIRECTORIES=wt_dir.parent）
@@ -453,7 +425,10 @@ else:
     out_msg.write_text(f"検査完了 (sandbox={sandbox})\\n", encoding="utf-8")
 
 print(json.dumps({"type": "thread.started", "model": "gpt-6-luna"}))
-print(json.dumps({"type": "item.completed", "item": {"type": "agent_message", "text": "ok"}}))
+if explore_violation:
+    print(json.dumps({"type": "item.completed", "item": {"type": "file_change", "changes": []}}))
+else:
+    print(json.dumps({"type": "item.completed", "item": {"type": "agent_message", "text": "ok"}}))
 print(json.dumps({"type": "turn.completed", "model": "gpt-6-luna"}))
 """,
             )
@@ -468,19 +443,39 @@ print(json.dumps({"type": "turn.completed", "model": "gpt-6-luna"}))
             )
             self.assertEqual(wrong_prod.returncode, 2)
 
-            # 1. explore 正常系と permission_denials 失敗系
+            # 1. explore 正常系と読み取り専用違反の失敗系
             exp_ok = run_cmd(
                 sys.executable, "-B", delegate_py, "explore", "--product", "opencode",
                 "--cd", project, "--prompt", "mul の場所を調べて",
                 env=env,
             )
             self.assertIn("calc.py:1", exp_ok.stdout)
-            exp_deny = run_cmd(
+            exp_ok_dir = Path(
+                next(line for line in exp_ok.stdout.splitlines() if line.startswith("実行フォルダ: "))
+                .split(": ", 1)[1]
+                .strip()
+            )
+            exp_ok_status = json.loads((exp_ok_dir / "status.json").read_text(encoding="utf-8"))
+            self.assertEqual((exp_ok_status["status"], exp_ok_status["provider"], exp_ok_status["model"], exp_ok_status["effort"]), ("completed", "codex", "gpt-6-luna", "max"))
+            self.assertTrue((exp_ok_dir / "answer.md").is_file())
+            self.assertTrue((exp_ok_dir / "stdout.jsonl").is_file())
+            self.assertFalse((exp_ok_dir / "answer.tmp.md").exists())
+            exp_violation = run_cmd(
                 sys.executable, "-B", delegate_py, "explore", "--product", "opencode",
-                "--cd", project, "--prompt", "TRIGGER_DENIAL",
+                "--cd", project, "--prompt", "TRIGGER_VIOLATION",
                 env=env, check=False,
             )
-            self.assertEqual(exp_deny.returncode, 1)
+            self.assertEqual(exp_violation.returncode, 1)
+            self.assertIn("読み取り専用以外のツール操作が記録されました", exp_violation.stderr)
+            exp_bad_dir = Path(
+                next(line for line in exp_violation.stderr.splitlines() if line.startswith("実行フォルダ: "))
+                .split(": ", 1)[1]
+                .strip()
+            )
+            self.assertEqual(json.loads((exp_bad_dir / "status.json").read_text(encoding="utf-8"))["status"], "failed")
+            self.assertFalse((exp_bad_dir / "answer.md").exists())
+            self.assertFalse((exp_bad_dir / "answer.tmp.md").exists())
+            self.assertTrue((exp_bad_dir / "raw-answer.1.md").is_file())
 
             # 2. implement -> worktree-run 継続 -> diff -> apply（親リポジトリ無傷確認）
             impl1 = run_cmd(
@@ -634,6 +629,8 @@ print(json.dumps({"type": "turn.completed", "model": "gpt-6-luna"}))
             self.assertNotIn("互換ディレクトリ（`~/.claude/skills/`）の露出確認", chk_after.stdout)
             self.assertIn("利用可能", chk_after.stdout)
             self.assertIn("実装差分: root", chk_after.stdout)
+            self.assertIn("探索・実装・検査委任（Codex CLI）", chk_after.stdout)
+            self.assertNotIn("調査委任（Claude CLI）", chk_after.stdout)
 
             # 2b. 外部 CLI（codex + claude）ログイン後に再リンクすると外部担当のみ（astra, opus）が自動設定される
             write_executable(
