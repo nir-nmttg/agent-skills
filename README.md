@@ -37,18 +37,18 @@ flowchart TD
 | --- | --- | --- | --- | --- |
 | 設計・判断・進行（Root） | セッション選択モデル | セッション選択モデル | セッション選択モデル | セッション選択モデル（オーケストレーター専念） |
 | 探索・編集・確認の委任 | Haiku（`max`） | Luna（`max`） | カスタムサブエージェント（探索・確認 `flash` / 実装 `pro`） | 外部 CLI（探索 Haiku `max` / 実装・検査 Luna `max`） |
-| 実装レビュー（既定） | Opus（サブエージェント） | Astra（サブエージェント） | Neon（`agy` CLI） | なし（設定済み外部 CLI 担当必須） |
+| 実装レビュー（既定） | Opus（サブエージェント） | Astra（サブエージェント） | Neon（`agy` CLI） | Root 同モデル 1 体（`followup-reviewer`、他社 CLI 利用時は外部担当に切替） |
 | フォローアップレビュー（修正箇所の確認） | Root 同モデル 1 体（`followup-reviewer`） | Root 同モデル 1 体（`followup-reviewer`） | Root 同モデル 1 体（`followup-reviewer`） | Root 同モデル 1 体（`followup-reviewer`） |
 
 実装レビューの担当は Astra・Opus・Neon から選べる。\
 追加担当として選んだ場合、Astra は `codex`、Opus は `claude`、Neon は `agy` で起動する。\
-OpenCode は自社既定の担当を持たず、`configure-reviews` で外部 CLI 担当を設定するまで通常の実装レビューは起動前に停止する（単発実行は `--team` で指定できる）。
+OpenCode ではログイン済みの外部 CLI があれば外部担当（最大 3 社）に任せ、外部 CLI が未設定・未ログインの場合のみ既定の `root`（`followup-reviewer` 1 体）で単体完結する（`root` と外部担当を混在させて 4 社目にすることはない）。
 
 | レビュー担当の決め方 | 構成 | 設定・変更 |
 | --- | --- | --- |
-| **自動設定（推奨）** | 製品の既定担当に加え、外部 CLI のログインを確認できた担当を選ぶ | 初回導入時に自動作成。再検出は `configure-reviews` の `auto` を実行 |
+| **自動設定（推奨）** | 外部 CLI のログインを確認できた担当を選ぶ（Claude Code・Codex・Antigravity は自製品既定を含む。OpenCode は外部 CLI があれば外部担当のみ、0 件なら単体既定 `root`） | 初回導入時に自動作成。再検出は `configure-reviews` の `auto` を実行 |
 | **手動設定** | 担当を 1 体以上選ぶ | `configure-reviews` の `save` で保存。以後の更新でも維持される |
-| **既定担当のみ** | 上の表の各製品の既定担当 1 体でレビューする（OpenCode は既定担当がないため未設定状態になり、再設定が必要） | 設定ファイルがないときの動作。`configure-reviews` の `reset` で戻せる |
+| **既定担当のみ** | 上の表の各製品の既定担当 1 体でレビューする | 設定ファイルがないときの動作。`configure-reviews` の `reset` で戻せる |
 
 設計レビュー用の `review-implementation-approach` とレビュー種別 `plan` の廃止後も、旧設定の `changes` はそのまま使える。\
 担当を変更するときは `configure-reviews` の `save --changes <実装担当...>` で保存する。\
@@ -167,7 +167,7 @@ flowchart TD
 <details>
 <summary>OpenCode 利用時の注意（外部送信・並列抑止・ロールバック）</summary>
 
-- **外部プロバイダへの送信**: OpenCode でローカル LLM を使っていても、委任（調査・実装・検査）・レビュー・MAGI の対象コード・差分・ログは外部 CLI（Anthropic / OpenAI / Google）へ送信される。\
+- **外部プロバイダへの送信**: OpenCode でローカル LLM を使っていても、委任（調査・実装・検査）・外部 CLI 担当によるレビュー・MAGI の対象コード・差分・ログは外部 CLI（Anthropic / OpenAI / Google）へ送信される。\
   秘密情報を含めないこと。\
   導入直後は `agent-skills delegate` を常時許可にせず、都度承認で使うことを推奨する。
 - **ローカル並列稼働の抑制**: OpenCode のローカル稼働は原則「Root 1 体＋サブエージェント最大 1 体（`followup-reviewer`）」に抑える。\

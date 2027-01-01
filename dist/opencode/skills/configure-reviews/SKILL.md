@@ -35,7 +35,7 @@ agent-skills configure-reviews --product opencode save --changes <実装担当�
 agent-skills configure-reviews --product opencode reset
 ```
 
-- OpenCode には単体既定のレビュー担当がない。`reset` 後は未設定状態になるため、通常の実装レビューを実行する前に再度 `auto` または `save` で外部 CLI 担当を設定する（単発の `--team` 指定を除く）。
+- `auto` はログイン済みの他社 CLI（Astra・Opus・Neon）があれば外部担当のみを保存し、1 件もなければ単体既定の `root`（Root 同モデル継承の `followup-reviewer` 1 体）へフォールバックする。`reset` も単体既定の `root` に戻す。
 - 記録用に `probe` へ `--root-model <Rootのモデル名>` を任意指定できる。
 - `shell` ツールの実行が時間超過でバックグラウンドへ自動移行した場合は、完了通知を待ち、同じコマンドを再実行しない。
 

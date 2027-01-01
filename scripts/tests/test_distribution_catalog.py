@@ -13,14 +13,14 @@ from _helpers import REPO_ROOT as ROOT, init_git_repo, run_cmd as run, write_exe
 
 class DistributionCatalog(DistributionTestCase):
     def test_changes_review_packages_the_runner_for_each_client(self):
-        for target in ("claude-code", "codex", "antigravity"):
+        for target in ("claude-code", "codex", "antigravity", "opencode"):
             profile = self.repo / "targets" / target / "target.toml"
             profile.write_text('include_skills = ["review-code-changes"]\n' + profile.read_text())
         self.build("--write")
         project = init_git_repo(self.workspace / "project")
         (project / "example.txt").write_text("単体で準備する\n")
         env = {**os.environ, "XDG_CONFIG_HOME": str(self.workspace / "config")}
-        for target in ("claude-code", "codex", "antigravity"):
+        for target in ("claude-code", "codex", "antigravity", "opencode"):
             skills = self.dist / target / "skills"
             self.assertEqual([entry.name for entry in skills.iterdir()], ["review-code-changes"])
             package = skills / "review-code-changes"
@@ -48,6 +48,12 @@ class DistributionCatalog(DistributionTestCase):
                 review_skill_md = (package / "SKILL.md").read_text(encoding="utf-8")
                 self.assertIn("未設定時の担当は Neon", review_skill_md)
                 self.assertIn("--root-model", review_skill_md)
+            if target == "opencode":
+                self.assertTrue((self.dist / target / "agents/followup-reviewer.md").is_file())
+                review_skill_md = (package / "SKILL.md").read_text(encoding="utf-8")
+                self.assertIn("未設定・外部 CLI 未ログイン時の既定担当は `root`（親モデル継承・読み取り専用の `followup-reviewer` 1 体）", review_skill_md)
+                review_settings = tomllib.loads((self.repo / "targets/opencode/skills/review-code-changes/settings.toml").read_text(encoding="utf-8"))
+                self.assertEqual(review_settings["agents"], ["followup-reviewer.md"])
             self.assertTrue((package / "assets/review-prompt.md").is_file())
             self.assertTrue((package / "assets/followup-prompt.md").is_file())
             self.assertFalse((self.dist / target / "rules/agent-skills.md").exists())
@@ -62,7 +68,12 @@ class DistributionCatalog(DistributionTestCase):
                           "new-run", "--product", target, "review-code-changes", "smoke", cwd=self.workspace, env=env)
             folder = Path(created.stdout.strip())
             self.assertEqual(folder.parent, self.repo / f"artifacts/review-code-changes/{target}")
-            expected_default = {"claude-code": ["opus"], "codex": ["astra"], "antigravity": ["neon"]}[target]
+            expected_default = {
+                "claude-code": ["opus"],
+                "codex": ["astra"],
+                "antigravity": ["neon"],
+                "opencode": ["root"],
+            }[target]
             self.assertEqual(json.loads((folder / "run.json").read_text(encoding="utf-8"))["reviewers"], expected_default)
             (folder / "requirements.md").write_text("R1: 配布する\n")
             run(sys.executable, "-I", "-S", "-B", review_script,
@@ -146,7 +157,7 @@ class DistributionCatalog(DistributionTestCase):
             metadata = tomllib.loads((self.repo / "skills" / name / "definition.md").read_text().split("+++\n", 2)[1])
             manual = metadata["invocation"] == "manual"
             found[target, name] = not manual
-            if target in ("claude-code", "antigravity"):
+            if target in ("claude-code", "antigravity", "opencode"):
                 self.assertEqual("disable-model-invocation: true" in skill.read_text().split("---\n", 2)[1], manual)
             if target == "codex":
                 config = (skill.parent / "agents/openai.yaml").read_text()

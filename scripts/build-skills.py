@@ -995,14 +995,19 @@ def main(argv: list[str] | None = None, *, root: Path | None = None) -> int:
             if prod_id not in DEFAULT_REVIEWER:
                 continue
             expected_default = DEFAULT_REVIEWER[prod_id]
-            if expected_default is None:
+            if expected_default == "root":
                 if prod_id == "antigravity":
-                    raise ValueError(f"scripts/review_config.py の既定担当 {prod_id}=None は許可されていません")
+                    raise ValueError(f"scripts/review_config.py の既定担当 {prod_id}='root' は許可されていません")
+                has_inherit = any(p.get("mode") == "inherit" for p in policies[prod_id].values())
+                if not has_inherit:
+                    raise ValueError(
+                        f"{prod_id} の既定担当が 'root' ですが agent-policies.toml に mode=inherit のエージェントがありません"
+                    )
                 for agent_name, agent_policy in policies[prod_id].items():
                     if agent_policy.get("mode") == "root_mapped":
                         raise ValueError(
                             f"{prod_id} のネイティブレビュー担当 {agent_name}（reviewer={agent_policy.get('reviewer')}）が "
-                            f"scripts/review_config.py の既定担当（None）と一致しません"
+                            f"scripts/review_config.py の既定担当（'root'）と一致しません"
                         )
                 continue
             if expected_default not in REVIEWERS or expected_default not in REVIEWER_SPECS:

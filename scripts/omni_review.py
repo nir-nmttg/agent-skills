@@ -16,6 +16,7 @@ if str(HERE) not in sys.path:
 from review_config import (
     DEFAULT_REVIEWER,
     PHASES,
+    REVIEWERS,
     candidates,
     config_path,
     read_config,
@@ -27,18 +28,20 @@ import review_providers
 from safe_env import PRODUCTS, resolve_product, resolve_skills_root
 
 
-def _default_and_externals(product: str) -> tuple[str | None, list[str]]:
+def _default_and_externals(product: str) -> tuple[str, list[str]]:
     default = DEFAULT_REVIEWER[product]
-    if default is None:
-        return None, candidates(product)
+    if default not in REVIEWERS:
+        return default, candidates(product)
     _, *externals = candidates(product)
     return default, externals
 
 
-def _apply_auto_outcomes(product: str, outcomes: dict[str, tuple[str, str]]) -> dict:
+def _apply_auto_outcomes(
+    product: str, outcomes: dict[str, tuple[str, str]], *, if_missing: bool = False
+) -> dict:
     default, externals = _default_and_externals(product)
     existing = saved_reviewers(product)
-    selected = [default] if default is not None else []
+    selected = [default] if default in REVIEWERS else []
     for name in externals:
         state, reason = outcomes[name]
         if state == "logged_in":
@@ -54,10 +57,15 @@ def _apply_auto_outcomes(product: str, outcomes: dict[str, tuple[str, str]]) -> 
                 selected.append(name)
 
     if not selected:
-        raise ValueError(
-            "ログイン確認済みの外部レビュー担当が見つかりませんでした。"
-            "外部 CLI（codex / claude / agy）にログインしてから configure-reviews の auto を実行してください"
+        if not if_missing:
+            reset(product)
+        print(
+            f"注: ログイン確認済みの外部 CLI（codex / claude / agy）が見つからないため、"
+            f"単体既定の {default}（Root 同モデル 1 体）を使用します。"
+            "外部 CLI へログイン後に configure-reviews の auto を実行すると外部担当へ切り替わります。",
+            file=sys.stderr,
         )
+        return read_config(product)
     save(product, selected)
     return read_config(product)
 
@@ -94,7 +102,7 @@ def auto_configure(product: str, *, force_refresh: bool = False, if_missing: boo
         outcomes = review_providers.probe_login_states(externals, product, force_refresh=force_refresh)
     except Exception as error:
         outcomes = {name: ("indeterminate", str(error)) for name in externals}
-    return _apply_auto_outcomes(product, outcomes)
+    return _apply_auto_outcomes(product, outcomes, if_missing=if_missing)
 
 
 def auto_configure_many(
@@ -155,7 +163,7 @@ def auto_configure_many(
                         outcomes[name] = ("indeterminate", str(error))
     for product in targets_to_configure:
         try:
-            results[product] = _apply_auto_outcomes(product, outcomes)
+            results[product] = _apply_auto_outcomes(product, outcomes, if_missing=if_missing)
         except (OSError, ValueError) as error:
             errors[product] = str(error)
             print(f"警告: {product} のレビュー担当を自動設定できませんでした（{error}）。", file=sys.stderr)
@@ -316,20 +324,11 @@ def main() -> None:
         return
     if args.action == "reset":
         reset(product)
-        if DEFAULT_REVIEWER[product] is None:
-            print(
-                f"注: {product} には単体既定のレビュー担当がありません。外部 CLI にログイン後に configure-reviews の auto または save を実行してください。",
-                file=sys.stderr,
-            )
-        print(json.dumps(read_config(product, allow_unconfigured=True), ensure_ascii=False))
-        return
-    if args.action == "save":
+    elif args.action == "save":
         if args.plan:
             print("警告: --plan は廃止済みのため無視しました。", file=sys.stderr)
         save(product, args.changes)
-        print(json.dumps(read_config(product), ensure_ascii=False))
-        return
-    if args.action == "auto":
+    elif args.action == "auto":
         print(
             json.dumps(
                 auto_configure(
@@ -341,7 +340,7 @@ def main() -> None:
             )
         )
         return
-    print(json.dumps(read_config(product, allow_unconfigured=True), ensure_ascii=False))
+    print(json.dumps(read_config(product), ensure_ascii=False))
 
 
 if __name__ == "__main__":

@@ -18,16 +18,16 @@ DEFAULT_REVIEWER = MappingProxyType({
     "claude-code": "opus",
     "codex": "astra",
     "antigravity": "neon",
-    "opencode": None,
+    "opencode": "root",
 })
 REVIEWERS = ("astra", "opus", "neon")
 _ACCEPTED_KEYS = frozenset({"version", "changes", "plan"})
 
 
 def candidates(product: str) -> list[str]:
-    """製品の既定担当（存在する場合）を先頭にして、利用可能なレビュー担当を返す。"""
+    """製品の外部・選択可能なレビュー担当候補を（自社担当があれば先頭にして）返す。"""
     default = DEFAULT_REVIEWER[product]
-    if default is None:
+    if default not in REVIEWERS:
         return list(REVIEWERS)
     return list(dict.fromkeys((default, *REVIEWERS)))
 
@@ -44,19 +44,10 @@ def validate(product: str, config: object) -> dict:
     return checked
 
 
-def read_config(product: str, *, allow_unconfigured: bool = False) -> dict:
+def read_config(product: str) -> dict:
     path, raw = _load_raw_config(product)
     if raw is None:
-        default = DEFAULT_REVIEWER[product]
-        if default is None:
-            if allow_unconfigured:
-                return {"version": 1, "changes": []}
-            raise ValueError(
-                f"{product} のレビュー担当が未設定です。"
-                f"外部 CLI（codex / claude / agy）へログイン後に `agent-skills configure-reviews --product {product} auto` "
-                "（または `save --changes <担当...>`）を実行するか、単発実行では `--team <担当>` を指定してください"
-            )
-        return {"version": 1, "changes": [default]}
+        return {"version": 1, "changes": [DEFAULT_REVIEWER[product]]}
     try:
         _validate_changes(product, raw)
         return raw
@@ -114,13 +105,17 @@ def _check_format(config: object) -> dict:
 
 def _validate_changes(product: str, config: dict) -> None:
     team = config["changes"]
+    default = DEFAULT_REVIEWER[product]
+    if default not in REVIEWERS and team == [default]:
+        return
     allowed = candidates(product)
+    allowed_hint = f"{', '.join(allowed)}" + (f" または {default} 単独" if default not in REVIEWERS else "")
     if not isinstance(team, list) or not team or not all(isinstance(name, str) for name in team):
-        raise ValueError(f"changes のレビュー担当が不正です（候補: {', '.join(allowed)}）")
+        raise ValueError(f"changes のレビュー担当が不正です（候補: {allowed_hint}）")
     invalid = [name for name in team if name not in allowed]
     if invalid:
         raise ValueError(
-            f"changes のレビュー担当が不正です（不正: {', '.join(invalid)} / 候補: {', '.join(allowed)}）"
+            f"changes のレビュー担当が不正です（不正: {', '.join(invalid)} / 候補: {allowed_hint}）"
         )
     if len(team) != len(set(team)):
         raise ValueError("changes のレビュー担当が重複しています")

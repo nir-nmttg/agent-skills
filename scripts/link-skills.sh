@@ -767,11 +767,7 @@ print(f"changes: {c}" if c else "設定済み")
       echo "[reviews] $id"
       echo "configured  $summary"
     else
-      if [[ $id == opencode ]]; then
-        echo "警告: ${id} のレビュー担当を自動設定できませんでした。外部 CLI（codex / claude / agy）にログイン後に configure-reviews の auto または save を実行してください。" >&2
-      else
-        echo "警告: ${id} のレビュー担当を自動設定できませんでした。configure-reviews の auto で再設定するか、reset で単体に戻してください。" >&2
-      fi
+      echo "警告: ${id} のレビュー担当を自動設定できませんでした。configure-reviews の auto で再設定するか、reset で単体に戻してください。" >&2
     fi
     return 0
   fi
@@ -790,15 +786,7 @@ for prod in sys.argv[2:]:
 ' "$auto_json" "${review_targets[@]}" 2>/dev/null || true
   fi
   if (( status != 0 )) && [[ -z $auto_json ]]; then
-    local has_opencode=false target_item
-    for target_item in "${review_targets[@]}"; do
-      [[ $target_item == opencode ]] && { has_opencode=true; break; }
-    done
-    if $has_opencode; then
-      echo "警告: ${review_targets[*]} のレビュー担当を自動設定できませんでした。外部 CLI（codex / claude / agy）にログイン後に configure-reviews の auto または save を実行してください（claude-code / codex / antigravity は reset で単体に戻せます）。" >&2
-    else
-      echo "警告: ${review_targets[*]} のレビュー担当を自動設定できませんでした。configure-reviews の auto で再設定するか、reset で単体に戻してください。" >&2
-    fi
+    echo "警告: ${review_targets[*]} のレビュー担当を自動設定できませんでした。configure-reviews の auto で再設定するか、reset で単体に戻してください。" >&2
   fi
 }
 

@@ -34,7 +34,7 @@ from dist_catalog import (
     resolve_bin_dir,
     resolve_destination,
 )
-from review_config import DEFAULT_REVIEWER, KINDS, config_path, read_config
+from review_config import KINDS, read_config
 from review_providers import (
     agy_known_targets,
     agy_reachable_models,
@@ -218,14 +218,6 @@ def print_review_diagnostics(
 ) -> None:
     print("\n**現在のレビュー担当**\n")
     if config is None:
-        if product in DEFAULT_REVIEWER and DEFAULT_REVIEWER[product] is None:
-            cfg_file = config_path(product)
-            if not cfg_file.exists() and not cfg_file.is_symlink():
-                print(
-                    f"未設定（外部 CLI へログイン後に agent-skills configure-reviews --product {product} auto "
-                    "または save --changes <担当...> を実行してください）"
-                )
-                return
         try:
             config = read_config(product)
         except (ValueError, OSError) as error:
@@ -264,7 +256,12 @@ def print_review_diagnostics(
             else:
                 state = agy_error or "モデル一覧にありません"
         elif provider == "agent":
-            if product == "claude-code":
+            if name == "root":
+                state = (
+                    "単体既定（OpenCode の followup-reviewer で実行。"
+                    "外部 CLI にログイン済みなら configure-reviews auto で外部担当へ切替可）"
+                )
+            elif product == "claude-code":
                 state = f"Claude Code の Agent 一覧で {name}-reviewer を確認"
             else:
                 state = f"Codex のサブエージェント一覧で {name}-reviewer を確認"
