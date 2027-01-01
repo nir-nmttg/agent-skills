@@ -1,5 +1,5 @@
 interface:
-  short_description: "[--profile standard|deep] [--absent <社|none>] [--substitute <unit>] [--from-run <dir>] [--cd <dir>] [--scope <dir> ...] [--reference <path>] 3モデルの立案・評決で実装計画をまとめる"
+  short_description: "[--profile standard|deep] [--from-run <dir>] [--cd <dir>] [--scope <dir> ...] [--reference <path>] 3モデルの立案・評決で実装計画をまとめる"
   default_prompt: "$magi-planning を使って、3モデルの独立立案と相互批評・投票を経て実装計画をまとめてください。"
 
 policy:

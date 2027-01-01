@@ -144,6 +144,7 @@ def verify_materials(
     expected: object,
     *,
     invalid_message: str = "run.json の資材ハッシュ一覧が不正です",
+    recreate_command: str = "new-run",
 ) -> Path:
     """固定済み materials/ のファイル構成と SHA-256 を検証してディレクトリを返す。"""
     if not isinstance(expected, dict) or not all(
@@ -152,21 +153,21 @@ def verify_materials(
         raise ValueError(invalid_message)
     materials_dir = run / "materials"
     if materials_dir.is_symlink() or not materials_dir.is_dir():
-        raise ValueError("固定済みの materials/ が見つかりません。new-run から作り直してください")
+        raise ValueError(f"固定済みの materials/ が見つかりません。{recreate_command} から作り直してください")
     actual: dict[str, str] = {}
     for walk_root, dirs, files in os.walk(materials_dir, followlinks=False):
         root_path = Path(walk_root)
         for dirname in dirs:
             if (root_path / dirname).is_symlink():
-                raise ValueError("materials/ にシンボリックリンクが混入しています。new-run から作り直してください")
+                raise ValueError(f"materials/ にシンボリックリンクが混入しています。{recreate_command} から作り直してください")
         for filename in files:
             path = root_path / filename
             if path.is_symlink() or not path.is_file():
-                raise ValueError("materials/ に通常ファイル以外が混入しています。new-run から作り直してください")
+                raise ValueError(f"materials/ に通常ファイル以外が混入しています。{recreate_command} から作り直してください")
             rel = path.relative_to(materials_dir).as_posix()
             actual[rel] = hashlib.sha256(path.read_bytes()).hexdigest()
     if actual != expected:
-        raise ValueError("準備済みの資材が変更されています。new-run から作り直してください")
+        raise ValueError(f"準備済みの資材が変更されています。{recreate_command} から作り直してください")
     return materials_dir
 
 

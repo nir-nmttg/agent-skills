@@ -90,7 +90,6 @@ flowchart TD
 実装はユーザーの依頼を待ち、実装後はどちらのルートでも差分を採用方針と照らして確認する。
 
 MAGI は既定（`standard`: Opus・Astra・Neon）のほか、`--profile deep` で上位モデル構成（Fable・Astra・Carbon）へ切り替えられる。\
-1 社が利用枠不足等で欠席する場合は、残り 2 社の控えモデルから代理を 1 体選んで 3 モデル合議を行える。\
 計画立案と評決はそれぞれ 3 モデルが並列で行う。\
 実装レビューの担当は設定で変わり、下図では 3 体を選んだ例を示す。
 
@@ -197,7 +196,7 @@ bash scripts/update-skills.sh --installed  # 単一製品基準は --claude / --
 | 前提 | 使う場面 |
 | --- | --- |
 | 追加担当の CLI・認証（Claude Code CLI / Codex CLI / `agy`） | 複数モデル並列レビューの接続確認と実行 |
-| 参加する 3 モデルの経路（通常は Claude Code CLI / Codex CLI / `agy` の 3 社、1 社欠席時は残り 2 社）の認証と対象モデル（既定 `standard` は `agy` 上の Neon、`--profile deep` は Carbon、控えは Sol・Neon・Carbon・Opus・Fable の該当候補。Claude Code・Codex では自社分のみネイティブサブエージェントを併用） | `magi-planning` の 3 モデル合議 |
+| 参加する 3 モデルの経路（Claude Code CLI / Codex CLI / `agy` の 3 社）の認証と対象モデル（既定 `standard` は `agy` 上の Neon、`--profile deep` は Carbon。Claude Code・Codex では自社分のみネイティブサブエージェントを併用） | `magi-planning` の 3 モデル合議 |
 | Python 3.11 以降 | 原稿からの配布物生成・照合、description チェック、テスト実行 |
 | Python 3.9 以降 | `magi-planning`、`rename-files`、専用 CLI（`agent-skills`）の配置・実行・診断 |
 | `gh` のログイン | `list-github-todos`、`suggest-next-step` の PR 確認、CI ログ確認 |
@@ -276,7 +275,7 @@ git sparse-checkout add '/.agent-skills-root' '/.gitignore' '/scripts/' '/dist/t
 | サブコマンド | 主な副作用・外部起動 | 常時許可の目安 |
 | --- | --- | --- |
 | `agent-skills review` | `artifacts/review-*/` 記録、`run` / `exec` 時に外部 CLI（`agy`・`codex`・`claude`）を起動（`exec --prepare-only` で事前確認可） | 推奨 |
-| `agent-skills magi` | `artifacts/magi-*/` 記録、`prepare` / `exec --prepare-only` 時に外部 CLI 認証と `agy models` を照会（`agy models` のキャッシュを更新する場合がある）、`run` / `exec` 時に外部 CLI（`agy`・`codex`・`claude`）を起動 | **個別承認を推奨** |
+| `agent-skills magi` | `artifacts/magi-*/` 記録、`exec --prepare-only` 時に外部 CLI 認証と `agy models` を照会（`agy models` のキャッシュを更新する場合がある）、`run` / `exec` 時に外部 CLI（`agy`・`codex`・`claude`）を起動 | **個別承認を推奨** |
 | `agent-skills configure-reviews` | レビュー設定 JSON の読取・保存・復帰、外部 CLI のログイン・疎通確認 | 推奨 |
 | `agent-skills worktree` | `artifacts/delegate-implementation/` 配下の worktree 操作（Codex 専用） | 推奨 |
 | `agent-skills check-skills` | 配布物とリンクの診断、外部 CLI でのログイン状態やモデル一覧の照会（`agy models` のキャッシュを更新する場合がある） | 推奨 |
@@ -395,7 +394,7 @@ flowchart LR
 
 [dist/](dist/) の配布物は Git で追跡する。\
 実行記録はメイン checkout の `artifacts/<スキル名>/<製品>/`（製品に依らないスキルは `artifacts/<スキル名>/`）に保存する。\
-MAGI は統合前の実行を再開できるよう、内部 CLI の種別と保存先を立案（`planning`、`artifacts/magi-planning/`）と評決（`vote`、`artifacts/magi-vote/`）に分けている。
+MAGI は工程ごとに内部の種別と保存先を立案（`planning`、`artifacts/magi-planning/`）と評決（`vote`、`artifacts/magi-vote/`）に分けている。
 
 </details>
 
