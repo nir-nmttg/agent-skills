@@ -45,8 +45,6 @@ class UnappliedWorktreeChangesError(ValueError):
 
 def cmd_label():
     product = os.environ.get("AGENT_SKILLS_PRODUCT")
-    if product == "opencode":
-        return "agent-skills delegate"
     return "agent-skills worktree" if product in CLI_PRODUCTS else "worktree.py"
 
 

@@ -91,6 +91,9 @@ class DistributionAgents(DistributionTestCase):
         for rel in (
             "targets/claude-code/agents/haiku-explorer.md",
             "targets/antigravity/agents/delegate-explorer.md",
+            "targets/opencode/agents/delegate-explorer.md",
+            "targets/opencode/agents/delegate-implementer.md",
+            "targets/opencode/agents/delegate-checker.md",
             "targets/opencode/agents/followup-reviewer.md",
         ):
             agent_file = self.repo / rel
@@ -165,10 +168,24 @@ class DistributionAgents(DistributionTestCase):
                 'antigravity = { agent = "delegate-explorer", mode = "fixed", model = "flash" }',
                 'antigravity = { agent = "delegate-explorer", mode = "fixed", model = "flash", effort = "high" }',
             ),
-            # followup-reviewer 以外に inherit
+            # followup-reviewer 以外に inherit（非 OpenCode）
             orig_policy.replace(
                 'antigravity = { agent = "delegate-explorer", mode = "fixed", model = "flash" }',
                 'antigravity = { agent = "delegate-explorer", mode = "inherit" }',
+            ),
+            # OpenCode の委任ロールに fixed 指定や followup-reviewer 誤指定
+            orig_policy.replace(
+                'opencode    = { agent = "delegate-explorer", mode = "inherit" }',
+                'opencode    = { agent = "delegate-explorer", mode = "fixed", model = "flash" }',
+            ),
+            orig_policy.replace(
+                'opencode    = { agent = "delegate-explorer", mode = "inherit" }',
+                'opencode    = { agent = "followup-reviewer", mode = "inherit" }',
+            ),
+            # OpenCode で followup-reviewer が欠損（他の inherit 委任エージェントがあっても拒否されること）
+            orig_policy.replace(
+                'opencode    = { agent = "followup-reviewer", mode = "inherit" }\n',
+                '',
             ),
             # 同一製品内で agent 名重複
             orig_policy.replace(

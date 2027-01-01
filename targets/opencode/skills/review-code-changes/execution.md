@@ -19,7 +19,7 @@ agent-skills review --product opencode record <実行フォルダ> root [--answe
 ```
 
 - 外部 CLI 担当を使う場合、対象コード・差分は設定した外部プロバイダ（OpenAI / Anthropic / Google）へ送信される。秘密情報を含めないこと。
-- 単体既定レビュー・修正箇所の再レビュー（`root`）は `followup-reviewer` を **1 体だけ**起動し、完了通知 `<background-result kind="subagent">` を受け取るまで別のサブエージェントを起動しない。
+- 単体既定レビュー・修正箇所の再レビュー（`root`）は `followup-reviewer` を 1 体起動し、完了通知 `<background-result kind="subagent">` を受け取ってから `record` で記録する。
 - `shell` ツールの実行が時間超過でバックグラウンドへ自動移行した場合は、完了通知を待ち、同じコマンドを再実行しない。
 
 共有範囲はコマンド出力または `run.json` で確認する。起動・記録の詳細は [起動・記録と再レビュー](references/review-workflow.md)、担当とタイムアウトは [担当と経路](references/reviewers.md) を参照する。

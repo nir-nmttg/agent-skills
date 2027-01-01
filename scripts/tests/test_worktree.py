@@ -463,6 +463,34 @@ class WorktreeTests(unittest.TestCase):
             self.assertEqual(no_agent_src.returncode, 2)
             self.assertIn("配布元の haiku-implementer.md", no_agent_src.stderr)
 
+    def test_cross_product_worktree_rejection_and_direct_recovery(self):
+        with TemporaryDirectory(prefix="worktree-cross-prod-") as temp:
+            root = Path(temp)
+            repo = init_git_repo(root / "project")
+            (repo / "app.py").write_text("x = 1\n", encoding="utf-8")
+            run("git", "add", "app.py", cwd=repo)
+            run("git", "commit", "-qm", "seed", cwd=repo)
+
+            wt = self._setup_worktree_script(root)
+            prep = run(sys.executable, "-I", "-S", "-B", wt, "prepare", "--product", "opencode", "--cd", repo, cwd=repo)
+            wt_run = Path(prep.stdout.strip())
+            (wt_run / "worktree/app.py").write_text("x = 2\n", encoding="utf-8")
+
+            # 別製品の AGENT_SKILLS_PRODUCT からは diff/apply/cleanup を拒否する
+            cross_env = {**os.environ, "AGENT_SKILLS_PRODUCT": "codex"}
+            for subcmd in (("diff", wt_run), ("apply", wt_run), ("cleanup", wt_run, "--discard")):
+                rejected = run(sys.executable, "-I", "-S", "-B", wt, *subcmd, cwd=repo, env=cross_env, check=False)
+                self.assertEqual(rejected.returncode, 2)
+                self.assertIn("対象製品", rejected.stderr)
+
+            # AGENT_SKILLS_PRODUCT 未設定の直接実行なら旧 opencode worktree を回収・反映・片づけできる
+            direct_env = {k: v for k, v in os.environ.items() if k != "AGENT_SKILLS_PRODUCT"}
+            diff_res = run(sys.executable, "-I", "-S", "-B", wt, "diff", wt_run, cwd=repo, env=direct_env)
+            self.assertTrue(Path(diff_res.stdout.strip()).is_file())
+            run(sys.executable, "-I", "-S", "-B", wt, "apply", wt_run, cwd=repo, env=direct_env)
+            self.assertEqual((repo / "app.py").read_text(encoding="utf-8"), "x = 2\n")
+            self.assertFalse((wt_run / "worktree").exists())
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -12,16 +12,4 @@ description: "複数ファイルにまたがる定義・利用箇所・影響範
 
 ## OpenCode での実行
 
-OpenCode の Root はオーケストレーターに専念し、広範囲の調査は `agent-skills delegate` 経由で Codex CLI（Luna・読み取り専用）へ委任する。
-
-依頼内容（質問・対象・検索範囲・手がかり、秘密情報除外）を対象 checkout 外の一時ファイル（`/tmp/<slug>-explore.md` 等）に書き、次を実行する。
-
-```bash
-agent-skills delegate explore [--cd <dir>] --request-file <依頼ファイル> [--timeout <秒>]
-```
-
-- 調査対象のコードは外部プロバイダ（OpenAI）へ送信される。秘密情報を含めないこと。
-- 外部 CLI の未導入・未ログイン等で失敗した場合は、Root や組み込みサブエージェント（`explore` 等）では代替せず停止し、原因と対処（未ログインなら `codex login`）を案内する。
-- `shell` ツールの実行が時間超過でバックグラウンドへ自動移行した場合は、完了通知を待ち、同じコマンドを再実行しない。
-
-以下はネットワーク・認証・ホーム配下の設定・Git 一時領域へのアクセスが必要なため、サンドボックス外（ホスト）で実行する: `agent-skills delegate`
+ワークスペース外の対象は Root が直接確認する。ワークスペース内では OpenCode の `subagent` ツールで `agent: "delegate-explorer"`（親モデル継承・読み取り専用）を指定し、対象のパスを渡す（`model` 引数は渡さない）。独立した質問は並列に起動できる（並列数は利用環境の資源に合わせる）。専用定義が使えない場合は Root が直接調べる。

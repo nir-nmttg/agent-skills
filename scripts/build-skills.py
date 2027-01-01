@@ -262,6 +262,11 @@ def load_agent_policies(targets, *, root=ROOT):
             raise ValueError(f"{policy_path}: roles.{role} に未登録の製品があります: {sorted(unknown_targets)}")
 
         role_modes = set()
+        opencode_inherit_roles = {
+            "delegate-codebase-exploration",
+            "delegate-implementation",
+            "delegate-automated-checks",
+        }
         for target_id, entry in entries.items():
             label = f"{policy_path}: roles.{role}.{target_id}"
             if not isinstance(entry, dict):
@@ -269,17 +274,25 @@ def load_agent_policies(targets, *, root=ROOT):
             mode = entry.get("mode")
             if mode not in {"fixed", "inherit", "root_mapped"}:
                 raise ValueError(f"{label}: mode は fixed / inherit / root_mapped のいずれかです: {mode!r}")
-            role_modes.add(mode)
 
             agent = entry.get("agent")
             if not isinstance(agent, str) or not NAME.fullmatch(agent):
                 raise ValueError(f"{label}: 不正な agent 名です: {agent!r}")
             if agent in by_target[target_id]:
                 raise ValueError(f"{label}: 製品 '{target_id}' 内で agent '{agent}' が重複しています")
-            if (agent == "followup-reviewer") != (mode == "inherit"):
-                raise ValueError(f"{label}: followup-reviewer と mode=inherit は1対1で一致させてください")
 
             fmt = targets[target_id]["format"]
+            is_opencode_delegate_inherit = fmt == "opencode" and role in opencode_inherit_roles
+            if is_opencode_delegate_inherit:
+                if mode != "inherit":
+                    raise ValueError(f"{label}: OpenCode の委任ロールは mode=inherit のみ指定できます: {mode!r}")
+                if agent == "followup-reviewer":
+                    raise ValueError(f"{label}: followup-reviewer は委任ロールに指定できません")
+            elif (agent == "followup-reviewer") != (mode == "inherit"):
+                raise ValueError(f"{label}: followup-reviewer と mode=inherit は1対1で一致させてください")
+            if not is_opencode_delegate_inherit:
+                role_modes.add(mode)
+
             if mode == "fixed":
                 policy = _parse_fixed_policy(agent, fmt, entry, label)
             elif mode == "inherit":
@@ -288,7 +301,7 @@ def load_agent_policies(targets, *, root=ROOT):
                 policy = _parse_root_mapped_policy(target_id, agent, fmt, entry, effort_tiers_set, label)
             by_target[target_id][agent] = policy
 
-        if len(role_modes) != 1:
+        if len(role_modes) > 1:
             raise ValueError(f"{policy_path}: roles.{role} 内で mode が混在しています: {sorted(role_modes)}")
 
     expected_native = {
@@ -998,10 +1011,10 @@ def main(argv: list[str] | None = None, *, root: Path | None = None) -> int:
             if expected_default == "root":
                 if prod_id == "antigravity":
                     raise ValueError(f"scripts/review_config.py の既定担当 {prod_id}='root' は許可されていません")
-                has_inherit = any(p.get("mode") == "inherit" for p in policies[prod_id].values())
-                if not has_inherit:
+                followup_policy = policies[prod_id].get("followup-reviewer")
+                if not followup_policy or followup_policy.get("mode") != "inherit":
                     raise ValueError(
-                        f"{prod_id} の既定担当が 'root' ですが agent-policies.toml に mode=inherit のエージェントがありません"
+                        f"{prod_id} の既定担当が 'root' ですが agent-policies.toml に mode=inherit の followup-reviewer がありません"
                     )
                 for agent_name, agent_policy in policies[prod_id].items():
                     if agent_policy.get("mode") == "root_mapped":
