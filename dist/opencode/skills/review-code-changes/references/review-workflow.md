@@ -1,6 +1,6 @@
 # レビューの起動と記録
 
-`agent-skills review --product opencode` は `new-run` で今回の担当を `run.json` に固定し、`prepare` で資料・差分・変更後ファイル（`materials/source/`）・参照資料を `materials/` と `prompt.md` に固定する（生成物・ロックファイルは既定で差分から除外、小〜中規模の資料は `prompt.md` へ直接同梱）。通常レビューでは `exec` で作成・固定・並列実行を 1 コマンドにまとめられる（一部失敗時の再試行は `exec` を再実行せず同じ実行フォルダへ `run` を使う）。
+`agent-skills review --product opencode` は `new-run` で今回の担当を `run.json` に固定し、`prepare` で資料・差分・変更後ファイル（`materials/source/`）・参照資料を `materials/` と `prompt.md` に固定する（生成物・ロックファイルは既定で差分から除外、小〜中規模の資料は `prompt.md` へ直接同梱）。通常レビューの `exec` は、外部 CLI 担当では作成・固定・並列実行まで進み（一部失敗時の再試行は同じ実行フォルダへ `run`）、単体既定の `root` では作成・固定で止まるため続けて `followup-reviewer` を起動して `record` で記録する。
 
 | 対象 | 起動方法 | 結果の記録 |
 | --- | --- | --- |

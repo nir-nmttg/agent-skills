@@ -10,6 +10,6 @@ agent-skills configure-reviews --product opencode save --changes <実装担当�
 agent-skills configure-reviews --product opencode reset
 ```
 
-- `auto` はログイン済みの他社 CLI（Astra・Opus・Neon）があれば外部担当のみを保存し、1 件もなければ単体既定の `root`（Root 同モデル継承の `followup-reviewer` 1 体）へフォールバックする。`reset` も単体既定の `root` に戻す。
-- 記録用に `probe` へ `--root-model <Rootのモデル名>` を任意指定できる。
+- `auto` はログイン済みの他社 CLI（`astra`・`opus`・`neon`）があれば外部担当のみを保存し、1 件もなければ単体既定の `root`（Root 同モデル継承の `followup-reviewer` 1 体）へフォールバックする。
+- `probe` は外部候補 3 体（`astra`・`opus`・`neon`）の実応答を確認する（記録用に `--root-model <Rootのモデル名>` を任意指定可）。`save --changes` には外部担当の 1〜3 体か `root` 単独を指定でき、`root` と外部担当の混在はできない（`reset` でも単体既定の `root` に戻す）。
 - `shell` ツールの実行が時間超過でバックグラウンドへ自動移行した場合は、完了通知を待ち、同じコマンドを再実行しない。
