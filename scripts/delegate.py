@@ -201,56 +201,6 @@ def _ensure_trailing_newline(text: str) -> str:
     return text if text.endswith("\n") else text + "\n"
 
 
-def _build_codex_exec_args(
-    *,
-    command: str,
-    sandbox: str,
-    cwd: Path,
-    model: str,
-    effort: str,
-    output_last_message: Path,
-) -> list[str]:
-    return [
-        command,
-        "exec",
-        "--ignore-user-config",
-        "--ephemeral",
-        "--sandbox",
-        sandbox,
-        "--skip-git-repo-check",
-        "--cd",
-        str(cwd),
-        "--model",
-        model,
-        "-c",
-        f'model_reasoning_effort="{effort}"',
-        "-c",
-        "model_context_window=1000000",
-        "-c",
-        "model_auto_compact_token_limit=900000",
-        "-c",
-        'approval_policy="never"',
-        "-c",
-        "project_doc_max_bytes=0",
-        "-c",
-        "skills.include_instructions=false",
-        "-c",
-        "skills.bundled.enabled=false",
-        "-c",
-        "features.plugins=false",
-        "-c",
-        "features.apps=false",
-        "-c",
-        "features.hooks=false",
-        "-c",
-        "agents.enabled=false",
-        "--json",
-        "--output-last-message",
-        str(output_last_message),
-        "-",
-    ]
-
-
 def _build_explore_prompt(request_text: str) -> str:
     return "\n".join([
         "# コードベース調査の依頼",
@@ -335,7 +285,7 @@ def _validate_codex_events(
 ) -> str | None:
     if check_read_only:
         for event in events:
-            violation = review_providers._codex_event_violation(event, allow_read=True)
+            violation = review_providers.codex_event_violation(event, allow_read=True)
             if violation is not None:
                 return f"読み取り専用以外のツール操作が記録されました: {violation}"
     if parse_error:
@@ -646,7 +596,7 @@ def _cmd_implement(args: argparse.Namespace) -> int:
             return 1
 
         full_prompt = _build_implement_prompt(wt_dir, request_text)
-        cmd = _build_codex_exec_args(
+        cmd = review_providers.build_codex_exec_args(
             command=command,
             sandbox="workspace-write",
             cwd=wt_dir,
@@ -680,7 +630,7 @@ def _cmd_implement(args: argparse.Namespace) -> int:
             (run_dir / "delegate-stdout.jsonl").write_bytes(result.stdout)
             (run_dir / "delegate-stderr.log").write_bytes(result.stderr)
 
-            events, parse_error = review_providers._parse_codex_json_lines(result.stdout)
+            events, parse_error = review_providers.parse_codex_json_lines(result.stdout)
             raw_text, read_err = _read_tmp_answer(tmp_answer)
 
             reasons: list[str] = []
@@ -874,7 +824,7 @@ def _run_check_locked(
         read_only=bool(args.read_only),
         allow_edits=bool(args.allow_edits),
     )
-    cmd = _build_codex_exec_args(
+    cmd = review_providers.build_codex_exec_args(
         command=command,
         sandbox=sandbox,
         cwd=target_dir,
@@ -925,7 +875,7 @@ def _run_check_locked(
         (run_dir / "stdout.jsonl").write_bytes(result.stdout)
         (run_dir / "stderr.log").write_bytes(result.stderr)
 
-        events, parse_error = review_providers._parse_codex_json_lines(result.stdout)
+        events, parse_error = review_providers.parse_codex_json_lines(result.stdout)
         raw_text, read_err = _read_tmp_answer(tmp_answer)
 
         changed, status_detail = _detect_unexpected_edits()

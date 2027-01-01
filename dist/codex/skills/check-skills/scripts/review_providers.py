@@ -87,27 +87,10 @@ class ProviderPolicy(NamedTuple):
     agy_known_models: dict[str, tuple[EffortTarget, ...]]
 
 
-def _resolve_policy_parts(
-    policy: Optional[ProviderPolicy],
-    specs: Optional[dict[str, ReviewerSpec]] = None,
-    effort_table: Optional[dict[str, dict[str, EffortTarget]]] = None,
-    agy_known_models: Optional[dict[str, tuple[EffortTarget, ...]]] = None,
-) -> tuple[
-    dict[str, ReviewerSpec],
-    dict[str, dict[str, EffortTarget]],
-    dict[str, tuple[EffortTarget, ...]],
-]:
+def _active_policy(policy: Optional[ProviderPolicy]) -> ProviderPolicy:
     if policy is not None:
-        return (
-            policy.specs if specs is None else specs,
-            policy.effort_table if effort_table is None else effort_table,
-            policy.agy_known_models if agy_known_models is None else agy_known_models,
-        )
-    return (
-        REVIEWER_SPECS if specs is None else specs,
-        REVIEWER_EFFORT_TABLE if effort_table is None else effort_table,
-        AGY_KNOWN_MODELS if agy_known_models is None else agy_known_models,
-    )
+        return policy
+    return ProviderPolicy(REVIEWER_SPECS, REVIEWER_EFFORT_TABLE, AGY_KNOWN_MODELS)
 
 
 _NEON_MODEL = "gemini-4-neon"
@@ -319,11 +302,9 @@ def reviewer_model(
     name: str,
     product: str = "antigravity",
     *,
-    specs: Optional[dict[str, ReviewerSpec]] = None,
     policy: Optional[ProviderPolicy] = None,
 ) -> tuple[str, str]:
-    active_specs, _, _ = _resolve_policy_parts(policy, specs=specs)
-    spec = active_specs[name]
+    spec = _active_policy(policy).specs[name]
     return spec.provider_for(product), spec.base_model
 
 
@@ -357,19 +338,17 @@ def resolve_root_family(product: str, root_model: str | None = None) -> str:
 def agy_known_targets(
     reviewer: str,
     *,
-    agy_known_models: Optional[dict[str, tuple[EffortTarget, ...]]] = None,
+    policy: Optional[ProviderPolicy] = None,
 ) -> tuple[EffortTarget, ...]:
-    known_models = AGY_KNOWN_MODELS if agy_known_models is None else agy_known_models
-    return known_models.get(reviewer, ())
+    return _active_policy(policy).agy_known_models.get(reviewer, ())
 
 
 def agy_reachable_models(
     reviewer: str,
     *,
-    effort_table: Optional[dict[str, dict[str, EffortTarget]]] = None,
+    policy: Optional[ProviderPolicy] = None,
 ) -> set[str]:
-    active_table = REVIEWER_EFFORT_TABLE if effort_table is None else effort_table
-    table = active_table.get(reviewer, {})
+    table = _active_policy(policy).effort_table.get(reviewer, {})
     return {target.model for target in table.values()}
 
 
@@ -379,12 +358,10 @@ def plan_reviewer_target(
     requested_effort: str,
     *,
     root_model: str | None = None,
-    specs: Optional[dict[str, ReviewerSpec]] = None,
-    effort_table: Optional[dict[str, dict[str, EffortTarget]]] = None,
     policy: Optional[ProviderPolicy] = None,
 ) -> PlannedTarget:
-    active_specs, active_table, _ = _resolve_policy_parts(policy, specs=specs, effort_table=effort_table)
-    provider, _ = reviewer_model(reviewer, product, specs=active_specs)
+    active_policy = _active_policy(policy)
+    provider, _ = reviewer_model(reviewer, product, policy=active_policy)
     normalized = _require_effort(requested_effort)
     cleaned_root_model = root_model.strip() if isinstance(root_model, str) and root_model.strip() else None
     root_family = resolve_root_family(product, cleaned_root_model)
@@ -392,7 +369,7 @@ def plan_reviewer_target(
     if reviewer == FOLLOWUP_NATIVE_REVIEWER:
         target = EffortTarget(cleaned_root_model or FOLLOWUP_NATIVE_REVIEWER, normalized)
     else:
-        target = active_table[reviewer][effort_tier]
+        target = active_policy.effort_table[reviewer][effort_tier]
     return PlannedTarget(
         provider=provider,
         root_family=root_family,
@@ -427,11 +404,10 @@ def apply_agy_catalog(
     intended_target: EffortTarget,
     available: set[str],
     *,
-    agy_known_models: Optional[dict[str, tuple[EffortTarget, ...]]] = None,
+    policy: Optional[ProviderPolicy] = None,
 ) -> EffortTarget | None:
     """利用可能な agy モデルを選ぶ。中間欠損時は品質優先で上位モデルへ丸め、上位もなければ次点へフォールバックする。"""
-    known_models = AGY_KNOWN_MODELS if agy_known_models is None else agy_known_models
-    known = known_models[reviewer]
+    known = _active_policy(policy).agy_known_models[reviewer]
     if intended_target.model in available:
         return intended_target
     catalog = [item for item in known if item.model in available]
@@ -811,7 +787,7 @@ def _reject_nonstandard_json_constant(token: str) -> None:
     raise ValueError(f"unsupported JSON constant: {token}")
 
 
-def _parse_codex_json_lines(data: bytes | str) -> tuple[list[dict], str | None]:
+def parse_codex_json_lines(data: bytes | str) -> tuple[list[dict], str | None]:
     raw = data.encode("utf-8") if isinstance(data, str) else data
     events: list[dict] = []
     parse_error: str | None = None
@@ -835,7 +811,7 @@ def _parse_codex_json_lines(data: bytes | str) -> tuple[list[dict], str | None]:
     return events, parse_error
 
 
-def _codex_event_violation(event: dict, *, allow_read: bool) -> str | None:
+def codex_event_violation(event: dict, *, allow_read: bool) -> str | None:
     """許可外または構造不正の Codex アイテムイベントなら識別ラベル、許可なら None を返す。"""
     event_type = event.get("type")
     is_item_event = isinstance(event_type, str) and event_type.startswith("item.")
@@ -861,6 +837,56 @@ def _codex_event_violation(event: dict, *, allow_read: bool) -> str | None:
     return item_type
 
 
+def build_codex_exec_args(
+    *,
+    command: str,
+    sandbox: str,
+    cwd: Path,
+    model: str,
+    effort: str,
+    output_last_message: Path,
+) -> list[str]:
+    return [
+        command,
+        "exec",
+        "--ignore-user-config",
+        "--ephemeral",
+        "--sandbox",
+        sandbox,
+        "--skip-git-repo-check",
+        "--cd",
+        str(cwd),
+        "--model",
+        model,
+        "-c",
+        f'model_reasoning_effort="{effort}"',
+        "-c",
+        "model_context_window=1000000",
+        "-c",
+        "model_auto_compact_token_limit=900000",
+        "-c",
+        'approval_policy="never"',
+        "-c",
+        "project_doc_max_bytes=0",
+        "-c",
+        "skills.include_instructions=false",
+        "-c",
+        "skills.bundled.enabled=false",
+        "-c",
+        "features.plugins=false",
+        "-c",
+        "features.apps=false",
+        "-c",
+        "features.hooks=false",
+        "-c",
+        "agents.enabled=false",
+        "--json",
+        "--output-last-message",
+        str(output_last_message),
+        "-",
+    ]
+
+
 def invoke_codex(
     command: str,
     model: str,
@@ -876,14 +902,14 @@ def invoke_codex(
     tmp_answer = attempt_dir / "answer.tmp.md"
     answer.unlink(missing_ok=True)
     tmp_answer.unlink(missing_ok=True)
-    args = [command, "exec", "--ignore-user-config", "--ephemeral", "--sandbox", "read-only",
-            "--skip-git-repo-check", "--cd", str(workspace), "--model", model,
-            "-c", f'model_reasoning_effort="{effort}"', "-c", "model_context_window=1000000",
-            "-c", "model_auto_compact_token_limit=900000", "-c", 'approval_policy="never"',
-            "-c", "project_doc_max_bytes=0", "-c", "skills.include_instructions=false",
-            "-c", "skills.bundled.enabled=false", "-c", "features.plugins=false", "-c", "features.apps=false",
-            "-c", "features.hooks=false", "-c", "agents.enabled=false", "--json",
-            "--output-last-message", str(tmp_answer), "-"]
+    args = build_codex_exec_args(
+        command=command,
+        sandbox="read-only",
+        cwd=workspace,
+        model=model,
+        effort=effort,
+        output_last_message=tmp_answer,
+    )
     env = clean_child_env({"GIT_CEILING_DIRECTORIES": str(workspace)})
     try:
         try:
@@ -895,12 +921,12 @@ def invoke_codex(
             return False, str(error)
         (attempt_dir / "stdout.jsonl").write_bytes(result.stdout)
         (attempt_dir / "stderr.log").write_bytes(result.stderr)
-        events, parse_error = _parse_codex_json_lines(result.stdout)
+        events, parse_error = parse_codex_json_lines(result.stdout)
         raw_text = tmp_answer.read_text(encoding="utf-8") if tmp_answer.is_file() else ""
         if result.returncode or not raw_text.strip():
             return False, failure_detail(f"codex exec が有効な応答を返しませんでした (exit={result.returncode})", result.stderr)
         for event in events:
-            violation = _codex_event_violation(event, allow_read=allow_read)
+            violation = codex_event_violation(event, allow_read=allow_read)
             if violation is not None:
                 suffix = _save_raw_answer_suffix(attempt_dir, raw_text)
                 return False, f"読み取り専用以外のツール操作が記録されました: {violation}{suffix}"
@@ -933,20 +959,15 @@ def invoke(
     timeout=None,
     allow_read=None,
     *,
-    specs: Optional[dict[str, ReviewerSpec]] = None,
-    effort_table: Optional[dict[str, dict[str, EffortTarget]]] = None,
-    agy_known_models: Optional[dict[str, tuple[EffortTarget, ...]]] = None,
     policy: Optional[ProviderPolicy] = None,
     task_mode: str = "review",
 ):
-    specs, effort_table, agy_known_models = _resolve_policy_parts(
-        policy, specs=specs, effort_table=effort_table, agy_known_models=agy_known_models
-    )
+    policy = _active_policy(policy)
     mode = _validate_task_mode(task_mode)
-    provider, base_model = reviewer_model(name, product, specs=specs)
+    provider, base_model = reviewer_model(name, product, policy=policy)
     result = {"reviewer": name, "provider": provider, "model": base_model, "status": "unavailable"}
     if provider == "agent":
-        native_agent = specs[name].native_agent or f"{name}-reviewer"
+        native_agent = policy.specs[name].native_agent or f"{name}-reviewer"
         if name == FOLLOWUP_NATIVE_REVIEWER:
             result["reason"] = "Root と同じモデルの読み取り専用サブエージェント（followup-reviewer）で実行し、record で結果を記録してください"
         elif product == "claude-code":
@@ -959,7 +980,7 @@ def invoke(
         result["reason"] = "現在の Root の推論レベルを指定してください"
         return result
 
-    planned = plan_reviewer_target(name, product, requested, root_model=root_model, specs=specs, effort_table=effort_table)
+    planned = plan_reviewer_target(name, product, requested, root_model=root_model, policy=policy)
     intended = planned.target
     result.update(planned_row_fields(name, planned, requested))
 
@@ -986,7 +1007,7 @@ def invoke(
         return result
 
     if provider == "agy":
-        resolved = apply_agy_catalog(name, intended, available, agy_known_models=agy_known_models)
+        resolved = apply_agy_catalog(name, intended, available, policy=policy)
         if resolved is None:
             result["reason"] = catalog_error or f"指定モデル {intended.model} が agy models にありません"
             return result
@@ -1061,7 +1082,7 @@ def invoke(
                     timeout=effective_timeout,
                     result=result,
                     previous_reason=reason,
-                    agy_known_models=agy_known_models,
+                    policy=policy,
                     task_mode=mode,
                 )
     result["elapsed_seconds"] = round(time.monotonic() - started, 1)
@@ -1099,20 +1120,18 @@ def probe_login_states(
     names: list[str],
     product: str = "antigravity",
     *,
-    specs: Optional[dict[str, ReviewerSpec]] = None,
-    effort_table: Optional[dict[str, dict[str, EffortTarget]]] = None,
     policy: Optional[ProviderPolicy] = None,
     force_refresh: bool = False,
     ttl_seconds: int = AGY_PROBE_TTL_SECONDS,
     agy_timeout: int = DIAGNOSTIC_AGY_TIMEOUT,
 ) -> dict[str, tuple[str, str]]:
     """複数担当のログイン・モデル確認をプロバイダ単位で 1 回ずつ実行して返す。"""
-    specs, effort_table, _ = _resolve_policy_parts(policy, specs=specs, effort_table=effort_table)
+    policy = _active_policy(policy)
     by_provider: dict[str, list[str]] = {}
     outcomes: dict[str, tuple[str, str]] = {}
     for name in names:
         try:
-            provider, _ = reviewer_model(name, product, specs=specs)
+            provider, _ = reviewer_model(name, product, policy=policy)
         except Exception as error:
             outcomes[name] = ("indeterminate", str(error))
             continue
@@ -1146,7 +1165,7 @@ def probe_login_states(
                     evaluated: dict[str, tuple[str, str]] = {}
                     has_missing = False
                     for name in group:
-                        if agy_reachable_models(name, effort_table=effort_table) & found:
+                        if agy_reachable_models(name, policy=policy) & found:
                             evaluated[name] = ("logged_in", "")
                         else:
                             evaluated[name] = ("not_logged_in", "model_unavailable")
@@ -1188,15 +1207,15 @@ def get_agy_availability_with_meta(
     *,
     force_refresh: bool = False,
     ttl_seconds: int = AGY_MODELS_CACHE_TTL_SECONDS,
-    specs: Optional[dict[str, ReviewerSpec]] = None,
-    agy_known_models: Optional[dict[str, tuple[EffortTarget, ...]]] = None,
+    policy: Optional[ProviderPolicy] = None,
 ) -> tuple[set[str], str, bool]:
     """agy の利用可能モデル一覧を取得し (available, error, from_cache) を返す。"""
+    policy = _active_policy(policy)
     wanted = {
         target.model
         for name in reviewers
-        if reviewer_model(name, product, specs=specs)[0] == "agy"
-        for target in agy_known_targets(name, agy_known_models=agy_known_models)
+        if reviewer_model(name, product, policy=policy)[0] == "agy"
+        for target in agy_known_targets(name, policy=policy)
     }
     if not wanted:
         return set(), "", False
@@ -1224,21 +1243,13 @@ class AgyCatalog:
         *,
         product: str = "antigravity",
         timeout: int = 120,
-        specs: Optional[dict[str, ReviewerSpec]] = None,
-        effort_table: Optional[dict[str, dict[str, EffortTarget]]] = None,
-        agy_known_models: Optional[dict[str, tuple[EffortTarget, ...]]] = None,
         policy: Optional[ProviderPolicy] = None,
     ):
-        resolved_specs, resolved_table, resolved_known = _resolve_policy_parts(
-            policy, specs=specs, effort_table=effort_table, agy_known_models=agy_known_models
-        )
         self._reviewers = list(reviewers)
         self._batch = batch
         self._product = product
         self._timeout = timeout
-        self._specs = resolved_specs
-        self._effort_table = resolved_table
-        self._agy_known_models = resolved_known
+        self._policy = _active_policy(policy)
         self._lock = threading.Lock()
         self._loaded = False
         self._refreshed = False
@@ -1253,7 +1264,7 @@ class AgyCatalog:
         *,
         root_model: str | None = None,
     ) -> tuple[set[str], str]:
-        if reviewer_model(name, self._product, specs=self._specs)[0] != "agy":
+        if reviewer_model(name, self._product, policy=self._policy)[0] != "agy":
             return set(), ""
         with self._lock:
             if not self._loaded:
@@ -1264,8 +1275,7 @@ class AgyCatalog:
                     batch=self._batch,
                     product=self._product,
                     timeout=self._timeout,
-                    specs=self._specs,
-                    agy_known_models=self._agy_known_models,
+                    policy=self._policy,
                 )
                 self._loaded = True
                 self._available = avail
@@ -1278,8 +1288,7 @@ class AgyCatalog:
                         self._product,
                         effort,
                         root_model=root_model,
-                        specs=self._specs,
-                        effort_table=self._effort_table,
+                        policy=self._policy,
                     )
                 except ValueError:
                     planned = None
@@ -1293,8 +1302,7 @@ class AgyCatalog:
                         product=self._product,
                         timeout=self._timeout,
                         force_refresh=True,
-                        specs=self._specs,
-                        agy_known_models=self._agy_known_models,
+                        policy=self._policy,
                     )
                     if not fresh_err:
                         self._available = fresh_avail
@@ -1380,7 +1388,7 @@ def _collect_attempt_metrics(provider: str, model: str, folder: Path, *, success
         elif provider == "codex":
             log_file = folder / "stdout.jsonl"
             if log_file.is_file():
-                events, _ = _parse_codex_json_lines(log_file.read_bytes())
+                events, _ = parse_codex_json_lines(log_file.read_bytes())
                 cmd_count = 0
                 for event in events:
                     if event.get("type") != "item.completed":
@@ -1422,7 +1430,7 @@ def _retry_agy_on_model_error(
     timeout: int,
     result: dict,
     previous_reason: str,
-    agy_known_models: Optional[dict[str, tuple[EffortTarget, ...]]] = None,
+    policy: Optional[ProviderPolicy] = None,
     task_mode: str = "review",
 ) -> tuple[bool, str, EffortTarget]:
     """モデル関連の失敗時にキャッシュを破棄して agy models を再照会し、別モデルが得られた場合のみ 1 回再実行する。"""
@@ -1431,7 +1439,7 @@ def _retry_agy_on_model_error(
     if state != "ok":
         return False, previous_reason, current_target
     fresh_avail = parse_agy_model_list(out)
-    retry_target = apply_agy_catalog(reviewer, intended, fresh_avail, agy_known_models=agy_known_models)
+    retry_target = apply_agy_catalog(reviewer, intended, fresh_avail, policy=policy)
     if retry_target is None or retry_target.model == current_target.model:
         return False, previous_reason, current_target
     result["model"] = retry_target.model
