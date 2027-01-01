@@ -48,7 +48,7 @@ cd agent-skills
 | Claude Code | Opus と Haiku が使える Claude Code、実装委任には `perl` と Python 3 |
 | Codex | Astra と Luna を指定できるサブエージェント |
 | Antigravity | Neon レビューには Google AI Ultra の個人アカウントでログインした [`agy`](https://antigravity.google/docs/getting-started) |
-| OpenCode | `opencode`、探索の委任にはログイン済みの `claude`、実装・検査の委任にはログイン済みの `codex` |
+| OpenCode | `opencode`、探索・実装・検査の委任にはログイン済みの `codex` |
 
 ### スキル固有の前提
 
@@ -252,7 +252,7 @@ flowchart TD
 | Claude Code | Haiku（`max`） | Opus（`opus`） |
 | Codex | Luna（`max`） | Astra（`astra`） |
 | Antigravity | 探索・検査は `flash`、実装は `pro` | Neon（`neon`） |
-| OpenCode | 外部 CLI で探索は Haiku、実装・検査は Luna（いずれも `max`） | Root と同じモデル 1 体（`root`） |
+| OpenCode | 外部 CLI（Codex）で探索・実装・検査は Luna（いずれも `max`） | Root と同じモデル 1 体（`root`） |
 
 導入・更新時は、設定がない製品だけレビュー担当を自動で選ぶ。
 
