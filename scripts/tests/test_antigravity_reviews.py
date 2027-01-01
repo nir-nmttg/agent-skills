@@ -1029,7 +1029,8 @@ class AntigravityReviews(unittest.TestCase):
         timeouts = providers.REVIEW_TIMEOUTS
 
         # 1. 全系統×全入力網羅、全担当×全ティア網羅
-        self.assertEqual(set(input_table.keys()), {"codex", "claude", "gemini", "gemini-carbon"})
+        self.assertEqual(set(input_table.keys()), {"codex", "claude", "gemini", "gemini-carbon", "opencode"})
+        self.assertEqual(set(input_table["opencode"].values()), {"T3"})
         for family, mapping in input_table.items():
             self.assertEqual(set(mapping.keys()), set(efforts), family)
             for effort_name, tier in mapping.items():

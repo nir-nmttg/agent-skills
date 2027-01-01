@@ -44,7 +44,10 @@ class UnappliedWorktreeChangesError(ValueError):
 
 
 def cmd_label():
-    return "agent-skills worktree" if os.environ.get("AGENT_SKILLS_PRODUCT") in CLI_PRODUCTS else "worktree.py"
+    product = os.environ.get("AGENT_SKILLS_PRODUCT")
+    if product == "opencode":
+        return "agent-skills delegate"
+    return "agent-skills worktree" if product in CLI_PRODUCTS else "worktree.py"
 
 
 def runs_root(product):
@@ -167,7 +170,7 @@ def _verify_claude_delegate_guard(repo=None):
             )
 
 
-def prepare(directory, product, *, link_deps=False, include_instructions=False, lock_command=None):
+def prepare(directory, product, *, link_deps=False, include_instructions=False, lock_command=None, quiet=False):
     repo = repository(directory)
     if product == "claude-code":
         _verify_claude_delegate_guard(repo)
@@ -218,7 +221,9 @@ def prepare(directory, product, *, link_deps=False, include_instructions=False, 
         if cleanup_failed:
             print(f"準備途中の作業場所が残っています: {run}", file=sys.stderr)
         raise
-    print(run)
+    if not quiet:
+        print(run)
+    return run
 
 
 def _check_patch_state(repo, apply_options, patch):
@@ -426,6 +431,37 @@ def _find_uncollected_worktree_entries(worktree, linked):
     return problems
 
 
+def locked_inspect(
+    run_dir,
+    command,
+    *,
+    expected_product=None,
+    discard=False,
+    cleanup=True,
+    stat=False,
+):
+    run = Path(run_dir).resolve(strict=True)
+    info_file = run / "worktree.json"
+    if not info_file.is_file():
+        raise ValueError("prepare で作った実行フォルダを指定してください")
+    state = json.loads(info_file.read_text(encoding="utf-8"))
+    product = state.get("product")
+    if product not in PRODUCTS or run.parent != runs_root(product).resolve():
+        raise ValueError("prepare で作った実行フォルダを指定してください")
+    if expected_product is not None and product != expected_product:
+        raise ValueError(f"対象製品（{expected_product}）と異なる実行フォルダです: {product}")
+    with (run / "worktree.lock").open("a") as lock:
+        fcntl.flock(lock, fcntl.LOCK_EX)
+        inspect(
+            run,
+            command,
+            discard=discard,
+            cleanup=cleanup,
+            stat=stat,
+            state=state,
+        )
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     commands = parser.add_subparsers(dest="command", required=True)
@@ -455,24 +491,14 @@ def main():
                 lock_command=args.lock_command,
             )
         else:
-            run = args.run_dir.resolve(strict=True)
-            info_file = run / "worktree.json"
-            if not info_file.is_file():
-                raise ValueError("prepare で作った実行フォルダを指定してください")
-            state = json.loads(info_file.read_text(encoding="utf-8"))
-            product = state.get("product")
-            if product not in PRODUCTS or run.parent != runs_root(product).resolve():
-                raise ValueError("prepare で作った実行フォルダを指定してください")
-            with (run / "worktree.lock").open("a") as lock:
-                fcntl.flock(lock, fcntl.LOCK_EX)
-                inspect(
-                    run,
-                    args.command,
-                    discard=getattr(args, "discard", False),
-                    cleanup=not getattr(args, "keep", False),
-                    stat=getattr(args, "stat", False),
-                    state=state,
-                )
+            locked_inspect(
+                args.run_dir,
+                args.command,
+                expected_product=os.environ.get("AGENT_SKILLS_PRODUCT") or None,
+                discard=getattr(args, "discard", False),
+                cleanup=not getattr(args, "keep", False),
+                stat=getattr(args, "stat", False),
+            )
     except subprocess.CalledProcessError as error:
         print("Git の処理に失敗しました: " + error.stderr.decode(errors="replace").strip(), file=sys.stderr)
         return 2

@@ -73,7 +73,7 @@ class DistributionCatalog(DistributionTestCase):
             self.assertIn("単体で準備する", (folder / "materials/diff.patch").read_text())
 
     def test_only_magi_suggestion_is_implicit(self):
-        for product in ("claude-code", "codex", "antigravity"):
+        for product in ("claude-code", "codex", "antigravity", "opencode"):
             with self.subTest(product=product):
                 skills = self.dist / product / "skills"
                 self.assertFalse((skills / "review-implementation-approach").exists())
@@ -85,7 +85,7 @@ class DistributionCatalog(DistributionTestCase):
                 self.assertIn("辞退", offer)
                 self.assertIn("CLI の実行・担当の起動は行わない", offer)
                 self.assertIn("Codex は `$magi-planning`", offer)
-                self.assertIn("Claude Code・Antigravity は `/magi-planning`", offer)
+                self.assertIn("Claude Code・Antigravity・OpenCode は `/magi-planning`", offer)
                 self.assertIn("2 ラウンド", offer)
                 self.assertIn("評決のみ", offer)
                 self.assertNotIn("allowed-tools:", offer)

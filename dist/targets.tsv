@@ -1,3 +1,4 @@
 antigravity	antigravity	-	.gemini	config/skills	-	.gemini	config/agents
 claude-code	claude	CLAUDE_CONFIG_DIR	.claude	skills	CLAUDE_CONFIG_DIR	.claude	agents
 codex	codex	CODEX_HOME	.codex	skills	CODEX_HOME	.codex	agents
+opencode	opencode	XDG_CONFIG_HOME	.config	opencode/skills	XDG_CONFIG_HOME	.config	opencode/agents

@@ -34,7 +34,7 @@ from dist_catalog import (
     resolve_bin_dir,
     resolve_destination,
 )
-from review_config import KINDS, read_config
+from review_config import DEFAULT_REVIEWER, KINDS, config_path, read_config
 from review_providers import (
     agy_known_targets,
     agy_reachable_models,
@@ -218,6 +218,14 @@ def print_review_diagnostics(
 ) -> None:
     print("\n**現在のレビュー担当**\n")
     if config is None:
+        if product in DEFAULT_REVIEWER and DEFAULT_REVIEWER[product] is None:
+            cfg_file = config_path(product)
+            if not cfg_file.exists() and not cfg_file.is_symlink():
+                print(
+                    f"未設定（外部 CLI へログイン後に agent-skills configure-reviews --product {product} auto "
+                    "または save --changes <担当...> を実行してください）"
+                )
+                return
         try:
             config = read_config(product)
         except (ValueError, OSError) as error:
@@ -366,7 +374,43 @@ def print_shared_skills_conflicts(skill_names: list[str]) -> None:
     print("\n### 共有ディレクトリ（`~/.agents/skills/`）の衝突確認\n")
     print(
         f"- ⚠️ 配布スキルと同名の管理外項目があります（{len(unmanaged)} 件: {', '.join(unmanaged)}）。"
-        "Codex・Antigravity の双方で同名競合する可能性があるため、内容と配置を確認してください。"
+        "Codex・Antigravity・OpenCode で同名競合する可能性があるため、内容と配置を確認してください。"
+    )
+
+
+def print_opencode_claude_compat_conflicts(skills_link: Path, skill_names: list[str]) -> None:
+    candidate_dirs: list[Path] = []
+    home = os.environ.get("HOME", "").rstrip("/")
+    if home:
+        candidate_dirs.append(Path(f"{home}/.claude") / "skills")
+    claude_base = os.environ.get("CLAUDE_CONFIG_DIR", "").rstrip("/")
+    if claude_base:
+        cfg_skills = Path(claude_base) / "skills"
+        if all(cfg_skills != existing for existing in candidate_dirs):
+            candidate_dirs.append(cfg_skills)
+    skill_name_set = set(skill_names)
+    exposed_set: set[str] = set()
+    for claude_skills in candidate_dirs:
+        if not claude_skills.is_dir():
+            continue
+        try:
+            entries = sorted(claude_skills.iterdir(), key=lambda p: p.name)
+        except OSError:
+            continue
+        for entry in entries:
+            if entry.name.startswith("."):
+                continue
+            if entry.name in skill_name_set and not (skills_link / entry.name / "SKILL.md").is_file():
+                exposed_set.add(entry.name)
+    exposed = sorted(exposed_set)
+    if not exposed:
+        return
+    print("\n### 互換ディレクトリ（`~/.claude/skills/`）の露出確認\n")
+    print(
+        "- ⚠️ OpenCode は Claude Code 用スキルディレクトリも互換走査するため、"
+        f"OpenCode 側で未配置のスキル（{len(exposed)} 件: {', '.join(exposed)}）が "
+        "Claude Code 用定義のまま読み込まれる可能性があります"
+        "（全件シャドーイングするには `scripts/link-skills.sh --opencode` を実行してください）。"
     )
 
 
@@ -568,6 +612,153 @@ def check_antigravity(
         force_refresh=refresh,
     )
     print_runtime_diagnostics("antigravity", repo_root, row["alias"])
+    return 0
+
+
+def _query_cli_version(cmd: str, timeout: int = 10) -> str:
+    try:
+        res = subprocess.run(
+            [cmd, "--version"],
+            env=clean_child_env(),
+            capture_output=True,
+            text=True,
+            errors="replace",
+            timeout=timeout,
+            check=False,
+        )
+    except (OSError, subprocess.TimeoutExpired):
+        return ""
+    if res.returncode != 0:
+        return ""
+    lines = (res.stdout or res.stderr or "").splitlines()
+    return lines[0].strip() if lines else ""
+
+
+def check_opencode(
+    repo_root: Path, row: dict[str, str], entries: list[tuple[str, str]], *, refresh: bool = False
+) -> int:
+    print("**OpenCode スキルの基本確認**\n")
+    skills_link = resolve_destination(row["skills_env"], row["skills_default"], row["skills_subdir"])
+    if skills_link is None:
+        print("OpenCode のスキル導入先を解決できません。", file=sys.stderr)
+        return 1
+    print(f"対象: `dist/{row['id']}/skills` / global skills: `{skills_link}`\n")
+
+    git_path = shutil.which("git") or ""
+    if not git_path:
+        print("Git: ❌ 未導入（`brew install git` 等で導入してください）\n")
+    elif is_apple_xcrun_git(git_path):
+        print(f"Git: ⚠️ `{git_path}`（Apple xcrun シム。サンドボックス内で `xcrun_db` エラーが出やすいため、`brew install git` で Homebrew 版を導入し `PATH` で `/usr/bin` より前に配置することを推奨）\n")
+    else:
+        print(f"Git: ✅ `{git_path}`\n")
+
+    opencode_bin = resolve_cli("opencode")
+    review_cfg: dict | None = None
+    needs_agy = False
+    try:
+        review_cfg = read_config("opencode")
+        names = dict.fromkeys(review_cfg["changes"])
+        needs_agy = any(reviewer_model(name, "opencode")[0] == "agy" for name in names)
+    except (ValueError, OSError):
+        review_cfg = None
+    agy = resolve_agy() if needs_agy else None
+
+    opencode_version = ""
+    agy_models_result: tuple[str, bytes, str] | None = None
+    cli_login_states: dict[str, str] = {}
+    workers = 2 + int(bool(opencode_bin)) + int(bool(agy))
+    with ThreadPoolExecutor(max_workers=workers) as pool:
+        opencode_ver_future = (
+            pool.submit(_query_cli_version, opencode_bin, 10)
+            if opencode_bin
+            else None
+        )
+        claude_login_future = pool.submit(cli_login_state, "claude")
+        codex_login_future = pool.submit(cli_login_state, "codex")
+        agy_models_future = (
+            pool.submit(
+                query_agy_models,
+                agy,
+                timeout=DIAGNOSTIC_AGY_TIMEOUT,
+                force_refresh=refresh,
+                ttl_seconds=AGY_PROBE_TTL_SECONDS,
+            )
+            if agy
+            else None
+        )
+        if opencode_ver_future is not None:
+            opencode_version = opencode_ver_future.result()
+        claude_state, claude_path = claude_login_future.result()
+        codex_state, codex_path = codex_login_future.result()
+        cli_login_states = {"claude": claude_state, "codex": codex_state}
+        if agy_models_future is not None:
+            state, models_out, _, models_error = agy_models_future.result()
+            agy_models_result = (state, models_out, models_error)
+
+    skills_dir = repo_root / "dist" / row["id"] / "skills"
+    skill_names = [name for kind, name in entries if kind == "skills"]
+    unlinked_or_conflict: list[str] = []
+    print("| スキル | 既定位置のリンク |")
+    print("| --- | --- |")
+    for name in skill_names:
+        src = skills_dir / name
+        lstat = link_status(skills_link / name, src, linked_label="✅ 配布先へリンク済み")
+        if lstat != "✅ 配布先へリンク済み":
+            unlinked_or_conflict.append(name)
+        print(f"| {name} | {lstat} |")
+
+    agent_names = [name for kind, name in entries if kind == "agents"]
+    if agent_names:
+        agents_link = resolve_destination(row["agents_env"], row["agents_default"], row["agents_subdir"])
+        if agents_link is None:
+            print("OpenCode のエージェント導入先を解決できません。", file=sys.stderr)
+            return 1
+        print(f"\nglobal agents: `{agents_link}`\n")
+        print("| サブエージェント | 既定位置のリンク |")
+        print("| --- | --- |")
+        for name in agent_names:
+            src = repo_root / "dist" / row["id"] / "agents" / name
+            lstat = link_status(agents_link / name, src, linked_label="✅ 配布先へリンク済み")
+            if lstat != "✅ 配布先へリンク済み":
+                unlinked_or_conflict.append(name)
+            print(f"| {name} | {lstat} |")
+
+    print("\n### OpenCode・外部委任 CLI\n")
+    if not opencode_bin:
+        print("- OpenCode CLI: ❌ 未導入（`opencode` が PATH と `~/.local/bin` に見つかりません）")
+    elif opencode_version:
+        print(f"- OpenCode CLI: ✅ `{opencode_bin}`（{opencode_version}）")
+    else:
+        print(f"- OpenCode CLI: ⚠️ `{opencode_bin}`（バージョンを取得できませんでした）")
+
+    def _format_delegation_cli(label: str, state: str, path: str | None, login_cmd: str) -> str:
+        if state == "not_installed" or not path:
+            return f"- {label}: ❌ 未導入（CLI が見つかりません）"
+        if state == "logged_in":
+            return f"- {label}: ✅ `{path}`（ログイン済み）"
+        if state == "needs_login":
+            return f"- {label}: ⚠️ `{path}`（未ログイン: `{login_cmd}` を実行してください）"
+        return f"- {label}: ⚠️ `{path}`（ログイン状態を確認できません）"
+
+    print(_format_delegation_cli("調査委任（Claude CLI）", claude_state, claude_path, "claude auth login"))
+    print(_format_delegation_cli("実装・検査委任（Codex CLI）", codex_state, codex_path, "codex login"))
+
+    print_shared_skills_conflicts(skill_names)
+    print_opencode_claude_compat_conflicts(skills_link, skill_names)
+    print_runtime_diagnostics("opencode", repo_root, row["alias"])
+    print_review_diagnostics(
+        "opencode",
+        agy_models_result=agy_models_result,
+        cli_login_states=cli_login_states,
+        config=review_cfg,
+        force_refresh=refresh,
+    )
+
+    if unlinked_or_conflict:
+        print(
+            f"\n配置を反映する場合はメイン checkout で `scripts/link-skills.sh --{row['alias']}` を実行してください"
+            "（他製品のリンクは維持されます。同名衝突がある場合は内容を確認してください）。"
+        )
     return 0
 
 
@@ -1085,6 +1276,8 @@ def main(argv: list[str]) -> int:
         return check_antigravity(repo_root, row, entries, refresh=args.refresh)
     if product == "codex":
         return check_codex(repo_root, row, entries, refresh=args.refresh)
+    if product == "opencode":
+        return check_opencode(repo_root, row, entries, refresh=args.refresh)
     return check_claude(repo_root, row, entries, refresh=args.refresh)
 
 

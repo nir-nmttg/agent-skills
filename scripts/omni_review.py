@@ -14,6 +14,7 @@ HERE = Path(__file__).resolve().parent
 if str(HERE) not in sys.path:
     sys.path.insert(0, str(HERE))
 from review_config import (
+    DEFAULT_REVIEWER,
     PHASES,
     candidates,
     config_path,
@@ -26,10 +27,18 @@ import review_providers
 from safe_env import PRODUCTS, resolve_product, resolve_skills_root
 
 
+def _default_and_externals(product: str) -> tuple[str | None, list[str]]:
+    default = DEFAULT_REVIEWER[product]
+    if default is None:
+        return None, candidates(product)
+    _, *externals = candidates(product)
+    return default, externals
+
+
 def _apply_auto_outcomes(product: str, outcomes: dict[str, tuple[str, str]]) -> dict:
-    default, *externals = candidates(product)
+    default, externals = _default_and_externals(product)
     existing = saved_reviewers(product)
-    selected = [default]
+    selected = [default] if default is not None else []
     for name in externals:
         state, reason = outcomes[name]
         if state == "logged_in":
@@ -44,6 +53,11 @@ def _apply_auto_outcomes(product: str, outcomes: dict[str, tuple[str, str]]) -> 
             if keep:
                 selected.append(name)
 
+    if not selected:
+        raise ValueError(
+            "ログイン確認済みの外部レビュー担当が見つかりませんでした。"
+            "外部 CLI（codex / claude / agy）にログインしてから configure-reviews の auto を実行してください"
+        )
     save(product, selected)
     return read_config(product)
 
@@ -75,7 +89,7 @@ def auto_configure(product: str, *, force_refresh: bool = False, if_missing: boo
             if existing is not None:
                 return existing
             raise ValueError(_unreadable_existing_config_message(err))
-    _, *externals = candidates(product)
+    _, externals = _default_and_externals(product)
     try:
         outcomes = review_providers.probe_login_states(externals, product, force_refresh=force_refresh)
     except Exception as error:
@@ -109,7 +123,7 @@ def auto_configure_many(
         return results, errors
     all_externals: list[str] = []
     for product in targets_to_configure:
-        _, *externals = candidates(product)
+        _, externals = _default_and_externals(product)
         for name in externals:
             if name not in all_externals:
                 all_externals.append(name)
@@ -302,11 +316,20 @@ def main() -> None:
         return
     if args.action == "reset":
         reset(product)
-    elif args.action == "save":
+        if DEFAULT_REVIEWER[product] is None:
+            print(
+                f"注: {product} には単体既定のレビュー担当がありません。外部 CLI にログイン後に configure-reviews の auto または save を実行してください。",
+                file=sys.stderr,
+            )
+        print(json.dumps(read_config(product, allow_unconfigured=True), ensure_ascii=False))
+        return
+    if args.action == "save":
         if args.plan:
             print("警告: --plan は廃止済みのため無視しました。", file=sys.stderr)
         save(product, args.changes)
-    elif args.action == "auto":
+        print(json.dumps(read_config(product), ensure_ascii=False))
+        return
+    if args.action == "auto":
         print(
             json.dumps(
                 auto_configure(
@@ -318,7 +341,7 @@ def main() -> None:
             )
         )
         return
-    print(json.dumps(read_config(product), ensure_ascii=False))
+    print(json.dumps(read_config(product, allow_unconfigured=True), ensure_ascii=False))
 
 
 if __name__ == "__main__":

@@ -86,8 +86,9 @@ def load_target_row(targets_tsv: Path, target_id: str) -> dict[str, str] | None:
 
 def resolve_destination(env_name: str, default_rel: str, subdir: str) -> Path | None:
     """環境変数または HOME 既定値から導入先ディレクトリを解決する。"""
-    if env_name != "-" and os.environ.get(env_name):
-        base = os.environ[env_name].rstrip("/")
+    env_val = os.environ.get(env_name, "") if env_name != "-" else ""
+    if env_val and (env_name != "XDG_CONFIG_HOME" or os.path.isabs(env_val)):
+        base = env_val.rstrip("/")
     elif os.environ.get("HOME"):
         base = os.environ["HOME"].rstrip("/") + "/" + default_rel
     else:

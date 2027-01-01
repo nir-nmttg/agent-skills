@@ -6,6 +6,7 @@ import argparse
 from datetime import datetime, timezone
 import hashlib
 import json
+import os
 from pathlib import Path
 import re
 import shlex
@@ -130,8 +131,9 @@ def validate_roster(product: str, roster: list[str], *, allow_root: bool = False
 
 
 def run_path(path: str | Path, product: str | None = None, kind: str | None = None) -> tuple[Path, dict]:
+    effective_product = product or (os.environ.get("AGENT_SKILLS_PRODUCT") or None)
     run = Path(path).resolve(strict=True)
-    return run, _load_run_info(run, product=product, kind=kind)
+    return run, _load_run_info(run, product=effective_product, kind=kind)
 
 
 def frozen_roster(run: Path, info: dict) -> list[str]:
@@ -824,10 +826,17 @@ def exec_review(args: argparse.Namespace) -> int:
         names = "・".join(native_targets)
         raise ValueError(f"{names} はネイティブ担当のため --only に指定できません（--prepare-only で準備後にネイティブ起動してください）")
     resolved_effort: str | None = None
+    if args.effort is not None:
+        resolved_effort = resolve_requested_effort(product, args.effort)
+        if not resolved_effort:
+            raise ValueError("現在の Root の推論レベルを --effort で指定してください")
     if will_run_cli:
         if args.timeout is not None and args.timeout <= 0:
             raise ValueError("--timeout には 1 以上の整数（秒）を指定してください")
-        resolved_effort = resolve_requested_effort(product, args.effort)
+        if resolved_effort is None:
+            resolved_effort = resolve_requested_effort(product, args.effort)
+        if not resolved_effort:
+            raise ValueError("現在の Root の推論レベルを --effort で指定してください")
         if not resolved_effort:
             raise ValueError("現在の Root の推論レベルを --effort で指定してください")
 

@@ -9,8 +9,8 @@ import subprocess
 import sys
 from tempfile import NamedTemporaryFile
 
-PRODUCTS = ("claude-code", "codex", "antigravity")
-CLI_PRODUCTS = ("codex", "antigravity")
+PRODUCTS = ("claude-code", "codex", "antigravity", "opencode")
+CLI_PRODUCTS = ("codex", "antigravity", "opencode")
 
 STANDARD_BIN_DIRS = (
     "/opt/homebrew/bin",

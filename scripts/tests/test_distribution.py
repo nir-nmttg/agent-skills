@@ -299,10 +299,13 @@ class Distribution(DistributionTestCase):
         # 3. safe_env.CLI_PRODUCTS と cli_host_commands=true の不一致を拒否
         safe_env_file = self.repo / "scripts/safe_env.py"
         orig_safe_env = safe_env_file.read_text(encoding="utf-8")
-        safe_env_file.write_text(
-            orig_safe_env.replace('CLI_PRODUCTS = ("codex", "antigravity")', 'CLI_PRODUCTS = ("codex",)', 1),
-            encoding="utf-8",
+        mutated_safe_env = orig_safe_env.replace(
+            'CLI_PRODUCTS = ("codex", "antigravity", "opencode")',
+            'CLI_PRODUCTS = ("codex",)',
+            1,
         )
+        self.assertNotEqual(mutated_safe_env, orig_safe_env)
+        safe_env_file.write_text(mutated_safe_env, encoding="utf-8")
         self._assert_build_fails_leaving_dist_untouched("--write")
         safe_env_file.write_text(orig_safe_env, encoding="utf-8")
 
