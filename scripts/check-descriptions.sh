@@ -5,7 +5,7 @@
 # 使い方: scripts/check-descriptions.sh [--strict]
 #   - 1 行に「種類（auto / manual / agent） 文字数/上限 名前」を出力する
 #   - 上限: 自動で使う・確認されるスキルは 200 文字、明示的に呼び出すスキルとサブエージェント（Claude・Codex・Antigravity・OpenCode）は 120 文字
-#   - サブエージェント（dist/claude-code/agents/*.md・dist/codex/agents/*.toml・dist/antigravity/agents/*.md・dist/opencode/agents/*.md）は、name とファイル名の一致と、model（Claude・Codex はフルのモデル ID、Antigravity はモデルティア、いずれも再レビュー専用の followup-reviewer のみ親継承を許可。OpenCode は mode: subagent と followup-reviewer の model 未設定）も確かめる
+#   - サブエージェント（dist/claude-code/agents/*.md・dist/codex/agents/*.toml・dist/antigravity/agents/*.md・dist/opencode/agents/*.md）は、name とファイル名の一致と、model（Claude・Codex はフルのモデル ID、Antigravity はモデルティア、いずれも再レビュー専用の followup-reviewer のみ親継承を許可。OpenCode は許可済み 4 体のみで mode: subagent と model 未設定）も確かめる
 #   - Codex の agents/openai.yaml に short_description・default_prompt がないか、display_name があれば指摘する
 #   - 構造エラー（name・model 不正、openai.yaml 必須欠落等）があれば終了コード 1。文字数超過は既定で警告表示（--strict 指定時のみ終了コード 1）
 set -euo pipefail
@@ -251,6 +251,12 @@ for path in sorted(ag_agents_dir.glob("*.md"), key=lambda p: str(p)) if ag_agent
         over = 1
     print(f"{'agent':<6s} {len(desc):3d}/{MANUAL_LIMIT}  antigravity-agent/{file_name}{mark}")
 
+opencode_allowed_agents = {
+    "delegate-checker",
+    "delegate-explorer",
+    "delegate-implementer",
+    "followup-reviewer",
+}
 opencode_agent_context = 0
 opencode_agents_dir = repo_root / "dist/opencode/agents"
 for path in sorted(opencode_agents_dir.glob("*.md"), key=lambda p: str(p)) if opencode_agents_dir.is_dir() else ():
@@ -273,12 +279,11 @@ for path in sorted(opencode_agents_dir.glob("*.md"), key=lambda p: str(p)) if op
     if mode != "subagent":
         mark += f"  ← mode が subagent ではない（{mode or 'なし'}）"
         over = 1
-    if file_name == "followup-reviewer":
-        if model:
-            mark += f"  ← followup-reviewer の model は未設定（親継承）にしてください（{model}）"
-            over = 1
-    else:
-        mark += "  ← OpenCode は followup-reviewer 以外の固定モデルエージェントを持てません"
+    if file_name not in opencode_allowed_agents:
+        mark += "  ← OpenCode で許可されていないエージェント名です"
+        over = 1
+    if model:
+        mark += f"  ← OpenCode サブエージェントの model は未設定（親継承）にしてください（{model}）"
         over = 1
     print(f"{'agent':<6s} {len(desc):3d}/{MANUAL_LIMIT}  opencode-agent/{file_name}{mark}")
 

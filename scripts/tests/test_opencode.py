@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""OpenCode サポート（T3 固定・単体既定 root と外部 CLI 自動切替・配布物・リンク・診断・delegate.py）の結合テスト。"""
+"""OpenCode サポート（T3 固定・単体既定 root と外部 CLI 自動切替・専用サブエージェント 4 体・配布物・リンク・診断）の結合テスト。"""
 from __future__ import annotations
 
 import json
@@ -51,57 +51,90 @@ class OpenCodeSupportTests(unittest.TestCase):
                 auto_count += 1
                 self.assertNotIn("disable-model-invocation", fm)
                 self.assertNotIn("opencode/autoinvoke", fm)
-            # 特定ローカルモデル名や個別プロバイダモデル名のハードコード禁止
+            # 特定ローカルモデル名や個別プロバイダモデル名のハードコード禁止、旧 delegate CLI 残存禁止
             self.assertNotIn("ollama/", text.lower())
+            self.assertNotIn("agent-skills delegate", text)
         self.assertEqual((manual_count, auto_count), (15, 6))
 
-        # エージェントは followup-reviewer.md 1 体のみ・model 未設定・読み取り専用 permissions（順序検証付き）
-        agents = sorted((dist_oc / "agents").glob("*"))
-        self.assertEqual([p.name for p in agents], ["followup-reviewer.md"])
-        agent_text = agents[0].read_text(encoding="utf-8")
-        self.assertNotIn("ollama/", agent_text.lower())
-        agent_fm = agent_text.split("---\n", 2)[1]
-        self.assertIn("name: followup-reviewer\n", agent_fm)
-        self.assertIn("mode: subagent\n", agent_fm)
-        self.assertNotIn("model:", agent_fm)
-        deny_pos = agent_fm.index('action: "*"')
-        for allowed_action in ("action: read", "action: glob", "action: grep"):
-            self.assertGreater(agent_fm.index(allowed_action), deny_pos)
-        self.assertEqual(agent_fm.count("effect: allow"), 3)
-        self.assertEqual(agent_fm.count("effect: deny"), 1)
+        # エージェントは 4 体構成・model 未設定（親継承）・役割別最小 permissions（action/resource/effect の順序・組を厳密検証）
+        def _parse_permissions(frontmatter: str) -> list[tuple[str, str, str]]:
+            lines = frontmatter.splitlines()
+            start = lines.index("permissions:") + 1
+            rules: list[tuple[str, str, str]] = []
+            current: dict[str, str] = {}
+            for line in lines[start:]:
+                if line and not line.startswith(" "):
+                    break
+                stripped = line.strip()
+                if not stripped:
+                    continue
+                if stripped.startswith("- "):
+                    if current:
+                        rules.append((current["action"], current["resource"], current["effect"]))
+                        current = {}
+                    stripped = stripped[2:].strip()
+                key, val = stripped.split(":", 1)
+                current[key.strip()] = val.strip().strip('"')
+            if current:
+                rules.append((current["action"], current["resource"], current["effect"]))
+            return rules
 
-        # delegate.py の役割モデル定義と targets/agent-policies.toml の完全一致検査
+        expected_permissions = {
+            "delegate-checker.md": [
+                ("*", "*", "deny"),
+                ("read", "*", "allow"),
+                ("glob", "*", "allow"),
+                ("grep", "*", "allow"),
+                ("shell", "*", "allow"),
+                ("external_directory", "/tmp/*", "allow"),
+                ("external_directory", "/private/tmp/*", "allow"),
+            ],
+            "delegate-explorer.md": [
+                ("*", "*", "deny"),
+                ("read", "*", "allow"),
+                ("glob", "*", "allow"),
+                ("grep", "*", "allow"),
+            ],
+            "delegate-implementer.md": [
+                ("*", "*", "deny"),
+                ("read", "*", "allow"),
+                ("glob", "*", "allow"),
+                ("grep", "*", "allow"),
+                ("edit", "*", "allow"),
+                ("shell", "*", "allow"),
+            ],
+            "followup-reviewer.md": [
+                ("*", "*", "deny"),
+                ("read", "*", "allow"),
+                ("glob", "*", "allow"),
+                ("grep", "*", "allow"),
+            ],
+        }
+        agents = sorted((dist_oc / "agents").glob("*"))
+        self.assertEqual([p.name for p in agents], sorted(expected_permissions))
+        for agent_path in agents:
+            agent_text = agent_path.read_text(encoding="utf-8")
+            self.assertNotIn("ollama/", agent_text.lower())
+            agent_fm = agent_text.split("---\n", 2)[1]
+            self.assertIn(f"name: {agent_path.stem}\n", agent_fm)
+            self.assertIn("mode: subagent\n", agent_fm)
+            self.assertNotIn("model:", agent_fm)
+            self.assertNotIn("effort:", agent_fm)
+            self.assertEqual(_parse_permissions(agent_fm), expected_permissions[agent_path.name])
+
+        # targets/agent-policies.toml で OpenCode の 4 役割すべてが mode=inherit で登録されていること
         policies = tomllib.loads((REPO_ROOT / "targets/agent-policies.toml").read_text(encoding="utf-8"))["roles"]
-        with isolated_sys_modules(
-            ("safe_env", "agy_client", "review_providers", "git_state", "worktree", "delegate_mod"),
-            REPO_ROOT / "scripts",
-        ):
-            delegate_mod = load_script_module("delegate_mod", REPO_ROOT / "scripts/delegate.py")
-            roles = delegate_mod.DELEGATE_ROLES
-        self.assertEqual(
-            roles["explore"],
-            (
-                "codex",
-                policies["delegate-codebase-exploration"]["codex"]["model"],
-                policies["delegate-codebase-exploration"]["codex"]["effort"],
-            ),
-        )
-        self.assertEqual(
-            roles["implement"],
-            (
-                "codex",
-                policies["delegate-implementation"]["codex"]["model"],
-                policies["delegate-implementation"]["codex"]["effort"],
-            ),
-        )
-        self.assertEqual(
-            roles["check"],
-            (
-                "codex",
-                policies["delegate-automated-checks"]["codex"]["model"],
-                policies["delegate-automated-checks"]["codex"]["effort"],
-            ),
-        )
+        expected_roles = {
+            "delegate-codebase-exploration": "delegate-explorer",
+            "delegate-implementation": "delegate-implementer",
+            "delegate-automated-checks": "delegate-checker",
+            "followup-review": "followup-reviewer",
+        }
+        for role_name, expected_agent in expected_roles.items():
+            self.assertEqual(
+                policies[role_name]["opencode"],
+                {"agent": expected_agent, "mode": "inherit"},
+            )
 
     def test_t3_fixed_tier_across_review_and_magi_and_xdg_relative_ignore(self) -> None:
         with isolated_sys_modules(
@@ -364,225 +397,6 @@ class OpenCodeSupportTests(unittest.TestCase):
             self.assertEqual(json.loads(reset_res.stdout), {"version": 1, "changes": ["root"]})
             self.assertFalse(cfg_file.exists())
 
-    def test_delegate_explore_implement_and_check_end_to_end_with_stubs(self) -> None:
-        with tempfile.TemporaryDirectory(prefix="oc-delegate-") as td:
-            base = Path(td)
-            home = base / "home"
-            fake_bin = base / "bin"
-            fake_bin.mkdir(parents=True)
-            skills_root = base / "skills-root"
-            scripts_dir = setup_review_checkout(skills_root, extra=("worktree.py", "delegate.py"))
-
-            git_env = clean_git_env(home)
-            project = init_git_repo(base / "project", env=git_env)
-            (project / "AGENTS.md").write_text("Follow project rules.\n", encoding="utf-8")
-            (project / "calc.py").write_text("def mul(a, b):\n    return a + b\n", encoding="utf-8")
-            run_cmd("git", "add", "AGENTS.md", "calc.py", cwd=project, env=git_env)
-            run_cmd("git", "commit", "-q", "-m", "init project", cwd=project, env=git_env)
-
-            # モック codex CLI（探索・実装・検査すべて）
-            write_executable(
-                fake_bin / "codex",
-                """#!/usr/bin/env python3
-import json, os, pathlib, sys
-argv = sys.argv[1:]
-if argv[:2] == ["login", "status"]:
-    print("Logged in using ChatGPT")
-    sys.exit(0)
-assert argv[0] == "exec"
-cd_dir = pathlib.Path(argv[argv.index("--cd") + 1])
-sandbox = argv[argv.index("--sandbox") + 1]
-model = argv[argv.index("--model") + 1]
-assert model == "gpt-6-luna"
-assert 'model_reasoning_effort="max"' in argv
-assert "model_context_window=1000000" in argv
-out_msg = pathlib.Path(argv[argv.index("--output-last-message") + 1])
-prompt_text = sys.stdin.read()
-explore_violation = False
-
-if "# コードベース調査の依頼" in prompt_text:
-    assert sandbox == "read-only"
-    explore_violation = "TRIGGER_VIOLATION" in prompt_text
-    out_msg.write_text("結論: calc.py:1 に mul があります。\\n", encoding="utf-8")
-elif "DO_IMPLEMENT" in prompt_text:
-    assert sandbox == "workspace-write"
-    assert "<project-instructions>" in prompt_text
-    # サブディレクトリ内からも git が機能することを確認（GIT_CEILING_DIRECTORIES=wt_dir.parent）
-    import subprocess
-    sub = cd_dir / "subpkg"
-    sub.mkdir(exist_ok=True)
-    top = subprocess.check_output(["git", "rev-parse", "--show-toplevel"], cwd=str(sub), text=True).strip()
-    assert pathlib.Path(top).resolve() == cd_dir.resolve(), (top, cd_dir)
-    (cd_dir / "calc.py").write_text("def mul(a, b):\\n    return a * b\\n", encoding="utf-8")
-    out_msg.write_text("calc.py の mul を修正しました。\\n", encoding="utf-8")
-elif "DO_FOLLOWUP_IMPL" in prompt_text:
-    (cd_dir / "calc.py").write_text("def mul(a, b):\\n    return int(a) * int(b)\\n", encoding="utf-8")
-    out_msg.write_text("型変換を追加しました。\\n", encoding="utf-8")
-elif "DO_UNEXPECTED_EDIT" in prompt_text:
-    (cd_dir / " stray.tmp").write_text("oops\\n", encoding="utf-8")
-    out_msg.write_text("検査完了（副作用あり）\\n", encoding="utf-8")
-else:
-    out_msg.write_text(f"検査完了 (sandbox={sandbox})\\n", encoding="utf-8")
-
-print(json.dumps({"type": "thread.started", "model": "gpt-6-luna"}))
-if explore_violation:
-    print(json.dumps({"type": "item.completed", "item": {"type": "file_change", "changes": []}}))
-else:
-    print(json.dumps({"type": "item.completed", "item": {"type": "agent_message", "text": "ok"}}))
-print(json.dumps({"type": "turn.completed", "model": "gpt-6-luna"}))
-""",
-            )
-
-            env = {**git_env, "PATH": f"{fake_bin}{os.pathsep}{git_env.get('PATH', '')}"}
-            delegate_py = scripts_dir / "delegate.py"
-
-            # 0. 非 opencode 製品は拒否
-            wrong_prod = run_cmd(
-                sys.executable, "-B", delegate_py, "explore", "--product", "codex", "--prompt", "hi",
-                env=env, check=False,
-            )
-            self.assertEqual(wrong_prod.returncode, 2)
-
-            # 1. explore 正常系と読み取り専用違反の失敗系
-            exp_ok = run_cmd(
-                sys.executable, "-B", delegate_py, "explore", "--product", "opencode",
-                "--cd", project, "--prompt", "mul の場所を調べて",
-                env=env,
-            )
-            self.assertIn("calc.py:1", exp_ok.stdout)
-            exp_ok_dir = Path(
-                next(line for line in exp_ok.stdout.splitlines() if line.startswith("実行フォルダ: "))
-                .split(": ", 1)[1]
-                .strip()
-            )
-            exp_ok_status = json.loads((exp_ok_dir / "status.json").read_text(encoding="utf-8"))
-            self.assertEqual((exp_ok_status["status"], exp_ok_status["provider"], exp_ok_status["model"], exp_ok_status["effort"]), ("completed", "codex", "gpt-6-luna", "max"))
-            self.assertTrue((exp_ok_dir / "answer.md").is_file())
-            self.assertTrue((exp_ok_dir / "stdout.jsonl").is_file())
-            self.assertFalse((exp_ok_dir / "answer.tmp.md").exists())
-            exp_violation = run_cmd(
-                sys.executable, "-B", delegate_py, "explore", "--product", "opencode",
-                "--cd", project, "--prompt", "TRIGGER_VIOLATION",
-                env=env, check=False,
-            )
-            self.assertEqual(exp_violation.returncode, 1)
-            self.assertIn("読み取り専用以外のツール操作が記録されました", exp_violation.stderr)
-            exp_bad_dir = Path(
-                next(line for line in exp_violation.stderr.splitlines() if line.startswith("実行フォルダ: "))
-                .split(": ", 1)[1]
-                .strip()
-            )
-            self.assertEqual(json.loads((exp_bad_dir / "status.json").read_text(encoding="utf-8"))["status"], "failed")
-            self.assertFalse((exp_bad_dir / "answer.md").exists())
-            self.assertFalse((exp_bad_dir / "answer.tmp.md").exists())
-            self.assertTrue((exp_bad_dir / "raw-answer.1.md").is_file())
-
-            # 2. implement -> worktree-run 継続 -> diff -> apply（親リポジトリ無傷確認）
-            impl1 = run_cmd(
-                sys.executable, "-B", delegate_py, "implement", "--product", "opencode",
-                "--cd", project, "--prompt", "DO_IMPLEMENT",
-                env=env,
-            )
-            run_line = next(line for line in impl1.stdout.splitlines() if line.startswith("実行フォルダ: "))
-            wt_run_dir = Path(run_line.split(": ", 1)[1].strip())
-            self.assertTrue((wt_run_dir / "worktree").is_dir())
-            # 適用前は親リポジトリがまだ変更されていないこと
-            self.assertIn("a + b", (project / "calc.py").read_text(encoding="utf-8"))
-
-            # 同一 worktree への差し戻し継続と旧ログ連番退避
-            impl2 = run_cmd(
-                sys.executable, "-B", delegate_py, "implement", "--product", "opencode",
-                "--worktree-run", wt_run_dir, "--prompt", "DO_FOLLOWUP_IMPL",
-                env=env,
-            )
-            self.assertEqual(impl2.returncode, 0)
-            self.assertTrue((wt_run_dir / "delegate-answer.1.md").is_file())
-
-            # Codex 側（AGENT_SKILLS_PRODUCT=codex）から OpenCode の worktree を破棄・反映しようとすると拒否される
-            cross_wt = run_cmd(
-                sys.executable, "-B", scripts_dir / "worktree.py",
-                "cleanup", wt_run_dir, "--discard",
-                env={**env, "AGENT_SKILLS_PRODUCT": "codex"},
-                check=False,
-            )
-            self.assertEqual(cross_wt.returncode, 2)
-            self.assertIn("対象製品", cross_wt.stderr)
-
-            # 隔離 worktree 上での check は worktree.lock を取って正常実行できる
-            wt_chk = run_cmd(
-                sys.executable, "-B", delegate_py, "check", "--product", "opencode",
-                "--cd", wt_run_dir / "worktree", "--prompt", "worktree 内検査",
-                env=env,
-            )
-            self.assertEqual(wt_chk.returncode, 0)
-
-            diff_res = run_cmd(
-                sys.executable, "-B", delegate_py, "diff", "--product", "opencode", wt_run_dir,
-                env=env,
-            )
-            patch_path = Path(diff_res.stdout.strip())
-            self.assertTrue(patch_path.is_file())
-            self.assertIn("int(a) * int(b)", patch_path.read_text(encoding="utf-8"))
-
-            # applying マーカー残存中は --worktree-run 継続を拒否する
-            (wt_run_dir / "applying").write_text("in_progress\n", encoding="utf-8")
-            applying_fail = run_cmd(
-                sys.executable, "-B", delegate_py, "implement", "--product", "opencode",
-                "--worktree-run", wt_run_dir, "--prompt", "DO_FOLLOWUP_IMPL",
-                env=env, check=False,
-            )
-            self.assertEqual(applying_fail.returncode, 2)
-            self.assertIn("applying", applying_fail.stderr)
-            (wt_run_dir / "applying").unlink()
-
-            # apply --keep で反映済み（applied.patch 存在）にした後は --worktree-run 継続を拒否する
-            run_cmd(
-                sys.executable, "-B", delegate_py, "apply", "--product", "opencode", "--keep", wt_run_dir,
-                env=env,
-            )
-            self.assertIn("int(a) * int(b)", (project / "calc.py").read_text(encoding="utf-8"))
-            self.assertTrue((wt_run_dir / "applied.patch").is_file())
-            applied_fail = run_cmd(
-                sys.executable, "-B", delegate_py, "implement", "--product", "opencode",
-                "--worktree-run", wt_run_dir, "--prompt", "DO_FOLLOWUP_IMPL",
-                env=env, check=False,
-            )
-            self.assertEqual(applied_fail.returncode, 2)
-            self.assertIn("applied.patch", applied_fail.stderr)
-
-            run_cmd(
-                sys.executable, "-B", delegate_py, "cleanup", "--product", "opencode", wt_run_dir,
-                env=env,
-            )
-            self.assertFalse((wt_run_dir / "worktree").exists())
-
-            # 3. check: メイン作業ツリー dirty 時は --read-only / --allow-dirty なしで保護停止
-            dirty_fail = run_cmd(
-                sys.executable, "-B", delegate_py, "check", "--product", "opencode",
-                "--cd", project, "--prompt", "テストを実行",
-                env=env, check=False,
-            )
-            self.assertEqual(dirty_fail.returncode, 2)
-            self.assertIn("未コミット変更", dirty_fail.stderr)
-
-            # --read-only なら dirty でも安全に実行可能
-            ro_ok = run_cmd(
-                sys.executable, "-B", delegate_py, "check", "--product", "opencode",
-                "--cd", project, "--read-only", "--prompt", "ログを調査",
-                env=env,
-            )
-            self.assertIn("sandbox=read-only", ro_ok.stdout)
-
-            # clean にしてから実行中に予期せぬファイル変更が起きた場合は failed_unexpected_edits で検知
-            run_cmd("git", "checkout", "--", "calc.py", cwd=project, env=git_env)
-            unexpected = run_cmd(
-                sys.executable, "-B", delegate_py, "check", "--product", "opencode",
-                "--cd", project, "--prompt", "DO_UNEXPECTED_EDIT",
-                env=env, check=False,
-            )
-            self.assertEqual(unexpected.returncode, 1)
-            self.assertIn("変更が検出されました", unexpected.stderr)
-
     def test_link_unlink_and_check_skills_opencode_compat_warnings(self) -> None:
         with tempfile.TemporaryDirectory(prefix="oc-link-check-") as td:
             base = Path(td)
@@ -616,27 +430,32 @@ print(json.dumps({"type": "turn.completed", "model": "gpt-6-luna"}))
             self.assertIn("実装差分: root", chk_before.stdout)
             self.assertIn("単体既定", chk_before.stdout)
 
-            # 2. 外部 CLI 未ログインでの link-skills.sh --opencode: 単体既定 root のまま設定ファイルは未作成、全 21 スキルがシャドーイングされる
+            # 2. 外部 CLI 未ログインでの link-skills.sh --opencode: 単体既定 root のまま設定ファイルは未作成、全 21 スキルと 4 エージェントがリンクされる
             link_res = run_cmd("bash", REPO_ROOT / "scripts/link-skills.sh", "--opencode", env=env)
             self.assertIn("[opencode]", link_res.stdout)
             self.assertTrue((home / ".config/opencode/skills/polish-instructions").is_symlink())
-            self.assertTrue((home / ".config/opencode/agents/followup-reviewer.md").is_symlink())
+            for agent_name in ("delegate-checker.md", "delegate-explorer.md", "delegate-implementer.md", "followup-reviewer.md"):
+                self.assertTrue((home / ".config/opencode/agents" / agent_name).is_symlink())
             oc_cfg = home / ".config/agent-skills/reviews/opencode.json"
             self.assertFalse(oc_cfg.exists())
 
             cli = bin_dir / "agent-skills"
+            # root 単体設定時は PATH 上に codex があっても check-skills が codex を呼ばないことを確認
+            codex_log = base / "codex-called.log"
+            write_executable(
+                fake_bin / "codex",
+                f'#!/bin/sh\necho "$*" >> "{codex_log}"\nif [ "$1" = "login" ] && [ "$2" = "status" ]; then echo "Logged in using ChatGPT"; exit 0; fi\nexit 1\n',
+            )
             chk_after = run_cmd(cli, "check-skills", "--product", "opencode", env=env)
             self.assertNotIn("互換ディレクトリ（`~/.claude/skills/`）の露出確認", chk_after.stdout)
             self.assertIn("利用可能", chk_after.stdout)
             self.assertIn("実装差分: root", chk_after.stdout)
-            self.assertIn("探索・実装・検査委任（Codex CLI）", chk_after.stdout)
+            self.assertIn("### OpenCode CLI", chk_after.stdout)
+            self.assertNotIn("探索・実装・検査委任（Codex CLI）", chk_after.stdout)
             self.assertNotIn("調査委任（Claude CLI）", chk_after.stdout)
+            self.assertFalse(codex_log.exists(), "root 単体設定時に codex CLI を不要に照会しています")
 
-            # 2b. 外部 CLI（codex + claude）ログイン後に再リンクすると外部担当のみ（astra, opus）が自動設定される
-            write_executable(
-                fake_bin / "codex",
-                '#!/bin/sh\nif [ "$1" = "login" ] && [ "$2" = "status" ]; then echo "Logged in using ChatGPT"; exit 0; fi\nexit 1\n',
-            )
+            # 2b. 外部 CLI（codex + claude）ログイン後に再リンクすると外部担当のみ（astra, opus）が自動設定され、check-skills がレビュー担当 CLI を表示する
             write_executable(
                 fake_bin / "claude",
                 '#!/bin/sh\nif [ "$1" = "auth" ] && [ "$2" = "status" ]; then echo \'{"loggedIn":true}\'; exit 0; fi\nexit 1\n',
@@ -644,6 +463,12 @@ print(json.dumps({"type": "turn.completed", "model": "gpt-6-luna"}))
             run_cmd("bash", REPO_ROOT / "scripts/link-skills.sh", "--opencode", env=env)
             self.assertTrue(oc_cfg.is_file())
             self.assertEqual(json.loads(oc_cfg.read_text(encoding="utf-8")), {"version": 1, "changes": ["astra", "opus"]})
+            codex_log.unlink(missing_ok=True)
+            chk_ext = run_cmd(cli, "check-skills", "--product", "opencode", env=env)
+            self.assertIn("実装差分: astra・opus", chk_ext.stdout)
+            self.assertIn("astra (codex,", chk_ext.stdout)
+            self.assertIn("opus (claude,", chk_ext.stdout)
+            self.assertTrue(codex_log.is_file())
 
             # 3. --unlink --opencode 時に ~/.claude/skills 残存注記が出る
             unlink_res = run_cmd("bash", REPO_ROOT / "scripts/link-skills.sh", "--unlink", "--opencode", env=env)

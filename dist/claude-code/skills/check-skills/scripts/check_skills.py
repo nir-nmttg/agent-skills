@@ -651,11 +651,13 @@ def check_opencode(
     review_cfg: dict | None = None
     needs_agy = False
     needs_claude = False
+    needs_codex = False
     try:
         review_cfg = read_config("opencode")
         names = dict.fromkeys(review_cfg["changes"])
         needs_agy = any(reviewer_model(name, "opencode")[0] == "agy" for name in names)
         needs_claude = any(reviewer_model(name, "opencode")[0] == "claude" for name in names)
+        needs_codex = any(reviewer_model(name, "opencode")[0] == "codex" for name in names)
     except (ValueError, OSError):
         review_cfg = None
     agy = resolve_agy() if needs_agy else None
@@ -663,7 +665,7 @@ def check_opencode(
     opencode_version = ""
     agy_models_result: tuple[str, bytes, str] | None = None
     cli_login_states: dict[str, str] = {}
-    workers = 1 + int(bool(opencode_bin)) + int(needs_claude) + int(bool(agy))
+    workers = max(1, int(bool(opencode_bin)) + int(needs_claude) + int(needs_codex) + int(bool(agy)))
     with ThreadPoolExecutor(max_workers=workers) as pool:
         opencode_ver_future = (
             pool.submit(_query_cli_version, opencode_bin, 10)
@@ -671,7 +673,7 @@ def check_opencode(
             else None
         )
         claude_login_future = pool.submit(cli_login_state, "claude") if needs_claude else None
-        codex_login_future = pool.submit(cli_login_state, "codex")
+        codex_login_future = pool.submit(cli_login_state, "codex") if needs_codex else None
         agy_models_future = (
             pool.submit(
                 query_agy_models,
@@ -687,8 +689,8 @@ def check_opencode(
             opencode_version = opencode_ver_future.result()
         if claude_login_future is not None:
             cli_login_states["claude"] = claude_login_future.result()[0]
-        codex_state, codex_path = codex_login_future.result()
-        cli_login_states["codex"] = codex_state
+        if codex_login_future is not None:
+            cli_login_states["codex"] = codex_login_future.result()[0]
         if agy_models_future is not None:
             state, models_out, _, models_error = agy_models_future.result()
             agy_models_result = (state, models_out, models_error)
@@ -721,24 +723,13 @@ def check_opencode(
                 unlinked_or_conflict.append(name)
             print(f"| {name} | {lstat} |")
 
-    print("\n### OpenCode・外部委任 CLI\n")
+    print("\n### OpenCode CLI\n")
     if not opencode_bin:
         print("- OpenCode CLI: ❌ 未導入（`opencode` が PATH と `~/.local/bin` に見つかりません）")
     elif opencode_version:
         print(f"- OpenCode CLI: ✅ `{opencode_bin}`（{opencode_version}）")
     else:
         print(f"- OpenCode CLI: ⚠️ `{opencode_bin}`（バージョンを取得できませんでした）")
-
-    def _format_delegation_cli(label: str, state: str, path: str | None, login_cmd: str) -> str:
-        if state == "not_installed" or not path:
-            return f"- {label}: ❌ 未導入（CLI が見つかりません）"
-        if state == "logged_in":
-            return f"- {label}: ✅ `{path}`（ログイン済み）"
-        if state == "needs_login":
-            return f"- {label}: ⚠️ `{path}`（未ログイン: `{login_cmd}` を実行してください）"
-        return f"- {label}: ⚠️ `{path}`（ログイン状態を確認できません）"
-
-    print(_format_delegation_cli("探索・実装・検査委任（Codex CLI）", codex_state, codex_path, "codex login"))
 
     print_shared_skills_conflicts(skill_names)
     print_opencode_claude_compat_conflicts(skills_link, skill_names)

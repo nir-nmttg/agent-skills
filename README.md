@@ -35,7 +35,7 @@ cd agent-skills
 > [!IMPORTANT]
 > 導入時にログイン済みの外部 CLI がレビュー担当に加わることがある。\
 > 差分の共有先を絞るには、作業を始める前に [`configure-reviews` でレビュー担当を指定](#委任とレビューの担当)する。\
-> 外部 CLI を使うレビュー・委任・MAGI では、対象のコードや差分、ログが外部サービスに送信される。\
+> 外部 CLI を使うレビュー・MAGI では、対象のコードや差分が外部サービスに送信される。\
 > OpenCode でローカルモデルを使う場合も、共有範囲を確認し、秘密情報を除いておく。
 
 <details>
@@ -48,7 +48,7 @@ cd agent-skills
 | Claude Code | Opus と Haiku が使える Claude Code、実装委任には `perl` と Python 3 |
 | Codex | Astra と Luna を指定できるサブエージェント |
 | Antigravity | Neon レビューには Google AI Ultra の個人アカウントでログインした [`agy`](https://antigravity.google/docs/getting-started) |
-| OpenCode | `opencode`、探索・実装・検査の委任にはログイン済みの `codex` |
+| OpenCode | `opencode` |
 
 ### スキル固有の前提
 
@@ -56,7 +56,7 @@ cd agent-skills
 | --- | --- |
 | 外部担当を加えたレビュー | 追加する担当の CLI にログイン済み（Astra は `codex`、Opus は `claude`、Neon は `agy`） |
 | `magi-planning` | [選んだ構成](#magi-で設計案を比較する)の 3 モデルを利用できること。Claude Code・Codex では自社モデルをサブエージェントで呼び、他の担当は各社の CLI を使う |
-| `delegate-implementation` の並行作業 | macOS または Linux（WSL を含む）と Git worktree |
+| `delegate-implementation` の並行作業（Claude Code・Codex・Antigravity） | macOS または Linux（WSL を含む）と Git worktree |
 | `verify-ui-in-browser` | 操作できるブラウザ（Antigravity CLI は Chrome、OpenCode はブラウザ操作 MCP など） |
 | GitHub のタスク・PR・CI ログの確認 | ログイン済みの `gh` |
 | sparse checkout での単独更新 | `git sparse-checkout check-rules` |
@@ -121,7 +121,7 @@ git sparse-checkout add '/.agent-skills-root' '/.gitignore' '/scripts/' '/dist/t
 </details>
 
 <details>
-<summary>専用 CLI の実行許可と OpenCode の並列実行</summary>
+<summary>専用 CLI の実行許可と OpenCode の補足</summary>
 
 実行許可はサブコマンドごとに設定でき、更新後も維持される。\
 OpenCode では個別承認を推奨する。
@@ -130,29 +130,20 @@ OpenCode では個別承認を推奨する。
 | --- | --- |
 | `review`・`magi` | 資料と回答の保存、外部 CLI の起動。`magi` は準備段階でも認証とモデル一覧を照会する |
 | `configure-reviews`・`check-skills` | ログイン状態やモデルの確認。`configure-reviews` は設定変更や実際の応答確認も行う |
-| `worktree`（Codex）・`delegate`（OpenCode） | 作業ツリーの操作。`delegate` は外部 CLI にも作業を依頼する |
+| `worktree`（Codex） | 実装委任用の隔離 worktree の準備・差分確認・反映・片づけ |
 | `list-github-todos`・`git-pr-state` | GitHub や Git の情報の読み取り |
 | `rename-run` | `artifacts/rename-files/` に実行フォルダを作成 |
 | `update-skills` | Git で最新版を取り込み、リンクを再同期 |
 
-`update-skills` は毎回承認し、`magi`・`delegate`・`rename-run` も個別承認を推奨する。
+`update-skills` は毎回承認し、`magi`・`rename-run` も個別承認を推奨する。
 
 | 製品 | 許可するコマンドの指定方法 |
 | --- | --- |
 | Codex | `prefix_rule(pattern=["agent-skills", "<サブコマンド>"], decision="allow")` |
 | Antigravity | `command(agent-skills <サブコマンド>)` |
 
-OpenCode ではローカルの同時実行をメインのモデルと `followup-reviewer` 各 1 体までに抑える。\
-組み込みの `explore`・`general` も無効にする場合は、`opencode.jsonc` の `permissions` に次の 2 件を追加する。
-
-```jsonc
-{
-  "permissions": [
-    { "action": "subagent", "resource": "explore", "effect": "deny" },
-    { "action": "subagent", "resource": "general", "effect": "deny" }
-  ]
-}
-```
+OpenCode でローカルモデルを使う場合、サブエージェントの並列数は実行環境の資源に合わせる。\
+旧 `agent-skills delegate` で作成した未反映の worktree（`artifacts/delegate-implementation/opencode/` 配下）が残っている場合は、`python3 scripts/worktree.py diff <実行フォルダ>` で確認し、採用時は `apply`（反映後に自動片づけ）、破棄する場合のみ `cleanup --discard` を使う。
 
 </details>
 
@@ -252,7 +243,7 @@ flowchart TD
 | Claude Code | Haiku（`max`） | Opus（`opus`） |
 | Codex | Luna（`max`） | Astra（`astra`） |
 | Antigravity | 探索・検査は `flash`、実装は `pro` | Neon（`neon`） |
-| OpenCode | 外部 CLI（Codex）で探索・実装・検査は Luna（いずれも `max`） | Root と同じモデル 1 体（`root`） |
+| OpenCode | 親モデル継承の専用サブエージェント（`delegate-*`、実装は単発の直接編集のみ） | Root と同じモデル 1 体（`root`） |
 
 導入・更新時は、設定がない製品だけレビュー担当を自動で選ぶ。
 
@@ -260,7 +251,7 @@ flowchart TD
 - **OpenCode** は、ログイン済みの外部担当がいれば、その担当だけでレビューする。
 
 更新後も既定の 1 体だけでレビューするには、`configure-reviews` の `save --changes` で表の右端にある担当名（Codex なら `astra`）を一つだけ保存する。\
-この設定はレビュー専用で、OpenCode の委任と MAGI では引き続き外部 CLI を使う。
+この設定はレビュー専用で、MAGI では引き続き外部 CLI を使う。
 
 実装を委任した場合は、ユーザーが明示的に省略した場合を除き、統合後の差分をレビューする。\
 各担当が同じ差分を独立に確認し、Root が指摘の根拠を確かめて採否を決める。

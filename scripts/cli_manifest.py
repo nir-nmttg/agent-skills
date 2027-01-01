@@ -51,13 +51,6 @@ COMMANDS: tuple[CommandSpec, ...] = (
         description="実装委任用 worktree の準備・差分確認・反映・片づけを行う",
     ),
     CommandSpec(
-        name="delegate",
-        scope="opencode",
-        rel_path="skills/delegate-implementation/scripts/delegate.py",
-        pass_product_env=True,
-        description="OpenCode 向けの外部モデル委任（調査・実装・検査）を実行・管理する",
-    ),
-    CommandSpec(
         name="check-skills",
         scope="product",
         rel_path="skills/check-skills/scripts/check_skills.py",

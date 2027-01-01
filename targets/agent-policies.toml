@@ -2,16 +2,19 @@
 claude-code = { agent = "haiku-explorer", mode = "fixed", model = "claude-haiku-5-5", effort = "max" }
 codex       = { agent = "luna-explorer", mode = "fixed", model = "gpt-6-luna", effort = "max" }
 antigravity = { agent = "delegate-explorer", mode = "fixed", model = "flash" }
+opencode    = { agent = "delegate-explorer", mode = "inherit" }
 
 [roles.delegate-implementation]
 claude-code = { agent = "haiku-implementer", mode = "fixed", model = "claude-haiku-5-5", effort = "max" }
 codex       = { agent = "luna-implementer", mode = "fixed", model = "gpt-6-luna", effort = "max" }
 antigravity = { agent = "delegate-implementer", mode = "fixed", model = "pro" }
+opencode    = { agent = "delegate-implementer", mode = "inherit" }
 
 [roles.delegate-automated-checks]
 claude-code = { agent = "haiku-checker", mode = "fixed", model = "claude-haiku-5-5", effort = "max" }
 codex       = { agent = "luna-checker", mode = "fixed", model = "gpt-6-luna", effort = "max" }
 antigravity = { agent = "delegate-checker", mode = "fixed", model = "flash" }
+opencode    = { agent = "delegate-checker", mode = "inherit" }
 
 [roles.followup-review]
 claude-code = { agent = "followup-reviewer", mode = "inherit" }
