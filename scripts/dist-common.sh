@@ -133,7 +133,7 @@ dist_capture_target() {
 # dist_destination <env> <home-relative default> <subdir>
 dist_destination() {
   local env_name=$1 default=$2 subdir=$3 base
-  if [[ $env_name != - && -n ${!env_name:-} ]]; then
+  if [[ $env_name != - && -n ${!env_name:-} && ( $env_name != XDG_CONFIG_HOME || ${!env_name} == /* ) ]]; then
     base=${!env_name}
   else
     [[ -n ${HOME:-} ]] || return 1

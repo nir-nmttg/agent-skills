@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # agent-skills を origin の既定ブランチまで fast-forward し、導入済み全環境のリンクと確認結果を表示する。
 #
-# 使い方: update-skills.sh --claude | --codex | --antigravity | --installed | --all | --登録別名
+# 使い方: update-skills.sh --claude | --codex | --antigravity | --opencode | --installed | --all | --登録別名
 #   - メインの checkout が既定ブランチにいるときだけ、取り込みとリンクを行う
 #   - 取り込みは git fetch origin <既定ブランチ> のあと merge --ff-only --no-autostash。
 #     未コミットの変更が衝突する・履歴が分かれているときは、作業ツリーを変えずに取り込みを飛ばす
@@ -10,7 +10,7 @@
 set -uo pipefail
 
 if (( $# != 1 )) || [[ ! $1 =~ ^--[a-z0-9]+(-[a-z0-9]+)*$ ]]; then
-  echo "使い方: update-skills.sh --claude | --codex | --antigravity | --installed | --all | --登録別名" >&2
+  echo "使い方: update-skills.sh --claude | --codex | --antigravity | --opencode | --installed | --all | --登録別名" >&2
   exit 2
 fi
 mode=$1
@@ -333,6 +333,7 @@ check_target() {
     claude-code) label="Claude Code"; check_hint='`/check-skills`' ;;
     codex) label="Codex"; check_hint='`agent-skills check-skills --product codex`' ;;
     antigravity) label="Antigravity"; check_hint='`agent-skills check-skills --product antigravity`' ;;
+    opencode) label="OpenCode"; check_hint='`agent-skills check-skills --product opencode`' ;;
     *) label=$id; check_hint="\`agent-skills check-skills --product ${id}\`" ;;
   esac
   echo "### $label"

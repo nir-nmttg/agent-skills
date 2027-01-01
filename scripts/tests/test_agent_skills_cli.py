@@ -166,11 +166,11 @@ class AgentSkillsCliIntegrationTests(unittest.TestCase):
         cfg_path = self.home / ".config/agent-skills/cli.json"
         cfg = json.loads(cfg_path.read_text(encoding="utf-8"))
         self.assertEqual(cfg["schema_version"], 2)
-        self.assertEqual(cfg["installed_products"], ["antigravity", "codex"])
+        self.assertEqual(cfg["installed_products"], ["antigravity", "codex", "opencode"])
         self.assertIsNone(cfg["installed_product"])
 
         ver = run_cmd(cli, "version", env=env, check=True)
-        self.assertIn("installed_products: antigravity, codex", ver.stdout)
+        self.assertIn("installed_products: antigravity, codex, opencode", ver.stdout)
 
         # 検証用スタブで受け取った AGENT_SKILLS_PRODUCT と引数をそのまま返す
         write_executable(
@@ -211,13 +211,27 @@ class AgentSkillsCliIntegrationTests(unittest.TestCase):
         neutral = run_cmd(cli, "list-github-todos", "repo:a/b", env={**env, "AGENT_SKILLS_PRODUCT": "stale"}, check=True)
         self.assertEqual(neutral.stdout.strip(), "PROD=unset ARGS=repo:a/b")
 
-        # 4. codex 専用 worktree は複数導入時も省略/codex 明示で動作し、antigravity 指定は終了コード 2 で拒否
+        # 4. codex 専用 worktree は複数導入時も省略/codex 明示で動作し、antigravity/opencode 指定は終了コード 2 で拒否
         wt_default = run_cmd(cli, "worktree", "status", env=env, check=True)
         self.assertEqual(json.loads(wt_default.stdout), {"product": "codex", "args": ["status"]})
         wt_explicit = run_cmd(cli, "worktree", "--product", "codex", "status", env=env, check=True)
         self.assertEqual(json.loads(wt_explicit.stdout), {"product": "codex", "args": ["status"]})
         wt_wrong = run_cmd(cli, "worktree", "--product", "antigravity", "status", env=env, check=False)
         self.assertEqual(wt_wrong.returncode, 2)
+        wt_wrong_oc = run_cmd(cli, "worktree", "--product", "opencode", "status", env=env, check=False)
+        self.assertEqual(wt_wrong_oc.returncode, 2)
+
+        # 4b. opencode 専用 delegate も複数導入時に省略/opencode 明示で動作し、codex/antigravity 指定は終了コード 2 で拒否
+        write_executable(
+            self.checkout / "scripts/delegate.py",
+            'import json, os, sys\nprint(json.dumps({"product": os.environ.get("AGENT_SKILLS_PRODUCT"), "args": sys.argv[1:]}))\n',
+        )
+        del_default = run_cmd(cli, "delegate", "explore", "--prompt", "hi", env=env, check=True)
+        self.assertEqual(json.loads(del_default.stdout), {"product": "opencode", "args": ["explore", "--prompt", "hi"]})
+        del_explicit = run_cmd(cli, "delegate", "--product", "opencode", "explore", "--prompt", "hi", env=env, check=True)
+        self.assertEqual(json.loads(del_explicit.stdout), {"product": "opencode", "args": ["explore", "--prompt", "hi"]})
+        del_wrong = run_cmd(cli, "delegate", "--product", "codex", "explore", "--prompt", "hi", env=env, check=False)
+        self.assertEqual(del_wrong.returncode, 2)
 
         # 5. 不正な製品・--product と位置引数の併用は終了コード 2
         bad_prod = run_cmd(cli, "review", "--product", "claude-code", "exec", env=env, check=False)
@@ -555,11 +569,12 @@ class AgentSkillsCliIntegrationTests(unittest.TestCase):
         manifest = load_script_module("cli_manifest_test", self.checkout / "scripts/cli_manifest.py")
         commands = manifest.command_map()
         cli_map = manifest.cli_commands_map()
-        self.assertEqual(len(manifest.COMMANDS), 9)
+        self.assertEqual(len(manifest.COMMANDS), 10)
         self.assertEqual(set(commands), {
             "review",
             "configure-reviews",
             "worktree",
+            "delegate",
             "check-skills",
             "list-github-todos",
             "git-pr-state",
@@ -569,12 +584,18 @@ class AgentSkillsCliIntegrationTests(unittest.TestCase):
         })
         self.assertTrue(manifest.requires_product_flag(commands["review"]))
         self.assertFalse(manifest.requires_product_flag(commands["worktree"]))
+        self.assertFalse(manifest.requires_product_flag(commands["delegate"]))
         self.assertFalse(manifest.requires_product_flag(commands["list-github-todos"]))
         self.assertTrue(manifest.is_command_for_product(commands["review"], "codex"))
         self.assertTrue(manifest.is_command_for_product(commands["review"], "antigravity"))
+        self.assertTrue(manifest.is_command_for_product(commands["review"], "opencode"))
         self.assertTrue(manifest.is_command_for_product(commands["check-skills"], "codex"))
         self.assertTrue(manifest.is_command_for_product(commands["worktree"], "codex"))
         self.assertFalse(manifest.is_command_for_product(commands["worktree"], "antigravity"))
+        self.assertFalse(manifest.is_command_for_product(commands["worktree"], "opencode"))
+        self.assertTrue(manifest.is_command_for_product(commands["delegate"], "opencode"))
+        self.assertFalse(manifest.is_command_for_product(commands["delegate"], "codex"))
+        self.assertFalse(manifest.is_command_for_product(commands["delegate"], "antigravity"))
         self.assertEqual(commands["review"].script_ref, "scripts/review.py")
         self.assertEqual(commands["review"].interpreter, "python")
         self.assertTrue(commands["review"].pass_product_env)

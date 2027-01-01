@@ -145,11 +145,16 @@ _GEMINI_CARBON_INPUT_TIERS: dict[str, str] = {
     "ultra": "T6",
 }
 
+_OPENCODE_INPUT_TIERS: dict[str, str] = {
+    effort: "T3" for effort in EFFORTS
+}
+
 INPUT_EFFORT_TIERS: dict[str, dict[str, str]] = {
     "codex": _STANDARD_INPUT_TIERS,
     "claude": _STANDARD_INPUT_TIERS,
     "gemini": _STANDARD_INPUT_TIERS,
     "gemini-carbon": _GEMINI_CARBON_INPUT_TIERS,
+    "opencode": _OPENCODE_INPUT_TIERS,
 }
 
 
@@ -327,6 +332,8 @@ def resolve_root_family(product: str, root_model: str | None = None) -> str:
         return "codex"
     if product == "claude-code":
         return "claude"
+    if product == "opencode":
+        return "opencode"
     if product != "antigravity":
         raise ValueError(f"未対応の製品です: {product}")
     cleaned = root_model.strip().lower() if isinstance(root_model, str) else ""
@@ -459,9 +466,11 @@ def _require_effort(value: str) -> str:
 def resolve_requested_effort(product: str, raw: str | None) -> str | None:
     if raw is not None:
         lowered = raw.strip().lower()
-        if product == "claude-code" and lowered in ("", "auto"):
+        if product in ("claude-code", "opencode") and lowered in ("", "auto"):
             return "high"
         return _require_effort(raw)
+    if product == "opencode":
+        return "high"
     if product == "codex":
         return active_effort()
     if product == "claude-code":

@@ -116,10 +116,12 @@ def make_header(meta, options, kind, *, strict=False):
         warn_or_raise(f"{name}: description が目安（{limit}文字）を超えています（{len(desc)}文字）", strict)
     header = ["---", f"name: {name}", "description: " + yaml_string(desc)]
     ui = None
-    if kind in {"claude-code", "antigravity"}:
+    if kind in {"claude-code", "antigravity", "opencode"}:
         if meta["invocation"] == "manual":
             header.append("disable-model-invocation: true")
-        if kind == "antigravity":
+            if kind == "opencode":
+                header.extend(["metadata:", '  "opencode/autoinvoke": false'])
+        if kind in {"antigravity", "opencode"}:
             return "\n".join([*header, "---", ""]), None
         for key in ("argument-hint", "allowed-tools"):
             if key in options:
@@ -198,7 +200,7 @@ def _parse_fixed_policy(agent, fmt, entry, label):
 def _parse_inherit_policy(agent, fmt, entry, label):
     if set(entry.keys()) != {"agent", "mode"}:
         raise ValueError(f"{label}: mode=inherit では agent と mode のみ指定できます")
-    if fmt not in {"claude-code", "codex", "antigravity"}:
+    if fmt not in {"claude-code", "codex", "antigravity", "opencode"}:
         raise ValueError(f"{label}: エージェントポリシー未対応の配布形式です: {fmt}")
     return {"agent": agent, "mode": "inherit", "model": None, "effort": None}
 
@@ -368,6 +370,7 @@ def _render_markdown_agent(source, text, kind, policy, *, strict=False):
     desc_indices = []
     subagent_values = []
     main_agent_values = []
+    mode_values = []
     for idx, raw_line in enumerate(fm_lines):
         stripped_nl = raw_line.rstrip("\n")
         if not stripped_nl or raw_line.startswith((" ", "\t")) or stripped_nl.startswith("#"):
@@ -391,6 +394,8 @@ def _render_markdown_agent(source, text, kind, policy, *, strict=False):
             subagent_values.append(raw_rest.strip())
         elif key_name == "mainAgent":
             main_agent_values.append(raw_rest.strip())
+        elif key_name == "mode":
+            mode_values.append(raw_rest.strip())
 
     if name_values != [stem]:
         raise ValueError(f"{source}: frontmatter に name: {stem} がちょうど 1 行必要です")
@@ -398,6 +403,8 @@ def _render_markdown_agent(source, text, kind, policy, *, strict=False):
         raise ValueError(f"{source}: frontmatter に description: 行がちょうど 1 行必要です")
     if kind == "antigravity" and (subagent_values != ["true"] or main_agent_values != ["false"]):
         raise ValueError(f"{source}: Antigravity サブエージェントには subagent: true と mainAgent: false がちょうど 1 行ずつ必要です")
+    if kind == "opencode" and mode_values != ["subagent"]:
+        raise ValueError(f"{source}: OpenCode サブエージェントには mode: subagent がちょうど 1 行必要です")
 
     desc_idx = desc_indices[0]
     desc_line = fm_lines[desc_idx]
@@ -416,7 +423,7 @@ def _render_markdown_agent(source, text, kind, policy, *, strict=False):
         warn_or_raise(f"{source}: description が目安（120文字）を超えています（{len(desc_text)}文字）", strict)
 
     if policy["mode"] == "inherit":
-        inserted = ["model: inherit\n"]
+        inserted = [] if kind == "opencode" else ["model: inherit\n"]
     elif kind == "claude-code":
         inserted = [f"model: {policy['model']}\n", f"effort: {policy['effort']}\n"]
     elif kind == "antigravity":
@@ -988,6 +995,21 @@ def main(argv: list[str] | None = None, *, root: Path | None = None) -> int:
             if prod_id not in DEFAULT_REVIEWER:
                 continue
             expected_default = DEFAULT_REVIEWER[prod_id]
+            if expected_default == "root":
+                if prod_id == "antigravity":
+                    raise ValueError(f"scripts/review_config.py の既定担当 {prod_id}='root' は許可されていません")
+                has_inherit = any(p.get("mode") == "inherit" for p in policies[prod_id].values())
+                if not has_inherit:
+                    raise ValueError(
+                        f"{prod_id} の既定担当が 'root' ですが agent-policies.toml に mode=inherit のエージェントがありません"
+                    )
+                for agent_name, agent_policy in policies[prod_id].items():
+                    if agent_policy.get("mode") == "root_mapped":
+                        raise ValueError(
+                            f"{prod_id} のネイティブレビュー担当 {agent_name}（reviewer={agent_policy.get('reviewer')}）が "
+                            f"scripts/review_config.py の既定担当（'root'）と一致しません"
+                        )
+                continue
             if expected_default not in REVIEWERS or expected_default not in REVIEWER_SPECS:
                 raise ValueError(
                     f"scripts/review_config.py の既定担当 {prod_id}={expected_default!r} が未定義です"

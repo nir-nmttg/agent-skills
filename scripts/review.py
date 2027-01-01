@@ -6,6 +6,7 @@ import argparse
 from datetime import datetime, timezone
 import hashlib
 import json
+import os
 from pathlib import Path
 import re
 import shlex
@@ -23,6 +24,7 @@ from git_state import (
     tree_texts,
 )
 from review_config import (
+    DEFAULT_REVIEWER,
     KINDS as REVIEW_CONFIG_KINDS,
     candidates,
     reviewers,
@@ -115,9 +117,13 @@ def resolve_kind(kind: str) -> str:
 
 
 def validate_roster(product: str, roster: list[str], *, allow_root: bool = False) -> list[str]:
-    if allow_root and roster == [FOLLOWUP_NATIVE_REVIEWER]:
+    if (allow_root or DEFAULT_REVIEWER.get(product) == FOLLOWUP_NATIVE_REVIEWER) and roster == [FOLLOWUP_NATIVE_REVIEWER]:
         return [FOLLOWUP_NATIVE_REVIEWER]
     allowed = candidates(product)
+    default = DEFAULT_REVIEWER.get(product)
+    allowed_hint = f"{', '.join(allowed)}" + (
+        f" または {FOLLOWUP_NATIVE_REVIEWER} 単独" if default == FOLLOWUP_NATIVE_REVIEWER else ""
+    )
     if (
         not isinstance(roster, list)
         or not roster
@@ -125,13 +131,14 @@ def validate_roster(product: str, roster: list[str], *, allow_root: bool = False
         or len(roster) != len(set(roster))
         or not set(roster) <= set(allowed)
     ):
-        raise ValueError(f"レビュー担当一覧が許可された候補と一致しません（候補: {', '.join(allowed)}）")
+        raise ValueError(f"レビュー担当一覧が許可された候補と一致しません（候補: {allowed_hint}）")
     return list(roster)
 
 
 def run_path(path: str | Path, product: str | None = None, kind: str | None = None) -> tuple[Path, dict]:
+    effective_product = product or (os.environ.get("AGENT_SKILLS_PRODUCT") or None)
     run = Path(path).resolve(strict=True)
-    return run, _load_run_info(run, product=product, kind=kind)
+    return run, _load_run_info(run, product=effective_product, kind=kind)
 
 
 def frozen_roster(run: Path, info: dict) -> list[str]:
@@ -747,11 +754,12 @@ def record_native(args: argparse.Namespace) -> int:
     if provider != "agent":
         raise ValueError(f"{reviewer} は外部 CLI 担当です。run で実行してください")
     if args.model and reviewer != FOLLOWUP_NATIVE_REVIEWER:
-        raise ValueError("--model は再レビュー担当 root の記録時だけ指定してください")
+        raise ValueError("--model は担当 root の記録時だけ指定してください")
+    effective_model = args.model or (info.get("root_model") if reviewer == FOLLOWUP_NATIVE_REVIEWER else None)
     requested_effort = resolve_requested_effort(product, args.effort)
     if not requested_effort:
         raise ValueError("現在の Root の推論レベルを --effort で指定してください")
-    planned = plan_reviewer_target(reviewer, product, requested_effort, root_model=args.model)
+    planned = plan_reviewer_target(reviewer, product, requested_effort, root_model=effective_model)
 
     status_path = run / "status.json"
     with lock_file(run / "status.lock", blocking=True):
@@ -824,10 +832,17 @@ def exec_review(args: argparse.Namespace) -> int:
         names = "・".join(native_targets)
         raise ValueError(f"{names} はネイティブ担当のため --only に指定できません（--prepare-only で準備後にネイティブ起動してください）")
     resolved_effort: str | None = None
+    if args.effort is not None:
+        resolved_effort = resolve_requested_effort(product, args.effort)
+        if not resolved_effort:
+            raise ValueError("現在の Root の推論レベルを --effort で指定してください")
     if will_run_cli:
         if args.timeout is not None and args.timeout <= 0:
             raise ValueError("--timeout には 1 以上の整数（秒）を指定してください")
-        resolved_effort = resolve_requested_effort(product, args.effort)
+        if resolved_effort is None:
+            resolved_effort = resolve_requested_effort(product, args.effort)
+        if not resolved_effort:
+            raise ValueError("現在の Root の推論レベルを --effort で指定してください")
         if not resolved_effort:
             raise ValueError("現在の Root の推論レベルを --effort で指定してください")
 
@@ -1203,7 +1218,7 @@ def build_parser() -> argparse.ArgumentParser:
     rec.add_argument("--failed", action="store_true", help="未完了・失敗として記録する")
     rec.add_argument("--reason", default="", help="失敗時の理由")
     rec.add_argument("--effort", help="現在の Root の推論レベルを指定する")
-    rec.add_argument("--model", help="再レビュー担当 root を記録するときの Root モデル名")
+    rec.add_argument("--model", help="担当 root を記録するときの Root モデル名")
     rec.set_defaults(func=record_native)
 
     st = sub.add_parser("start", help="ネイティブ担当への引き渡し前に開始状態（in_progress）を記録する")

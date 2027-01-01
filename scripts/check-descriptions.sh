@@ -1,11 +1,11 @@
 #!/usr/bin/env bash
 # スキルとサブエージェントの description の文字数を数え、上限を超えたものがないかを確かめる。
-# Claude Code / Codex / Antigravity 別に、自動選択される description の文字数も出す。
+# Claude Code / Codex / Antigravity / OpenCode 別に、自動選択される description の文字数も出す。
 #
 # 使い方: scripts/check-descriptions.sh [--strict]
 #   - 1 行に「種類（auto / manual / agent） 文字数/上限 名前」を出力する
-#   - 上限: 自動で使う・確認されるスキルは 200 文字、明示的に呼び出すスキルとサブエージェント（Claude・Codex・Antigravity）は 120 文字
-#   - サブエージェント（dist/claude-code/agents/*.md・dist/codex/agents/*.toml・dist/antigravity/agents/*.md）は、name とファイル名の一致と、model（Claude・Codex はフルのモデル ID、Antigravity はモデルティア、いずれも再レビュー専用の followup-reviewer のみ親継承を許可）も確かめる
+#   - 上限: 自動で使う・確認されるスキルは 200 文字、明示的に呼び出すスキルとサブエージェント（Claude・Codex・Antigravity・OpenCode）は 120 文字
+#   - サブエージェント（dist/claude-code/agents/*.md・dist/codex/agents/*.toml・dist/antigravity/agents/*.md・dist/opencode/agents/*.md）は、name とファイル名の一致と、model（Claude・Codex はフルのモデル ID、Antigravity はモデルティア、いずれも再レビュー専用の followup-reviewer のみ親継承を許可。OpenCode は mode: subagent と followup-reviewer の model 未設定）も確かめる
 #   - Codex の agents/openai.yaml に short_description・default_prompt がないか、display_name があれば指摘する
 #   - 構造エラー（name・model 不正、openai.yaml 必須欠落等）があれば終了コード 1。文字数超過は既定で警告表示（--strict 指定時のみ終了コード 1）
 set -euo pipefail
@@ -43,6 +43,25 @@ ANTIGRAVITY_MODEL_RE = re.compile(r"\A(flash_lite|flash|pro)\Z")
 ALLOW_IMPLICIT_FALSE_RE = re.compile(r"^[ \t]*allow_implicit_invocation:[ \t]*false([ \t]*(#.*)?)?$")
 DISABLE_INVOCATION_RE = re.compile(r"^disable-model-invocation:[ \t]*true")
 DISPLAY_NAME_RE = re.compile(r"^[ \t]+display_name:")
+OPENCODE_AUTOINVOKE_FALSE_RE = re.compile(
+    r'^[ \t]+(?:"opencode/autoinvoke"|\'opencode/autoinvoke\'|opencode/autoinvoke):[ \t]*false([ \t]*(#.*)?)?$'
+)
+OPENCODE_AUTOINVOKE_FALSE_ANY_RE = re.compile(
+    r'^[ \t]*(?:"opencode/autoinvoke"|\'opencode/autoinvoke\'|opencode/autoinvoke):[ \t]*false([ \t]*(#.*)?)?$'
+)
+
+
+def has_opencode_autoinvoke_false(lines: list[str]) -> bool:
+    in_metadata = False
+    for line in lines:
+        if not line.strip() or line.lstrip(" \t").startswith("#"):
+            continue
+        if not line.startswith((" ", "\t")):
+            in_metadata = re.match(r"^metadata:[ \t]*(#.*)?$", line) is not None
+            continue
+        if in_metadata and OPENCODE_AUTOINVOKE_FALSE_RE.match(line):
+            return True
+    return False
 
 
 def read_lf_lines(path: Path) -> list[str]:
@@ -75,11 +94,13 @@ warn = 0
 claude_context = 0
 codex_context = 0
 antigravity_context = 0
+opencode_context = 0
 
 skill_globs = (
     ("claude-code", "claude"),
     ("codex", "codex"),
     ("antigravity", "antigravity"),
+    ("opencode", "opencode"),
 )
 for target_dir, target_label in skill_globs:
     skills_dir = repo_root / "dist" / target_dir / "skills"
@@ -109,6 +130,8 @@ for target_dir, target_label in skill_globs:
                 codex_context += len(desc)
             elif target_label == "antigravity":
                 antigravity_context += len(desc)
+            elif target_label == "opencode":
+                opencode_context += len(desc)
             else:
                 claude_context += len(desc)
         mark = ""
@@ -123,6 +146,14 @@ for target_dir, target_label in skill_globs:
                     over = 1
             if ui_lines is not None and any(DISPLAY_NAME_RE.match(line) for line in ui_lines):
                 mark += "  ← openai.yaml に display_name がある"
+                over = 1
+        elif target_label == "opencode":
+            if is_manual:
+                if not has_opencode_autoinvoke_false(fm):
+                    mark += "  ← metadata に opencode/autoinvoke: false がない"
+                    over = 1
+            elif any(OPENCODE_AUTOINVOKE_FALSE_ANY_RE.match(line) for line in fm):
+                mark += "  ← auto スキルに opencode/autoinvoke: false がある"
                 over = 1
         print(f"{kind:<6s} {len(desc):3d}/{limit}  {name}{mark}")
 
@@ -220,10 +251,44 @@ for path in sorted(ag_agents_dir.glob("*.md"), key=lambda p: str(p)) if ag_agent
         over = 1
     print(f"{'agent':<6s} {len(desc):3d}/{MANUAL_LIMIT}  antigravity-agent/{file_name}{mark}")
 
+opencode_agent_context = 0
+opencode_agents_dir = repo_root / "dist/opencode/agents"
+for path in sorted(opencode_agents_dir.glob("*.md"), key=lambda p: str(p)) if opencode_agents_dir.is_dir() else ():
+    if not path.is_file():
+        continue
+    file_name = path.stem
+    fm = extract_frontmatter(path)
+    desc = fm_value(fm, "description")
+    agent_name = fm_value(fm, "name")
+    model = fm_value(fm, "model")
+    mode = fm_value(fm, "mode")
+    opencode_agent_context += len(desc)
+    mark = ""
+    if len(desc) > MANUAL_LIMIT:
+        mark += "  ← 上限超え（警告）"
+        warn = 1
+    if agent_name != file_name:
+        mark += f"  ← name（{agent_name or 'なし'}）がファイル名と違う"
+        over = 1
+    if mode != "subagent":
+        mark += f"  ← mode が subagent ではない（{mode or 'なし'}）"
+        over = 1
+    if file_name == "followup-reviewer":
+        if model:
+            mark += f"  ← followup-reviewer の model は未設定（親継承）にしてください（{model}）"
+            over = 1
+    else:
+        mark += "  ← OpenCode は followup-reviewer 以外の固定モデルエージェントを持てません"
+        over = 1
+    print(f"{'agent':<6s} {len(desc):3d}/{MANUAL_LIMIT}  opencode-agent/{file_name}{mark}")
+
 print(
     f"自動選択用 description の合計: Claude {claude_context} 文字 / Codex {codex_context} 文字 / "
-    f"Antigravity {antigravity_context} 文字 / Claude のサブエージェント {agent_context} 文字 / "
-    f"Codex のサブエージェント {codex_agent_context} 文字 / Antigravity のサブエージェント {antigravity_agent_context} 文字"
+    f"Antigravity {antigravity_context} 文字 / OpenCode {opencode_context} 文字 / "
+    f"Claude のサブエージェント {agent_context} 文字 / "
+    f"Codex のサブエージェント {codex_agent_context} 文字 / "
+    f"Antigravity のサブエージェント {antigravity_agent_context} 文字 / "
+    f"OpenCode のサブエージェント {opencode_agent_context} 文字"
 )
 
 if strict and warn:

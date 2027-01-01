@@ -6,6 +6,7 @@ import argparse
 from datetime import datetime, timezone
 import hashlib
 import json
+import os
 from pathlib import Path
 import re
 import shlex
@@ -235,8 +236,9 @@ def valid_profile(profile: object) -> str:
 
 
 def run_path(path: str | Path, product: str | None = None, kind: str | None = None) -> tuple[Path, dict]:
+    effective_product = product or (os.environ.get("AGENT_SKILLS_PRODUCT") or None)
     run = Path(path).resolve(strict=True)
-    return run, _load_run_info(run, product=product, kind=kind)
+    return run, _load_run_info(run, product=effective_product, kind=kind)
 
 
 def _load_run_info(run: Path, product: str | None = None, kind: str | None = None) -> dict:

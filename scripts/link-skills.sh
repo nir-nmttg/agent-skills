@@ -2,7 +2,7 @@
 # 生成済みの製品を複数環境へ加算導入・一括再同期・個別解除する。生成・依存解決は保守側で済ませる。
 set -euo pipefail
 
-usage='使い方: scripts/link-skills.sh [--claude] [--codex] [--antigravity] | --all | --installed [--backup-replace] / --unlink (--claude | --codex | --antigravity | --all)'
+usage='使い方: scripts/link-skills.sh [--claude] [--codex] [--antigravity] [--opencode] | --all | --installed [--backup-replace] / --unlink (--claude | --codex | --antigravity | --opencode | --all)'
 if (( $# == 1 )) && [[ $1 == -h || $1 == --help ]]; then echo "$usage"; exit 0; fi
 usage_error() { echo "$usage" >&2; exit 2; }
 
@@ -101,7 +101,7 @@ elif $select_installed; then
     has_selected_id "$id" || selected_ids+=("$id")
   done < <(dist_detect_installed_products "$registry")
   if (( ${#selected_ids[@]} == 0 )); then
-    echo "導入済みの製品が見つかりません。例: \`scripts/link-skills.sh --claude --codex --antigravity\` または \`scripts/link-skills.sh --all\` を実行してください。" >&2
+    echo "導入済みの製品が見つかりません。例: \`scripts/link-skills.sh --claude --codex --antigravity --opencode\` または \`scripts/link-skills.sh --all\` を実行してください。" >&2
     exit 1
   fi
 else
@@ -123,7 +123,7 @@ for id in "${selected_ids[@]}"; do
 done
 if ! $selected_has_cli && [[ -z $cli_targets_list ]]; then
   for id in "${selected_ids[@]}"; do
-    if [[ $id == codex || $id == antigravity ]]; then
+    if [[ $id == codex || $id == antigravity || $id == opencode ]]; then
       echo "エラー: dist/cli-targets.txt が見つかりません。" >&2
       exit 1
     fi
@@ -452,7 +452,7 @@ write_json_atomic(
     [[ -z ${AGENT_SKILLS_BIN_DIR:-} ]] || path_export=$bin_dir
     echo
     echo "注意: $bin_dir が PATH に含まれていません。" >&2
-    echo "非対話シェル（Antigravity / Codex）からも \`agent-skills\` を使えるよう、\`~/.zshenv\` 等に以下を追加してください:" >&2
+    echo "非対話シェル（Antigravity / Codex / OpenCode）からも \`agent-skills\` を使えるよう、\`~/.zshenv\` 等に以下を追加してください:" >&2
     echo "  export PATH=\"${path_export}:\$PATH\"" >&2
   elif [[ ! $found_cli -ef $entry_link ]]; then
     echo
@@ -502,6 +502,18 @@ if $unlinking; then
       for line in "${unlink_lines[@]}"; do
         echo "$line"
       done
+      if [[ $id == opencode ]]; then
+        local has_compat=false
+        if [[ -n ${HOME:-} && ( -d "${HOME%/}/.claude/skills" || -d "${HOME%/}/.agents/skills" ) ]]; then
+          has_compat=true
+        fi
+        if ! $has_compat && [[ -n ${CLAUDE_CONFIG_DIR:-} && -d "${CLAUDE_CONFIG_DIR%/}/skills" ]]; then
+          has_compat=true
+        fi
+        if $has_compat; then
+          echo "注: OpenCode は互換ディレクトリ（~/.claude/skills・~/.agents/skills）も走査するため、そちらのスキルが引き続き表示される場合があります。" >&2
+        fi
+      fi
     else
       echo "[$id] 解除対象の自管理リンクはありません。"
     fi
@@ -733,7 +745,7 @@ configure_reviews_auto_selected() {
   local review_targets=() id auto_json summary status=0
   for id in "${selected_ids[@]}"; do
     case $id in
-      claude-code | codex | antigravity) review_targets+=("$id") ;;
+      claude-code | codex | antigravity | opencode) review_targets+=("$id") ;;
     esac
   done
   (( ${#review_targets[@]} > 0 )) || return 0
