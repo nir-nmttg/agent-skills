@@ -129,6 +129,8 @@ def init_git_repo(
     if branch:
         init_args.extend(["-b", branch])
     run_cmd(*init_args, cwd=repo, env=git_env, check=True)
+    # コミット直後の clone_tree と Git の自動保守による maintenance.lock の作成・削除が競合するのを防ぐ。
+    run_cmd("git", "config", "--local", "maintenance.auto", "false", cwd=repo, env=git_env, check=True)
     run_cmd("git", "config", "--local", "user.name", "test", cwd=repo, env=git_env, check=True)
     run_cmd("git", "config", "--local", "user.email", "test@example.invalid", cwd=repo, env=git_env, check=True)
     if initial_commit:
